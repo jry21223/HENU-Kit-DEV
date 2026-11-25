@@ -709,6 +709,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/ReplayDetected' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/internal/notifications:
+    post:
+      operationId: createInternalServiceNotification
+      summary: Create a durable in-app account notification from an authorized peer product service
+      description: >-
+        Authenticated solely by the isolated internal notification keyring
+        (ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID / KEY_ID / SECRET),
+        never sharing Portal Gateway, Console Gateway, or Bot credentials.
+        HTTP Basic username and X-Service-Id must equal
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID; HTTP Basic password must
+        equal the secret selected by X-Key-Id in that keyring. Because this
+        route has no X-Actor-User-Id header (user_id is in the JSON body),
+        X-Signature is base64.RawURLEncoding(HMAC-SHA256(secret, canonical))
+        over the dedicated 5-line canonical message:
+        POST\n/api/v1/internal/notifications\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>.
+        Idempotent on (source_service, source_event_id), returning 201 on first
+        creation and 200 on replay. Invalid credentials or signature return 401
+        with error.code=INTERNAL_NOTIFY_UNAUTHORIZED. Transactionally
+        initializes missing default Account Portfolio rows for the target
+        user_id.
+      security:
+        - internalNotifyBasic: []
+          internalNotifySignature: []
+      parameters:
+        - $ref: '#/components/parameters/ServiceID'
+        - $ref: '#/components/parameters/KeyID'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Nonce'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateInternalNotificationRequest' }
+      responses:
+        '201':
+          description: Notification created durably for the target user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalNotificationEnvelope' }
+        '200':
+          description: Idempotent replay matching an existing (source_service, source_event_id)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalNotificationEnvelope' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/CommandConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
 components:
   securitySchemes:
     serviceBasic:
@@ -727,6 +776,32 @@ components:
         timestamped nonce and a trusted actor header. For Account Portfolio,
         the actor is the sixth and final line of the HMAC canonical request;
         it is not a browser authentication scheme.
+    internalNotifyBasic:
+      type: http
+      scheme: basic
+      description: >-
+        Dedicated peer-service Basic credential for the isolated
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_* keyring: Basic username must equal
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID and match X-Service-Id;
+        Basic password must equal the secret selected by X-Key-Id in that
+        keyring. Portal Gateway, Console Gateway, and Bot credentials are
+        rejected.
+    internalNotifySignature:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: >-
+        Replay-protected HMAC-SHA256 signature verified against the secret
+        selected by X-Service-Id and X-Key-Id in the isolated
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_* keyring. Encoded with
+        base64.RawURLEncoding over the dedicated 5-line actorless canonical
+        message (no X-Actor-User-Id line):
+        <METHOD>\n<REQUEST_URI>\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>,
+        where METHOD is POST, REQUEST_URI is /api/v1/internal/notifications
+        (no query string), X-Timestamp is Unix seconds within the 5-minute
+        replay window, X-Nonce is unpadded base64url of 24 random bytes
+        (deduplicated per client_id), and SHA256_HEX(RAW_BODY) is lowercase hex
+        SHA-256 of the raw request body bytes.
   parameters:
     ServiceID:
       name: X-Service-Id
@@ -1016,6 +1091,7 @@ components:
         kind: { type: string }
         ticket_id: { type: string, format: uuid }
         ticket_reference: { type: string, pattern: '^HKT-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }
+        action_href: { type: string, maxLength: 512, pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed." }
         read_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
     NotificationEnvelope:
@@ -1027,6 +1103,30 @@ components:
           required: [notification]
           properties:
             notification: { $ref: '#/components/schemas/Notification' }
+        request_id: { type: string }
+    CreateInternalNotificationRequest:
+      type: object
+      additionalProperties: false
+      required: [user_id, source_service, source_event_id, kind, title, body]
+      properties:
+        user_id: { type: string, format: uuid }
+        source_service: { type: string, minLength: 2, maxLength: 64, pattern: '^[a-z][a-z0-9_-]{1,63}$' }
+        source_event_id: { type: string, minLength: 1, maxLength: 200 }
+        kind: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z][a-z0-9_.-]{0,79}$' }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        body: { type: string, minLength: 1, maxLength: 2000 }
+        action_href: { type: string, minLength: 1, maxLength: 512, pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed." }
+    InternalNotificationEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [notification, replayed]
+          properties:
+            notification: { $ref: '#/components/schemas/Notification' }
+            replayed: { type: boolean }
         request_id: { type: string }
     TicketsEnvelope:
       type: object

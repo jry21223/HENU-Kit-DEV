@@ -213,6 +213,165 @@ paths:
         "404": { $ref: "#/components/responses/MaterialNotAvailable" }
         "503": { $ref: "#/components/responses/DownloadTemporarilyUnavailable" }
 
+  /api/v1/library/leaderboard:
+    get:
+      operationId: getPublicLibraryLeaderboard
+      summary: Return the active seasonal contributor leaderboard, all-time rankings, and historical acknowledgements
+      description: >
+        Public read proxied to Library /api/v1/public-leaderboard. If the caller
+        carries a valid Portal Session cookie, Portal Gateway forwards the
+        verified actor ID so my_rank reflects the signed-in student's standing.
+      security: []
+      responses:
+        "200":
+          description: Public leaderboard snapshot
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicLibraryLeaderboardResponse" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/library/submissions/upload-intents:
+    post:
+      operationId: createPortalLibrarySubmissionUploadIntent
+      summary: Create a staged Library submission and 10-minute OSS presigned PUT URL
+      description: >-
+        Canonical error codes: SUBMISSION_FILE_TOO_LARGE (400),
+        SUBMISSION_EXTENSION_NOT_ALLOWED (400),
+        SUBMISSION_ATTRIBUTION_INVALID (400),
+        SUBMISSION_DUPLICATE_MATERIAL (409), SUBMISSION_RATE_LIMITED (429).
+      security:
+        - portalSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 200
+            pattern: '^[A-Za-z0-9._:-]+$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PortalLibrarySubmissionUploadIntentRequest" }
+      responses:
+        "201":
+          description: Submission created with short-lived OSS PUT upload capability
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortalLibrarySubmissionUploadIntentResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/library/submissions/{id}/finalize:
+    post:
+      operationId: finalizePortalLibrarySubmission
+      summary: Finalize a staged Library submission after OSS upload completes
+      description: >-
+        Verifies staged object existence and Content-Length via internal OSS
+        HeadObject followed by streaming GetObject SHA-256 verification
+        (100,000,001-byte limit, zero disk buffering) before duplicate checking
+        and queueing for Console review. Canonical error codes:
+        SUBMISSION_OBJECT_NOT_FOUND (400), SUBMISSION_FILE_TOO_LARGE (400),
+        SUBMISSION_DIGEST_MISMATCH (400), SUBMISSION_DUPLICATE_MATERIAL (409),
+        SUBMISSION_INVALID_STATE (409), SUBMISSION_RATE_LIMITED (429).
+      security:
+        - portalSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 200
+            pattern: '^[A-Za-z0-9._:-]+$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PortalLibrarySubmissionFinalizeRequest" }
+      responses:
+        "200":
+          description: Verified submission queued for Console review
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortalLibrarySubmissionResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/library/submissions/mine:
+    get:
+      operationId: listPortalMyLibrarySubmissions
+      summary: List the signed-in student's own Library material submissions
+      security:
+        - portalSession: []
+      responses:
+        "200":
+          description: Owned submissions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortalLibrarySubmissionsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/library/submissions/{id}/withdraw:
+    post:
+      operationId: withdrawPortalLibrarySubmission
+      summary: Withdraw an unapproved Library submission belonging to the signed-in student
+      security:
+        - portalSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 200
+            pattern: '^[A-Za-z0-9._:-]+$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PortalLibrarySubmissionWithdrawRequest" }
+      responses:
+        "200":
+          description: Submission withdrawn
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortalLibrarySubmissionResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
   /api/v1/account/summary:
     get:
       operationId: getAccountSummary
@@ -1211,6 +1370,11 @@ components:
         ticket_reference:
           type: string
           pattern: '^HKT-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        action_href:
+          type: string
+          maxLength: 512
+          pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$'
+          description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed."
         read_at:
           type: string
           format: date-time
@@ -1556,6 +1720,238 @@ components:
         downloads: { type: integer, format: int64, minimum: 0 }
         downloadAvailable: { type: boolean, const: true }
         fileSize: { type: integer, format: int64, minimum: 0 }
+        attribution: { $ref: "#/components/schemas/PublicLibraryMaterialAttribution" }
+
+    PublicLibraryMaterialAttribution:
+      type: object
+      additionalProperties: false
+      properties:
+        authors:
+          type: array
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 80 }
+        collectors:
+          type: array
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 80 }
+
+    PublicLibraryLeaderboardSeason:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, starts_at, ends_at, prize_summary, claim_guidance, status]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string, minLength: 1, maxLength: 80 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        prize_summary: { type: string, maxLength: 1000 }
+        claim_guidance: { type: string, maxLength: 1000 }
+        status: { type: string, enum: [draft, active, ended] }
+
+    PublicLibraryLeaderboardEntry:
+      type: object
+      additionalProperties: false
+      required: [rank, display_name, is_anonymous, count, last_credited_at]
+      properties:
+        rank: { type: integer, minimum: 1 }
+        display_name: { type: string, minLength: 1, maxLength: 80 }
+        is_anonymous: { type: boolean }
+        count: { type: integer, minimum: 1 }
+        last_credited_at: { type: string, format: date-time }
+
+    PublicLibraryHistoricalAcknowledgement:
+      type: object
+      additionalProperties: false
+      required: [name, role, count]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        role: { type: string, enum: [collector, author] }
+        count: { type: integer, minimum: 1 }
+
+    PublicLibraryLeaderboardResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [season, season_rankings, my_rank, all_time_rankings, historical_acknowledgements, as_of]
+          properties:
+            season:
+              oneOf:
+                - { $ref: "#/components/schemas/PublicLibraryLeaderboardSeason" }
+                - { type: "null" }
+            season_rankings:
+              type: array
+              maxItems: 100
+              items: { $ref: "#/components/schemas/PublicLibraryLeaderboardEntry" }
+            my_rank:
+              oneOf:
+                - { $ref: "#/components/schemas/PublicLibraryLeaderboardEntry" }
+                - { type: "null" }
+            all_time_rankings:
+              type: array
+              maxItems: 100
+              items: { $ref: "#/components/schemas/PublicLibraryLeaderboardEntry" }
+            historical_acknowledgements:
+              type: array
+              maxItems: 200
+              items: { $ref: "#/components/schemas/PublicLibraryHistoricalAcknowledgement" }
+            as_of: { type: string, format: date-time }
+        request_id: { type: string }
+
+    PortalLibrarySubmission:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - status
+        - subject
+        - material_type
+        - title
+        - proposed_filename
+        - original_filename
+        - byte_size
+        - sha256
+        - attribution_mode
+        - attribution_role
+        - public_display_name
+        - source_type
+        - source_note
+        - license_status
+        - no_pii_confirmed
+        - copyright_confirmed
+        - version
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [uploading, pending_review, pr_creating, pr_open, published, rejected, withdrawn, pr_failed] }
+        subject: { type: string, minLength: 1, maxLength: 160 }
+        material_type: { type: string, enum: [handout, exam, slides, exercise, answer, note, textbook] }
+        title: { type: string, minLength: 1, maxLength: 255 }
+        proposed_filename: { type: string, minLength: 1, maxLength: 255 }
+        original_filename: { type: string, minLength: 1, maxLength: 255 }
+        year: { type: string, maxLength: 64 }
+        college: { type: string, maxLength: 120 }
+        byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        attribution_mode: { type: string, enum: [named, anonymous] }
+        attribution_role: { type: string, enum: [collector, author] }
+        public_display_name: { type: string, maxLength: 64 }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other], description: "Publishable submission source category; unknown-reviewing is excluded because submissions cannot target 待复核资料." }
+        source_note: { type: string, maxLength: 1000 }
+        license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
+        no_pii_confirmed: { type: boolean }
+        copyright_confirmed: { type: boolean }
+        review_note: { type: [string, "null"], maxLength: 1000 }
+        reviewed_at: { type: [string, "null"], format: date-time }
+        github_pr_number: { type: [integer, "null"], minimum: 1 }
+        github_pr_url: { type: [string, "null"], format: uri }
+        published_material_id: { type: [string, "null"], format: uuid }
+        published_at: { type: [string, "null"], format: date-time }
+        season_id: { type: [string, "null"], format: uuid }
+        version: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PortalLibrarySubmissionUploadIntentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - subject
+        - material_type
+        - title
+        - original_filename
+        - content_type
+        - byte_size
+        - sha256
+        - attribution_mode
+        - attribution_role
+        - source_type
+        - source_note
+        - license_status
+        - no_pii_confirmed
+        - copyright_confirmed
+      properties:
+        subject: { type: string, minLength: 1, maxLength: 160 }
+        material_type: { type: string, enum: [handout, exam, slides, exercise, answer, note, textbook] }
+        title: { type: string, minLength: 1, maxLength: 255 }
+        original_filename: { type: string, minLength: 1, maxLength: 255, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
+        content_type: { type: string, minLength: 1, maxLength: 160 }
+        byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        year: { type: string, maxLength: 64 }
+        college: { type: string, maxLength: 120 }
+        attribution_mode: { type: string, enum: [named, anonymous] }
+        attribution_role: { type: string, enum: [collector, author] }
+        public_display_name: { type: string, maxLength: 64 }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other], description: "Publishable submission source category; unknown-reviewing is excluded because submissions cannot target 待复核资料." }
+        source_note: { type: string, minLength: 1, maxLength: 1000 }
+        license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
+        no_pii_confirmed: { type: boolean, const: true }
+        copyright_confirmed: { type: boolean, const: true }
+
+    PortalLibrarySubmissionUploadIntentResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [submission, upload_url, upload_method, upload_headers, expires_at]
+          properties:
+            submission: { $ref: "#/components/schemas/PortalLibrarySubmission" }
+            upload_url: { type: string, format: uri }
+            upload_method: { type: string, const: PUT }
+            upload_headers:
+              type: object
+              additionalProperties: true
+              description: Required HTTP headers (such as Content-Type) that the browser must include on the presigned OSS PUT request.
+            expires_at: { type: string, format: date-time }
+        request_id: { type: string }
+
+    PortalLibrarySubmissionFinalizeRequest:
+      type: object
+      additionalProperties: false
+      required: [sha256, byte_size]
+      properties:
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }
+
+    PortalLibrarySubmissionWithdrawRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+
+    PortalLibrarySubmissionResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data: { $ref: "#/components/schemas/PortalLibrarySubmission" }
+        request_id: { type: string }
+
+    PortalLibrarySubmissionsResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [submissions]
+          properties:
+            submissions:
+              type: array
+              maxItems: 200
+              items: { $ref: "#/components/schemas/PortalLibrarySubmission" }
+        request_id: { type: string }
 
     FoodVenuesResponse:
       type: object
