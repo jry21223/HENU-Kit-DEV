@@ -463,6 +463,68 @@ function restoreMarker(publicRoot, previousRelease) {
   atomicWrite(marker, `${previousRelease}\n`, 0o444);
 }
 
+function restoreOwnerPermissionsForRemoval(path) {
+  const metadata = lstatSync(path);
+  if (metadata.isSymbolicLink()) return;
+  if (metadata.isDirectory()) {
+    chmodSync(path, (metadata.mode & 0o777) | 0o700);
+    for (const name of readdirSync(path)) {
+      restoreOwnerPermissionsForRemoval(join(path, name));
+    }
+    return;
+  }
+  if (metadata.isFile()) {
+    chmodSync(path, (metadata.mode & 0o777) | 0o600);
+  }
+}
+
+function pruneReleaseRoot(root, rootLabel, keepReleases) {
+  let entries;
+  try {
+    entries = readdirSync(root);
+  } catch (error) {
+    console.error(`activate-henukit-materials: warning: failed to list releases during retention cleanup: root=${rootLabel} path=${root} error=${error?.message || String(error)}`);
+    return;
+  }
+  let removed = 0;
+  for (const name of entries.sort()) {
+    if (!RELEASE_PATTERN.test(name) || keepReleases.has(name)) continue;
+    const entryPath = join(root, name);
+    try {
+      const metadata = lstatSync(entryPath);
+      if (metadata.isSymbolicLink()) {
+        console.error(`activate-henukit-materials: warning: skipping symlink during release retention cleanup: root=${rootLabel} entry=${name}`);
+        continue;
+      }
+      if (!metadata.isDirectory()) {
+        console.error(`activate-henukit-materials: warning: skipping non-directory entry during release retention cleanup: root=${rootLabel} entry=${name}`);
+        continue;
+      }
+      restoreOwnerPermissionsForRemoval(entryPath);
+      rmSync(entryPath, { recursive: true });
+      removed += 1;
+    } catch (error) {
+      console.error(`activate-henukit-materials: warning: failed to prune retired release: root=${rootLabel} release=${name} error=${error?.message || String(error)}`);
+    }
+  }
+  if (removed > 0) {
+    try {
+      fsyncDirectory(root);
+    } catch (error) {
+      console.error(`activate-henukit-materials: warning: failed to fsync root after retention cleanup: root=${rootLabel} path=${root} error=${error?.message || String(error)}`);
+    }
+  }
+}
+
+function pruneOldReleases(sealedRoot, releasesRoot, activeRelease, previousRelease) {
+  const keepReleases = new Set([activeRelease]);
+  if (typeof previousRelease === "string" && RELEASE_PATTERN.test(previousRelease)) {
+    keepReleases.add(previousRelease);
+  }
+  pruneReleaseRoot(sealedRoot, "sealed_root", keepReleases);
+  pruneReleaseRoot(releasesRoot, "public_releases_root", keepReleases);
+}
+
 function main() {
   const options = parseOptions(process.argv.slice(2));
   validateOptions(options);
@@ -585,6 +647,7 @@ function main() {
     }
     throw error;
   }
+  pruneOldReleases(options.sealedRoot, releasesRoot, options.releaseID, state.previous_release);
 }
 
 try {

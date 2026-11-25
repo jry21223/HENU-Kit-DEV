@@ -5,17 +5,20 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -250,11 +253,11 @@ test("activates the first complete release when no prior active marker exists", 
 test("rollback is a forward activation of a retained complete OSS and derived release", () => {
   const fixture = createFixture();
   const next = createFixture({ sourceCharacter: "d", material: "next reviewed material\n" });
-  cpSync(join(next.sealedRoot, next.releaseID), join(fixture.sealedRoot, next.releaseID), { recursive: true });
-  cpSync(join(next.ossAuditRoot, next.releaseID), join(fixture.ossAuditRoot, next.releaseID), { recursive: true });
   const options = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
 
   execFileSync(process.execPath, activationArgs(fixture), options);
+  cpSync(join(next.sealedRoot, next.releaseID), join(fixture.sealedRoot, next.releaseID), { recursive: true });
+  cpSync(join(next.ossAuditRoot, next.releaseID), join(fixture.ossAuditRoot, next.releaseID), { recursive: true });
   execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options);
   execFileSync(process.execPath, activationArgs(fixture), options);
 
@@ -426,4 +429,239 @@ test("rejects a pre-seeded release symlink without fencing or changing the activ
   );
   assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.previousReleaseID}\n`);
   rmSync(installed);
+});
+
+function cleanupFixture(root) {
+  function makeWritable(path) {
+    const metadata = lstatSync(path);
+    if (metadata.isSymbolicLink()) return;
+    if (metadata.isDirectory()) {
+      chmodSync(path, (metadata.mode & 0o777) | 0o700);
+      for (const name of readdirSync(path)) makeWritable(join(path, name));
+    } else if (metadata.isFile()) {
+      chmodSync(path, (metadata.mode & 0o777) | 0o600);
+    }
+  }
+  if (existsSync(root)) {
+    makeWritable(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function createReadOnlyReleaseTree(root, releaseID) {
+  const releaseDir = join(root, releaseID);
+  const publicDir = join(releaseDir, "public", "软件工程");
+  const slidesDir = join(releaseDir, "slides");
+  mkdirSync(publicDir, { recursive: true, mode: 0o755 });
+  mkdirSync(slidesDir, { recursive: true, mode: 0o755 });
+  const assetPath = join(publicDir, "复习讲义.pdf");
+  writeFileSync(assetPath, `material ${releaseID}\n`, { mode: 0o444 });
+  chmodSync(assetPath, 0o444);
+  for (const name of ["manifest.json", "inventory.json", "sealed-release.json", "derived-inventory.json"]) {
+    const filePath = join(releaseDir, name);
+    writeFileSync(filePath, "{}\n", { mode: 0o400 });
+    chmodSync(filePath, 0o400);
+  }
+  chmodSync(publicDir, 0o555);
+  chmodSync(join(releaseDir, "public"), 0o555);
+  chmodSync(slidesDir, 0o555);
+  chmodSync(releaseDir, 0o555);
+  return releaseDir;
+}
+
+test("retains active and immediate previous releases while pruning older releases by identity rather than mtime", () => {
+  const fixture = createFixture({ activeMarker: false });
+  try {
+    const first = createFixture({ sourceCharacter: "1", material: "first\n" });
+    const second = createFixture({ sourceCharacter: "2", material: "second\n" });
+    const fourth = createFixture({ sourceCharacter: "4", material: "fourth\n" });
+    const execOptions = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
+
+    // Activate fixture release first so it becomes the active release (and next activation's previous_release).
+    execFileSync(process.execPath, activationArgs(fixture), execOptions);
+
+    // Seed two older retired releases into both roots with newer mtimes to verify keep-set ignores mtime.
+    const future = new Date(Date.now() + 3600 * 1000);
+    for (const item of [first, second]) {
+      cpSync(join(item.sealedRoot, item.releaseID), join(fixture.sealedRoot, item.releaseID), { recursive: true });
+      createReadOnlyReleaseTree(join(fixture.publicRoot, "releases"), item.releaseID);
+      utimesSync(join(fixture.sealedRoot, item.releaseID), future, future);
+      utimesSync(join(fixture.publicRoot, "releases", item.releaseID), future, future);
+      cleanupFixture(item.root);
+    }
+
+    // Seal and activate the new release.
+    cpSync(join(fourth.sealedRoot, fourth.releaseID), join(fixture.sealedRoot, fourth.releaseID), { recursive: true });
+    cpSync(join(fourth.ossAuditRoot, fourth.releaseID), join(fixture.ossAuditRoot, fourth.releaseID), { recursive: true });
+    execFileSync(process.execPath, activationArgs(fixture, fourth.releaseID, fourth.receiptSha256), execOptions);
+
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fourth.releaseID}\n`);
+    assert.equal(existsSync(join(fixture.sealedRoot, fourth.releaseID)), true);
+    assert.equal(existsSync(join(fixture.sealedRoot, fixture.releaseID)), true);
+    assert.equal(existsSync(join(fixture.sealedRoot, second.releaseID)), false);
+    assert.equal(existsSync(join(fixture.sealedRoot, first.releaseID)), false);
+
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", fourth.releaseID)), true);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", fixture.releaseID)), true);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", second.releaseID)), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", first.releaseID)), false);
+    cleanupFixture(fourth.root);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("removes read-only (0555/0444/0400) retired release trees in sealedRoot and publicRoot/releases", () => {
+  const fixture = createFixture();
+  try {
+    const oldReleaseA = `${"1".repeat(40)}-${"a".repeat(16)}`;
+    const oldReleaseB = `${"2".repeat(40)}-${"b".repeat(16)}`;
+    createReadOnlyReleaseTree(fixture.sealedRoot, oldReleaseA);
+    createReadOnlyReleaseTree(fixture.sealedRoot, oldReleaseB);
+    createReadOnlyReleaseTree(join(fixture.publicRoot, "releases"), oldReleaseA);
+    createReadOnlyReleaseTree(join(fixture.publicRoot, "releases"), oldReleaseB);
+
+    execFileSync(process.execPath, activationArgs(fixture), {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: activationEnvironment(fixture),
+    });
+
+    assert.equal(existsSync(join(fixture.sealedRoot, oldReleaseA)), false);
+    assert.equal(existsSync(join(fixture.sealedRoot, oldReleaseB)), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", oldReleaseA)), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", oldReleaseB)), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", fixture.releaseID)), true);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("never deletes .audit, ACTIVE_RELEASE, current, retired/, non-matching entries, or symlinks", () => {
+  const fixture = createFixture();
+  try {
+    const oldReleaseID = `${"3".repeat(40)}-${"c".repeat(16)}`;
+    const symlinkReleaseID = `${"4".repeat(40)}-${"d".repeat(16)}`;
+    const externalTarget = join(fixture.root, "external-target");
+    mkdirSync(externalTarget, { recursive: true });
+    writeFileSync(join(externalTarget, "keep.txt"), "do not touch\n");
+
+    mkdirSync(join(fixture.sealedRoot, ".audit", oldReleaseID), { recursive: true });
+    writeFileSync(join(fixture.sealedRoot, ".audit", oldReleaseID, "attempt.json"), "{\"ok\":true}\n");
+    mkdirSync(join(fixture.sealedRoot, "retired"), { recursive: true });
+    writeFileSync(join(fixture.sealedRoot, "retired", "legacy.txt"), "keep\n");
+    mkdirSync(join(fixture.sealedRoot, "non-release-dir"), { recursive: true });
+    writeFileSync(join(fixture.sealedRoot, "notes.txt"), "keep\n");
+    symlinkSync(externalTarget, join(fixture.sealedRoot, symlinkReleaseID));
+    mkdirSync(join(fixture.sealedRoot, oldReleaseID), { recursive: true });
+
+    const releasesRoot = join(fixture.publicRoot, "releases");
+    mkdirSync(join(releasesRoot, "retired"), { recursive: true });
+    writeFileSync(join(releasesRoot, "retired", "legacy.txt"), "keep\n");
+    mkdirSync(join(releasesRoot, "non-release-dir"), { recursive: true });
+    writeFileSync(join(releasesRoot, "notes.txt"), "keep\n");
+    symlinkSync(externalTarget, join(releasesRoot, symlinkReleaseID));
+    mkdirSync(join(releasesRoot, oldReleaseID), { recursive: true });
+
+    const result = spawnSync(process.execPath, activationArgs(fixture), {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: activationEnvironment(fixture),
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /skipping symlink/i);
+    assert.equal(existsSync(join(fixture.sealedRoot, oldReleaseID)), false);
+    assert.equal(existsSync(join(releasesRoot, oldReleaseID)), false);
+
+    assert.equal(readFileSync(join(fixture.sealedRoot, ".audit", oldReleaseID, "attempt.json"), "utf8"), "{\"ok\":true}\n");
+    assert.equal(readFileSync(join(fixture.sealedRoot, "retired", "legacy.txt"), "utf8"), "keep\n");
+    assert.equal(existsSync(join(fixture.sealedRoot, "non-release-dir")), true);
+    assert.equal(readFileSync(join(fixture.sealedRoot, "notes.txt"), "utf8"), "keep\n");
+    assert.equal(lstatSync(join(fixture.sealedRoot, symlinkReleaseID)).isSymbolicLink(), true);
+
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+    assert.equal(lstatSync(join(fixture.publicRoot, "current")).isSymbolicLink(), true);
+    assert.equal(existsSync(join(releasesRoot, "previous", "public", "old.pdf")), true);
+    assert.equal(readFileSync(join(releasesRoot, "retired", "legacy.txt"), "utf8"), "keep\n");
+    assert.equal(existsSync(join(releasesRoot, "non-release-dir")), true);
+    assert.equal(readFileSync(join(releasesRoot, "notes.txt"), "utf8"), "keep\n");
+    assert.equal(lstatSync(join(releasesRoot, symlinkReleaseID)).isSymbolicLink(), true);
+    assert.equal(readFileSync(join(externalTarget, "keep.txt"), "utf8"), "do not touch\n");
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("handles first-ever activation and same-release replay without losing the active release", () => {
+  const fixture = createFixture({ activeMarker: false });
+  try {
+    const oldReleaseA = `${"5".repeat(40)}-${"e".repeat(16)}`;
+    const oldReleaseB = `${"6".repeat(40)}-${"f".repeat(16)}`;
+    mkdirSync(join(fixture.sealedRoot, oldReleaseA), { recursive: true });
+    mkdirSync(join(fixture.publicRoot, "releases", oldReleaseA), { recursive: true });
+
+    // First-ever activation (previous_release === null)
+    execFileSync(process.execPath, activationArgs(fixture), {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: activationEnvironment(fixture),
+    });
+    assert.equal(existsSync(join(fixture.sealedRoot, oldReleaseA)), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", oldReleaseA)), false);
+    assert.equal(existsSync(join(fixture.sealedRoot, fixture.releaseID)), true);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", fixture.releaseID)), true);
+
+    // Same-release replay (options.releaseID === state.previous_release)
+    mkdirSync(join(fixture.sealedRoot, oldReleaseB), { recursive: true });
+    mkdirSync(join(fixture.publicRoot, "releases", oldReleaseB), { recursive: true });
+    execFileSync(process.execPath, activationArgs(fixture), {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: activationEnvironment(fixture),
+    });
+    assert.equal(existsSync(join(fixture.sealedRoot, oldReleaseB)), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", oldReleaseB)), false);
+    assert.equal(existsSync(join(fixture.sealedRoot, fixture.releaseID)), true);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", fixture.releaseID)), true);
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+    assert.equal(
+      resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current"))),
+      join(fixture.publicRoot, "releases", fixture.releaseID, "public"),
+    );
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("logs warning to stderr on pruning failure without failing, rolling back, or recreating .maintenance", { skip: process.getuid() === 0 }, () => {
+  const fixture = createFixture();
+  try {
+    const oldSealed = `${"7".repeat(40)}-${"0".repeat(16)}`;
+    const oldPublic = `${"8".repeat(40)}-${"1".repeat(16)}`;
+    mkdirSync(join(fixture.sealedRoot, oldSealed, "nested"), { recursive: true });
+    writeFileSync(join(fixture.sealedRoot, oldSealed, "nested", "file.txt"), "cannot remove\n");
+    mkdirSync(join(fixture.publicRoot, "releases", oldPublic), { recursive: true });
+    chmodSync(fixture.sealedRoot, 0o555);
+
+    const result = spawnSync(process.execPath, activationArgs(fixture), {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: activationEnvironment(fixture),
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /warning:.*prune retired release/i);
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+    assert.equal(
+      resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current"))),
+      join(fixture.publicRoot, "releases", fixture.releaseID, "public"),
+    );
+    assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", oldPublic)), false);
+  } finally {
+    chmodSync(fixture.sealedRoot, 0o700);
+    cleanupFixture(fixture.root);
+  }
 });

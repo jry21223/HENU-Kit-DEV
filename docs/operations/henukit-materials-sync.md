@@ -83,6 +83,20 @@ OSS publish 和 Library activation。C0 仍按 authenticated SHA 独立拉取并
 3. `library_running`：Library owner 事务结果可能未知；
 4. `library_committed`：Library owner catalog 已原子提交；
 5. 写入 `ACTIVE_RELEASE`，删除 journal，最后删除 fence。
+6. 旧 release 自动轮转清理（keep-2 保留策略）：在 `ACTIVE_RELEASE` 写入且
+   `activation-journal.json` 与 `.maintenance` 均已删除后，`activate-henukit-materials.mjs`
+   会在 `/opt/henukit-materials/sealed` 与 `/opt/henukit-materials/public/releases`
+   中自动清理更早的已退役 release 目录（仅匹配 `^[a-f0-9]{40}-[a-f0-9]{16}$`）：
+   - **保留集合**：严格依据本次激活的 `options.releaseID`（当前 active release）与
+     `state.previous_release`（上一个可回退 release，仅当非空且符合 release 格式时加入）计算，
+     绝不按文件系统 `mtime` 决定保留或删除；首次激活（`previous_release` 为空）或同
+     release 幂等重放时均会安全保留当前 active release。
+   - **权限与安全边界**：删除已退役的只读安装树（`0555`/`0444`/`0400`）前会递归恢复真实目录与
+     文件的属主写/执行权限（不跟随符号链接）。绝不触碰或删除 `.audit`、`ACTIVE_RELEASE`、
+     `current`、`retired/`、任何非 release 命名条目或符号链接（遇到匹配命名的符号链接会向
+     `stderr` 输出警告并跳过）。
+   - **失败行为**：清理属于 best-effort；任何权限或 I/O 失败只向 `stderr` 输出结构化警告并保持
+     退出码 `0`，不会回滚已提交的激活、不会重新创建 `.maintenance` 围栏，也不会导致上线失败。
 
 `prepared` 或 `static_switched` 阶段失败会恢复旧 pointer/marker。`library_running` 结果未知时
 保持 503，并只允许用同一 release ID 和 receipt digest 重试；Library activation 按 release
@@ -170,7 +184,9 @@ root-owned activation 配置传给固定 Library activator；不得出现在调�
 
 ## 显式 rollback
 
-Rollback 是把上一个仍保留的 sealed release 再做一次完整激活，而不是单独回退文件：
+Rollback 是把上一个仍保留的 sealed release 再做一次完整激活，而不是单独回退文件（自动 keep-2
+保留策略会保留当前激活版本与上一个可回退版本，供本流程使用；更早的已退役版本会在每次激活成功后
+自动清理）：
 
 ```bash
 sudo /usr/local/libexec/henukit/henukit-materials-activate \
