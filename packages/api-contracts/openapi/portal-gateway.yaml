@@ -1824,7 +1824,7 @@ components:
         attribution_mode: { type: string, enum: [named, anonymous] }
         attribution_role: { type: string, enum: [collector, author] }
         public_display_name: { type: string, maxLength: 64 }
-        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other] }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other], description: "Publishable submission source category; unknown-reviewing is excluded because submissions cannot target 待复核资料." }
         source_note: { type: string, maxLength: 1000 }
         license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
         no_pii_confirmed: { type: boolean }
@@ -1871,7 +1871,7 @@ components:
         attribution_mode: { type: string, enum: [named, anonymous] }
         attribution_role: { type: string, enum: [collector, author] }
         public_display_name: { type: string, maxLength: 64 }
-        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other] }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other], description: "Publishable submission source category; unknown-reviewing is excluded because submissions cannot target 待复核资料." }
         source_note: { type: string, minLength: 1, maxLength: 1000 }
         license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
         no_pii_confirmed: { type: boolean, const: true }

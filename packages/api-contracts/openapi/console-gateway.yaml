@@ -617,7 +617,7 @@ paths:
       tags: [Library]
       operationId: createConsoleLibraryContributionSeason
       summary: Create a Library contributor leaderboard season
-      description: Requires library.write in Library product Scope (ADR-0061).
+      description: Requires library.manage in Library product Scope (ADR-0061).
       security: [{ consoleSession: [] }]
       parameters: [{ $ref: "#/components/parameters/RequiredIdempotencyKey" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CreateConsoleLibraryContributionSeasonRequest" } } } }
@@ -633,7 +633,7 @@ paths:
       tags: [Library]
       operationId: updateConsoleLibraryContributionSeason
       summary: Update a Library contributor leaderboard season with optimistic concurrency version
-      description: Requires library.write in Library product Scope (ADR-0061).
+      description: Requires library.manage in Library product Scope (ADR-0061).
       security: [{ consoleSession: [] }]
       parameters:
         - $ref: "#/components/parameters/LibrarySeasonID"
@@ -2179,10 +2179,15 @@ components:
       enum: [collector, author]
     LibrarySubmissionSourceType:
       type: string
-      enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other]
+      description: "Publishable submission source category; unknown-reviewing is excluded because submissions cannot target 待复核资料."
+      enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other]
     LibrarySubmissionLicenseStatus:
       type: string
       enum: [learning-reference, public-review-only, authorized-redistribution]
+    LibrarySubmissionReviewStatus:
+      type: string
+      description: "Approved manifest reviewStatus; defaults to basic-reviewed for non-textbook submissions when omitted on approval, and must be explicitly verified (with license_status=authorized-redistribution and non-empty source_note) for textbook submissions."
+      enum: [basic-reviewed, verified]
     ConsoleLibrarySubmission:
       type: object
       additionalProperties: false
@@ -2231,6 +2236,10 @@ components:
         source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
         source_note: { type: string, maxLength: 1000 }
         license_status: { $ref: "#/components/schemas/LibrarySubmissionLicenseStatus" }
+        review_status:
+          oneOf:
+            - { $ref: "#/components/schemas/LibrarySubmissionReviewStatus" }
+            - { type: "null" }
         no_pii_confirmed: { type: boolean }
         copyright_confirmed: { type: boolean }
         reviewer_user_id:
@@ -2309,6 +2318,7 @@ components:
         source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
         source_note: { type: string, minLength: 1, maxLength: 1000 }
         license_status: { $ref: "#/components/schemas/LibrarySubmissionLicenseStatus" }
+        review_status: { $ref: "#/components/schemas/LibrarySubmissionReviewStatus" }
         review_note: { type: string, maxLength: 1000 }
     ConsoleLibrarySubmissionRejectRequest:
       type: object

@@ -684,7 +684,7 @@ paths:
       summary: Create a contributor leaderboard season
       security:
         - consoleSession: []
-      x-permission: library.write
+      x-permission: library.manage
       x-upstream: POST /api/v1/console/contribution-seasons
       x-scope: product:library
       parameters:
@@ -719,7 +719,7 @@ paths:
       summary: Update a contributor leaderboard season with optimistic concurrency version
       security:
         - consoleSession: []
-      x-permission: library.write
+      x-permission: library.manage
       x-upstream: PATCH /api/v1/console/contribution-seasons/{id}
       x-scope: product:library
       parameters:
@@ -3056,9 +3056,10 @@ components:
         attribution_mode: { type: string, enum: [named, anonymous] }
         attribution_role: { type: string, enum: [collector, author] }
         public_display_name: { type: string }
-        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other] }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other] }
         source_note: { type: string }
         license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
+        review_status: { type: [string, "null"], enum: [basic-reviewed, verified, null] }
         no_pii_confirmed: { type: boolean }
         copyright_confirmed: { type: boolean }
         reviewer_user_id: { type: [string, "null"], format: uuid }
@@ -3101,9 +3102,13 @@ components:
         proposed_filename: { type: string }
         year: { type: string }
         college: { type: string }
-        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other] }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other] }
         source_note: { type: string }
         license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
+        review_status:
+          type: string
+          enum: [basic-reviewed, verified]
+          description: "Optional for non-textbook submissions (defaults to basic-reviewed); must be verified alongside license_status=authorized-redistribution and non-empty source_note for material_type=textbook."
         review_note: { type: string }
     LibrarySubmissionRejectRequest:
       type: object

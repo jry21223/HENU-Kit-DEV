@@ -45,7 +45,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "f94a6147cee25f4cd36b324da3fe244f851463bced8b038c87a582f5fed38699"
+	SourceSHA256                        = "983ec2ae756243e5474c5bb6badf75331d91a687b695a8601a2d5add33e6744e"
 )
 
 type ConsoleAccessContext struct {
@@ -184,6 +184,7 @@ type ConsoleLibrarySubmission struct {
 	PublishedMaterialID *any                             `json:"published_material_id,omitempty"`
 	PublishedReleaseID  *any                             `json:"published_release_id,omitempty"`
 	ReviewNote          *any                             `json:"review_note,omitempty"`
+	ReviewStatus        *any                             `json:"review_status,omitempty"`
 	ReviewedAt          *any                             `json:"reviewed_at,omitempty"`
 	ReviewerUserID      *any                             `json:"reviewer_user_id,omitempty"`
 	SeasonID            *any                             `json:"season_id,omitempty"`
@@ -205,6 +206,7 @@ type ConsoleLibrarySubmissionApproveRequest struct {
 	MaterialType     *LibraryCanonicalMaterialType   `json:"material_type,omitempty"`
 	ProposedFilename *string                         `json:"proposed_filename,omitempty"`
 	ReviewNote       *string                         `json:"review_note,omitempty"`
+	ReviewStatus     *LibrarySubmissionReviewStatus  `json:"review_status,omitempty"`
 	SourceNote       *string                         `json:"source_note,omitempty"`
 	SourceType       *LibrarySubmissionSourceType    `json:"source_type,omitempty"`
 	Subject          *string                         `json:"subject,omitempty"`
@@ -660,6 +662,8 @@ type LibrarySubmissionAttributionMode string
 type LibrarySubmissionAttributionRole string
 
 type LibrarySubmissionLicenseStatus string
+
+type LibrarySubmissionReviewStatus string
 
 type LibrarySubmissionSourceType string
 

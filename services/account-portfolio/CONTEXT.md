@@ -184,10 +184,14 @@ An in-app account notification created by an authorized peer product service
 (such as Library for submission review and publication milestones) through
 `POST /api/v1/internal/notifications`. It authenticates with the isolated
 `ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_{CLIENT_ID,KEY_ID,SECRET}` keyring (separate
-from Portal Gateway, Console Gateway, and Bot credentials), enforces idempotency
-on `(source_service, source_event_id)` (`201` on creation, `200` on replay), and
-transactionally initializes missing default Account Portfolio rows for the
-target `user_id` without expanding browser or Gateway write privileges.
+from Portal Gateway, Console Gateway, and Bot credentials) using HTTP Basic
+credentials matching `X-Service-Id` and `X-Key-Id` plus a dedicated 5-line
+actorless HMAC-SHA256 `X-Signature` (`base64.RawURLEncoding` over
+`POST\n/api/v1/internal/notifications\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>`),
+enforces idempotency on `(source_service, source_event_id)` (`201` on creation,
+`200` on replay), and transactionally initializes missing default Account
+Portfolio rows for the target `user_id` without expanding browser or Gateway
+write privileges.
 _Avoid_: Shared Portal/Console credential, direct DB insert from peer services,
 non-idempotent notification fan-out
 

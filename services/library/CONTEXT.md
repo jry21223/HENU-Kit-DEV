@@ -56,7 +56,7 @@ _Avoid_: 长效 API Key、Workflow 输入明文 URL
 _Avoid_: 可修改积分余额、审核通过即记分、重复激活重复记分
 
 **Contribution Season**:
-由 Console `library.write` 配置的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；赛季榜与总榜/历史致谢墙分离。
+由 Console `library.manage` 配置的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；赛季榜与总榜/历史致谢墙分离。
 _Avoid_: 永久赛季、历史致谢占用当期奖品名额
 
 **Anonymous Contributor Handle**:
@@ -136,12 +136,16 @@ by contract tests.
 
 ADR-0061 extends Library's owned surface with the student submission Git PR loop
 and seasonal contributor leaderboard while preserving ADR-0029 atomic activation,
-ADR-0031 download-only delivery, and ADR-0039 canonical-type and safety rules.
+ADR-0031 download-only delivery for published materials (amending ADR-0031 only
+for short-lived private `submissions/pending/` staging PUT/GET URLs), and
+ADR-0039 canonical-type and safety rules (submissions allow only the 7
+publishable types and reject `待复核资料` and `unknown-reviewing`).
 Library issues short-lived presigned `PUT` URLs into `submissions/pending/`,
 verifies finalized uploads via OSS `HeadObject`, exposes Console review and
-season management under Scope `library` (`library.read`/`library.review`/`library.write`),
+season management under Scope `library` (`library.read`/`library.review`/`library.manage`),
 serves isolated HMAC-authenticated ingest/callback routes for
-`HENU-Final-Review/.github/workflows/ingest-submission.yml`, converges `pr_open`
-submissions and append-only `+1`/`-1` contribution events inside
+`HENU-Final-Review/.github/workflows/ingest-submission.yml` (signing and
+verifying the canonical external path `/api/v1/library/internal/submissions/{id}/{ingest-payload|pr-callback}`),
+converges `pr_open` submissions and append-only `+1`/`-1` contribution events inside
 `ActivatePublicRelease`, and delivers submission status notifications to Account
 Portfolio asynchronously through `library_notification_outbox`.

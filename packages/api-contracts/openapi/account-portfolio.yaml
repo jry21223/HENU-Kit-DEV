@@ -717,6 +717,13 @@ paths:
         Authenticated solely by the isolated internal notification keyring
         (ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID / KEY_ID / SECRET),
         never sharing Portal Gateway, Console Gateway, or Bot credentials.
+        HTTP Basic username and X-Service-Id must equal
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID; HTTP Basic password must
+        equal the secret selected by X-Key-Id in that keyring. Because this
+        route has no X-Actor-User-Id header (user_id is in the JSON body),
+        X-Signature is base64.RawURLEncoding(HMAC-SHA256(secret, canonical))
+        over the dedicated 5-line canonical message:
+        POST\n/api/v1/internal/notifications\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>.
         Idempotent on (source_service, source_event_id), returning 201 on first
         creation and 200 on replay. Transactionally initializes missing default
         Account Portfolio rows for the target user_id.
@@ -770,12 +777,29 @@ components:
     internalNotifyBasic:
       type: http
       scheme: basic
-      description: Dedicated peer-service credential (ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID / SECRET), strictly isolated from Portal, Console, and Bot credentials.
+      description: >-
+        Dedicated peer-service Basic credential for the isolated
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_* keyring: Basic username must equal
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID and match X-Service-Id;
+        Basic password must equal the secret selected by X-Key-Id in that
+        keyring. Portal Gateway, Console Gateway, and Bot credentials are
+        rejected.
     internalNotifySignature:
       type: apiKey
       in: header
       name: X-Signature
-      description: Replay-protected HMAC signature verified against the isolated ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_* keyring.
+      description: >-
+        Replay-protected HMAC-SHA256 signature verified against the secret
+        selected by X-Service-Id and X-Key-Id in the isolated
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_* keyring. Encoded with
+        base64.RawURLEncoding over the dedicated 5-line actorless canonical
+        message (no X-Actor-User-Id line):
+        <METHOD>\n<REQUEST_URI>\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>,
+        where METHOD is POST, REQUEST_URI is /api/v1/internal/notifications
+        (no query string), X-Timestamp is Unix seconds within the 5-minute
+        replay window, X-Nonce is unpadded base64url of 24 random bytes
+        (deduplicated per client_id), and SHA256_HEX(RAW_BODY) is lowercase hex
+        SHA-256 of the raw request body bytes.
   parameters:
     ServiceID:
       name: X-Service-Id

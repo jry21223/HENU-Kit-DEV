@@ -636,7 +636,7 @@ paths:
       summary: Create a contributor leaderboard season (at most one active season allowed)
       parameters:
         - $ref: "#/components/parameters/ActorUserID"
-        - $ref: "#/components/parameters/LibraryConsoleWritePermission"
+        - $ref: "#/components/parameters/LibraryConsoleManagePermission"
         - $ref: "#/components/parameters/ProductScope"
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -665,7 +665,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/SeasonID"
         - $ref: "#/components/parameters/ActorUserID"
-        - $ref: "#/components/parameters/LibraryConsoleWritePermission"
+        - $ref: "#/components/parameters/LibraryConsoleManagePermission"
         - $ref: "#/components/parameters/ProductScope"
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -692,7 +692,17 @@ paths:
       tags: [Library Internal Ingest]
       operationId: consumeInternalSubmissionIngestPayload
       summary: Consume a one-time ingest token and return normalized metadata plus a 5-minute read-only OSS GET URL
-      description: External Nginx path is POST https://henukit.cn/api/v1/library/internal/submissions/{id}/ingest-payload. Explicitly excluded from Portal user sessions and Console authentication; requires HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET plus the single-use ingest_token in the request body. The token is atomically consumed on first valid call.
+      description: >-
+        External Nginx path is POST https://henukit.cn/api/v1/library/internal/submissions/{id}/ingest-payload
+        (routed directly to Library ahead of the generic /api/v1/library rule).
+        Explicitly excluded from Portal user sessions and Console authentication;
+        requires HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET
+        over the canonical 5-line message with PATH pinned to the exact external
+        path /api/v1/library/internal/submissions/{id}/ingest-payload (no query
+        string). Library verifies against that canonical external path whether or
+        not Nginx rewrites the upstream path before forwarding. Also requires the
+        single-use ingest_token in the request body, atomically consumed on first
+        valid call.
       security:
         - submissionHmacSignature: []
       parameters:
@@ -723,7 +733,15 @@ paths:
       tags: [Library Internal Ingest]
       operationId: recordInternalSubmissionPRCallback
       summary: Record GitHub Actions PR creation success (pr_open) or failure (pr_failed) idempotently
-      description: External Nginx path is POST https://henukit.cn/api/v1/library/internal/submissions/{id}/pr-callback. Explicitly excluded from Portal user sessions and Console authentication; requires HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET.
+      description: >-
+        External Nginx path is POST https://henukit.cn/api/v1/library/internal/submissions/{id}/pr-callback
+        (routed directly to Library ahead of the generic /api/v1/library rule).
+        Explicitly excluded from Portal user sessions and Console authentication;
+        requires HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET
+        over the canonical 5-line message with PATH pinned to the exact external
+        path /api/v1/library/internal/submissions/{id}/pr-callback (no query
+        string). Library verifies against that canonical external path whether or
+        not Nginx rewrites the upstream path before forwarding.
       security:
         - submissionHmacSignature: []
       parameters:
@@ -757,14 +775,26 @@ components:
     downloadServiceBasic: { type: http, scheme: basic, description: Dedicated least-privilege Portal Gateway to Library credential }
     downloadServiceSignature: { type: apiKey, in: header, name: X-Signature }
     submissionServiceActor: { type: apiKey, in: header, name: X-Actor-User-Id, description: Verified @henu.edu.cn Portal Session user ID forwarded by Portal Gateway }
-    submissionHmacSignature: { type: apiKey, in: header, name: X-Submission-Signature, description: "HMAC-SHA256 (sha256=<hex>) using HENUKIT_SUBMISSION_CALLBACK_SECRET over METHOD\\nPATH\\nTIMESTAMP\\nNONCE\\nSHA256_HEX(BODY)" }
+    submissionHmacSignature:
+      type: apiKey
+      in: header
+      name: X-Submission-Signature
+      description: >-
+        HMAC-SHA256 (sha256=<lowercase-hex>) using HENUKIT_SUBMISSION_CALLBACK_SECRET
+        over the 5-line canonical message
+        METHOD\nCANONICAL_EXTERNAL_PATH\nTIMESTAMP\nNONCE\nSHA256_HEX(RAW_BODY),
+        where CANONICAL_EXTERNAL_PATH is pinned to the exact external path with no
+        query string: /api/v1/library/internal/submissions/{id}/ingest-payload or
+        /api/v1/library/internal/submissions/{id}/pr-callback. Library verifies
+        against that canonical external path whether or not Nginx rewrites the
+        upstream path before forwarding to Library.
   parameters:
     ActorUserID: { name: X-Actor-User-Id, in: header, required: true, schema: { type: string, format: uuid } }
     OptionalActorUserID: { name: X-Actor-User-Id, in: header, required: false, schema: { type: string, format: uuid } }
     LibraryReadPermission: { name: X-Permission-Code, in: header, required: true, schema: { type: string, const: library.read } }
     LibraryWritePermission: { name: X-Permission-Code, in: header, required: true, schema: { type: string, enum: [library.manage, library.review] } }
     LibraryConsoleReviewPermission: { name: X-Permission-Code, in: header, required: true, schema: { type: string, const: library.review } }
-    LibraryConsoleWritePermission: { name: X-Permission-Code, in: header, required: true, schema: { type: string, const: library.write } }
+    LibraryConsoleManagePermission: { name: X-Permission-Code, in: header, required: true, schema: { type: string, const: library.manage } }
     ProductScope: { name: X-Product-Code, in: header, required: true, schema: { type: string, const: library } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 200 } }
     MaterialID: { name: material_id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -899,10 +929,15 @@ components:
       enum: [collector, author]
     LibrarySubmissionSourceType:
       type: string
-      enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other]
+      description: "Publishable submission source category; unknown-reviewing is rejected because submissions cannot target 待复核资料."
+      enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other]
     LibrarySubmissionLicenseStatus:
       type: string
       enum: [learning-reference, public-review-only, authorized-redistribution]
+    LibrarySubmissionReviewStatus:
+      type: string
+      description: "Approved manifest reviewStatus; defaults to basic-reviewed for non-textbook submissions when omitted on approval, and must be explicitly verified alongside license_status=authorized-redistribution and non-empty source_note for material_type=textbook."
+      enum: [basic-reviewed, verified]
     LibrarySubmission:
       type: object
       additionalProperties: false
@@ -1076,6 +1111,10 @@ components:
         source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
         source_note: { type: string, maxLength: 1000 }
         license_status: { $ref: "#/components/schemas/LibrarySubmissionLicenseStatus" }
+        review_status:
+          oneOf:
+            - { $ref: "#/components/schemas/LibrarySubmissionReviewStatus" }
+            - { type: "null" }
         no_pii_confirmed: { type: boolean }
         copyright_confirmed: { type: boolean }
         reviewer_user_id: { type: [string, "null"], format: uuid }
@@ -1112,6 +1151,12 @@ components:
     ConsoleSubmissionApproveRequest:
       type: object
       additionalProperties: false
+      description: >-
+        Approve a pending submission and normalize metadata before dispatching
+        the upstream PR workflow. For non-textbook submissions, omitting
+        review_status defaults to basic-reviewed. For material_type=textbook
+        (电子版教材), review_status must be explicitly set to verified with
+        license_status=authorized-redistribution and a non-empty source_note.
       required: [version]
       properties:
         version: { type: integer, minimum: 1 }
@@ -1124,6 +1169,7 @@ components:
         source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
         source_note: { type: string, minLength: 1, maxLength: 1000 }
         license_status: { $ref: "#/components/schemas/LibrarySubmissionLicenseStatus" }
+        review_status: { $ref: "#/components/schemas/LibrarySubmissionReviewStatus" }
         review_note: { type: string, maxLength: 1000 }
     ConsoleSubmissionRejectRequest:
       type: object
@@ -1265,7 +1311,14 @@ components:
       properties:
         submission_id: { type: string, format: uuid }
         subject: { type: string, minLength: 1, maxLength: 160 }
-        role: { type: string, enum: ["复习讲义", "往年真题", "课件", "题库练习", "答案解析", "笔记总结", "电子版教材", "待复核资料"] }
+        role:
+          type: string
+          description: >-
+            Publishable canonical role mapped 1:1 from material_type
+            (handout↔复习讲义, exam↔往年真题, slides↔课件, exercise↔题库练习,
+            answer↔答案解析, note↔笔记总结, textbook↔电子版教材). 待复核资料 is
+            disallowed in the submission flow.
+          enum: ["复习讲义", "往年真题", "课件", "题库练习", "答案解析", "笔记总结", "电子版教材"]
         material_type: { $ref: "#/components/schemas/CanonicalMaterialType" }
         title: { type: string, minLength: 1, maxLength: 255 }
         proposed_filename: { type: string, minLength: 1, maxLength: 255 }
@@ -1279,7 +1332,7 @@ components:
         source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
         source_note: { type: string, maxLength: 1000 }
         license_status: { $ref: "#/components/schemas/LibrarySubmissionLicenseStatus" }
-        review_status: { type: string, enum: [verified, basic-reviewed, needs_review] }
+        review_status: { $ref: "#/components/schemas/LibrarySubmissionReviewStatus" }
         contains_personal_info: { type: boolean, const: false }
         download_url: { type: string, format: uri }
         download_expires_at: { type: string, format: date-time }

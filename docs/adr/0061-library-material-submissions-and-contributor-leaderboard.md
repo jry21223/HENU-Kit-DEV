@@ -41,26 +41,67 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   key, byte size `1..100,000,000`, and SHA-256) and checks for duplicates
   against the active catalog and open submissions before transitioning the
   submission to `pending_review`.
-- **ADR-0031 remains unchanged**: Every published material remains strictly
-  download-only via Library's short-lived OSS `GET` grant. Submissions do not
-  introduce online preview or server-side format conversion.
+- **ADR-0031 amendment scope**:
+  - **Preserved**: Every published public material remains strictly
+    download-only via Library's short-lived OSS `GET` grant (no in-browser
+    online preview, no derived slide assets, no server-side format conversion,
+    and public Portal material pages never receive, construct, store, or log
+    signed URLs for published materials).
+  - **Amended (scoped exclusively to private staged objects under
+    `submissions/pending/`)**:
+    1. The authenticated Portal upload flow receives a 10-minute single-object
+       presigned OSS `PUT` URL bound strictly to the submitter's own staged
+       object `submissions/pending/<submission_id>/<safe_filename>` (never
+       persisted or logged by Portal).
+    2. The Console review flow (`library.review`) receives a 60-second
+       read-only OSS `GET` download grant for a staged object solely for
+       offline review inspection (still download-only, no online preview).
+    3. The GitHub Actions ingestion workflow receives a 5-minute read-only OSS
+       `GET` URL for the staged object via `ingest-payload`.
 
-### 2. Submission State Machine and Console Review
+### 2. Submission State Machine, Publishable Types, and Console Review
 
 - Submission lifecycle states:
   `uploading` → `pending_review` → `pr_creating` → `pr_open` → `published`,
   with terminal/recoverable branches `withdrawn` (by submitter before approval),
   `rejected` (by reviewer with mandatory `review_note`), and `pr_failed`
   (retryable by reviewer via `retry-pr`).
+- **Publishable types and `material_type` ↔ `role` mapping**: Submissions may
+  target only the 7 publishable canonical types (never `待复核资料`, which
+  ADR-0029 and ADR-0039 exclude from activation), with the exact one-to-one
+  mapping:
+  - `handout` ↔ `复习讲义`
+  - `exam` ↔ `往年真题`
+  - `slides` ↔ `课件`
+  - `exercise` ↔ `题库练习`
+  - `answer` ↔ `答案解析`
+  - `note` ↔ `笔记总结`
+  - `textbook` ↔ `电子版教材`
+- Because `待复核资料` is disallowed in the submission flow, `source_type`
+  excludes `unknown-reviewing` (reserved by upstream `docs/manifest.md`
+  exclusively for `待复核资料`); only `teacher-courseware`, `teacher-handout`,
+  `course-group`, `student-recall`, `community-note`, `personal-note`,
+  `doc-converted`, and `other` are accepted.
+- **`review_status` on Console approval**: Console approval accepts an optional
+  `review_status` in `('basic-reviewed', 'verified')`:
+  - For non-textbook submissions (`material_type != textbook`), omitting
+    `review_status` defaults to `basic-reviewed`.
+  - For electronic textbooks (`material_type = textbook` / `电子版教材`), the
+    reviewer must explicitly supply `review_status = verified`,
+    `license_status = authorized-redistribution`, and a non-empty `source_note`
+    with public-redistribution evidence; otherwise approval fails closed with
+    `400`.
 - Console Gateway exposes review and season management under product Scope
-  `library` with fine-grained permissions:
+  `library` reusing the existing Library permission codes:
   - `library.read`: list/inspect submissions and contribution seasons;
   - `library.review`: request 60-second read-only OSS download grants for staged
-    files, approve submissions (with normalized metadata and optimistic
-    concurrency `version`), reject submissions (requiring `review_note` and
-    `version`), and retry failed PR creation (`version`);
-  - `library.write`: create and update contribution seasons (optimistic
-    concurrency `version`).
+    files, approve submissions (with normalized metadata, optional
+    `review_status`, and optimistic concurrency `version`), reject submissions
+    (requiring `review_note` and `version`), and retry failed PR creation
+    (`version`);
+  - `library.manage`: create and update contribution seasons (optimistic
+    concurrency `version`), reusing the existing Library management permission
+    without introducing a new permission code.
 
 ### 3. Isolated GitHub Actions Ingestion and Signed Callback Boundary
 
@@ -70,12 +111,15 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   `jry21223/HENU-Final-Review/.github/workflows/ingest-submission.yml` passing
   ONLY `submission_id` (canonical UUID) and `ingest_token`. No raw URLs, file
   paths, or user-controlled shell strings are passed through workflow inputs.
-- Library exposes two dedicated internal endpoints routed externally through
+- Library exposes two dedicated internal endpoints reached externally through
   Nginx at:
   - `POST https://henukit.cn/api/v1/library/internal/submissions/{id}/ingest-payload`
-    (Library internal path: `POST /api/v1/internal/submissions/{id}/ingest-payload`)
+    (Library upstream path: `POST /api/v1/internal/submissions/{id}/ingest-payload`)
   - `POST https://henukit.cn/api/v1/library/internal/submissions/{id}/pr-callback`
-    (Library internal path: `POST /api/v1/internal/submissions/{id}/pr-callback`)
+    (Library upstream path: `POST /api/v1/internal/submissions/{id}/pr-callback`)
+- **Ingress routing requirement**: Nginx must configure dedicated routes for
+  these two exact paths directly to `services/library`, matched ahead of the
+  generic `^/api/v1/library(?:/|$)` rule that forwards to `portal-gateway`.
 - These routes are explicitly excluded from Portal user session authentication
   and Console service authentication. They authenticate exclusively via a
   dedicated shared HMAC-SHA256 secret (`HENUKIT_SUBMISSION_CALLBACK_SECRET`)
@@ -84,7 +128,13 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   - `X-Submission-Nonce`: unique per-request random nonce (16–64 URL-safe chars);
   - `X-Submission-Signature`: `sha256=<lowercase-hex>` HMAC-SHA256 over the
     canonical five-line message
-    `<METHOD>\n<PATH>\n<TIMESTAMP>\n<NONCE>\n<SHA256_HEX(RAW_BODY)>`.
+    `<METHOD>\n<CANONICAL_EXTERNAL_PATH>\n<TIMESTAMP>\n<NONCE>\n<SHA256_HEX(RAW_BODY)>`,
+    where `<CANONICAL_EXTERNAL_PATH>` is pinned to the exact external path the
+    workflow signs with no query string:
+    `/api/v1/library/internal/submissions/{id}/ingest-payload` or
+    `/api/v1/library/internal/submissions/{id}/pr-callback`. `services/library`
+    always verifies the signature against that canonical external path, whether
+    or not Nginx rewrites the upstream path before forwarding to Library.
 - `ingest-payload` additionally verifies `ingest_token` in the request body,
   atomically consumes it on first valid use (preventing replay), and returns the
   normalized material metadata plus a 5-minute read-only OSS `GET` URL.
@@ -152,7 +202,16 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
 - `services/account-portfolio` adds `POST /api/v1/internal/notifications`
   authenticated by a dedicated isolated keyring
   `ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_{CLIENT_ID,KEY_ID,SECRET}` (strictly
-  separate from Portal Gateway, Console Gateway, and Bot credentials).
+  separate from Portal Gateway, Console Gateway, and Bot credentials):
+  - HTTP Basic username and `X-Service-Id` must both equal
+    `ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID`; HTTP Basic password must
+    equal the secret selected by `X-Key-Id` in that keyring.
+  - Because this endpoint carries no `X-Actor-User-Id` header (`user_id` is in
+    the JSON body), `X-Signature` uses `base64.RawURLEncoding(HMAC-SHA256(secret, canonical))`
+    over the dedicated 5-line canonical message
+    `POST\n/api/v1/internal/notifications\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>`
+    with `X-Timestamp` (Unix seconds, 5-minute replay window) and `X-Nonce`
+    (unpadded base64url of 24 random bytes, deduplicated per `client_id`).
 - Delivery is idempotent on `(source_service, source_event_id)` returning `201`
   on first write and `200` on replay, and transactionally initializes default
   Account Portfolio rows when the recipient user has not yet visited Account
