@@ -430,6 +430,329 @@ paths:
           $ref: "#/components/responses/Error"
       description: Use the original Idempotency-Key and the command kind. The result is scoped to the authenticated
         operator and client.
+  /api/v1/library/submissions:
+    get:
+      operationId: listLibrarySubmissionsExtension
+      summary: List student material submissions for Console review
+      security:
+        - consoleSession: []
+      x-permission: library.read
+      x-upstream: GET /api/v1/console/submissions
+      x-scope: product:library
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/LibrarySubmissionStatus"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibrarySubmissionList"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/library/submissions/{id}:
+    get:
+      operationId: getLibrarySubmissionExtension
+      summary: Read one student material submission detail
+      security:
+        - consoleSession: []
+      x-permission: library.read
+      x-upstream: GET /api/v1/console/submissions/{id}
+      x-scope: product:library
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibrarySubmissionDetail"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/library/submissions/{id}/download-grant:
+    post:
+      operationId: createLibrarySubmissionDownloadGrantExtension
+      summary: Issue a 60-second read-only OSS GET grant for reviewing a staged submission file
+      security:
+        - consoleSession: []
+      x-permission: library.review
+      x-upstream: POST /api/v1/console/submissions/{id}/download-grant
+      x-scope: product:library
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Bounded read-only download grant
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibrarySubmissionDownloadGrant"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/library/submissions/{id}/approve:
+    post:
+      operationId: approveLibrarySubmissionExtension
+      summary: Approve a pending submission with optimistic concurrency version and dispatch PR creation
+      security:
+        - consoleSession: []
+      x-permission: library.review
+      x-upstream: POST /api/v1/console/submissions/{id}/approve
+      x-scope: product:library
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibrarySubmissionApproveRequest"
+      responses:
+        "200":
+          description: Submission transitioned to pr_creating
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibrarySubmissionDetail"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/library/submissions/{id}/reject:
+    post:
+      operationId: rejectLibrarySubmissionExtension
+      summary: Reject a pending submission with mandatory review_note and optimistic concurrency version
+      security:
+        - consoleSession: []
+      x-permission: library.review
+      x-upstream: POST /api/v1/console/submissions/{id}/reject
+      x-scope: product:library
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibrarySubmissionRejectRequest"
+      responses:
+        "200":
+          description: Submission transitioned to rejected
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibrarySubmissionDetail"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/library/submissions/{id}/retry-pr:
+    post:
+      operationId: retryLibrarySubmissionPRExtension
+      summary: Retry PR creation for a pr_failed submission with optimistic concurrency version
+      security:
+        - consoleSession: []
+      x-permission: library.review
+      x-upstream: POST /api/v1/console/submissions/{id}/retry-pr
+      x-scope: product:library
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibrarySubmissionRetryPRRequest"
+      responses:
+        "200":
+          description: Submission transitioned back to pr_creating
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibrarySubmissionDetail"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/library/contribution-seasons:
+    get:
+      operationId: listLibraryContributionSeasonsExtension
+      summary: List configured contributor leaderboard seasons
+      security:
+        - consoleSession: []
+      x-permission: library.read
+      x-upstream: GET /api/v1/console/contribution-seasons
+      x-scope: product:library
+      responses:
+        "200":
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibraryContributionSeasonList"
+                  request_id:
+                    type: string
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createLibraryContributionSeasonExtension
+      summary: Create a contributor leaderboard season
+      security:
+        - consoleSession: []
+      x-permission: library.write
+      x-upstream: POST /api/v1/console/contribution-seasons
+      x-scope: product:library
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLibraryContributionSeasonRequest"
+      responses:
+        "201":
+          description: Created contribution season
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibraryContributionSeason"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/library/contribution-seasons/{id}:
+    patch:
+      operationId: updateLibraryContributionSeasonExtension
+      summary: Update a contributor leaderboard season with optimistic concurrency version
+      security:
+        - consoleSession: []
+      x-permission: library.write
+      x-upstream: PATCH /api/v1/console/contribution-seasons/{id}
+      x-scope: product:library
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateLibraryContributionSeasonRequest"
+      responses:
+        "200":
+          description: Updated contribution season
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  data:
+                    $ref: "#/components/schemas/LibraryContributionSeason"
+                  request_id:
+                    type: string
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/career/workspace:
     get:
       operationId: getCareerWorkspaceExtension
@@ -2678,3 +3001,163 @@ components:
                 payload:
                   required:
                     - correction_id
+    LibrarySubmissionStatus:
+      type: string
+      enum:
+        - uploading
+        - pending_review
+        - pr_creating
+        - pr_open
+        - published
+        - rejected
+        - withdrawn
+        - pr_failed
+    LibrarySubmissionDetail:
+      type: object
+      required:
+        - id
+        - submitter_user_id
+        - status
+        - subject
+        - material_type
+        - title
+        - proposed_filename
+        - original_filename
+        - content_type
+        - byte_size
+        - sha256
+        - oss_object_key
+        - attribution_mode
+        - attribution_role
+        - public_display_name
+        - source_type
+        - source_note
+        - license_status
+        - no_pii_confirmed
+        - copyright_confirmed
+        - version
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        submitter_user_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/LibrarySubmissionStatus" }
+        subject: { type: string }
+        material_type: { type: string, enum: [handout, exam, slides, exercise, answer, note, textbook] }
+        title: { type: string }
+        proposed_filename: { type: string }
+        original_filename: { type: string }
+        content_type: { type: string }
+        year: { type: string }
+        college: { type: string }
+        byte_size: { type: integer, minimum: 1, maximum: 100000000 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        oss_object_key: { type: string, pattern: '^submissions/pending/' }
+        attribution_mode: { type: string, enum: [named, anonymous] }
+        attribution_role: { type: string, enum: [collector, author] }
+        public_display_name: { type: string }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other] }
+        source_note: { type: string }
+        license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
+        no_pii_confirmed: { type: boolean }
+        copyright_confirmed: { type: boolean }
+        reviewer_user_id: { type: [string, "null"], format: uuid }
+        review_note: { type: [string, "null"] }
+        reviewed_at: { type: [string, "null"], format: date-time }
+        github_pr_number: { type: [integer, "null"] }
+        github_pr_url: { type: [string, "null"], format: uri }
+        github_branch: { type: [string, "null"] }
+        pr_error: { type: [string, "null"] }
+        published_release_id: { type: [string, "null"] }
+        published_material_id: { type: [string, "null"], format: uuid }
+        published_at: { type: [string, "null"], format: date-time }
+        season_id: { type: [string, "null"], format: uuid }
+        version: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    LibrarySubmissionList:
+      type: object
+      required: [submissions]
+      properties:
+        submissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/LibrarySubmissionDetail"
+    LibrarySubmissionDownloadGrant:
+      type: object
+      required: [method, location, expires_at]
+      properties:
+        method: { type: string, const: GET }
+        location: { type: string, format: uri }
+        expires_at: { type: string, format: date-time }
+    LibrarySubmissionApproveRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        subject: { type: string }
+        material_type: { type: string, enum: [handout, exam, slides, exercise, answer, note, textbook] }
+        title: { type: string }
+        proposed_filename: { type: string }
+        year: { type: string }
+        college: { type: string }
+        source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other] }
+        source_note: { type: string }
+        license_status: { type: string, enum: [learning-reference, public-review-only, authorized-redistribution] }
+        review_note: { type: string }
+    LibrarySubmissionRejectRequest:
+      type: object
+      required: [version, review_note]
+      properties:
+        version: { type: integer, minimum: 1 }
+        review_note: { type: string, minLength: 1, maxLength: 1000 }
+    LibrarySubmissionRetryPRRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+    LibraryContributionSeason:
+      type: object
+      required: [id, slug, name, starts_at, ends_at, prize_summary, claim_guidance, status, version, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        prize_summary: { type: string }
+        claim_guidance: { type: string }
+        status: { type: string, enum: [draft, active, ended] }
+        version: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    LibraryContributionSeasonList:
+      type: object
+      required: [seasons]
+      properties:
+        seasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/LibraryContributionSeason"
+    CreateLibraryContributionSeasonRequest:
+      type: object
+      required: [slug, name, starts_at, ends_at, status]
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        prize_summary: { type: string }
+        claim_guidance: { type: string }
+        status: { type: string, enum: [draft, active, ended] }
+    UpdateLibraryContributionSeasonRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        name: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        prize_summary: { type: string }
+        claim_guidance: { type: string }
+        status: { type: string, enum: [draft, active, ended] }

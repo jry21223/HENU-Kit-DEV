@@ -497,6 +497,156 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/submissions:
+    get:
+      tags: [Library]
+      operationId: listConsoleLibrarySubmissions
+      summary: List student material submissions for Console review
+      description: Requires library.read in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: "#/components/schemas/LibrarySubmissionStatus" } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200": { description: Submission queue, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmissionList" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/submissions/{id}:
+    get:
+      tags: [Library]
+      operationId: getConsoleLibrarySubmission
+      summary: Read one student material submission detail
+      description: Requires library.read in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/LibrarySubmissionID" }]
+      responses:
+        "200": { description: Submission detail, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/submissions/{id}/download-grant:
+    post:
+      tags: [Library]
+      operationId: createConsoleLibrarySubmissionDownloadGrant
+      summary: Issue a 60-second read-only OSS GET grant to inspect a staged submission file
+      description: Requires library.review in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/LibrarySubmissionID" }]
+      responses:
+        "201": { description: Bounded read-only download grant, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmissionDownloadGrant" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/submissions/{id}/approve:
+    post:
+      tags: [Library]
+      operationId: approveConsoleLibrarySubmission
+      summary: Approve a pending submission with optimistic concurrency version and trigger PR workflow
+      description: Requires library.review in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/LibrarySubmissionID"
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleLibrarySubmissionApproveRequest" } } } }
+      responses:
+        "200": { description: Submission transitioned to pr_creating, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/submissions/{id}/reject:
+    post:
+      tags: [Library]
+      operationId: rejectConsoleLibrarySubmission
+      summary: Reject a pending submission with mandatory review_note and optimistic concurrency version
+      description: Requires library.review in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/LibrarySubmissionID"
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleLibrarySubmissionRejectRequest" } } } }
+      responses:
+        "200": { description: Submission transitioned to rejected, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/submissions/{id}/retry-pr:
+    post:
+      tags: [Library]
+      operationId: retryConsoleLibrarySubmissionPR
+      summary: Retry PR creation for a pr_failed submission with optimistic concurrency version
+      description: Requires library.review in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/LibrarySubmissionID"
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleLibrarySubmissionRetryPRRequest" } } } }
+      responses:
+        "200": { description: Submission transitioned back to pr_creating, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/contribution-seasons:
+    get:
+      tags: [Library]
+      operationId: listConsoleLibraryContributionSeasons
+      summary: List configured Library contributor leaderboard seasons
+      description: Requires library.read in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      responses:
+        "200": { description: Contribution seasons, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibraryContributionSeasonList" } } }] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      tags: [Library]
+      operationId: createConsoleLibraryContributionSeason
+      summary: Create a Library contributor leaderboard season
+      description: Requires library.write in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters: [{ $ref: "#/components/parameters/RequiredIdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CreateConsoleLibraryContributionSeasonRequest" } } } }
+      responses:
+        "201": { description: Created contribution season, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibraryContributionSeason" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/contribution-seasons/{id}:
+    patch:
+      tags: [Library]
+      operationId: updateConsoleLibraryContributionSeason
+      summary: Update a Library contributor leaderboard season with optimistic concurrency version
+      description: Requires library.write in Library product Scope (ADR-0061).
+      security: [{ consoleSession: [] }]
+      parameters:
+        - $ref: "#/components/parameters/LibrarySeasonID"
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/UpdateConsoleLibraryContributionSeasonRequest" } } } }
+      responses:
+        "200": { description: Updated contribution season, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibraryContributionSeason" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /food:
     get:
       tags: [Food]
@@ -830,6 +980,18 @@ components:
       required: true
       description: Account Portfolio refund correlation. Never the provider or WeChat refund number.
       schema: { type: string, pattern: '^HNR[A-Z2-7]{29}$' }
+    LibrarySubmissionID:
+      name: id
+      in: path
+      required: true
+      description: Library student submission identifier.
+      schema: { type: string, format: uuid }
+    LibrarySeasonID:
+      name: id
+      in: path
+      required: true
+      description: Library contribution leaderboard season identifier.
+      schema: { type: string, format: uuid }
   securitySchemes:
     consoleSession:
       type: apiKey
@@ -2003,6 +2165,213 @@ components:
         status: { type: string, enum: [succeeded, unknown] }
         resource_id: { type: string, format: uuid }
         resource_version: { type: integer, minimum: 1 }
+    LibraryCanonicalMaterialType:
+      type: string
+      enum: [handout, exam, slides, exercise, answer, note, textbook]
+    LibrarySubmissionStatus:
+      type: string
+      enum: [uploading, pending_review, pr_creating, pr_open, published, rejected, withdrawn, pr_failed]
+    LibrarySubmissionAttributionMode:
+      type: string
+      enum: [named, anonymous]
+    LibrarySubmissionAttributionRole:
+      type: string
+      enum: [collector, author]
+    LibrarySubmissionSourceType:
+      type: string
+      enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, unknown-reviewing, other]
+    LibrarySubmissionLicenseStatus:
+      type: string
+      enum: [learning-reference, public-review-only, authorized-redistribution]
+    ConsoleLibrarySubmission:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - submitter_user_id
+        - status
+        - subject
+        - material_type
+        - title
+        - proposed_filename
+        - original_filename
+        - content_type
+        - byte_size
+        - sha256
+        - oss_object_key
+        - attribution_mode
+        - attribution_role
+        - public_display_name
+        - source_type
+        - source_note
+        - license_status
+        - no_pii_confirmed
+        - copyright_confirmed
+        - version
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        submitter_user_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/LibrarySubmissionStatus" }
+        subject: { type: string, minLength: 1, maxLength: 160 }
+        material_type: { $ref: "#/components/schemas/LibraryCanonicalMaterialType" }
+        title: { type: string, minLength: 1, maxLength: 255 }
+        proposed_filename: { type: string, minLength: 1, maxLength: 255 }
+        original_filename: { type: string, minLength: 1, maxLength: 255 }
+        content_type: { type: string, maxLength: 160 }
+        year: { type: string, maxLength: 64 }
+        college: { type: string, maxLength: 120 }
+        byte_size: { type: integer, minimum: 1, maximum: 100000000 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        oss_object_key: { type: string, pattern: '^submissions/pending/' }
+        attribution_mode: { $ref: "#/components/schemas/LibrarySubmissionAttributionMode" }
+        attribution_role: { $ref: "#/components/schemas/LibrarySubmissionAttributionRole" }
+        public_display_name: { type: string, maxLength: 64 }
+        source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
+        source_note: { type: string, maxLength: 1000 }
+        license_status: { $ref: "#/components/schemas/LibrarySubmissionLicenseStatus" }
+        no_pii_confirmed: { type: boolean }
+        copyright_confirmed: { type: boolean }
+        reviewer_user_id:
+          oneOf:
+            - { type: string, format: uuid }
+            - { type: "null" }
+        review_note:
+          oneOf:
+            - { type: string, maxLength: 1000 }
+            - { type: "null" }
+        reviewed_at:
+          oneOf:
+            - { type: string, format: date-time }
+            - { type: "null" }
+        github_pr_number:
+          oneOf:
+            - { type: integer, minimum: 1 }
+            - { type: "null" }
+        github_pr_url:
+          oneOf:
+            - { type: string, maxLength: 512 }
+            - { type: "null" }
+        github_branch:
+          oneOf:
+            - { type: string, maxLength: 160 }
+            - { type: "null" }
+        pr_error:
+          oneOf:
+            - { type: string, maxLength: 1000 }
+            - { type: "null" }
+        published_release_id:
+          oneOf:
+            - { type: string, maxLength: 128 }
+            - { type: "null" }
+        published_material_id:
+          oneOf:
+            - { type: string, format: uuid }
+            - { type: "null" }
+        published_at:
+          oneOf:
+            - { type: string, format: date-time }
+            - { type: "null" }
+        season_id:
+          oneOf:
+            - { type: string, format: uuid }
+            - { type: "null" }
+        version: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ConsoleLibrarySubmissionList:
+      type: object
+      additionalProperties: false
+      required: [submissions]
+      properties:
+        submissions: { type: array, maxItems: 200, items: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } }
+    ConsoleLibrarySubmissionDownloadGrant:
+      type: object
+      additionalProperties: false
+      required: [method, location, expires_at]
+      properties:
+        method: { type: string, const: GET }
+        location: { type: string, maxLength: 2048 }
+        expires_at: { type: string, format: date-time }
+    ConsoleLibrarySubmissionApproveRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        subject: { type: string, minLength: 1, maxLength: 160 }
+        material_type: { $ref: "#/components/schemas/LibraryCanonicalMaterialType" }
+        title: { type: string, minLength: 1, maxLength: 255 }
+        proposed_filename: { type: string, minLength: 1, maxLength: 255 }
+        year: { type: string, maxLength: 64 }
+        college: { type: string, maxLength: 120 }
+        source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
+        source_note: { type: string, minLength: 1, maxLength: 1000 }
+        license_status: { $ref: "#/components/schemas/LibrarySubmissionLicenseStatus" }
+        review_note: { type: string, maxLength: 1000 }
+    ConsoleLibrarySubmissionRejectRequest:
+      type: object
+      additionalProperties: false
+      required: [version, review_note]
+      properties:
+        version: { type: integer, minimum: 1 }
+        review_note: { type: string, minLength: 1, maxLength: 1000 }
+    ConsoleLibrarySubmissionRetryPRRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+    ConsoleLibraryContributionSeasonStatus:
+      type: string
+      enum: [draft, active, ended]
+    ConsoleLibraryContributionSeason:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, starts_at, ends_at, prize_summary, claim_guidance, status, version, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        prize_summary: { type: string, maxLength: 1000 }
+        claim_guidance: { type: string, maxLength: 1000 }
+        status: { $ref: "#/components/schemas/ConsoleLibraryContributionSeasonStatus" }
+        version: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ConsoleLibraryContributionSeasonList:
+      type: object
+      additionalProperties: false
+      required: [seasons]
+      properties:
+        seasons: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/ConsoleLibraryContributionSeason" } }
+    CreateConsoleLibraryContributionSeasonRequest:
+      type: object
+      additionalProperties: false
+      required: [slug, name, starts_at, ends_at, status]
+      properties:
+        slug: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        prize_summary: { type: string, maxLength: 1000 }
+        claim_guidance: { type: string, maxLength: 1000 }
+        status: { $ref: "#/components/schemas/ConsoleLibraryContributionSeasonStatus" }
+    UpdateConsoleLibraryContributionSeasonRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        prize_summary: { type: string, maxLength: 1000 }
+        claim_guidance: { type: string, maxLength: 1000 }
+        status: { $ref: "#/components/schemas/ConsoleLibraryContributionSeasonStatus" }
   responses:
     BadRequest:
       description: Invalid request

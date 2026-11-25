@@ -39,14 +39,46 @@ _Avoid_: 逐行导入、当前 OSS 目录、部分激活、覆盖回滚
 Library 在一个数据库读快照中返回的完整活动资料集合、稳定逐资料 Download Start 次数与全局累计次数；它不接受或应用浏览器搜索和筛选。
 _Avoid_: 当前筛选结果、Portal 汇总值、硬编码下载量
 
+**Material Submission**:
+已登录 `@henu.edu.cn` 学生在 Portal `/library` 发起的公开复习资料投稿记录，绑定私密 OSS 暂存对象、资料元数据、署名模式、状态机（`uploading` → `pending_review` → `pr_creating` → `pr_open` → `published`，及 `withdrawn` / `rejected` / `pr_failed`）与乐观锁版本号；经 Console 复核并由上游 `HENU-Final-Review` PR 合并激活后才正式上架。
+_Avoid_: 直接写入公开目录、免审上传、在线预览文件
+
+**Pending OSS Object**:
+位于私有阿里云 OSS `submissions/pending/<submission_id>/<safe_filename>` 前缀下的暂存文件，通过 10 分钟预签名 `PUT` 直传写入，单文件上限十进制 `100,000,000` 字节（100 MB）；仅用于 Console 60 秒只读复核与 GitHub Actions 5 分钟只读拉取，绝不直接作为公开下载源。
+_Avoid_: 公开对象前缀、永久暂存地址、突破 100 MiB GitHub 红线
+
+**Submission Ingest Token**:
+审核通过或重试提 PR 时由 Library 生成的一次性不透明拉取令牌（库内仅存 SHA-256 摘要与 15 分钟有效期），供 `HENU-Final-Review` 工作流在 HMAC 签名请求中一次性换取规范化元数据与 5 分钟只读 OSS `GET` URL，消费后立即作废。
+_Avoid_: 长效 API Key、Workflow 输入明文 URL
+
+**Contribution Event**:
+写入不可变追加账本 `library_contribution_events` 的单条贡献记分（`+1` `published`）或撤下冲销（`-1` `removed_after_publish`）事实；仅在 `ActivatePublicRelease` 事务内按精确 `sha256` 与 `(submission_id, reason, release_id)` 唯一约束原子写入。
+_Avoid_: 可修改积分余额、审核通过即记分、重复激活重复记分
+
+**Contribution Season**:
+由 Console `library.write` 配置的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；赛季榜与总榜/历史致谢墙分离。
+_Avoid_: 永久赛季、历史致谢占用当期奖品名额
+
+**Anonymous Contributor Handle**:
+当投稿选择 `attribution_mode=anonymous` 时，公开排行榜展示的服务端加盐派生脱敏代号 `匿名同学 #xxxx`（由 `user_id` 派生 4 位十六进制）；`manifest.json` 省略其 `attribution`，获奖后通过站内通知私下领奖。
+_Avoid_: 暴露 `user_id`、邮箱前缀、从 Git 作者推断署名
+
+**Notification Outbox**:
+Library 数据库内与审核/激活同一事务落盘的可靠发件箱表 `library_notification_outbox`，负责以幂等重试方式向 `services/account-portfolio` 投递投稿状态通知，避免下游短暂不可用阻塞审核或发布激活。
+_Avoid_: 事务内同步强依赖下游、直连 Account Portfolio 数据库
+
 ## Owns
 
 - The bounded HTTP translation from Library terms to existing Study Legacy API operations.
 - Durable 24-hour idempotency results and append-only adapter audit events.
 - Explicit degraded state when one or more legacy Library sources are unavailable.
-- The active public-free OSS material snapshot, download-grant decision,
+- The active public-free OSS material snapshot (including `attribution` JSONB), download-grant decision,
   append-only Download Start ledger, material/global aggregates, and atomic
   Owner Catalog Activation history.
+- Student material submissions (`library_submissions`), pending OSS staging presign/verify decisions,
+  one-time GitHub Actions ingest tokens and HMAC callback convergence, contribution seasons
+  (`library_contribution_seasons`), append-only contribution events (`library_contribution_events`),
+  public leaderboard projections, and the durable `library_notification_outbox`.
 
 ## Does not own
 
@@ -101,3 +133,15 @@ General-material `reviewStatus` and `licenseStatus` remain advisory, as defined
 by HENU-Final-Review's current validator; Library does not invent a stricter
 allowlist after accepting the exact upstream SHA. These boundaries are pinned
 by contract tests.
+
+ADR-0061 extends Library's owned surface with the student submission Git PR loop
+and seasonal contributor leaderboard while preserving ADR-0029 atomic activation,
+ADR-0031 download-only delivery, and ADR-0039 canonical-type and safety rules.
+Library issues short-lived presigned `PUT` URLs into `submissions/pending/`,
+verifies finalized uploads via OSS `HeadObject`, exposes Console review and
+season management under Scope `library` (`library.read`/`library.review`/`library.write`),
+serves isolated HMAC-authenticated ingest/callback routes for
+`HENU-Final-Review/.github/workflows/ingest-submission.yml`, converges `pr_open`
+submissions and append-only `+1`/`-1` contribution events inside
+`ActivatePublicRelease`, and delivers submission status notifications to Account
+Portfolio asynchronously through `library_notification_outbox`.

@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 ec65c798a992c912022e3545d97cc2bff48aa548c13b9319061746f0ccfc8ad4); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 f94a6147cee25f4cd36b324da3fe244f851463bced8b038c87a582f5fed38699); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -91,6 +91,98 @@ export interface ConsoleAccountTicketMessage {
 
 export interface ConsoleAccountTicketQueue {
   tickets: Array<ConsoleAccountTicket>;
+}
+
+export interface ConsoleLibraryContributionSeason {
+  claim_guidance: string;
+  created_at: string;
+  ends_at: string;
+  id: string;
+  name: string;
+  prize_summary: string;
+  slug: string;
+  starts_at: string;
+  status: ConsoleLibraryContributionSeasonStatus;
+  updated_at: string;
+  version: number;
+}
+
+export interface ConsoleLibraryContributionSeasonList {
+  seasons: Array<ConsoleLibraryContributionSeason>;
+}
+
+export type ConsoleLibraryContributionSeasonStatus = "draft" | "active" | "ended";
+
+export interface ConsoleLibrarySubmission {
+  attribution_mode: LibrarySubmissionAttributionMode;
+  attribution_role: LibrarySubmissionAttributionRole;
+  byte_size: number;
+  college?: string;
+  content_type: string;
+  copyright_confirmed: boolean;
+  created_at: string;
+  github_branch?: string | null;
+  github_pr_number?: number | null;
+  github_pr_url?: string | null;
+  id: string;
+  license_status: LibrarySubmissionLicenseStatus;
+  material_type: LibraryCanonicalMaterialType;
+  no_pii_confirmed: boolean;
+  original_filename: string;
+  oss_object_key: string;
+  pr_error?: string | null;
+  proposed_filename: string;
+  public_display_name: string;
+  published_at?: string | null;
+  published_material_id?: string | null;
+  published_release_id?: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+  reviewer_user_id?: string | null;
+  season_id?: string | null;
+  sha256: string;
+  source_note: string;
+  source_type: LibrarySubmissionSourceType;
+  status: LibrarySubmissionStatus;
+  subject: string;
+  submitter_user_id: string;
+  title: string;
+  updated_at: string;
+  version: number;
+  year?: string;
+}
+
+export interface ConsoleLibrarySubmissionApproveRequest {
+  college?: string;
+  license_status?: LibrarySubmissionLicenseStatus;
+  material_type?: LibraryCanonicalMaterialType;
+  proposed_filename?: string;
+  review_note?: string;
+  source_note?: string;
+  source_type?: LibrarySubmissionSourceType;
+  subject?: string;
+  title?: string;
+  version: number;
+  year?: string;
+}
+
+export interface ConsoleLibrarySubmissionDownloadGrant {
+  expires_at: string;
+  location: string;
+  method: "GET";
+}
+
+export interface ConsoleLibrarySubmissionList {
+  submissions: Array<ConsoleLibrarySubmission>;
+}
+
+export interface ConsoleLibrarySubmissionRejectRequest {
+  review_note: string;
+  version: number;
+}
+
+export interface ConsoleLibrarySubmissionRetryPRRequest {
+  version: number;
 }
 
 export interface ConsoleLookedUpAccount {
@@ -283,6 +375,16 @@ export interface CourseUpdateCommand {
   resource_id: string;
 }
 
+export interface CreateConsoleLibraryContributionSeasonRequest {
+  claim_guidance?: string;
+  ends_at: string;
+  name: string;
+  prize_summary?: string;
+  slug: string;
+  starts_at: string;
+  status: ConsoleLibraryContributionSeasonStatus;
+}
+
 export interface CreateNoticeSourceRequest {
   canonical_url: string;
   code: string;
@@ -444,6 +546,8 @@ export interface FoodWorkspace {
   tier_adjustments: Array<FoodTierAdjustment>;
 }
 
+export type LibraryCanonicalMaterialType = "handout" | "exam" | "slides" | "exercise" | "answer" | "note" | "textbook";
+
 export type LibraryCommand = CourseCreateCommand | CourseUpdateCommand | CourseArchiveCommand | MaterialCreateCommand | MaterialUpdateCommand | MaterialArchiveCommand | SubmissionReviewCommand | CorrectionReviewCommand;
 
 export type LibraryCommandKind = "course_create" | "course_update" | "course_archive" | "material_create" | "material_update" | "material_archive" | "submission_approve" | "submission_reject" | "correction_resolve" | "correction_reject";
@@ -503,6 +607,16 @@ export interface LibraryReadiness {
   management: "not_ready" | "ready";
   reason: "management_migration_pending" | "none";
 }
+
+export type LibrarySubmissionAttributionMode = "named" | "anonymous";
+
+export type LibrarySubmissionAttributionRole = "collector" | "author";
+
+export type LibrarySubmissionLicenseStatus = "learning-reference" | "public-review-only" | "authorized-redistribution";
+
+export type LibrarySubmissionSourceType = "teacher-courseware" | "teacher-handout" | "course-group" | "student-recall" | "community-note" | "personal-note" | "doc-converted" | "unknown-reviewing" | "other";
+
+export type LibrarySubmissionStatus = "uploading" | "pending_review" | "pr_creating" | "pr_open" | "published" | "rejected" | "withdrawn" | "pr_failed";
 
 export interface LibraryWorkspace {
   corrections: Array<LibraryCorrection>;
@@ -747,6 +861,16 @@ export interface SuccessEnvelope {
   request_id: string;
 }
 
+export interface UpdateConsoleLibraryContributionSeasonRequest {
+  claim_guidance?: string;
+  ends_at?: string;
+  name?: string;
+  prize_summary?: string;
+  starts_at?: string;
+  status?: ConsoleLibraryContributionSeasonStatus;
+  version: number;
+}
+
 export interface UpdatePlatformAccessRequest {
   expected_revision: number;
   grants: Array<PlatformAccessGrantInput>;
@@ -826,6 +950,42 @@ function isConsoleAccountTicketMessage(value: unknown): value is ConsoleAccountT
 
 function isConsoleAccountTicketQueue(value: unknown): value is ConsoleAccountTicketQueue {
   return isRecord(value) && "tickets" in value && Array.isArray(value["tickets"]) && value["tickets"].length <= 500 && value["tickets"].every((item) => isConsoleAccountTicket(item)) && Object.keys(value).every((key) => ["tickets"].includes(key));
+}
+
+function isConsoleLibraryContributionSeason(value: unknown): value is ConsoleLibraryContributionSeason {
+  return isRecord(value) && "claim_guidance" in value && typeof value["claim_guidance"] === "string" && Array.from(value["claim_guidance"]).length <= 1000 && "created_at" in value && isDateTime(value["created_at"]) && "ends_at" in value && isDateTime(value["ends_at"]) && "id" in value && isUUID(value["id"]) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && "prize_summary" in value && typeof value["prize_summary"] === "string" && Array.from(value["prize_summary"]).length <= 1000 && "slug" in value && typeof value["slug"] === "string" && Array.from(value["slug"]).length >= 1 && Array.from(value["slug"]).length <= 80 && new RegExp("^[a-z0-9][a-z0-9-]{0,79}$").test(value["slug"]) && "starts_at" in value && isDateTime(value["starts_at"]) && "status" in value && isConsoleLibraryContributionSeasonStatus(value["status"]) && "updated_at" in value && isDateTime(value["updated_at"]) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["claim_guidance","created_at","ends_at","id","name","prize_summary","slug","starts_at","status","updated_at","version"].includes(key));
+}
+
+function isConsoleLibraryContributionSeasonList(value: unknown): value is ConsoleLibraryContributionSeasonList {
+  return isRecord(value) && "seasons" in value && Array.isArray(value["seasons"]) && value["seasons"].length <= 100 && value["seasons"].every((item) => isConsoleLibraryContributionSeason(item)) && Object.keys(value).every((key) => ["seasons"].includes(key));
+}
+
+function isConsoleLibraryContributionSeasonStatus(value: unknown): value is ConsoleLibraryContributionSeasonStatus {
+  return typeof value === "string" && ["draft","active","ended"].includes(value);
+}
+
+function isConsoleLibrarySubmission(value: unknown): value is ConsoleLibrarySubmission {
+  return isRecord(value) && "attribution_mode" in value && isLibrarySubmissionAttributionMode(value["attribution_mode"]) && "attribution_role" in value && isLibrarySubmissionAttributionRole(value["attribution_role"]) && "byte_size" in value && typeof value["byte_size"] === "number" && Number.isSafeInteger(value["byte_size"]) && value["byte_size"] >= 1 && value["byte_size"] <= 1e+08 && (!("college" in value) || typeof value["college"] === "string" && Array.from(value["college"]).length <= 120) && "content_type" in value && typeof value["content_type"] === "string" && Array.from(value["content_type"]).length <= 160 && "copyright_confirmed" in value && typeof value["copyright_confirmed"] === "boolean" && "created_at" in value && isDateTime(value["created_at"]) && (!("github_branch" in value) || true && ([(typeof value["github_branch"] === "string" && Array.from(value["github_branch"]).length <= 160), (value["github_branch"] === null)].filter(Boolean).length === 1)) && (!("github_pr_number" in value) || true && ([(typeof value["github_pr_number"] === "number" && Number.isSafeInteger(value["github_pr_number"]) && value["github_pr_number"] >= 1), (value["github_pr_number"] === null)].filter(Boolean).length === 1)) && (!("github_pr_url" in value) || true && ([(typeof value["github_pr_url"] === "string" && Array.from(value["github_pr_url"]).length <= 512), (value["github_pr_url"] === null)].filter(Boolean).length === 1)) && "id" in value && isUUID(value["id"]) && "license_status" in value && isLibrarySubmissionLicenseStatus(value["license_status"]) && "material_type" in value && isLibraryCanonicalMaterialType(value["material_type"]) && "no_pii_confirmed" in value && typeof value["no_pii_confirmed"] === "boolean" && "original_filename" in value && typeof value["original_filename"] === "string" && Array.from(value["original_filename"]).length >= 1 && Array.from(value["original_filename"]).length <= 255 && "oss_object_key" in value && typeof value["oss_object_key"] === "string" && new RegExp("^submissions/pending/").test(value["oss_object_key"]) && (!("pr_error" in value) || true && ([(typeof value["pr_error"] === "string" && Array.from(value["pr_error"]).length <= 1000), (value["pr_error"] === null)].filter(Boolean).length === 1)) && "proposed_filename" in value && typeof value["proposed_filename"] === "string" && Array.from(value["proposed_filename"]).length >= 1 && Array.from(value["proposed_filename"]).length <= 255 && "public_display_name" in value && typeof value["public_display_name"] === "string" && Array.from(value["public_display_name"]).length <= 64 && (!("published_at" in value) || true && ([(isDateTime(value["published_at"])), (value["published_at"] === null)].filter(Boolean).length === 1)) && (!("published_material_id" in value) || true && ([(isUUID(value["published_material_id"])), (value["published_material_id"] === null)].filter(Boolean).length === 1)) && (!("published_release_id" in value) || true && ([(typeof value["published_release_id"] === "string" && Array.from(value["published_release_id"]).length <= 128), (value["published_release_id"] === null)].filter(Boolean).length === 1)) && (!("review_note" in value) || true && ([(typeof value["review_note"] === "string" && Array.from(value["review_note"]).length <= 1000), (value["review_note"] === null)].filter(Boolean).length === 1)) && (!("reviewed_at" in value) || true && ([(isDateTime(value["reviewed_at"])), (value["reviewed_at"] === null)].filter(Boolean).length === 1)) && (!("reviewer_user_id" in value) || true && ([(isUUID(value["reviewer_user_id"])), (value["reviewer_user_id"] === null)].filter(Boolean).length === 1)) && (!("season_id" in value) || true && ([(isUUID(value["season_id"])), (value["season_id"] === null)].filter(Boolean).length === 1)) && "sha256" in value && typeof value["sha256"] === "string" && new RegExp("^[0-9a-f]{64}$").test(value["sha256"]) && "source_note" in value && typeof value["source_note"] === "string" && Array.from(value["source_note"]).length <= 1000 && "source_type" in value && isLibrarySubmissionSourceType(value["source_type"]) && "status" in value && isLibrarySubmissionStatus(value["status"]) && "subject" in value && typeof value["subject"] === "string" && Array.from(value["subject"]).length >= 1 && Array.from(value["subject"]).length <= 160 && "submitter_user_id" in value && isUUID(value["submitter_user_id"]) && "title" in value && typeof value["title"] === "string" && Array.from(value["title"]).length >= 1 && Array.from(value["title"]).length <= 255 && "updated_at" in value && isDateTime(value["updated_at"]) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && (!("year" in value) || typeof value["year"] === "string" && Array.from(value["year"]).length <= 64) && Object.keys(value).every((key) => ["attribution_mode","attribution_role","byte_size","college","content_type","copyright_confirmed","created_at","github_branch","github_pr_number","github_pr_url","id","license_status","material_type","no_pii_confirmed","original_filename","oss_object_key","pr_error","proposed_filename","public_display_name","published_at","published_material_id","published_release_id","review_note","reviewed_at","reviewer_user_id","season_id","sha256","source_note","source_type","status","subject","submitter_user_id","title","updated_at","version","year"].includes(key));
+}
+
+function isConsoleLibrarySubmissionApproveRequest(value: unknown): value is ConsoleLibrarySubmissionApproveRequest {
+  return isRecord(value) && (!("college" in value) || typeof value["college"] === "string" && Array.from(value["college"]).length <= 120) && (!("license_status" in value) || isLibrarySubmissionLicenseStatus(value["license_status"])) && (!("material_type" in value) || isLibraryCanonicalMaterialType(value["material_type"])) && (!("proposed_filename" in value) || typeof value["proposed_filename"] === "string" && Array.from(value["proposed_filename"]).length >= 1 && Array.from(value["proposed_filename"]).length <= 255) && (!("review_note" in value) || typeof value["review_note"] === "string" && Array.from(value["review_note"]).length <= 1000) && (!("source_note" in value) || typeof value["source_note"] === "string" && Array.from(value["source_note"]).length >= 1 && Array.from(value["source_note"]).length <= 1000) && (!("source_type" in value) || isLibrarySubmissionSourceType(value["source_type"])) && (!("subject" in value) || typeof value["subject"] === "string" && Array.from(value["subject"]).length >= 1 && Array.from(value["subject"]).length <= 160) && (!("title" in value) || typeof value["title"] === "string" && Array.from(value["title"]).length >= 1 && Array.from(value["title"]).length <= 255) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && (!("year" in value) || typeof value["year"] === "string" && Array.from(value["year"]).length <= 64) && Object.keys(value).every((key) => ["college","license_status","material_type","proposed_filename","review_note","source_note","source_type","subject","title","version","year"].includes(key));
+}
+
+function isConsoleLibrarySubmissionDownloadGrant(value: unknown): value is ConsoleLibrarySubmissionDownloadGrant {
+  return isRecord(value) && "expires_at" in value && isDateTime(value["expires_at"]) && "location" in value && typeof value["location"] === "string" && Array.from(value["location"]).length <= 2048 && "method" in value && value["method"] === "GET" && Object.keys(value).every((key) => ["expires_at","location","method"].includes(key));
+}
+
+function isConsoleLibrarySubmissionList(value: unknown): value is ConsoleLibrarySubmissionList {
+  return isRecord(value) && "submissions" in value && Array.isArray(value["submissions"]) && value["submissions"].length <= 200 && value["submissions"].every((item) => isConsoleLibrarySubmission(item)) && Object.keys(value).every((key) => ["submissions"].includes(key));
+}
+
+function isConsoleLibrarySubmissionRejectRequest(value: unknown): value is ConsoleLibrarySubmissionRejectRequest {
+  return isRecord(value) && "review_note" in value && typeof value["review_note"] === "string" && Array.from(value["review_note"]).length >= 1 && Array.from(value["review_note"]).length <= 1000 && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["review_note","version"].includes(key));
+}
+
+function isConsoleLibrarySubmissionRetryPRRequest(value: unknown): value is ConsoleLibrarySubmissionRetryPRRequest {
+  return isRecord(value) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["version"].includes(key));
 }
 
 function isConsoleLookedUpAccount(value: unknown): value is ConsoleLookedUpAccount {
@@ -944,6 +1104,10 @@ function isCourseUpdateCommand(value: unknown): value is CourseUpdateCommand {
   return isRecord(value) && "expected_version" in value && isDateTime(value["expected_version"]) && "kind" in value && value["kind"] === "course_update" && "payload" in value && isCourseMutationPayload(value["payload"]) && "resource_id" in value && isUUID(value["resource_id"]) && Object.keys(value).every((key) => ["expected_version","kind","payload","resource_id"].includes(key));
 }
 
+function isCreateConsoleLibraryContributionSeasonRequest(value: unknown): value is CreateConsoleLibraryContributionSeasonRequest {
+  return isRecord(value) && (!("claim_guidance" in value) || typeof value["claim_guidance"] === "string" && Array.from(value["claim_guidance"]).length <= 1000) && "ends_at" in value && isDateTime(value["ends_at"]) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && (!("prize_summary" in value) || typeof value["prize_summary"] === "string" && Array.from(value["prize_summary"]).length <= 1000) && "slug" in value && typeof value["slug"] === "string" && Array.from(value["slug"]).length >= 1 && Array.from(value["slug"]).length <= 80 && new RegExp("^[a-z0-9][a-z0-9-]{0,79}$").test(value["slug"]) && "starts_at" in value && isDateTime(value["starts_at"]) && "status" in value && isConsoleLibraryContributionSeasonStatus(value["status"]) && Object.keys(value).every((key) => ["claim_guidance","ends_at","name","prize_summary","slug","starts_at","status"].includes(key));
+}
+
 function isCreateNoticeSourceRequest(value: unknown): value is CreateNoticeSourceRequest {
   return isRecord(value) && "canonical_url" in value && typeof value["canonical_url"] === "string" && new RegExp("^https://").test(value["canonical_url"]) && "code" in value && typeof value["code"] === "string" && new RegExp("^[a-z0-9][a-z0-9-]{1,62}$").test(value["code"]) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && Object.keys(value).every((key) => ["canonical_url","code","name"].includes(key));
 }
@@ -1028,6 +1192,10 @@ function isFoodWorkspace(value: unknown): value is FoodWorkspace {
   return isRecord(value) && "anomaly_tickets" in value && Array.isArray(value["anomaly_tickets"]) && value["anomaly_tickets"].length <= 200 && value["anomaly_tickets"].every((item) => isFoodAnomalyTicket(item)) && "as_of" in value && isDateTime(value["as_of"]) && "posts" in value && Array.isArray(value["posts"]) && value["posts"].length <= 200 && value["posts"].every((item) => isFoodPost(item)) && "stale" in value && typeof value["stale"] === "boolean" && "status" in value && typeof value["status"] === "string" && ["ok","empty","stale"].includes(value["status"]) && "status_message" in value && typeof value["status_message"] === "string" && Array.from(value["status_message"]).length <= 240 && "submissions" in value && Array.isArray(value["submissions"]) && value["submissions"].length <= 200 && value["submissions"].every((item) => isFoodSubmission(item)) && "tier_adjustments" in value && Array.isArray(value["tier_adjustments"]) && value["tier_adjustments"].length <= 200 && value["tier_adjustments"].every((item) => isFoodTierAdjustment(item)) && Object.keys(value).every((key) => ["anomaly_tickets","as_of","posts","stale","status","status_message","submissions","tier_adjustments"].includes(key));
 }
 
+function isLibraryCanonicalMaterialType(value: unknown): value is LibraryCanonicalMaterialType {
+  return typeof value === "string" && ["handout","exam","slides","exercise","answer","note","textbook"].includes(value);
+}
+
 function isLibraryCommand(value: unknown): value is LibraryCommand {
   return true && ([(isCourseCreateCommand(value)), (isCourseUpdateCommand(value)), (isCourseArchiveCommand(value)), (isMaterialCreateCommand(value)), (isMaterialUpdateCommand(value)), (isMaterialArchiveCommand(value)), (isSubmissionReviewCommand(value)), (isCorrectionReviewCommand(value))].filter(Boolean).length === 1);
 }
@@ -1058,6 +1226,26 @@ function isLibraryOperationResult(value: unknown): value is LibraryOperationResu
 
 function isLibraryReadiness(value: unknown): value is LibraryReadiness {
   return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["commands","operation_results","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
+}
+
+function isLibrarySubmissionAttributionMode(value: unknown): value is LibrarySubmissionAttributionMode {
+  return typeof value === "string" && ["named","anonymous"].includes(value);
+}
+
+function isLibrarySubmissionAttributionRole(value: unknown): value is LibrarySubmissionAttributionRole {
+  return typeof value === "string" && ["collector","author"].includes(value);
+}
+
+function isLibrarySubmissionLicenseStatus(value: unknown): value is LibrarySubmissionLicenseStatus {
+  return typeof value === "string" && ["learning-reference","public-review-only","authorized-redistribution"].includes(value);
+}
+
+function isLibrarySubmissionSourceType(value: unknown): value is LibrarySubmissionSourceType {
+  return typeof value === "string" && ["teacher-courseware","teacher-handout","course-group","student-recall","community-note","personal-note","doc-converted","unknown-reviewing","other"].includes(value);
+}
+
+function isLibrarySubmissionStatus(value: unknown): value is LibrarySubmissionStatus {
+  return typeof value === "string" && ["uploading","pending_review","pr_creating","pr_open","published","rejected","withdrawn","pr_failed"].includes(value);
 }
 
 function isLibraryWorkspace(value: unknown): value is LibraryWorkspace {
@@ -1178,6 +1366,10 @@ function isSubmissionReviewCommand(value: unknown): value is SubmissionReviewCom
 
 function isSuccessEnvelope(value: unknown): value is SuccessEnvelope {
   return isRecord(value) && "data" in value && true && "request_id" in value && typeof value["request_id"] === "string" && Array.from(value["request_id"]).length <= 100 && new RegExp("^req_[A-Za-z0-9_-]+$").test(value["request_id"]);
+}
+
+function isUpdateConsoleLibraryContributionSeasonRequest(value: unknown): value is UpdateConsoleLibraryContributionSeasonRequest {
+  return isRecord(value) && (!("claim_guidance" in value) || typeof value["claim_guidance"] === "string" && Array.from(value["claim_guidance"]).length <= 1000) && (!("ends_at" in value) || isDateTime(value["ends_at"])) && (!("name" in value) || typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120) && (!("prize_summary" in value) || typeof value["prize_summary"] === "string" && Array.from(value["prize_summary"]).length <= 1000) && (!("starts_at" in value) || isDateTime(value["starts_at"])) && (!("status" in value) || isConsoleLibraryContributionSeasonStatus(value["status"])) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["claim_guidance","ends_at","name","prize_summary","starts_at","status","version"].includes(key));
 }
 
 function isUpdatePlatformAccessRequest(value: unknown): value is UpdatePlatformAccessRequest {
