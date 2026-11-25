@@ -517,6 +517,7 @@ function pruneReleaseRoot(root, rootLabel, keepReleases) {
 }
 
 function pruneOldReleases(sealedRoot, releasesRoot, activeRelease, previousRelease) {
+  if (previousRelease === activeRelease) return;
   const keepReleases = new Set([activeRelease]);
   if (typeof previousRelease === "string" && RELEASE_PATTERN.test(previousRelease)) {
     keepReleases.add(previousRelease);
