@@ -615,16 +615,22 @@ func TestInternalNotifyValidation(t *testing.T) {
 	}
 
 	for name, mutate := range map[string]func(map[string]any){
-		"unknown field":           func(m map[string]any) { m["extra"] = "nope" },
-		"invalid user_id":         func(m map[string]any) { m["user_id"] = "not-a-uuid" },
-		"invalid source_service":  func(m map[string]any) { m["source_service"] = "Library" },
-		"empty source_event_id":   func(m map[string]any) { m["source_event_id"] = "   " },
-		"too long source_event":   func(m map[string]any) { m["source_event_id"] = strings.Repeat("e", 201) },
-		"invalid kind":            func(m map[string]any) { m["kind"] = "BAD KIND!" },
-		"empty title":             func(m map[string]any) { m["title"] = "   " },
-		"title exceeds 160 runes": func(m map[string]any) { m["title"] = strings.Repeat("字", 161) },
-		"empty body":              func(m map[string]any) { m["body"] = "  " },
-		"body exceeds 2000 runes": func(m map[string]any) { m["body"] = strings.Repeat("文", 2001) },
+		"unknown field":            func(m map[string]any) { m["extra"] = "nope" },
+		"invalid user_id":          func(m map[string]any) { m["user_id"] = "not-a-uuid" },
+		"urn:uuid user_id":         func(m map[string]any) { m["user_id"] = "urn:uuid:" + uuid.NewString() },
+		"braced user_id":           func(m map[string]any) { m["user_id"] = "{" + uuid.NewString() + "}" },
+		"hyphen-free user_id":      func(m map[string]any) { m["user_id"] = strings.ReplaceAll(uuid.NewString(), "-", "") },
+		"invalid source_service":   func(m map[string]any) { m["source_service"] = "Library" },
+		"empty source_event_id":    func(m map[string]any) { m["source_event_id"] = "   " },
+		"nul byte source_event_id": func(m map[string]any) { m["source_event_id"] = "evt\x00-1" },
+		"too long source_event":    func(m map[string]any) { m["source_event_id"] = strings.Repeat("e", 201) },
+		"invalid kind":             func(m map[string]any) { m["kind"] = "BAD KIND!" },
+		"empty title":              func(m map[string]any) { m["title"] = "   " },
+		"nul byte title":           func(m map[string]any) { m["title"] = "通知\x00标题" },
+		"title exceeds 160 runes":  func(m map[string]any) { m["title"] = strings.Repeat("字", 161) },
+		"empty body":               func(m map[string]any) { m["body"] = "  " },
+		"nul byte body":            func(m map[string]any) { m["body"] = "通知\x00正文" },
+		"body exceeds 2000 runes":  func(m map[string]any) { m["body"] = strings.Repeat("文", 2001) },
 	} {
 		t.Run("rejects invalid body: "+name, func(t *testing.T) {
 			m := base()
@@ -633,6 +639,54 @@ func TestInternalNotifyValidation(t *testing.T) {
 			assertBadRequest(t, raw, name)
 		})
 	}
+
+	t.Run("non-canonical user_id replay never returns 409 or 503 and uppercase canonical replay returns 200", func(t *testing.T) {
+		canonicalUser := uuid.NewString()
+		eventID := "evt-uuid-replay-" + uuid.NewString()
+		createPayload, _ := json.Marshal(map[string]any{
+			"user_id":         canonicalUser,
+			"source_service":  "library",
+			"source_event_id": eventID,
+			"kind":            "submission_published",
+			"title":           "资料已收录",
+			"body":            "你的资料已进入公开资料库。",
+		})
+		resp := sendInternalNotifyRaw(t, server.URL, createPayload)
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("seed notification status=%d body=%s, want 201", resp.StatusCode, body)
+		}
+
+		for variant, variantUserID := range map[string]string{
+			"braced":      "{" + canonicalUser + "}",
+			"hyphen-free": strings.ReplaceAll(canonicalUser, "-", ""),
+			"urn:uuid":    "urn:uuid:" + canonicalUser,
+		} {
+			replayPayload, _ := json.Marshal(map[string]any{
+				"user_id":         variantUserID,
+				"source_service":  "library",
+				"source_event_id": eventID,
+				"kind":            "submission_published",
+				"title":           "资料已收录",
+				"body":            "你的资料已进入公开资料库。",
+			})
+			assertBadRequest(t, replayPayload, "replay "+variant)
+		}
+
+		upperPayload, _ := json.Marshal(map[string]any{
+			"user_id":         strings.ToUpper(canonicalUser),
+			"source_service":  "library",
+			"source_event_id": eventID,
+			"kind":            "submission_published",
+			"title":           "资料已收录",
+			"body":            "你的资料已进入公开资料库。",
+		})
+		upperResp := sendInternalNotifyRaw(t, server.URL, upperPayload)
+		upperBody := readBody(t, upperResp)
+		if upperResp.StatusCode != http.StatusOK || !strings.Contains(string(upperBody), `"replayed":true`) {
+			t.Fatalf("uppercase canonical replay status=%d body=%s, want 200 replayed=true", upperResp.StatusCode, upperBody)
+		}
+	})
 
 	t.Run("accepts exact 160-rune title, 2000-rune body, and root slash action_href", func(t *testing.T) {
 		m := base()

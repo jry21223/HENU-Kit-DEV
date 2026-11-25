@@ -1737,16 +1737,17 @@ func (h *service) createInternalNotification(w http.ResponseWriter, r *http.Requ
 		writeCommandFailure(w, r, failure)
 		return
 	}
-	if uuid.Validate(input.UserID) != nil {
+	parsedUserID, ok := parseStandardUUID(input.UserID)
+	if !ok {
 		writeCommandFailure(w, r, invalidCommand("internal notification user_id is invalid"))
 		return
 	}
-	userID := strings.ToLower(input.UserID)
+	userID := parsedUserID.String()
 	if !sourceServicePattern.MatchString(input.SourceService) {
 		writeCommandFailure(w, r, invalidCommand("internal notification source_service is invalid"))
 		return
 	}
-	if !utf8.ValidString(input.SourceEventID) || strings.TrimSpace(input.SourceEventID) == "" || utf8.RuneCountInString(input.SourceEventID) > 200 {
+	if strings.TrimSpace(input.SourceEventID) == "" || !isValidUTF8Text(input.SourceEventID, 1, 200) {
 		writeCommandFailure(w, r, invalidCommand("internal notification source_event_id is invalid"))
 		return
 	}
@@ -1756,17 +1757,17 @@ func (h *service) createInternalNotification(w http.ResponseWriter, r *http.Requ
 	}
 	title := strings.TrimSpace(input.Title)
 	body := strings.TrimSpace(input.Body)
-	if !utf8.ValidString(title) || utf8.RuneCountInString(title) == 0 || utf8.RuneCountInString(title) > 160 {
+	if !isValidUTF8Text(title, 1, 160) {
 		writeCommandFailure(w, r, invalidCommand("internal notification title is invalid"))
 		return
 	}
-	if !utf8.ValidString(body) || utf8.RuneCountInString(body) == 0 || utf8.RuneCountInString(body) > 2000 {
+	if !isValidUTF8Text(body, 1, 2000) {
 		writeCommandFailure(w, r, invalidCommand("internal notification body is invalid"))
 		return
 	}
 	if input.ActionHref != nil {
 		href := *input.ActionHref
-		if !utf8.ValidString(href) || utf8.RuneCountInString(href) == 0 || utf8.RuneCountInString(href) > 512 || !actionHrefPattern.MatchString(href) {
+		if !isValidUTF8Text(href, 1, 512) || !actionHrefPattern.MatchString(href) {
 			writeCommandFailure(w, r, invalidCommand("internal notification action_href is invalid"))
 			return
 		}
@@ -1820,7 +1821,12 @@ func (h *service) createInternalNotification(w http.ResponseWriter, r *http.Requ
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
 		return
 	}
-	if !strings.EqualFold(existingUserID, userID) {
+	existingUUID, parseErr := uuid.Parse(existingUserID)
+	if parseErr != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
+		return
+	}
+	if existingUUID != parsedUserID {
 		writeError(w, r, http.StatusConflict, "INTERNAL_NOTIFICATION_CONFLICT", "source_event_id is already bound to a different user")
 		return
 	}
@@ -1830,4 +1836,23 @@ func (h *service) createInternalNotification(w http.ResponseWriter, r *http.Requ
 	}
 	normalizeNotificationView(&existing)
 	writeData(w, r, http.StatusOK, map[string]any{"notification": existing, "replayed": true})
+}
+
+func parseStandardUUID(raw string) (uuid.UUID, bool) {
+	if len(raw) != 36 {
+		return uuid.Nil, false
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return parsed, true
+}
+
+func isValidUTF8Text(value string, minRunes, maxRunes int) bool {
+	if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
+		return false
+	}
+	count := utf8.RuneCountInString(value)
+	return count >= minRunes && count <= maxRunes
 }
