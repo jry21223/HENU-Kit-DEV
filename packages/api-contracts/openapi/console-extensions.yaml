@@ -538,6 +538,10 @@ paths:
     post:
       operationId: approveLibrarySubmissionExtension
       summary: Approve a pending submission with optimistic concurrency version and dispatch PR creation
+      description: >-
+        Returns 200 with the persisted LibrarySubmissionDetail: status=pr_creating
+        on workflow_dispatch 2xx, or status=pr_failed (with sanitized pr_error
+        and incremented version) if synchronous workflow_dispatch fails.
       security:
         - consoleSession: []
       x-permission: library.review
@@ -557,7 +561,7 @@ paths:
               $ref: "#/components/schemas/LibrarySubmissionApproveRequest"
       responses:
         "200":
-          description: Submission transitioned to pr_creating
+          description: Persisted submission after approval (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure)
           content:
             application/json:
               schema:
@@ -620,8 +624,11 @@ paths:
       summary: Retry PR creation for a pr_failed or expired pr_creating submission with optimistic concurrency version
       description: >-
         Permitted from pr_failed, or from pr_creating once
-        ingest_token_expires_at <= now(); returns 409
-        SUBMISSION_PR_CREATION_IN_PROGRESS while an unexpired token is active.
+        ingest_token_expires_at <= now(); returns 200 with the persisted
+        LibrarySubmissionDetail (status=pr_creating on workflow_dispatch 2xx, or
+        status=pr_failed with sanitized pr_error if synchronous
+        workflow_dispatch fails). Returns 409 SUBMISSION_PR_CREATION_IN_PROGRESS
+        while an unexpired token is active.
       security:
         - consoleSession: []
       x-permission: library.review
@@ -641,7 +648,7 @@ paths:
               $ref: "#/components/schemas/LibrarySubmissionRetryPRRequest"
       responses:
         "200":
-          description: Submission transitioned back to pr_creating
+          description: Persisted submission after retry dispatch (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure)
           content:
             application/json:
               schema:

@@ -269,6 +269,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
@@ -314,6 +315,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
@@ -1371,8 +1373,8 @@ components:
         action_href:
           type: string
           maxLength: 512
-          pattern: '^/(?:[^/\\][^\\]*)?$'
-          description: "Same-origin relative Portal path; protocol-relative URLs (//) and backslashes are disallowed."
+          pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$'
+          description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed."
         read_at:
           type: string
           format: date-time

@@ -1,4 +1,4 @@
-// Code generated from account-portfolio.yaml (SHA256 e290cbb5271ac44483e4ec89a20e01240de19e1dbb1aa97786b4e24f505d9427); DO NOT EDIT.
+// Code generated from account-portfolio.yaml (SHA256 a3c60bdd9ac0c03c787c87d39f25edbd62a28589cb1346f306997d6cebdae300); DO NOT EDIT.
 package accountportfolio
 
 const (

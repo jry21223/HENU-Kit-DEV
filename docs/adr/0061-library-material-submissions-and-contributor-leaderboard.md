@@ -31,11 +31,18 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   submission. Library issues a 10-minute presigned OSS `PUT` URL bound strictly
   to the private bucket staging prefix
   `submissions/pending/<submission_id>/<safe_filename>`.
-- **Size and format limits**:
+- **Size, format, and rate limits**:
   - Hard file size cap: **decimal `100,000,000` bytes (100 MB, ~95.37 MiB)**,
     strictly below GitHub's `100 MiB` (`104,857,600` bytes) file-size rejection
     threshold.
   - Extension allowlist: `pdf`, `pptx`, `ppt`, `docx`, `md`, `txt`, `zip`.
+  - **Rate limiting**: `services/library` is the authoritative enforcer (using
+    Library's Redis instance), applying sliding-window limits keyed per
+    authenticated user and per operation `(user_id, operation)` on
+    `POST /api/v1/submissions/upload-intents` and
+    `POST /api/v1/submissions/{id}/finalize`, returning `429`
+    (`SUBMISSION_RATE_LIMITED`). `services/portal-gateway` passes through the
+    `429` response (and `Retry-After` when present) on both mirrored routes.
 - **Finalize verification**: After upload, the browser calls `finalize`; Library
   first calls internal OSS `HeadObject` to fail fast on object existence and
   exact `Content-Length` (`1..100,000,000` matching declared `byte_size`), then
@@ -73,11 +80,22 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   with terminal/recoverable branches `withdrawn` (by submitter before approval),
   `rejected` (by reviewer with mandatory `review_note`), and `pr_failed`
   (retryable by reviewer via `retry-pr`).
-- **Stuck `pr_creating` prevention and recovery**:
-  - If the synchronous GitHub `workflow_dispatch` HTTP call fails before
-    returning `2xx` during `approve` or `retry-pr`, Library immediately
-    transitions the submission to `pr_failed` with a sanitized `pr_error`
-    instead of leaving it stuck in `pr_creating`.
+- **Stuck `pr_creating` prevention, dispatch failure response, and recovery**:
+  - During `approve` (from `pending_review`) or `retry-pr` (from `pr_failed` or
+    expired `pr_creating`), Library commits `status = 'pr_creating'` with a new
+    15-minute `ingest_token` and performs the synchronous GitHub
+    `workflow_dispatch` HTTP call:
+    - On `2xx` from GitHub, the endpoint returns **`200`** with
+      `SuccessEnvelope` containing the `ConsoleLibrarySubmission` in
+      `status = "pr_creating"`.
+    - If the synchronous `workflow_dispatch` HTTP call fails (network error or
+      non-2xx), Library immediately updates the persisted submission to
+      **`status = "pr_failed"`** with a sanitized `pr_error` (incrementing
+      `version`) instead of leaving it stuck in `pr_creating`, and returns
+      **`200`** with `SuccessEnvelope` containing that persisted
+      `ConsoleLibrarySubmission` (`status = "pr_failed"`, populated `pr_error`)
+      so Console renders the durable outcome and lets the reviewer immediately
+      call `retry-pr`.
   - `POST /api/v1/console/submissions/{id}/retry-pr` is permitted from
     `pr_failed`, **or** from `pr_creating` once
     `ingest_token_expires_at <= now()` (the 15-minute ingest token has expired
@@ -177,6 +195,22 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   full authoritative validation suite on the exact PR commit and links its run
   URL in the PR body.
 
+- **`pr-callback` transition and idempotency rules**:
+  - `outcome = 'pr_open'`: accepted from `pr_creating` or `pr_failed`
+    (transitions to `pr_open`, records `github_pr_number`, `github_pr_url`,
+    `github_branch`, clears `pr_error`, enqueues `submission_pr_opened` once,
+    and returns `200`). An exact replay when already `pr_open` with identical
+    `(github_pr_number, github_pr_url, github_branch)` returns `200` as a no-op
+    without emitting a duplicate notification. Any other state (including
+    `published`, pre-approval/terminal states, or conflicting PR metadata)
+    returns `409` (`SUBMISSION_INVALID_STATE`).
+  - `outcome = 'pr_failed'`: accepted **only** from `pr_creating` (transitions
+    to `pr_failed`, records sanitized `pr_error`, and returns `200`). An exact
+    replay when already `pr_failed` returns `200` as a no-op. A stale or
+    out-of-order `pr_failed` callback **never** overrides `pr_open` or
+    `published` (or any pre-approval/terminal state) and returns `409`
+    (`SUBMISSION_INVALID_STATE`).
+
 ### 4. Attribution and Privacy Boundary
 
 - Every submission declares `attribution_mode` in `('named', 'anonymous')` and
@@ -221,11 +255,16 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   - **State-based reconciliation inside every atomic `ActivatePublicRelease` transaction**:
     - Let active catalog SHA-256 set = `library_public_material_snapshots` of
       the newly activated release.
-    - For every submission with `status IN ('pr_open', 'published')`, compute
-      its current net balance `net = COALESCE(SUM(delta), 0)` (always `0` or
-      `1`):
+    - Crediting does **not** depend on GitHub Actions callback delivery:
+      reconciliation inspects every **approved post-review** submission with
+      `status IN ('pr_creating', 'pr_open', 'pr_failed', 'published')` and
+      computes its current net balance `net = COALESCE(SUM(delta), 0)` (always
+      `0` or `1`). Unapproved or pre-PR terminal states (`uploading`,
+      `pending_review`, `rejected`, `withdrawn`) are **never** reconciled or
+      credited.
       - If `sha256` **is** in the active catalog and `net == 0`:
-        - If `status == 'pr_open'`: transition `status -> 'published'`, set
+        - If `status IN ('pr_creating', 'pr_open', 'pr_failed')`: transition
+          `status -> 'published'`, clear `pr_error = NULL`, set
           `published_release_id`, `published_material_id`,
           `published_at = COALESCE(published_at, activated_at)`, pin `season_id`
           per the season crediting rule below, append `+1` (`reason='published'`,
@@ -240,11 +279,13 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
         - Append `-1` (`reason='removed_after_publish'`, `activation_event_id`,
           `release_id`, pinned `submission.season_id`); keep
           `submission.status = 'published'`.
-    - Invariant: across arbitrary rollbacks and re-activations, a published
-      submission has net score `1` if and only if its `sha256` is present in the
-      currently active release, else `0`.
+    - Invariant: across arbitrary rollbacks, re-activations, and lost or
+      out-of-order `pr-callback` deliveries, an approved submission has net
+      score `1` (and status `published`) if and only if its `sha256` is present
+      in the currently active release, else `0`.
 - **Season crediting and reversal rule**:
-  - On a submission's first `pr_open -> published` transition, credit it to the
+  - On a submission's first transition to `published` (from `pr_creating`,
+    `pr_open`, or `pr_failed`), credit it to the
     single `active` season whose `[starts_at, ends_at)` window contains
     `activated_at` (`status = 'active' AND starts_at <= activated_at AND activated_at < ends_at`),
     or `NULL` if no active season covers `activated_at` (it still counts on the
@@ -316,7 +357,7 @@ All services and gateways in this flow use the following stable `error.code` val
 | `SUBMISSION_SIGNATURE_INVALID` | 401 | Invalid/expired/replayed HMAC headers on `ingest-payload` or `pr-callback` |
 | `SUBMISSION_INGEST_TOKEN_INVALID` | 401 | Unknown or expired `ingest_token` on `ingest-payload` |
 | `SUBMISSION_INGEST_TOKEN_CONSUMED` | 409 | Previously consumed `ingest_token` replayed on `ingest-payload` |
-| `SUBMISSION_RATE_LIMITED` | 429 | Student upload-intent or finalize rate limit exceeded |
+| `SUBMISSION_RATE_LIMITED` | 429 | Per-user, per-operation Redis rate limit enforced by `services/library` (passed through by `services/portal-gateway`) on `upload-intents` and `finalize` |
 | `INTERNAL_NOTIFY_UNAUTHORIZED` | 401 | Invalid/non-allowlisted keyring credentials or HMAC signature on `POST /api/v1/internal/notifications` |
 
 ## Consequences

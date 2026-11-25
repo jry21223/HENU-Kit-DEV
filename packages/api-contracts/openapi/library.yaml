@@ -345,6 +345,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/submissions/{id}/finalize:
     post:
@@ -391,6 +392,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/submissions/mine:
     get:
@@ -544,10 +546,12 @@ paths:
       summary: Approve a pending submission, normalize metadata, and dispatch upstream GitHub Actions PR workflow
       description: >-
         Transitions pending_review to pr_creating, issues a 15-minute single-use
-        ingest_token, and dispatches workflow_dispatch. If the synchronous
-        workflow_dispatch HTTP call fails before returning 2xx, Library
-        immediately transitions the submission to pr_failed with sanitized
-        pr_error. Canonical error codes: SUBMISSION_EXTENSION_NOT_ALLOWED (400),
+        ingest_token, and dispatches workflow_dispatch. Returns 200 with the
+        persisted ConsoleLibrarySubmission: status is pr_creating when
+        workflow_dispatch returns 2xx, or immediately updated to pr_failed (with
+        sanitized pr_error and incremented version) if the synchronous
+        workflow_dispatch HTTP call fails. Canonical error codes:
+        SUBMISSION_EXTENSION_NOT_ALLOWED (400),
         SUBMISSION_ATTRIBUTION_INVALID (400),
         SUBMISSION_TEXTBOOK_EVIDENCE_REQUIRED (400),
         SUBMISSION_VERSION_CONFLICT (409), SUBMISSION_INVALID_STATE (409).
@@ -562,7 +566,7 @@ paths:
         content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleSubmissionApproveRequest" } } }
       responses:
         "200":
-          description: Submission transitioned to pr_creating (or idempotent replay)
+          description: Persisted submission after approval (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error if synchronous workflow_dispatch failed, or idempotent replay)
           content:
             application/json:
               schema:
@@ -615,9 +619,11 @@ paths:
         Permitted when status is pr_failed, or when status is pr_creating and
         ingest_token_expires_at <= now() (15-minute token expired without a
         callback). Atomically replaces ingest_token_hash and
-        ingest_token_expires_at; if synchronous workflow_dispatch fails before
-        returning 2xx, transitions immediately to pr_failed with sanitized
-        pr_error. Calling while pr_creating has an unexpired token returns 409
+        ingest_token_expires_at and returns 200 with the persisted
+        ConsoleLibrarySubmission: status is pr_creating when workflow_dispatch
+        returns 2xx, or immediately updated to pr_failed (with sanitized
+        pr_error and incremented version) if synchronous workflow_dispatch
+        fails. Calling while pr_creating has an unexpired token returns 409
         SUBMISSION_PR_CREATION_IN_PROGRESS. Also uses
         SUBMISSION_VERSION_CONFLICT (409) and SUBMISSION_INVALID_STATE (409).
       parameters:
@@ -631,7 +637,7 @@ paths:
         content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleSubmissionRetryPRRequest" } } }
       responses:
         "200":
-          description: Submission transitioned back to pr_creating and workflow dispatched
+          description: Persisted submission after retry dispatch (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error if synchronous workflow_dispatch failed, or idempotent replay)
           content:
             application/json:
               schema:
@@ -784,9 +790,18 @@ paths:
         the canonical 5-line message with PATH pinned to the exact external path
         /api/v1/library/internal/submissions/{id}/pr-callback (no query string).
         Library verifies against that canonical external path whether or not
-        Nginx rewrites the upstream path before forwarding. Canonical error
-        codes: SUBMISSION_SIGNATURE_INVALID (401), SUBMISSION_INVALID_STATE
-        (409).
+        Nginx rewrites the upstream path before forwarding. State rules:
+        outcome=pr_open is accepted from pr_creating or pr_failed (transitions
+        to pr_open, records PR metadata, clears pr_error, enqueues
+        submission_pr_opened once, returns 200); an exact replay when already
+        pr_open with matching (github_pr_number, github_pr_url, github_branch)
+        returns 200 no-op; any other state or conflicting PR metadata returns
+        409 SUBMISSION_INVALID_STATE. outcome=pr_failed is accepted only from
+        pr_creating (transitions to pr_failed, records sanitized pr_error,
+        returns 200); an exact replay when already pr_failed returns 200 no-op;
+        stale pr_failed never overrides pr_open or published and returns 409
+        SUBMISSION_INVALID_STATE. Canonical error codes:
+        SUBMISSION_SIGNATURE_INVALID (401), SUBMISSION_INVALID_STATE (409).
       security:
         - submissionHmacSignature: []
       parameters:
@@ -1639,4 +1654,5 @@ components:
     Forbidden: { description: Required Library permission or product Scope is missing, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     Conflict: { description: "Idempotency, version, or legacy state conflict", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     NotFound: { description: "Public material is unknown, inactive, withdrawn, or not public-free", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    RateLimited: { description: "Per-user, per-operation submission rate limit exceeded (SUBMISSION_RATE_LIMITED)", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     ServiceUnavailable: { description: "Coordination or legacy result is unavailable or unknown", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }

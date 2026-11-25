@@ -1091,7 +1091,7 @@ components:
         kind: { type: string }
         ticket_id: { type: string, format: uuid }
         ticket_reference: { type: string, pattern: '^HKT-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }
-        action_href: { type: string, maxLength: 512, pattern: '^/(?:[^/\\][^\\]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//) and backslashes are disallowed." }
+        action_href: { type: string, maxLength: 512, pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed." }
         read_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
     NotificationEnvelope:
@@ -1115,7 +1115,7 @@ components:
         kind: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z][a-z0-9_.-]{0,79}$' }
         title: { type: string, minLength: 1, maxLength: 160 }
         body: { type: string, minLength: 1, maxLength: 2000 }
-        action_href: { type: string, minLength: 1, maxLength: 512, pattern: '^/(?:[^/\\][^\\]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//) and backslashes are disallowed." }
+        action_href: { type: string, minLength: 1, maxLength: 512, pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed." }
     InternalNotificationEnvelope:
       type: object
       required: [data, request_id]

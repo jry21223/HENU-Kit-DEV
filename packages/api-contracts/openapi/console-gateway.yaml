@@ -549,14 +549,18 @@ paths:
       tags: [Library]
       operationId: approveConsoleLibrarySubmission
       summary: Approve a pending submission with optimistic concurrency version and trigger PR workflow
-      description: Requires library.review in Library product Scope (ADR-0061).
+      description: >-
+        Requires library.review in Library product Scope (ADR-0061). Returns 200
+        with the persisted ConsoleLibrarySubmission: status=pr_creating on
+        workflow_dispatch 2xx, or status=pr_failed (with sanitized pr_error and
+        incremented version) if synchronous workflow_dispatch fails.
       security: [{ consoleSession: [] }]
       parameters:
         - $ref: "#/components/parameters/LibrarySubmissionID"
         - $ref: "#/components/parameters/RequiredIdempotencyKey"
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleLibrarySubmissionApproveRequest" } } } }
       responses:
-        "200": { description: Submission transitioned to pr_creating, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "200": { description: Persisted submission after approval (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure), content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -590,18 +594,19 @@ paths:
       description: >-
         Requires library.review in Library product Scope (ADR-0061). Permitted
         from pr_failed, or from pr_creating once ingest_token_expires_at <=
-        now(). Returns 409 SUBMISSION_PR_CREATION_IN_PROGRESS if pr_creating
-        still has an unexpired token, SUBMISSION_VERSION_CONFLICT on stale
-        version, or SUBMISSION_INVALID_STATE otherwise. If synchronous
-        workflow_dispatch fails before 2xx, transitions immediately to
-        pr_failed.
+        now(). Returns 200 with the persisted ConsoleLibrarySubmission
+        (status=pr_creating on workflow_dispatch 2xx, or status=pr_failed with
+        sanitized pr_error and incremented version if synchronous
+        workflow_dispatch fails). Returns 409 SUBMISSION_PR_CREATION_IN_PROGRESS
+        if pr_creating still has an unexpired token, SUBMISSION_VERSION_CONFLICT
+        on stale version, or SUBMISSION_INVALID_STATE otherwise.
       security: [{ consoleSession: [] }]
       parameters:
         - $ref: "#/components/parameters/LibrarySubmissionID"
         - $ref: "#/components/parameters/RequiredIdempotencyKey"
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleLibrarySubmissionRetryPRRequest" } } } }
       responses:
-        "200": { description: Submission transitioned back to pr_creating, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "200": { description: Persisted submission after retry dispatch (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure), content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
