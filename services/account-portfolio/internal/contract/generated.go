@@ -28,4 +28,5 @@ const (
 	ConsoleMembershipOrderClosuresRoute = "/api/v1/console/membership-orders/{order_id}/closures"
 	ConsoleMembershipOrderRefundsRoute  = "/api/v1/console/membership-orders/{order_id}/refunds"
 	ConsoleMembershipOrderRefundRoute   = "/api/v1/console/membership-orders/{order_id}/refunds/{refund_id}"
+	InternalNotificationsRoute          = "/api/v1/internal/notifications"
 )
