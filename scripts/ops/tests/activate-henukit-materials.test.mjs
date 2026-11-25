@@ -471,10 +471,11 @@ function createReadOnlyReleaseTree(root, releaseID) {
 
 test("retains active and immediate previous releases while pruning older releases by identity rather than mtime", () => {
   const fixture = createFixture({ activeMarker: false });
+  let fourth;
   try {
     const first = createFixture({ sourceCharacter: "1", material: "first\n" });
     const second = createFixture({ sourceCharacter: "2", material: "second\n" });
-    const fourth = createFixture({ sourceCharacter: "4", material: "fourth\n" });
+    fourth = createFixture({ sourceCharacter: "4", material: "fourth\n" });
     const execOptions = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
 
     // Activate fixture release first so it becomes the active release (and next activation's previous_release).
@@ -483,11 +484,14 @@ test("retains active and immediate previous releases while pruning older release
     // Seed two older retired releases into both roots with newer mtimes to verify keep-set ignores mtime.
     const future = new Date(Date.now() + 3600 * 1000);
     for (const item of [first, second]) {
-      cpSync(join(item.sealedRoot, item.releaseID), join(fixture.sealedRoot, item.releaseID), { recursive: true });
-      createReadOnlyReleaseTree(join(fixture.publicRoot, "releases"), item.releaseID);
-      utimesSync(join(fixture.sealedRoot, item.releaseID), future, future);
-      utimesSync(join(fixture.publicRoot, "releases", item.releaseID), future, future);
-      cleanupFixture(item.root);
+      try {
+        cpSync(join(item.sealedRoot, item.releaseID), join(fixture.sealedRoot, item.releaseID), { recursive: true });
+        createReadOnlyReleaseTree(join(fixture.publicRoot, "releases"), item.releaseID);
+        utimesSync(join(fixture.sealedRoot, item.releaseID), future, future);
+        utimesSync(join(fixture.publicRoot, "releases", item.releaseID), future, future);
+      } finally {
+        cleanupFixture(item.root);
+      }
     }
 
     // Seal and activate the new release.
@@ -505,8 +509,8 @@ test("retains active and immediate previous releases while pruning older release
     assert.equal(existsSync(join(fixture.publicRoot, "releases", fixture.releaseID)), true);
     assert.equal(existsSync(join(fixture.publicRoot, "releases", second.releaseID)), false);
     assert.equal(existsSync(join(fixture.publicRoot, "releases", first.releaseID)), false);
-    cleanupFixture(fourth.root);
   } finally {
+    if (fourth) cleanupFixture(fourth.root);
     cleanupFixture(fixture.root);
   }
 });
@@ -636,8 +640,9 @@ test("handles first-ever activation and same-release replay without losing the a
 
 test("same-release replay preserves the previous rollback release and allows subsequent rollback", () => {
   const fixture = createFixture({ activeMarker: false });
+  let releaseB;
   try {
-    const releaseB = createFixture({ sourceCharacter: "d", material: "release B\n" });
+    releaseB = createFixture({ sourceCharacter: "d", material: "release B\n" });
     const execOptions = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
 
     // 1. Activate A for the first time.
@@ -663,16 +668,17 @@ test("same-release replay preserves the previous rollback release and allows sub
       resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current"))),
       join(fixture.publicRoot, "releases", fixture.releaseID, "public"),
     );
-    cleanupFixture(releaseB.root);
   } finally {
+    if (releaseB) cleanupFixture(releaseB.root);
     cleanupFixture(fixture.root);
   }
 });
 
 test("activating another release deletes sealed releases that were never activated", () => {
   const fixture = createFixture();
+  let pending;
   try {
-    const pending = createFixture({ sourceCharacter: "e", material: "pending sealed release\n" });
+    pending = createFixture({ sourceCharacter: "e", material: "pending sealed release\n" });
     cpSync(join(pending.sealedRoot, pending.releaseID), join(fixture.sealedRoot, pending.releaseID), { recursive: true });
     cpSync(join(pending.ossAuditRoot, pending.releaseID), join(fixture.ossAuditRoot, pending.releaseID), { recursive: true });
 
@@ -693,8 +699,8 @@ test("activating another release deletes sealed releases that were never activat
       }),
       /ENOENT/,
     );
-    cleanupFixture(pending.root);
   } finally {
+    if (pending) cleanupFixture(pending.root);
     cleanupFixture(fixture.root);
   }
 });

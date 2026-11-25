@@ -60,7 +60,9 @@ Library catalog 或下载统计，也不授权生产激活。
 任何校验失败都表示 canary 未完成。已在远程写入前落盘的 release→receipt
 身份绑定必须保留；它不是成功收据或激活记录，但会阻止另一个 receipt 在同一
 release 下制造第二个孤儿对象。先保留 sealed release、错误分类和精确 OSS
-version 证据进行诊断；不要改成公共 ACL、关闭加密/版本控制、切换外网 Endpoint
+version 证据进行诊断；注意任何后续非同版本激活都会按 keep-2 策略自动清理未激活
+的 sealed release（见 `docs/operations/henukit-materials-sync.md`），因此排障与
+清理完成前不要触发其他激活。不要改成公共 ACL、关闭加密/版本控制、切换外网 Endpoint
 或注入长期 AccessKey 来绕过失败。
 
 ## 安全清理

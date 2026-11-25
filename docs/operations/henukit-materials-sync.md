@@ -84,6 +84,12 @@ OSS publish 和 Library activation。C0 仍按 authenticated SHA 独立拉取并
 4. `library_committed`：Library owner catalog 已原子提交；
 5. 写入 `ACTIVE_RELEASE`，删除 journal，最后删除 fence。
 
+`prepared` 或 `static_switched` 阶段失败会恢复旧 pointer/marker。`library_running` 结果未知时
+保持 503，并只允许用同一 release ID 和 receipt digest 重试；Library activation 按 release
+identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 Study importer，必须保持
+围栏并人工核对；历史 `database_committed` 只允许完成 marker。不要手工删除 fence、journal 或修改
+`current`，否则会丢失恢复依据。
+
 在 `ACTIVE_RELEASE` 写入且 `activation-journal.json` 与 `.maintenance` 均已删除后，激活脚本会
 自动执行旧 release 轮转清理（keep-2 保留策略）：
 
@@ -103,12 +109,6 @@ OSS publish 和 Library activation。C0 仍按 authenticated SHA 独立拉取并
   任何非 release 命名条目或符号链接（遇到匹配命名的符号链接会向 `stderr` 输出警告并跳过）。
 - **失败行为**：清理属于 best-effort；任何权限或 I/O 失败只向 `stderr` 输出结构化警告并保持退出码
   `0`，不会回滚已提交的激活、不会重新创建 `.maintenance` 围栏，也不会导致上线失败。
-
-`prepared` 或 `static_switched` 阶段失败会恢复旧 pointer/marker。`library_running` 结果未知时
-保持 503，并只允许用同一 release ID 和 receipt digest 重试；Library activation 按 release
-identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 Study importer，必须保持
-围栏并人工核对；历史 `database_committed` 只允许完成 marker。不要手工删除 fence、journal 或修改
-`current`，否则会丢失恢复依据。
 
 若 runner 在 prepare 开始前因 unit/sandbox 故障退出，latest-arrival Store 会把原事件及错误
 保留到 `failed/`，不会把它伪装成成功。修复并部署 unit 后，保持 path 停用，确认
@@ -200,9 +200,12 @@ sudo /usr/local/libexec/henukit/henukit-materials-activate \
   --receipt-sha256 <previous-sealed-receipt-sha256>
 ```
 
-该命令使用相同 lock、fence、journal、catalog 事务和恢复规则。执行前核对 previous release、
-receipt、数据库备份及当前 `ACTIVE_RELEASE`；完成后同时验证资料 URL、Library API catalog 和
-`ACTIVE_RELEASE`。禁止只改 symlink、只跑 SQL 或恢复旧同步脚本。
+该命令使用相同 lock、fence、journal、catalog 事务和恢复规则。执行前必须先确认
+`henukit-materials-runner.service` 的 `MainPID` 为 `0` 且 `henukit-materials-webhook.path`
+已停用（避免自动 keep-2 清理与正在执行中的新 release 发布竞争 `sealed/<id>`），再核对 previous
+release、receipt、数据库备份及当前 `ACTIVE_RELEASE`；完成后同时验证资料 URL、Library API
+catalog 和 `ACTIVE_RELEASE`，再恢复 `henukit-materials-webhook.path`。禁止只改 symlink、只跑
+SQL 或恢复旧同步脚本。
 
 ## 验证
 
