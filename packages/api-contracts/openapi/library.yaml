@@ -308,7 +308,16 @@ paths:
       tags: [Library Submissions]
       operationId: createLibrarySubmissionUploadIntent
       summary: Create a staged student material submission and 10-minute OSS presigned PUT URL
-      description: Requires a verified Portal Session actor forwarded by Portal Gateway. Enforces decimal 100,000,000-byte cap, allowed extensions (pdf, pptx, ppt, docx, md, txt, zip), attribution privacy validation, and binds the presigned PUT URL strictly to submissions/pending/<submission_id>/<safe_filename>.
+      description: >-
+        Requires a verified Portal Session actor forwarded by Portal Gateway.
+        Enforces decimal 100,000,000-byte cap, allowed extensions (pdf, pptx,
+        ppt, docx, md, txt, zip), attribution privacy validation, and binds the
+        presigned PUT URL strictly to
+        submissions/pending/<submission_id>/<safe_filename>. Canonical error
+        codes: SUBMISSION_FILE_TOO_LARGE (400),
+        SUBMISSION_EXTENSION_NOT_ALLOWED (400),
+        SUBMISSION_ATTRIBUTION_INVALID (400),
+        SUBMISSION_DUPLICATE_MATERIAL (409), SUBMISSION_RATE_LIMITED (429).
       security:
         - downloadServiceBasic: []
           downloadServiceSignature: []
@@ -341,8 +350,18 @@ paths:
     post:
       tags: [Library Submissions]
       operationId: finalizeLibrarySubmission
-      summary: Verify staged OSS upload via HeadObject and submit for Console review
-      description: Verifies ownership, HeadObject byte size (<= 100,000,000) and SHA-256, checks duplicate SHA-256 against active catalog and open submissions, and transitions status from uploading to pending_review.
+      summary: Verify staged OSS upload via HeadObject and streaming GetObject SHA-256, then submit for Console review
+      description: >-
+        Verifies ownership, calls internal OSS HeadObject to fail fast on
+        existence and exact Content-Length (1..100,000,000 matching byte_size),
+        then streams the staged object via internal OSS GetObject directly into
+        SHA-256 (bounded at 100,000,001 bytes, zero disk buffering) to verify
+        exact byte_size and sha256 before duplicate checking against the active
+        catalog and open submissions and transitioning status from uploading to
+        pending_review. Canonical error codes: SUBMISSION_OBJECT_NOT_FOUND (400),
+        SUBMISSION_FILE_TOO_LARGE (400), SUBMISSION_DIGEST_MISMATCH (400),
+        SUBMISSION_DUPLICATE_MATERIAL (409), SUBMISSION_INVALID_STATE (409),
+        SUBMISSION_RATE_LIMITED (429).
       security:
         - downloadServiceBasic: []
           downloadServiceSignature: []
@@ -523,6 +542,15 @@ paths:
       tags: [Library Submissions]
       operationId: approveConsoleLibrarySubmission
       summary: Approve a pending submission, normalize metadata, and dispatch upstream GitHub Actions PR workflow
+      description: >-
+        Transitions pending_review to pr_creating, issues a 15-minute single-use
+        ingest_token, and dispatches workflow_dispatch. If the synchronous
+        workflow_dispatch HTTP call fails before returning 2xx, Library
+        immediately transitions the submission to pr_failed with sanitized
+        pr_error. Canonical error codes: SUBMISSION_EXTENSION_NOT_ALLOWED (400),
+        SUBMISSION_ATTRIBUTION_INVALID (400),
+        SUBMISSION_TEXTBOOK_EVIDENCE_REQUIRED (400),
+        SUBMISSION_VERSION_CONFLICT (409), SUBMISSION_INVALID_STATE (409).
       parameters:
         - $ref: "#/components/parameters/SubmissionID"
         - $ref: "#/components/parameters/ActorUserID"
@@ -582,7 +610,16 @@ paths:
     post:
       tags: [Library Submissions]
       operationId: retryConsoleLibrarySubmissionPR
-      summary: Issue a fresh one-time ingest token and re-dispatch PR creation for a pr_failed submission
+      summary: Issue a fresh one-time ingest token and re-dispatch PR creation for a pr_failed or expired pr_creating submission
+      description: >-
+        Permitted when status is pr_failed, or when status is pr_creating and
+        ingest_token_expires_at <= now() (15-minute token expired without a
+        callback). Atomically replaces ingest_token_hash and
+        ingest_token_expires_at; if synchronous workflow_dispatch fails before
+        returning 2xx, transitions immediately to pr_failed with sanitized
+        pr_error. Calling while pr_creating has an unexpired token returns 409
+        SUBMISSION_PR_CREATION_IN_PROGRESS. Also uses
+        SUBMISSION_VERSION_CONFLICT (409) and SUBMISSION_INVALID_STATE (409).
       parameters:
         - $ref: "#/components/parameters/SubmissionID"
         - $ref: "#/components/parameters/ActorUserID"
@@ -634,6 +671,7 @@ paths:
       tags: [Library Leaderboard]
       operationId: createConsoleLibraryContributionSeason
       summary: Create a contributor leaderboard season (at most one active season allowed)
+      description: Returns 409 CONTRIBUTION_SEASON_ACTIVE_CONFLICT if another season is already active.
       parameters:
         - $ref: "#/components/parameters/ActorUserID"
         - $ref: "#/components/parameters/LibraryConsoleManagePermission"
@@ -662,6 +700,7 @@ paths:
       tags: [Library Leaderboard]
       operationId: updateConsoleLibraryContributionSeason
       summary: Update a contributor leaderboard season with optimistic concurrency version
+      description: Returns 409 CONTRIBUTION_SEASON_VERSION_CONFLICT on stale version or CONTRIBUTION_SEASON_ACTIVE_CONFLICT if another season is already active.
       parameters:
         - $ref: "#/components/parameters/SeasonID"
         - $ref: "#/components/parameters/ActorUserID"
@@ -694,15 +733,18 @@ paths:
       summary: Consume a one-time ingest token and return normalized metadata plus a 5-minute read-only OSS GET URL
       description: >-
         External Nginx path is POST https://henukit.cn/api/v1/library/internal/submissions/{id}/ingest-payload
-        (routed directly to Library ahead of the generic /api/v1/library rule).
-        Explicitly excluded from Portal user sessions and Console authentication;
-        requires HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET
-        over the canonical 5-line message with PATH pinned to the exact external
-        path /api/v1/library/internal/submissions/{id}/ingest-payload (no query
-        string). Library verifies against that canonical external path whether or
-        not Nginx rewrites the upstream path before forwarding. Also requires the
-        single-use ingest_token in the request body, atomically consumed on first
-        valid call.
+        (routed directly to library:8095 ahead of the generic /api/v1/library
+        rule and exempt from /srv/materials/.maintenance 503). Explicitly
+        excluded from Portal user sessions and Console authentication; requires
+        HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET over
+        the canonical 5-line message with PATH pinned to the exact external path
+        /api/v1/library/internal/submissions/{id}/ingest-payload (no query
+        string). Library verifies against that canonical external path whether
+        or not Nginx rewrites the upstream path before forwarding. Also requires
+        the single-use ingest_token in the request body, atomically consumed on
+        first valid call. Canonical error codes: SUBMISSION_SIGNATURE_INVALID
+        (401), SUBMISSION_INGEST_TOKEN_INVALID (401),
+        SUBMISSION_INGEST_TOKEN_CONSUMED (409).
       security:
         - submissionHmacSignature: []
       parameters:
@@ -735,13 +777,16 @@ paths:
       summary: Record GitHub Actions PR creation success (pr_open) or failure (pr_failed) idempotently
       description: >-
         External Nginx path is POST https://henukit.cn/api/v1/library/internal/submissions/{id}/pr-callback
-        (routed directly to Library ahead of the generic /api/v1/library rule).
-        Explicitly excluded from Portal user sessions and Console authentication;
-        requires HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET
-        over the canonical 5-line message with PATH pinned to the exact external
-        path /api/v1/library/internal/submissions/{id}/pr-callback (no query
-        string). Library verifies against that canonical external path whether or
-        not Nginx rewrites the upstream path before forwarding.
+        (routed directly to library:8095 ahead of the generic /api/v1/library
+        rule and exempt from /srv/materials/.maintenance 503). Explicitly
+        excluded from Portal user sessions and Console authentication; requires
+        HMAC-SHA256 headers signed with HENUKIT_SUBMISSION_CALLBACK_SECRET over
+        the canonical 5-line message with PATH pinned to the exact external path
+        /api/v1/library/internal/submissions/{id}/pr-callback (no query string).
+        Library verifies against that canonical external path whether or not
+        Nginx rewrites the upstream path before forwarding. Canonical error
+        codes: SUBMISSION_SIGNATURE_INVALID (401), SUBMISSION_INVALID_STATE
+        (409).
       security:
         - submissionHmacSignature: []
       parameters:
@@ -1023,7 +1068,7 @@ components:
         subject: { type: string, minLength: 1, maxLength: 160 }
         material_type: { $ref: "#/components/schemas/CanonicalMaterialType" }
         title: { type: string, minLength: 1, maxLength: 255 }
-        original_filename: { type: string, minLength: 1, maxLength: 255 }
+        original_filename: { type: string, minLength: 1, maxLength: 255, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
         content_type: { type: string, minLength: 1, maxLength: 160 }
         byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }
         sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
@@ -1163,7 +1208,7 @@ components:
         subject: { type: string, minLength: 1, maxLength: 160 }
         material_type: { $ref: "#/components/schemas/CanonicalMaterialType" }
         title: { type: string, minLength: 1, maxLength: 255 }
-        proposed_filename: { type: string, minLength: 1, maxLength: 255 }
+        proposed_filename: { type: string, minLength: 1, maxLength: 255, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
         year: { type: string, maxLength: 64 }
         college: { type: string, maxLength: 120 }
         source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }
@@ -1321,7 +1366,7 @@ components:
           enum: ["复习讲义", "往年真题", "课件", "题库练习", "答案解析", "笔记总结", "电子版教材"]
         material_type: { $ref: "#/components/schemas/CanonicalMaterialType" }
         title: { type: string, minLength: 1, maxLength: 255 }
-        proposed_filename: { type: string, minLength: 1, maxLength: 255 }
+        proposed_filename: { type: string, minLength: 1, maxLength: 255, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
         year: { type: string, maxLength: 64 }
         college: { type: string, maxLength: 120 }
         byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }

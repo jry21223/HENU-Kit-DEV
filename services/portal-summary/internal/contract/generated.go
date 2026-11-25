@@ -1,4 +1,4 @@
-// Code generated from portal-summary.yaml and console-gateway.yaml (SHA256 ae3417b903cf525ad19e4ecc8a86afca5ba8ecb335f8e98b241e1db11e2a3cf0); DO NOT EDIT.
+// Code generated from portal-summary.yaml and console-gateway.yaml (SHA256 a16b4cd810da9c637fa69a1e89d86c443c2233b6969c91ace756bb562a34903c); DO NOT EDIT.
 package contract
 
 import (
@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	ContractSHA256             = "ae3417b903cf525ad19e4ecc8a86afca5ba8ecb335f8e98b241e1db11e2a3cf0"
+	ContractSHA256             = "a16b4cd810da9c637fa69a1e89d86c443c2233b6969c91ace756bb562a34903c"
 	ErrorDependencyUnavailable = "DEPENDENCY_UNAVAILABLE"
 	ErrorInvalidOwnerSummary   = "INVALID_OWNER_SUMMARY"
 	ErrorInvalidServiceAuth    = "INVALID_SERVICE_AUTH"

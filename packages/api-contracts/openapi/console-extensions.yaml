@@ -617,7 +617,11 @@ paths:
   /api/v1/library/submissions/{id}/retry-pr:
     post:
       operationId: retryLibrarySubmissionPRExtension
-      summary: Retry PR creation for a pr_failed submission with optimistic concurrency version
+      summary: Retry PR creation for a pr_failed or expired pr_creating submission with optimistic concurrency version
+      description: >-
+        Permitted from pr_failed, or from pr_creating once
+        ingest_token_expires_at <= now(); returns 409
+        SUBMISSION_PR_CREATION_IN_PROGRESS while an unexpired token is active.
       security:
         - consoleSession: []
       x-permission: library.review
@@ -3099,7 +3103,7 @@ components:
         subject: { type: string }
         material_type: { type: string, enum: [handout, exam, slides, exercise, answer, note, textbook] }
         title: { type: string }
-        proposed_filename: { type: string }
+        proposed_filename: { type: string, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
         year: { type: string }
         college: { type: string }
         source_type: { type: string, enum: [teacher-courseware, teacher-handout, course-group, student-recall, community-note, personal-note, doc-converted, other] }

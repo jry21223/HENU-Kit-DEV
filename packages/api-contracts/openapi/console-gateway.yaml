@@ -586,8 +586,15 @@ paths:
     post:
       tags: [Library]
       operationId: retryConsoleLibrarySubmissionPR
-      summary: Retry PR creation for a pr_failed submission with optimistic concurrency version
-      description: Requires library.review in Library product Scope (ADR-0061).
+      summary: Retry PR creation for a pr_failed or expired pr_creating submission with optimistic concurrency version
+      description: >-
+        Requires library.review in Library product Scope (ADR-0061). Permitted
+        from pr_failed, or from pr_creating once ingest_token_expires_at <=
+        now(). Returns 409 SUBMISSION_PR_CREATION_IN_PROGRESS if pr_creating
+        still has an unexpired token, SUBMISSION_VERSION_CONFLICT on stale
+        version, or SUBMISSION_INVALID_STATE otherwise. If synchronous
+        workflow_dispatch fails before 2xx, transitions immediately to
+        pr_failed.
       security: [{ consoleSession: [] }]
       parameters:
         - $ref: "#/components/parameters/LibrarySubmissionID"
@@ -2312,7 +2319,7 @@ components:
         subject: { type: string, minLength: 1, maxLength: 160 }
         material_type: { $ref: "#/components/schemas/LibraryCanonicalMaterialType" }
         title: { type: string, minLength: 1, maxLength: 255 }
-        proposed_filename: { type: string, minLength: 1, maxLength: 255 }
+        proposed_filename: { type: string, minLength: 1, maxLength: 255, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
         year: { type: string, maxLength: 64 }
         college: { type: string, maxLength: 120 }
         source_type: { $ref: "#/components/schemas/LibrarySubmissionSourceType" }

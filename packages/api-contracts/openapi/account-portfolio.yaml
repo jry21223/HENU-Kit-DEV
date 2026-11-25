@@ -725,8 +725,10 @@ paths:
         over the dedicated 5-line canonical message:
         POST\n/api/v1/internal/notifications\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>.
         Idempotent on (source_service, source_event_id), returning 201 on first
-        creation and 200 on replay. Transactionally initializes missing default
-        Account Portfolio rows for the target user_id.
+        creation and 200 on replay. Invalid credentials or signature return 401
+        with error.code=INTERNAL_NOTIFY_UNAUTHORIZED. Transactionally
+        initializes missing default Account Portfolio rows for the target
+        user_id.
       security:
         - internalNotifyBasic: []
           internalNotifySignature: []
@@ -1089,7 +1091,7 @@ components:
         kind: { type: string }
         ticket_id: { type: string, format: uuid }
         ticket_reference: { type: string, pattern: '^HKT-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }
-        action_href: { type: string, maxLength: 512 }
+        action_href: { type: string, maxLength: 512, pattern: '^/(?:[^/\\][^\\]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//) and backslashes are disallowed." }
         read_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
     NotificationEnvelope:
@@ -1113,7 +1115,7 @@ components:
         kind: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z][a-z0-9_.-]{0,79}$' }
         title: { type: string, minLength: 1, maxLength: 160 }
         body: { type: string, minLength: 1, maxLength: 2000 }
-        action_href: { type: string, minLength: 1, maxLength: 512, pattern: '^/' }
+        action_href: { type: string, minLength: 1, maxLength: 512, pattern: '^/(?:[^/\\][^\\]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//) and backslashes are disallowed." }
     InternalNotificationEnvelope:
       type: object
       required: [data, request_id]

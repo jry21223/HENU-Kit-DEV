@@ -52,16 +52,16 @@ _Avoid_: 公开对象前缀、永久暂存地址、突破 100 MiB GitHub 红线
 _Avoid_: 长效 API Key、Workflow 输入明文 URL
 
 **Contribution Event**:
-写入不可变追加账本 `library_contribution_events` 的单条贡献记分（`+1` `published`）或撤下冲销（`-1` `removed_after_publish`）事实；仅在 `ActivatePublicRelease` 事务内按精确 `sha256` 与 `(submission_id, reason, release_id)` 唯一约束原子写入。
-_Avoid_: 可修改积分余额、审核通过即记分、重复激活重复记分
+写入不可变追加账本 `library_contribution_events` 的单条贡献记分（`+1` `published` / `republished`）或撤下冲销（`-1` `removed_after_publish`）事实；仅在 `ActivatePublicRelease` 事务内按精确 `sha256`、基于 `(submission_id, activation_event_id)` 唯一约束（关联 `library_public_release_activation_events(id)`）做状态对账原子写入，且所有冲销与重发布事件均沿用首次发布时钉住的 `submission.season_id`。
+_Avoid_: 可修改积分余额、审核通过即记分、重复激活重复记分、用 `(submission_id, reason, release_id)` 唯一约束阻断回滚后再激活
 
 **Contribution Season**:
-由 Console `library.manage` 配置的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；赛季榜与总榜/历史致谢墙分离。
-_Avoid_: 永久赛季、历史致谢占用当期奖品名额
+由 Console `library.manage` 配置的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；首次 `pr_open -> published` 按 `status='active' AND starts_at <= activated_at < ends_at` 归属并钉住 `season_id`（无覆盖赛季时为 `NULL`，仅计入总榜），赛季榜与总榜/历史致谢墙分离。
+_Avoid_: 永久赛季、历史致谢占用当期奖品名额、跨赛季冲销扣减
 
 **Anonymous Contributor Handle**:
-当投稿选择 `attribution_mode=anonymous` 时，公开排行榜展示的服务端加盐派生脱敏代号 `匿名同学 #xxxx`（由 `user_id` 派生 4 位十六进制）；`manifest.json` 省略其 `attribution`，获奖后通过站内通知私下领奖。
-_Avoid_: 暴露 `user_id`、邮箱前缀、从 Git 作者推断署名
+当投稿选择 `attribution_mode=anonymous` 时，公开排行榜展示的服务端加盐派生脱敏代号 `匿名同学 #xxxx`（由 `user_id` 派生 4 位十六进制）；每个 `user_id` 在同一榜单范围至多占一行，只要该范围内当前净计分（`SUM(delta) > 0`）的投稿中存在任一条匿名投稿，整行即以 `匿名同学 #xxxx` 展示；`manifest.json` 省略其 `attribution`，获奖后通过站内通知私下领奖。
+_Avoid_: 暴露 `user_id`、邮箱前缀、从 Git 作者推断署名、混投时通过实名昵称反推匿名投稿
 
 **Notification Outbox**:
 Library 数据库内与审核/激活同一事务落盘的可靠发件箱表 `library_notification_outbox`，负责以幂等重试方式向 `services/account-portfolio` 投递投稿状态通知，避免下游短暂不可用阻塞审核或发布激活。
@@ -141,11 +141,15 @@ for short-lived private `submissions/pending/` staging PUT/GET URLs), and
 ADR-0039 canonical-type and safety rules (submissions allow only the 7
 publishable types and reject `待复核资料` and `unknown-reviewing`).
 Library issues short-lived presigned `PUT` URLs into `submissions/pending/`,
-verifies finalized uploads via OSS `HeadObject`, exposes Console review and
+verifies finalized uploads via OSS `HeadObject` (existence + `Content-Length`)
+followed by bounded streaming `GetObject` SHA-256 verification (`100,000,001`-byte
+limit, zero disk buffering), exposes Console review and
 season management under Scope `library` (`library.read`/`library.review`/`library.manage`),
 serves isolated HMAC-authenticated ingest/callback routes for
 `HENU-Final-Review/.github/workflows/ingest-submission.yml` (signing and
-verifying the canonical external path `/api/v1/library/internal/submissions/{id}/{ingest-payload|pr-callback}`),
-converges `pr_open` submissions and append-only `+1`/`-1` contribution events inside
+verifying the canonical external path `/api/v1/library/internal/submissions/{id}/{ingest-payload|pr-callback}`,
+exempt from `/srv/materials/.maintenance` 503 on `henukit.cn`),
+converges `pr_open`/`published` submissions and append-only `+1`/`-1`
+contribution events (`UNIQUE (submission_id, activation_event_id)`) inside
 `ActivatePublicRelease`, and delivers submission status notifications to Account
 Portfolio asynchronously through `library_notification_outbox`.

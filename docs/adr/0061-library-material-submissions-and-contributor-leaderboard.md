@@ -37,10 +37,13 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
     threshold.
   - Extension allowlist: `pdf`, `pptx`, `ppt`, `docx`, `md`, `txt`, `zip`.
 - **Finalize verification**: After upload, the browser calls `finalize`; Library
-  verifies the staged object via internal OSS `HeadObject` (confirming exact
-  key, byte size `1..100,000,000`, and SHA-256) and checks for duplicates
-  against the active catalog and open submissions before transitioning the
-  submission to `pending_review`.
+  first calls internal OSS `HeadObject` to fail fast on object existence and
+  exact `Content-Length` (`1..100,000,000` matching declared `byte_size`), then
+  streams the staged object via internal OSS `GetObject` directly into
+  `sha256.New()` (`io.LimitReader` bounded at `100,000,001` bytes, zero disk
+  buffering) to independently verify exact `byte_size` and `sha256` before
+  checking duplicates against the active catalog and open submissions and
+  transitioning the submission to `pending_review`.
 - **ADR-0031 amendment scope**:
   - **Preserved**: Every published public material remains strictly
     download-only via Library's short-lived OSS `GET` grant (no in-browser
@@ -53,10 +56,14 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
        presigned OSS `PUT` URL bound strictly to the submitter's own staged
        object `submissions/pending/<submission_id>/<safe_filename>` (never
        persisted or logged by Portal).
-    2. The Console review flow (`library.review`) receives a 60-second
+    2. During `finalize`, Library performs an internal backend `GetObject`
+       stream-hash over the private `submissions/pending/` object (bounded at
+       `100,000,001` bytes, zero disk buffering) strictly to verify SHA-256 and
+       byte size; it never stores, converts, or previews the bytes.
+    3. The Console review flow (`library.review`) receives a 60-second
        read-only OSS `GET` download grant for a staged object solely for
        offline review inspection (still download-only, no online preview).
-    3. The GitHub Actions ingestion workflow receives a 5-minute read-only OSS
+    4. The GitHub Actions ingestion workflow receives a 5-minute read-only OSS
        `GET` URL for the staged object via `ingest-payload`.
 
 ### 2. Submission State Machine, Publishable Types, and Console Review
@@ -66,6 +73,18 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   with terminal/recoverable branches `withdrawn` (by submitter before approval),
   `rejected` (by reviewer with mandatory `review_note`), and `pr_failed`
   (retryable by reviewer via `retry-pr`).
+- **Stuck `pr_creating` prevention and recovery**:
+  - If the synchronous GitHub `workflow_dispatch` HTTP call fails before
+    returning `2xx` during `approve` or `retry-pr`, Library immediately
+    transitions the submission to `pr_failed` with a sanitized `pr_error`
+    instead of leaving it stuck in `pr_creating`.
+  - `POST /api/v1/console/submissions/{id}/retry-pr` is permitted from
+    `pr_failed`, **or** from `pr_creating` once
+    `ingest_token_expires_at <= now()` (the 15-minute ingest token has expired
+    without receiving a callback); retrying atomically replaces
+    `ingest_token_hash` and `ingest_token_expires_at`. Calling `retry-pr` while
+    in `pr_creating` with an unexpired token returns `409`
+    (`SUBMISSION_PR_CREATION_IN_PROGRESS`).
 - **Publishable types and `material_type` ↔ `role` mapping**: Submissions may
   target only the 7 publishable canonical types (never `待复核资料`, which
   ADR-0029 and ADR-0039 exclude from activation), with the exact one-to-one
@@ -117,9 +136,15 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
     (Library upstream path: `POST /api/v1/internal/submissions/{id}/ingest-payload`)
   - `POST https://henukit.cn/api/v1/library/internal/submissions/{id}/pr-callback`
     (Library upstream path: `POST /api/v1/internal/submissions/{id}/pr-callback`)
-- **Ingress routing requirement**: Nginx must configure dedicated routes for
-  these two exact paths directly to `services/library`, matched ahead of the
-  generic `^/api/v1/library(?:/|$)` rule that forwards to `portal-gateway`.
+- **Ingress routing requirement and maintenance-fence exemption**: Nginx on
+  `henukit.cn` (never `console.henukit.cn`) must configure dedicated routes for
+  the two exact paths
+  `POST /api/v1/library/internal/submissions/<uuid>/(ingest-payload|pr-callback)`
+  directly to `library:8095`, matched ahead of the generic
+  `^/api/v1/library(?:/|$)` rule that forwards to `portal-gateway`. These two
+  exact routes are **exempt from `/srv/materials/.maintenance` 503** because
+  they touch only staged submission rows and never serve public catalog
+  snapshots or public downloads (wired and verified in T4 / `#665`).
 - These routes are explicitly excluded from Portal user session authentication
   and Console service authentication. They authenticate exclusively via a
   dedicated shared HMAC-SHA256 secret (`HENUKIT_SUBMISSION_CALLBACK_SECRET`)
@@ -144,9 +169,13 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   `manifest.json` entry, runs the authoritative repository scripts
   (`refresh-manifest-metadata.mjs --write`, `update-readme.mjs`,
   `validate-materials.mjs`, `audit-material-duplicates.py .`), commits on branch
-  `submission/<short-id>`, opens a Pull Request containing
-  `Submission-ID: <uuid>` and `SHA-256: <hex>`, and reports `pr_open` (or
-  sanitized `pr_failed` on failure) to `pr-callback`.
+  `submission/<submission_id>` (full canonical lowercase UUID), opens a Pull
+  Request containing `Submission-ID: <uuid>`, `SHA-256: <hex>`, and the
+  ingestion workflow run URL, and reports `pr_open` (or sanitized `pr_failed`
+  on failure) to `pr-callback`. Because PRs opened with `GITHUB_TOKEN` do not
+  trigger GitHub `pull_request` workflows, the ingestion run itself executes the
+  full authoritative validation suite on the exact PR commit and links its run
+  URL in the PR body.
 
 ### 4. Attribution and Privacy Boundary
 
@@ -161,6 +190,18 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   non-reversible handle `匿名同学 #xxxx` (4 lowercase hex characters derived from
   `user_id` with an independent server-side salt). Prize winners claim awards
   privately through in-app notifications without exposing real identity.
+- **Mixed named + anonymous leaderboard privacy rule**: Each `user_id` holds at
+  most one row per leaderboard scope (`season_rankings` / `all_time_rankings`),
+  preventing a single contributor from claiming multiple Top-3 slots. Over that
+  user's **currently net-credited (`SUM(delta) > 0`) submissions** in that
+  scope:
+  - If **any** net-credited submission has `attribution_mode = 'anonymous'`, the
+    row displays `is_anonymous = true` and `display_name = 匿名同学 #xxxx` so
+    anonymous contributions can never be linked to a public handle.
+  - Otherwise (all net-credited submissions in that scope are `named`), the row
+    displays `is_anonymous = false` and `display_name` = the
+    `public_display_name` of their most recently credited `named` submission in
+    that scope.
 
 ### 5. Activation-Anchored Scoring, Reversal, and Seasonal Leaderboard
 
@@ -173,19 +214,56 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
     `authorized-redistribution` + non-empty `sourceNote`, and historical
     whitelist enforcement) remain strictly enforced in both upstream CI and
     Library activation.
-  - Inside the atomic `ActivatePublicRelease` transaction, Library reconciles
-    `pr_open` submissions whose `sha256` appears in the newly activated catalog:
-    each match transitions to `published` and appends a `+1` event
-    (`reason='published'`) to the append-only `library_contribution_events`
-    table (unique on `(submission_id, reason, release_id)` for replay safety).
-  - If a previously credited material is removed from a subsequent active
-    release, activation appends a `-1` reversal event
-    (`reason='removed_after_publish'`).
+  - `library_contribution_events` enforces **`UNIQUE (submission_id, activation_event_id)`**,
+    where `activation_event_id` references
+    `library_public_release_activation_events(id)` (every forward activation,
+    rollback, or re-activation creates a distinct activation event).
+  - **State-based reconciliation inside every atomic `ActivatePublicRelease` transaction**:
+    - Let active catalog SHA-256 set = `library_public_material_snapshots` of
+      the newly activated release.
+    - For every submission with `status IN ('pr_open', 'published')`, compute
+      its current net balance `net = COALESCE(SUM(delta), 0)` (always `0` or
+      `1`):
+      - If `sha256` **is** in the active catalog and `net == 0`:
+        - If `status == 'pr_open'`: transition `status -> 'published'`, set
+          `published_release_id`, `published_material_id`,
+          `published_at = COALESCE(published_at, activated_at)`, pin `season_id`
+          per the season crediting rule below, append `+1` (`reason='published'`,
+          `activation_event_id`, `release_id`, `season_id`), and enqueue one
+          `submission_published` row in `library_notification_outbox`.
+        - If `status == 'published'` (previously removed or rolled back, now
+          restored): update `published_release_id` and `published_material_id`,
+          append `+1` (`reason='republished'`, `activation_event_id`,
+          `release_id`, pinned `submission.season_id`), and do **not** emit a
+          duplicate `submission_published` notification.
+      - If `sha256` is **not** in the active catalog and `net == 1`:
+        - Append `-1` (`reason='removed_after_publish'`, `activation_event_id`,
+          `release_id`, pinned `submission.season_id`); keep
+          `submission.status = 'published'`.
+    - Invariant: across arbitrary rollbacks and re-activations, a published
+      submission has net score `1` if and only if its `sha256` is present in the
+      currently active release, else `0`.
+- **Season crediting and reversal rule**:
+  - On a submission's first `pr_open -> published` transition, credit it to the
+    single `active` season whose `[starts_at, ends_at)` window contains
+    `activated_at` (`status = 'active' AND starts_at <= activated_at AND activated_at < ends_at`),
+    or `NULL` if no active season covers `activated_at` (it still counts on the
+    All-Time leaderboard).
+  - Pin that `season_id` (nullable) onto `library_submissions.season_id` and
+    record it on the initial `+1` event.
+  - All subsequent `-1` (`removed_after_publish`) or `+1` (`republished`) events
+    for that submission must use its pinned `submission.season_id`, ensuring
+    rollbacks and removals adjust the originally credited season and never
+    deduct from a later season.
+  - Seasonal rankings aggregate `library_contribution_events WHERE season_id = $active_season_id`.
 - **Ranking rules**:
   - Equal weight (`1` valid active material = `+1` net point). Only contributors
-    with net `SUM(delta) > 0` appear on leaderboards.
-  - Ties break by earlier timestamp of reaching the current score
-    (`MAX(created_at) FILTER (WHERE delta = 1)` ascending).
+    with net `SUM(delta) > 0` appear on leaderboards, with at most one row per
+    `user_id` per scope (applying the mixed named/anonymous privacy rule in §4).
+  - Ties break by ascending `last_credited_at`, defined as the maximum
+    `created_at` among the latest `+1` (`delta = 1`) events of the contributor's
+    **currently net-credited (`SUM(delta) > 0`) submissions** in that scope
+    (ignoring reversed `net = 0` submissions).
   - `library_contribution_seasons` enforces at most one `active` season via a
     partial unique index. The active season leaderboard tracks current-season
     Top-3 prize eligibility; the all-time leaderboard and historical
@@ -217,11 +295,44 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   Account Portfolio rows when the recipient user has not yet visited Account
   Center.
 
+### 7. Canonical Error Code Catalog
+
+All services and gateways in this flow use the following stable `error.code` values:
+
+| `error.code` | HTTP | Applies to |
+| --- | --- | --- |
+| `SUBMISSION_FILE_TOO_LARGE` | 400 | Upload intent / finalize (`byte_size > 100,000,000`) |
+| `SUBMISSION_EXTENSION_NOT_ALLOWED` | 400 | Upload intent / Console approve filename extension outside allowlist |
+| `SUBMISSION_ATTRIBUTION_INVALID` | 400 | Invalid attribution mode/role or disallowed contact details in `public_display_name` |
+| `SUBMISSION_TEXTBOOK_EVIDENCE_REQUIRED` | 400 | Textbook approval missing `review_status=verified`, `license_status=authorized-redistribution`, or non-empty `source_note` |
+| `SUBMISSION_OBJECT_NOT_FOUND` | 400 | `finalize` or `download-grant` when staged OSS object does not exist |
+| `SUBMISSION_DIGEST_MISMATCH` | 400 | `finalize` stream-hash SHA-256 or byte size mismatch against declared values |
+| `SUBMISSION_DUPLICATE_MATERIAL` | 409 | Duplicate SHA-256 against active public catalog or open submission |
+| `SUBMISSION_VERSION_CONFLICT` | 409 | Stale optimistic concurrency `version` on withdraw/approve/reject/retry-pr |
+| `SUBMISSION_INVALID_STATE` | 409 | Action not permitted in the submission's current lifecycle state |
+| `SUBMISSION_PR_CREATION_IN_PROGRESS` | 409 | `retry-pr` called while `pr_creating` still has an unexpired `ingest_token` |
+| `CONTRIBUTION_SEASON_ACTIVE_CONFLICT` | 409 | Attempt to create or activate a second concurrent `active` season |
+| `CONTRIBUTION_SEASON_VERSION_CONFLICT` | 409 | Stale optimistic concurrency `version` on season `PATCH` |
+| `SUBMISSION_SIGNATURE_INVALID` | 401 | Invalid/expired/replayed HMAC headers on `ingest-payload` or `pr-callback` |
+| `SUBMISSION_INGEST_TOKEN_INVALID` | 401 | Unknown or expired `ingest_token` on `ingest-payload` |
+| `SUBMISSION_INGEST_TOKEN_CONSUMED` | 409 | Previously consumed `ingest_token` replayed on `ingest-payload` |
+| `SUBMISSION_RATE_LIMITED` | 429 | Student upload-intent or finalize rate limit exceeded |
+| `INTERNAL_NOTIFY_UNAUTHORIZED` | 401 | Invalid/non-allowlisted keyring credentials or HMAC signature on `POST /api/v1/internal/notifications` |
+
 ## Consequences
 
 - Maintaining `HENU-Final-Review` as the sole source of truth preserves full
   Git auditability, existing release sealing, and rollback guarantees without
   duplicating publication logic.
+- **Console review approval is the irreversible copyright and privacy (PII)
+  gate**: approving a submission publishes the staged file into a public Pull
+  Request on `jry21223/HENU-Final-Review`, and GitHub retains
+  `refs/pull/<n>/head` even after a PR is closed. Reviewers must complete
+  content, copyright, and PII verification before clicking approve.
+- Because PRs opened with `GITHUB_TOKEN` do not trigger GitHub `pull_request`
+  workflows, the ingestion workflow runs the complete authoritative validation
+  suite on the exact PR commit and records its run URL in the PR body for
+  maintainers to audit before merging.
 - Separating OSS staging (`submissions/pending/`), one-time ingest tokens, and
   dedicated HMAC / internal-notification keyrings limits blast radius across
   browser, GitHub Actions, Library, and Account Portfolio boundaries.

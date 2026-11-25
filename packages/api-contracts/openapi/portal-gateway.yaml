@@ -239,6 +239,11 @@ paths:
     post:
       operationId: createPortalLibrarySubmissionUploadIntent
       summary: Create a staged Library submission and 10-minute OSS presigned PUT URL
+      description: >-
+        Canonical error codes: SUBMISSION_FILE_TOO_LARGE (400),
+        SUBMISSION_EXTENSION_NOT_ALLOWED (400),
+        SUBMISSION_ATTRIBUTION_INVALID (400),
+        SUBMISSION_DUPLICATE_MATERIAL (409), SUBMISSION_RATE_LIMITED (429).
       security:
         - portalSession: []
       parameters:
@@ -271,6 +276,14 @@ paths:
     post:
       operationId: finalizePortalLibrarySubmission
       summary: Finalize a staged Library submission after OSS upload completes
+      description: >-
+        Verifies staged object existence and Content-Length via internal OSS
+        HeadObject followed by streaming GetObject SHA-256 verification
+        (100,000,001-byte limit, zero disk buffering) before duplicate checking
+        and queueing for Console review. Canonical error codes:
+        SUBMISSION_OBJECT_NOT_FOUND (400), SUBMISSION_FILE_TOO_LARGE (400),
+        SUBMISSION_DIGEST_MISMATCH (400), SUBMISSION_DUPLICATE_MATERIAL (409),
+        SUBMISSION_INVALID_STATE (409), SUBMISSION_RATE_LIMITED (429).
       security:
         - portalSession: []
       parameters:
@@ -1358,6 +1371,8 @@ components:
         action_href:
           type: string
           maxLength: 512
+          pattern: '^/(?:[^/\\][^\\]*)?$'
+          description: "Same-origin relative Portal path; protocol-relative URLs (//) and backslashes are disallowed."
         read_at:
           type: string
           format: date-time
@@ -1862,7 +1877,7 @@ components:
         subject: { type: string, minLength: 1, maxLength: 160 }
         material_type: { type: string, enum: [handout, exam, slides, exercise, answer, note, textbook] }
         title: { type: string, minLength: 1, maxLength: 255 }
-        original_filename: { type: string, minLength: 1, maxLength: 255 }
+        original_filename: { type: string, minLength: 1, maxLength: 255, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
         content_type: { type: string, minLength: 1, maxLength: 160 }
         byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }
         sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
