@@ -87,3 +87,36 @@ func TestPointCursorKeyFromEnvRequiresAnIndependentStrongAESKey(t *testing.T) {
 		})
 	}
 }
+
+func TestOptionalClientFromEnvHandlesInternalNotifyKeyring(t *testing.T) {
+	for _, name := range []string{
+		"ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID",
+		"ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_KEY_ID",
+		"ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET",
+		"ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET",
+	} {
+		t.Setenv(name, "")
+	}
+	id, keys, err := optionalClientFromEnv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY", "internal notification")
+	if err != nil || id != "" || keys != nil {
+		t.Fatalf("unconfigured = (%q, %v, %v), want empty/nil/nil", id, keys, err)
+	}
+
+	t.Setenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID", "library-internal-notifier")
+	if _, _, err := optionalClientFromEnv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY", "internal notification"); err == nil {
+		t.Fatal("partial internal-notify config accepted")
+	}
+
+	t.Setenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_KEY_ID", "internal-notify-key-1")
+	t.Setenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET", "replace-internal-notify-placeholder-secret")
+	t.Setenv("ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET", "1")
+	if _, _, err := optionalClientFromEnv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY", "internal notification"); err == nil {
+		t.Fatal("placeholder secret accepted when strong secret required")
+	}
+
+	t.Setenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET", "correct-horse-battery-staple-with-entropy-123")
+	id, keys, err = optionalClientFromEnv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY", "internal notification")
+	if err != nil || id != "library-internal-notifier" || keys["internal-notify-key-1"] == "" {
+		t.Fatalf("valid config = (%q, %v, %v)", id, keys, err)
+	}
+}
