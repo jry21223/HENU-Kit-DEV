@@ -332,9 +332,11 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
     with `X-Timestamp` (Unix seconds, 5-minute replay window) and `X-Nonce`
     (unpadded base64url of 24 random bytes, deduplicated per `client_id`).
 - Delivery is idempotent on `(source_service, source_event_id)` returning `201`
-  on first write and `200` on replay, and transactionally initializes default
-  Account Portfolio rows when the recipient user has not yet visited Account
-  Center.
+  on first write and `200` on same-user replay (returning the original stored
+  notification unchanged), rejecting cross-user reuse of an existing
+  `(source_service, source_event_id)` with `409 INTERNAL_NOTIFICATION_CONFLICT`,
+  and transactionally initializing default Account Portfolio rows when the
+  recipient user has not yet visited Account Center.
 
 ### 7. Canonical Error Code Catalog
 
@@ -359,6 +361,7 @@ All services and gateways in this flow use the following stable `error.code` val
 | `SUBMISSION_INGEST_TOKEN_CONSUMED` | 409 | Previously consumed `ingest_token` replayed on `ingest-payload` |
 | `SUBMISSION_RATE_LIMITED` | 429 | Per-user, per-operation Redis rate limit enforced by `services/library` (passed through by `services/portal-gateway`) on `upload-intents` and `finalize` |
 | `INTERNAL_NOTIFY_UNAUTHORIZED` | 401 | Invalid/non-allowlisted keyring credentials or HMAC signature on `POST /api/v1/internal/notifications` |
+| `INTERNAL_NOTIFICATION_CONFLICT` | 409 | Cross-user reuse of an existing `(source_service, source_event_id)` on `POST /api/v1/internal/notifications` |
 
 ## Consequences
 
