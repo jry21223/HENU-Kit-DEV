@@ -21,25 +21,38 @@ import (
 var requestIDPattern = regexp.MustCompile(`^req_[A-Za-z0-9_-]+$`)
 
 type Config struct {
-	Database         *pgxpool.Pool
-	Redis            redis.UniversalClient
-	ClientID         string
-	Keys             map[string]string
-	HTTPClient       *http.Client
-	DownloadClientID string
-	DownloadKeys     map[string]string
-	DownloadStore    DownloadObjectStore
+	Database                 *pgxpool.Pool
+	Redis                    redis.UniversalClient
+	ClientID                 string
+	Keys                     map[string]string
+	HTTPClient               *http.Client
+	DownloadClientID         string
+	DownloadKeys             map[string]string
+	DownloadStore            DownloadObjectStore
+	SubmissionStore          SubmissionObjectStore
+	WorkflowDispatcher       WorkflowDispatcher
+	SubmissionCallbackSecret string
+	LeaderboardSalt          string
+	ExposeCatalogAttribution bool
+	RateLimits               *SubmissionRateLimitConfig
+	Now                      func() time.Time
 }
 
 type service struct {
-	database         *pgxpool.Pool
-	redis            redis.UniversalClient
-	clientID         string
-	keys             map[string]string
-	now              func() time.Time
-	downloadClientID string
-	downloadKeys     map[string]string
-	downloadStore    DownloadObjectStore
+	database                 *pgxpool.Pool
+	redis                    redis.UniversalClient
+	clientID                 string
+	keys                     map[string]string
+	now                      func() time.Time
+	downloadClientID         string
+	downloadKeys             map[string]string
+	downloadStore            DownloadObjectStore
+	submissionStore          SubmissionObjectStore
+	workflowDispatcher       WorkflowDispatcher
+	submissionCallbackSecret string
+	leaderboardSalt          string
+	exposeCatalogAttribution bool
+	rateLimits               SubmissionRateLimitConfig
 }
 
 type actor struct{ userID, permission string }
@@ -63,7 +76,36 @@ func New(config Config) (http.Handler, error) {
 	if keyRingsOverlap(config.Keys, config.DownloadKeys) {
 		return nil, errors.New("library download service secret must be independent")
 	}
-	h := &service{database: config.Database, redis: config.Redis, clientID: config.ClientID, keys: config.Keys, now: time.Now, downloadClientID: config.DownloadClientID, downloadKeys: config.DownloadKeys, downloadStore: config.DownloadStore}
+	nowFn := config.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	subStore := config.SubmissionStore
+	if subStore == nil {
+		if store, ok := config.DownloadStore.(SubmissionObjectStore); ok {
+			subStore = store
+		}
+	}
+	rateLimits := defaultSubmissionRateLimits()
+	if config.RateLimits != nil {
+		rateLimits = *config.RateLimits
+	}
+	h := &service{
+		database:                 config.Database,
+		redis:                    config.Redis,
+		clientID:                 config.ClientID,
+		keys:                     config.Keys,
+		now:                      nowFn,
+		downloadClientID:         config.DownloadClientID,
+		downloadKeys:             config.DownloadKeys,
+		downloadStore:            config.DownloadStore,
+		submissionStore:          subStore,
+		workflowDispatcher:       config.WorkflowDispatcher,
+		submissionCallbackSecret: strings.TrimSpace(config.SubmissionCallbackSecret),
+		leaderboardSalt:          strings.TrimSpace(config.LeaderboardSalt),
+		exposeCatalogAttribution: config.ExposeCatalogAttribution,
+		rateLimits:               rateLimits,
+	}
 	router := chi.NewRouter()
 	router.Use(h.requestContext)
 	router.Get(contract.HealthRoute, func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +118,15 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(contract.WorkspaceRoute, h.workspace)
 		protected.Post(contract.CommandRoute, h.command)
 		protected.Get(contract.OperationRoute, h.operationStatus)
+		protected.Get(consoleSubmissionsRoute, h.listConsoleSubmissions)
+		protected.Get(consoleSubmissionDetailRoute, h.getConsoleSubmission)
+		protected.Post(consoleSubmissionDownloadGrantRoute, h.createConsoleSubmissionDownloadGrant)
+		protected.Post(consoleSubmissionApproveRoute, h.approveConsoleSubmission)
+		protected.Post(consoleSubmissionRejectRoute, h.rejectConsoleSubmission)
+		protected.Post(consoleSubmissionRetryPRRoute, h.retryConsoleSubmissionPR)
+		protected.Get(consoleContributionSeasonsRoute, h.listConsoleContributionSeasons)
+		protected.Post(consoleContributionSeasonsRoute, h.createConsoleContributionSeason)
+		protected.Patch(consoleContributionSeasonUpdateRoute, h.updateConsoleContributionSeason)
 	})
 	router.Group(func(download chi.Router) {
 		download.Use(h.authenticateDownload)
@@ -84,7 +135,16 @@ func New(config Config) (http.Handler, error) {
 		download.Post(contract.DownloadStartRoute, h.startPublicDownload)
 		download.Get(contract.GlobalDownloadAggregateRoute, h.globalDownloadAggregate)
 		download.Get(contract.MaterialDownloadAggregateRoute, h.materialDownloadAggregate)
+		download.Get(publicLeaderboardRoute, h.publicLeaderboard)
+		download.Post(submissionUploadIntentsRoute, h.createSubmissionUploadIntent)
+		download.Post(submissionFinalizeRoute, h.finalizeSubmission)
+		download.Get(submissionMineRoute, h.listMySubmissions)
+		download.Post(submissionWithdrawRoute, h.withdrawSubmission)
 	})
+	// Isolated GitHub Actions ingestion & callback routes: strictly excluded
+	// from Portal and Console service authentication.
+	router.Post(internalSubmissionIngestPayloadRoute, h.authenticateSubmissionCallback("ingest-payload", h.consumeInternalSubmissionIngestPayload))
+	router.Post(internalSubmissionPRCallbackRoute, h.authenticateSubmissionCallback("pr-callback", h.recordInternalSubmissionPRCallback))
 	return router, nil
 }
 

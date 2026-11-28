@@ -270,17 +270,38 @@ type ossReleaseCommitAsset struct {
 }
 
 type activatedMaterial struct {
-	MaterialID      uuid.UUID `json:"material_id"`
-	Subject         string    `json:"subject"`
-	Role            string    `json:"role"`
-	MaterialType    string    `json:"material_type"`
-	Title           string    `json:"title"`
-	FileName        string    `json:"file_name"`
-	PublicPath      string    `json:"public_path"`
-	ObjectKey       string    `json:"object_key"`
-	ObjectVersionID string    `json:"object_version_id"`
-	SHA256          string    `json:"sha256"`
-	ByteSize        int64     `json:"byte_size"`
+	MaterialID      uuid.UUID           `json:"material_id"`
+	Subject         string              `json:"subject"`
+	Role            string              `json:"role"`
+	MaterialType    string              `json:"material_type"`
+	Title           string              `json:"title"`
+	FileName        string              `json:"file_name"`
+	PublicPath      string              `json:"public_path"`
+	ObjectKey       string              `json:"object_key"`
+	ObjectVersionID string              `json:"object_version_id"`
+	SHA256          string              `json:"sha256"`
+	ByteSize        int64               `json:"byte_size"`
+	Attribution     MaterialAttribution `json:"-"`
+}
+
+func normalizeManifestAttribution(authors, collectors []string) MaterialAttribution {
+	clean := func(in []string) []string {
+		out := make([]string, 0, len(in))
+		seen := make(map[string]bool, len(in))
+		for _, item := range in {
+			v := strings.TrimSpace(item)
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+		return out
+	}
+	return MaterialAttribution{
+		Authors:    clean(authors),
+		Collectors: clean(collectors),
+	}
 }
 
 type preparedActivation struct {
@@ -412,6 +433,7 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 				Role: roleContract.CanonicalRole, MaterialType: roleContract.MaterialType, Title: title,
 				FileName: fileName, PublicPath: asset.PublicPath, ObjectKey: object.ObjectKey, ObjectVersionID: object.ObjectVersionID,
 				SHA256: asset.SHA256, ByteSize: asset.Bytes,
+				Attribution: normalizeManifestAttribution(asset.Attribution.Authors, asset.Attribution.Collectors),
 			}
 			materials = append(materials, material)
 			legacyMaterial := material
@@ -500,12 +522,20 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 			return PublicReleaseActivationResult{}, err
 		}
 		for _, material := range prepared.materials {
+			attrJSON := "{}"
+			if !material.Attribution.Empty() {
+				encoded, marshalErr := json.Marshal(material.Attribution)
+				if marshalErr != nil {
+					return PublicReleaseActivationResult{}, marshalErr
+				}
+				attrJSON = string(encoded)
+			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO library_public_material_snapshots
-					(release_id,material_id,title,file_name,access_level,status,object_key,object_version_id,sha256,byte_size,subject,role,material_type,public_path)
-				VALUES ($1,$2,$3,$4,'public_free','published',$5,$6,$7,$8,$9,$10,$11,$12)`,
+					(release_id,material_id,title,file_name,access_level,status,object_key,object_version_id,sha256,byte_size,subject,role,material_type,public_path,attribution)
+				VALUES ($1,$2,$3,$4,'public_free','published',$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)`,
 				prepared.releaseID, material.MaterialID, material.Title, material.FileName, material.ObjectKey, material.ObjectVersionID,
-				material.SHA256, material.ByteSize, material.Subject, material.Role, material.MaterialType, material.PublicPath); err != nil {
+				material.SHA256, material.ByteSize, material.Subject, material.Role, material.MaterialType, material.PublicPath, attrJSON); err != nil {
 				return PublicReleaseActivationResult{}, err
 			}
 		}
@@ -522,16 +552,255 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 		}
 		return PublicReleaseActivationResult{}, errors.New("public release activation did not switch exactly one release")
 	}
+	activationEventID := uuid.New()
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO library_public_release_activation_events
 			(id,release_id,previous_release_id,activation_digest,activated_at,material_count)
-		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6)`, uuid.New(), prepared.releaseID, currentRelease, prepared.activationDigest, activatedAt, len(prepared.materials)); err != nil {
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6)`, activationEventID, prepared.releaseID, currentRelease, prepared.activationDigest, activatedAt, len(prepared.materials)); err != nil {
+		return PublicReleaseActivationResult{}, err
+	}
+	if err := reconcileSubmissionsOnActivation(ctx, tx, prepared.releaseID, activationEventID, activatedAt); err != nil {
 		return PublicReleaseActivationResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return PublicReleaseActivationResult{}, err
 	}
 	return PublicReleaseActivationResult{ReleaseID: prepared.releaseID, PreviousReleaseID: currentRelease, MaterialCount: len(prepared.materials)}, nil
+}
+
+type activationSubmissionCandidate struct {
+	id              uuid.UUID
+	submitterUserID uuid.UUID
+	status          string
+	sha256          string
+	title           string
+	seasonID        *uuid.UUID
+	reviewedAt      *time.Time
+	createdAt       time.Time
+	netDelta        int
+}
+
+type activationCreditActionKind string
+
+const (
+	activationActionPublish   activationCreditActionKind = "publish"
+	activationActionRepublish activationCreditActionKind = "republish"
+	activationActionReverse   activationCreditActionKind = "reverse"
+)
+
+type activationCreditAction struct {
+	candidate  activationSubmissionCandidate
+	materialID uuid.UUID
+	kind       activationCreditActionKind
+}
+
+// selectActivationCreditActions enforces that at most one submission holds net=+1
+// per active-catalog SHA-256. Deterministic winner priority when multiple
+// candidates share a SHA-256:
+//  1. Already net-credited (netDelta == 1)
+//  2. Previously published (status == "published")
+//  3. Earliest reviewed_at (non-nil before nil)
+//  4. Earliest created_at
+//  5. Lexicographically smallest submission id
+func selectActivationCreditActions(candidates []activationSubmissionCandidate, activeBySHA map[string]uuid.UUID) []activationCreditAction {
+	ordered := append([]activationSubmissionCandidate(nil), candidates...)
+	sort.Slice(ordered, func(i, j int) bool {
+		a, b := ordered[i], ordered[j]
+		if (a.netDelta == 1) != (b.netDelta == 1) {
+			return a.netDelta == 1
+		}
+		if (a.status == "published") != (b.status == "published") {
+			return a.status == "published"
+		}
+		if (a.reviewedAt != nil) != (b.reviewedAt != nil) {
+			return a.reviewedAt != nil
+		}
+		if a.reviewedAt != nil && b.reviewedAt != nil && !a.reviewedAt.Equal(*b.reviewedAt) {
+			return a.reviewedAt.Before(*b.reviewedAt)
+		}
+		if !a.createdAt.Equal(b.createdAt) {
+			return a.createdAt.Before(b.createdAt)
+		}
+		return a.id.String() < b.id.String()
+	})
+
+	winnerBySHA := make(map[string]uuid.UUID)
+	actions := make([]activationCreditAction, 0)
+	for _, c := range ordered {
+		matID, inCatalog := activeBySHA[c.sha256]
+		if inCatalog {
+			if _, claimed := winnerBySHA[c.sha256]; !claimed {
+				winnerBySHA[c.sha256] = c.id
+				if c.netDelta == 0 {
+					kind := activationActionPublish
+					if c.status == "published" {
+						kind = activationActionRepublish
+					}
+					actions = append(actions, activationCreditAction{
+						candidate:  c,
+						materialID: matID,
+						kind:       kind,
+					})
+				}
+			} else if c.netDelta == 1 {
+				actions = append(actions, activationCreditAction{
+					candidate: c,
+					kind:      activationActionReverse,
+				})
+			}
+		} else if c.netDelta == 1 {
+			actions = append(actions, activationCreditAction{
+				candidate: c,
+				kind:      activationActionReverse,
+			})
+		}
+	}
+	return actions
+}
+
+// reconcileSubmissionsOnActivation applies ADR-0061 §5 state-based contribution
+// scoring and reversal inside the same atomic ActivatePublicRelease transaction.
+// Crediting covers all approved post-review states (pr_creating, pr_open,
+// pr_failed, published) and never credits unapproved/withdrawn/rejected rows.
+func reconcileSubmissionsOnActivation(ctx context.Context, tx pgx.Tx, releaseID string, activationEventID uuid.UUID, activatedAt time.Time) error {
+	// Active catalog SHA-256 -> material_id map for the newly activated release.
+	activeBySHA := make(map[string]uuid.UUID)
+	snapRows, err := tx.Query(ctx, `
+		SELECT sha256, material_id
+		FROM library_public_material_snapshots
+		WHERE release_id = $1 AND status = 'published' AND access_level = 'public_free'
+		ORDER BY public_path ASC, material_id ASC
+	`, releaseID)
+	if err != nil {
+		return err
+	}
+	for snapRows.Next() {
+		var sha string
+		var matID uuid.UUID
+		if err := snapRows.Scan(&sha, &matID); err != nil {
+			snapRows.Close()
+			return err
+		}
+		if _, exists := activeBySHA[sha]; !exists {
+			activeBySHA[sha] = matID
+		}
+	}
+	if err := snapRows.Err(); err != nil {
+		snapRows.Close()
+		return err
+	}
+	snapRows.Close()
+
+	// Find the single active season whose [starts_at, ends_at) window covers activatedAt.
+	var activeSeasonID *uuid.UUID
+	var sid uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT id
+		FROM library_contribution_seasons
+		WHERE status = 'active' AND starts_at <= $1 AND $1 < ends_at
+		LIMIT 1
+	`, activatedAt).Scan(&sid)
+	if err == nil {
+		activeSeasonID = &sid
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+
+	subRows, err := tx.Query(ctx, `
+		SELECT id, submitter_user_id, status, sha256, title, season_id, reviewed_at, created_at
+		FROM library_submissions
+		WHERE status IN ('pr_creating', 'pr_open', 'pr_failed', 'published')
+		ORDER BY created_at ASC, id ASC
+		FOR UPDATE
+	`)
+	if err != nil {
+		return err
+	}
+	candidates := make([]activationSubmissionCandidate, 0)
+	for subRows.Next() {
+		var c activationSubmissionCandidate
+		if err := subRows.Scan(&c.id, &c.submitterUserID, &c.status, &c.sha256, &c.title, &c.seasonID, &c.reviewedAt, &c.createdAt); err != nil {
+			subRows.Close()
+			return err
+		}
+		candidates = append(candidates, c)
+	}
+	if err := subRows.Err(); err != nil {
+		subRows.Close()
+		return err
+	}
+	subRows.Close()
+
+	for i := range candidates {
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(delta), 0)::int
+			FROM library_contribution_events
+			WHERE submission_id = $1
+		`, candidates[i].id).Scan(&candidates[i].netDelta); err != nil {
+			return err
+		}
+	}
+
+	for _, action := range selectActivationCreditActions(candidates, activeBySHA) {
+		c := action.candidate
+		switch action.kind {
+		case activationActionPublish:
+			// First publication from pr_creating / pr_open / pr_failed.
+			if _, err := tx.Exec(ctx, `
+				UPDATE library_submissions
+				SET status = 'published',
+					pr_error = NULL,
+					published_release_id = $2,
+					published_material_id = $3,
+					published_at = COALESCE(published_at, $4),
+					season_id = $5,
+					version = version + 1,
+					updated_at = $4
+				WHERE id = $1
+			`, c.id, releaseID, action.materialID, activatedAt, activeSeasonID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO library_contribution_events
+					(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, 1, 'published', $7)
+			`, uuid.New(), c.id, c.submitterUserID, activeSeasonID, releaseID, activationEventID, activatedAt); err != nil {
+				return err
+			}
+			notifBody := fmt.Sprintf("感谢贡献！您投稿的《%s》已正式上架 HENU Kit 资料库并计入贡献记录。", c.title)
+			if err := enqueueNotificationTx(ctx, tx, "library:submission:"+c.id.String()+":published", c.submitterUserID, "submission_published", "资料投稿已正式上架", notifBody, "/library"); err != nil {
+				return err
+			}
+		case activationActionRepublish:
+			// Previously removed/rolled back, now restored in the newly activated release.
+			if _, err := tx.Exec(ctx, `
+				UPDATE library_submissions
+				SET published_release_id = $2,
+					published_material_id = $3,
+					version = version + 1,
+					updated_at = $4
+				WHERE id = $1
+			`, c.id, releaseID, action.materialID, activatedAt); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO library_contribution_events
+					(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, 1, 'republished', $7)
+			`, uuid.New(), c.id, c.submitterUserID, c.seasonID, releaseID, activationEventID, activatedAt); err != nil {
+				return err
+			}
+		case activationActionReverse:
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO library_contribution_events
+					(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, -1, 'removed_after_publish', $7)
+			`, uuid.New(), c.id, c.submitterUserID, c.seasonID, releaseID, activationEventID, activatedAt); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func persistedReleaseMatches(ctx context.Context, tx pgx.Tx, prepared preparedActivation) (bool, error) {

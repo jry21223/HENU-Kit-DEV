@@ -42,7 +42,30 @@ func main() {
 	}
 	redisClient := redis.NewClient(redisOptions)
 	defer redisClient.Close()
-	handler, err := library.New(library.Config{Database: pool, Redis: redisClient, ClientID: clientID, Keys: map[string]string{keyID: secret}, DownloadClientID: downloadClientID, DownloadKeys: map[string]string{downloadKeyID: downloadSecret}, DownloadStore: downloadStore})
+	var dispatcher library.WorkflowDispatcher
+	if dispatchToken := strings.TrimSpace(os.Getenv("LIBRARY_GITHUB_DISPATCH_TOKEN")); dispatchToken != "" {
+		dispatcher = library.NewGitHubWorkflowDispatcher(library.GitHubWorkflowDispatcherConfig{
+			APIBase:      os.Getenv("LIBRARY_GITHUB_API_BASE"),
+			Repo:         os.Getenv("LIBRARY_GITHUB_DISPATCH_REPO"),
+			WorkflowFile: os.Getenv("LIBRARY_GITHUB_DISPATCH_WORKFLOW"),
+			Ref:          os.Getenv("LIBRARY_GITHUB_DISPATCH_REF"),
+			Token:        dispatchToken,
+		})
+	}
+	handler, err := library.New(library.Config{
+		Database:                 pool,
+		Redis:                    redisClient,
+		ClientID:                 clientID,
+		Keys:                     map[string]string{keyID: secret},
+		DownloadClientID:         downloadClientID,
+		DownloadKeys:             map[string]string{downloadKeyID: downloadSecret},
+		DownloadStore:            downloadStore,
+		SubmissionStore:          downloadStore,
+		WorkflowDispatcher:       dispatcher,
+		SubmissionCallbackSecret: os.Getenv("HENUKIT_SUBMISSION_CALLBACK_SECRET"),
+		LeaderboardSalt:          os.Getenv("LIBRARY_LEADERBOARD_SALT"),
+		ExposeCatalogAttribution: strings.EqualFold(strings.TrimSpace(os.Getenv("LIBRARY_CATALOG_EXPOSE_ATTRIBUTION")), "true"),
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -50,9 +73,16 @@ func main() {
 	if strings.TrimSpace(address) == "" {
 		address = listenaddr.DefaultAddr
 	}
-	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	notifyCfg := library.InternalNotifyConfig{
+		URL:      os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_URL"),
+		ClientID: os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID"),
+		KeyID:    os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_KEY_ID"),
+		Secret:   os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET"),
+	}
+	library.StartNotificationOutboxWorker(ctx, pool, notifyCfg, 5*time.Second)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
