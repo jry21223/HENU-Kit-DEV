@@ -297,11 +297,15 @@ func (h *service) approveConsoleSubmission(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "material_type is invalid")
 		return
 	}
+	if proposedFilename == "" || hasControlOrInvalidUTF8(proposedFilename) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "proposed_filename is invalid")
+		return
+	}
 	if !submissionExtensionPattern.MatchString(proposedFilename) {
 		writeError(w, r, http.StatusBadRequest, "SUBMISSION_EXTENSION_NOT_ALLOWED", "proposed_filename extension is not allowed")
 		return
 	}
-	if !safeSubmissionSubject(subject) || !safeSubmissionText(title, 255) || !safeSubmissionFileName(proposedFilename) {
+	if !safeSubmissionSubject(subject) || !safeSubmissionTitle(title) || !safeSubmissionFileName(proposedFilename) || !validateSubmissionManifestPath(subject, materialType, proposedFilename) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "normalized submission metadata is invalid")
 		return
 	}

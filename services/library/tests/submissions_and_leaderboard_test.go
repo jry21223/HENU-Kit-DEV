@@ -1603,7 +1603,7 @@ func TestDispatchFailureDetachedContextAndNoStalePRCreating(t *testing.T) {
 
 func TestSubmissionValidationControlCharsRuneLengthsAndSubjectPath(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	server, _, subStore, _ := newSubmissionTestEnv(t, &now, &library.SubmissionRateLimitConfig{
+	server, pool, subStore, _ := newSubmissionTestEnv(t, &now, &library.SubmissionRateLimitConfig{
 		UploadIntentLimit:  5,
 		UploadIntentWindow: time.Hour,
 		FinalizeLimit:      5,
@@ -1640,63 +1640,135 @@ func TestSubmissionValidationControlCharsRuneLengthsAndSubjectPath(t *testing.T)
 		return b
 	}
 
-	// Finding 7: NUL / control chars in original_filename, content_type, source_note return 400 (never 503) and never presign PUT.
-	badInputs := []map[string]any{
-		{"original_filename": "bad\x00name.pdf"},
-		{"content_type": "application/pdf\x00"},
-		{"source_note": "合法说明\x00隐藏内容"},
-		{"source_note": "合法说明\n换行控制符"},
-		// Finding 10: path-like subject values rejected at intake.
-		{"subject": "../../.github"},
-		{"subject": "高等数学/上册"},
-		{"subject": `高等数学\上册`},
-		{"subject": ".hidden"},
-		{"subject": "a..b"},
-	}
-	for i, bad := range badInputs {
-		resp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, makeIntent(bad), fmt.Sprintf("idem-bad-input-%d", i), now)
+	assertPortalErr := func(label string, overrides map[string]any, wantCode string, wantSubstr string) {
+		t.Helper()
+		resp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, makeIntent(overrides), "idem-val-"+uuid.NewString()[:12], now)
 		if resp.StatusCode != http.StatusBadRequest {
 			body, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			t.Fatalf("bad input #%d (%v) status = %d, want 400; body=%s", i, bad, resp.StatusCode, body)
+			t.Fatalf("%s: status = %d, want 400; body=%s", label, resp.StatusCode, body)
 		}
-		resp.Body.Close()
+		env, code := decodeEnvelope(t, resp)
+		if code != wantCode {
+			t.Fatalf("%s: code = %q, want %q", label, code, wantCode)
+		}
+		msg, _ := env["error"].(map[string]any)["message"].(string)
+		if strings.Contains(msg, "控制字符") {
+			t.Fatalf("%s: Portal copy must not contain jargon '控制字符', got %q", label, msg)
+		}
+		if wantSubstr != "" && !strings.Contains(msg, wantSubstr) {
+			t.Fatalf("%s: message %q missing expected phrase %q", label, msg, wantSubstr)
+		}
 	}
+
+	// Finding 14: wrong extension uses SUBMISSION_EXTENSION_NOT_ALLOWED with original message only.
+	assertPortalErr("wrong-ext", map[string]any{"original_filename": "malware.exe"}, "SUBMISSION_EXTENSION_NOT_ALLOWED", "仅支持 pdf、pptx、ppt、docx、md、txt、zip 格式文件")
+
+	// Finding 7, 12, 13, 14: bad/overlong/unsafe/control-char filenames get INVALID_REQUEST (NOT SUBMISSION_EXTENSION_NOT_ALLOWED).
+	badFilenames := []string{
+		"bad\x00name.pdf",
+		"bad\x7fname.pdf",
+		"notes..v1.pdf",
+		"a:b.pdf",
+		"a,b.pdf",
+		"a?b.pdf",
+		"a*b.pdf",
+		"a<b.pdf",
+		"a|b.pdf",
+		`a"b.pdf`,
+		"a/b.pdf",
+		`a\b.pdf`,
+		"复习副本.pdf",
+		"未命名.pdf",
+		"final_final.pdf",
+		"~$temp.pdf",
+		strings.Repeat("卷", 84) + ".pdf", // 256 bytes (1 CJK char over 255-byte activation limit)
+	}
+	for _, fn := range badFilenames {
+		assertPortalErr("bad-filename:"+fn, map[string]any{"original_filename": fn}, "INVALID_REQUEST", "重命名")
+	}
+
+	// Finding 12 & 13: overlong and upstream-invalid subjects rejected at intake.
+	badSubjects := []string{
+		"../../.github", "高等数学/上册", `高等数学\上册`, ".hidden", "a..b", ".", "..",
+		"数据结构:C语言版", "高数,上", "高数?", "高数*", "高数<1>", "高数>1", "高数|线代", `高数"1"`,
+		"数学\x00分析", "数学\x1f分析", "数学\x7f分析",
+		".git", ".github", "docs", "scripts", "skills", "tests", ".public-materials-export",
+		strings.Repeat("数", 54), // 162 bytes (1 CJK char over 160-byte activation limit)
+	}
+	for _, subj := range badSubjects {
+		assertPortalErr("bad-subject:"+subj, map[string]any{"subject": subj}, "INVALID_REQUEST", "课程名称")
+	}
+
+	// Finding 12: 67-char CJK title (201 bytes, 1 char over 200-byte activation limit) rejected at intake.
+	assertPortalErr("overlong-title", map[string]any{"title": strings.Repeat("题", 67)}, "INVALID_REQUEST", "资料标题")
+
+	// Finding 7 & 14: NUL/newline in content_type, source_note, display_name return 400 with clean Portal copy.
+	assertPortalErr("nul-content-type", map[string]any{"content_type": "application/pdf\x00"}, "INVALID_REQUEST", "")
+	assertPortalErr("nul-source-note", map[string]any{"source_note": "合法说明\x00隐藏内容"}, "INVALID_REQUEST", "不要换行")
+	assertPortalErr("nl-source-note", map[string]any{"source_note": "合法说明\n第二行"}, "INVALID_REQUEST", "不要换行")
+	assertPortalErr("bad-display-name", map[string]any{"attribution_mode": "named", "public_display_name": "小明\x00"}, "SUBMISSION_ATTRIBUTION_INVALID", "实名署名")
+
 	if subStore.putPresignCalls != 0 {
 		t.Fatalf("invalid inputs must not presign PUT URLs, got %d calls", subStore.putPresignCalls)
 	}
 
-	// Finding 8: 54-char Chinese subject (162 bytes) & 86-char Chinese title (258 bytes) MUST succeed (rune-based limits).
-	longSubject := strings.Repeat("数", 54)
-	longTitle := strings.Repeat("题", 86)
+	// Finding 12: longest CJK subject (53 chars = 159 B), title (66 chars = 198 B),
+	// and filename (83 chars + .pdf = 253 B) succeed at intake, finalize, approve, AND ActivatePublicRelease!
+	maxCJKSubject := strings.Repeat("数", 53)
+	maxCJKTitle := strings.Repeat("题", 66)
+	maxCJKFile := strings.Repeat("卷", 83) + ".pdf"
 	okResp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, makeIntent(map[string]any{
-		"subject": longSubject,
-		"title":   longTitle,
-	}), "idem-rune-ok-1", now)
+		"subject":           maxCJKSubject,
+		"title":             maxCJKTitle,
+		"original_filename": maxCJKFile,
+	}), "idem-max-cjk-ok-1", now)
 	if okResp.StatusCode != http.StatusCreated {
 		body, _ := io.ReadAll(okResp.Body)
 		okResp.Body.Close()
-		t.Fatalf("54-char Chinese subject + 86-char Chinese title status = %d, want 201; body=%s", okResp.StatusCode, body)
+		t.Fatalf("max CJK subject/title/filename status = %d, want 201; body=%s", okResp.StatusCode, body)
 	}
 	okEnv, _ := decodeEnvelope(t, okResp)
-	subID := okEnv["data"].(map[string]any)["submission"].(map[string]any)["id"].(string)
+	subObj := okEnv["data"].(map[string]any)["submission"].(map[string]any)
+	subID := subObj["id"].(string)
+	if subObj["proposed_filename"] != maxCJKFile {
+		t.Fatalf("proposed_filename = %q, want %q", subObj["proposed_filename"], maxCJKFile)
+	}
 	u := okEnv["data"].(map[string]any)["upload_url"].(string)
 	key := u[strings.Index(u, "submissions/pending/"):strings.Index(u, "?")]
 	subStore.putObject(key, fileBytes)
 	finBody, _ := json.Marshal(map[string]any{"sha256": fileHash, "byte_size": len(fileBytes)})
-	finResp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/"+subID+"/finalize", student, finBody, "idem-rune-fin", now)
+	finResp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/"+subID+"/finalize", student, finBody, "idem-max-cjk-fin", now)
 	if finResp.StatusCode != http.StatusOK {
-		t.Fatalf("finalize rune test status = %d", finResp.StatusCode)
+		t.Fatalf("finalize max CJK status = %d", finResp.StatusCode)
 	}
 	finResp.Body.Close()
 
-	// Console approve rejects path-like subject and NUL in review_note with 400.
-	badApproveSubject, _ := json.Marshal(map[string]any{"version": 2, "subject": "../../.github"})
-	r1 := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", badApproveSubject, "idem-app-bad-subj", now)
-	if r1.StatusCode != http.StatusBadRequest {
-		t.Fatalf("approve path subject status = %d, want 400", r1.StatusCode)
+	// Console approve rejects every Finding 12 over-limit (+1 CJK char) and Finding 13 invalid subject/filename + NUL review_note.
+	for _, subj := range badSubjects {
+		b, _ := json.Marshal(map[string]any{"version": 2, "subject": subj})
+		r := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", b, "idem-app-subj-"+uuid.NewString()[:8], now)
+		if r.StatusCode != http.StatusBadRequest {
+			r.Body.Close()
+			t.Fatalf("approve bad subject %q status = %d, want 400", subj, r.StatusCode)
+		}
+		r.Body.Close()
 	}
-	r1.Body.Close()
+	for _, fn := range badFilenames {
+		b, _ := json.Marshal(map[string]any{"version": 2, "proposed_filename": fn})
+		r := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", b, "idem-app-fn-"+uuid.NewString()[:8], now)
+		if r.StatusCode != http.StatusBadRequest {
+			r.Body.Close()
+			t.Fatalf("approve bad proposed_filename %q status = %d, want 400", fn, r.StatusCode)
+		}
+		r.Body.Close()
+	}
+	overlongApproveTitle, _ := json.Marshal(map[string]any{"version": 2, "title": strings.Repeat("题", 67)})
+	rt := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", overlongApproveTitle, "idem-app-bad-title", now)
+	if rt.StatusCode != http.StatusBadRequest {
+		t.Fatalf("approve 67-char CJK title status = %d, want 400", rt.StatusCode)
+	}
+	rt.Body.Close()
 
 	badApproveNote, _ := json.Marshal(map[string]any{"version": 2, "review_note": "ok\x00bad"})
 	r2 := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", badApproveNote, "idem-app-bad-note", now)
@@ -1712,7 +1784,86 @@ func TestSubmissionValidationControlCharsRuneLengthsAndSubjectPath(t *testing.T)
 	}
 	r3.Body.Close()
 
-	// Season create & patch: NUL in prize_summary / claim_guidance -> 400; 41-char Chinese name -> 201!
+	// Approve with the exact max CJK values -> succeeds (200) AND ActivatePublicRelease accepts the resulting manifest!
+	okApproveBody, _ := json.Marshal(map[string]any{
+		"version":           2,
+		"subject":           maxCJKSubject,
+		"title":             maxCJKTitle,
+		"proposed_filename": maxCJKFile,
+	})
+	okApproveResp := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", okApproveBody, "idem-app-max-cjk-ok", now)
+	if okApproveResp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(okApproveResp.Body)
+		okApproveResp.Body.Close()
+		t.Fatalf("approve max CJK status = %d, want 200; body=%s", okApproveResp.StatusCode, body)
+	}
+	okApproveResp.Body.Close()
+
+	// Build a manifest matching upstream ingest-submission.mjs with those exact max CJK values and activate it.
+	maxPublicPath := maxCJKSubject + "/复习讲义/" + maxCJKFile
+	maxStore := &activationStore{objects: map[string]library.DownloadObjectState{}}
+	manifestBytes, _ := json.Marshal(map[string]any{
+		"version":     1,
+		"generatedAt": now.Format(time.RFC3339),
+		"subjects": []map[string]any{{
+			"name": maxCJKSubject,
+			"note": "公开资料",
+			"assets": []map[string]any{{
+				"subject":    maxCJKSubject,
+				"role":       "复习讲义",
+				"title":      maxCJKTitle,
+				"publicPath": maxPublicPath,
+				"bytes":      len(fileBytes),
+				"sha256":     fileHash,
+			}},
+		}},
+	})
+	manifestDigest := sha256Of(manifestBytes)
+	sourceSHA := strings.Repeat("c", 40)
+	releaseID := sourceSHA + "-" + manifestDigest[:16]
+	receiptBytes, _ := json.Marshal(map[string]any{
+		"version":          1,
+		"release_id":       releaseID,
+		"source":           map[string]any{"repository": "https://github.com/jry21223/HENU-Final-Review.git", "ref": "refs/heads/main", "sha": sourceSHA},
+		"manifest_sha256":  manifestDigest,
+		"inventory_sha256": strings.Repeat("e", 64),
+		"tree_sha256":      strings.Repeat("f", 64),
+		"reviewed_assets":  1,
+		"slides":           map[string]any{"status": "disabled", "source_slide_assets": 0},
+	})
+	receiptDigest := sha256Of(receiptBytes)
+	objKey := "releases/" + releaseID + "/receipts/" + receiptDigest + "/objects/" + fileHash + "/" + maxPublicPath
+	objVer := "version-" + fileHash[:16]
+	maxStore.objects[objKey] = library.DownloadObjectState{Bytes: int64(len(fileBytes)), SHA256: fileHash, Encryption: "AES256", VersionID: objVer}
+	commitBytes, _ := json.Marshal(map[string]any{
+		"version":          1,
+		"state":            "release_committed_not_activated",
+		"release_id":       releaseID,
+		"receipt_sha256":   receiptDigest,
+		"manifest_sha256":  manifestDigest,
+		"inventory_sha256": strings.Repeat("e", 64),
+		"tree_sha256":      strings.Repeat("f", 64),
+		"asset_count":      1,
+		"assets":           []map[string]any{{"public_path": maxPublicPath, "sha256": fileHash, "bytes": len(fileBytes), "object_key": objKey, "object_version_id": objVer}},
+	})
+	maxBundle := library.PublicReleaseActivation{
+		Version:           1,
+		ReleaseID:         releaseID,
+		ManifestJSON:      manifestBytes,
+		SealedReceiptJSON: receiptBytes,
+		ReleaseCommitJSON: commitBytes,
+		Derived: library.PublicReleaseDerivedArtifacts{
+			ReleaseID:    releaseID,
+			SlidesSHA256: sha256Of([]byte("[]\n")),
+			IndexSHA256:  sha256Of([]byte(fmt.Sprintf("{\n  \"version\": 1,\n  \"release_id\": %q,\n  \"assets\": []\n}\n", releaseID))),
+		},
+		Objects: []library.PublicReleaseObject{{PublicPath: maxPublicPath, ObjectKey: objKey, ObjectVersionID: objVer}},
+	}
+	if _, err := library.ActivatePublicRelease(context.Background(), pool, maxStore, maxBundle, func() time.Time { return now.Add(time.Minute) }); err != nil {
+		t.Fatalf("ActivatePublicRelease failed for max CJK subject/title/filename accepted by intake+approve: %v", err)
+	}
+
+	// Console-only season fields keep rune-based limits: NUL -> 400, 41-char CJK season name -> 201!
 	badSeasonBody, _ := json.Marshal(map[string]any{
 		"slug":           "bad-season-1",
 		"name":           "测试赛季",

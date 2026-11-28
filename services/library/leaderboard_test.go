@@ -121,24 +121,73 @@ func TestSelectActivationCreditActionsDeterministicSingleWinner(t *testing.T) {
 }
 
 func TestSafeSubmissionValidators(t *testing.T) {
-	// Rune-based length checks (Finding 8): 54 Chinese chars = 162 bytes <= 160 runes.
-	if !safeSubmissionSubject(strings.Repeat("数", 54)) {
-		t.Fatal("expected 54-char Chinese subject to pass")
+	// Manifest-safe byte boundaries (Finding 12):
+	// subject <= 160 bytes -> 53 CJK chars (159 B) passes, 54 CJK chars (162 B) fails.
+	if !safeSubmissionSubject(strings.Repeat("数", 53)) {
+		t.Fatal("expected 53-char CJK subject (159 bytes) to pass")
 	}
-	if safeSubmissionSubject(strings.Repeat("数", 161)) {
-		t.Fatal("expected 161-char Chinese subject to fail")
-	}
-	if !safeSubmissionText(strings.Repeat("题", 86), 255) {
-		t.Fatal("expected 86-char Chinese title to pass")
-	}
-	if !safeSubmissionText(strings.Repeat("季", 41), 120) {
-		t.Fatal("expected 41-char Chinese season name to pass")
+	if safeSubmissionSubject(strings.Repeat("数", 54)) {
+		t.Fatal("expected 54-char CJK subject (162 bytes) to fail")
 	}
 
-	// Path-syntax rejections for subject (Finding 10).
-	for _, bad := range []string{"../../.github", "高等数学/上", `高等数学\上`, ".hidden", "..", ".", "a..b", "数学\x00分析", "数学\n分析"} {
+	// title <= 255 bytes AND extension-stripped title <= 200 bytes -> 66 CJK (198 B) passes, 67 CJK (201 B) fails.
+	if !safeSubmissionTitle(strings.Repeat("题", 66)) {
+		t.Fatal("expected 66-char CJK title (198 bytes) to pass")
+	}
+	if !safeSubmissionTitle(strings.Repeat("题", 66) + ".pdf") {
+		t.Fatal("expected 66-char CJK + .pdf title (202 B, stripped 198 B) to pass")
+	}
+	if safeSubmissionTitle(strings.Repeat("题", 67)) {
+		t.Fatal("expected 67-char CJK title (201 bytes) to fail")
+	}
+	if safeSubmissionTitle(".pdf") {
+		t.Fatal("expected empty-after-ext-strip title .pdf to fail")
+	}
+
+	// filename <= 255 bytes -> 83 CJK + .pdf (253 B) passes, 84 CJK + .pdf (256 B) fails.
+	if !safeSubmissionFileName(strings.Repeat("卷", 83) + ".pdf") {
+		t.Fatal("expected 83-char CJK + .pdf filename (253 bytes) to pass")
+	}
+	if safeSubmissionFileName(strings.Repeat("卷", 84) + ".pdf") {
+		t.Fatal("expected 84-char CJK + .pdf filename (256 bytes) to fail")
+	}
+
+	// deriveProposedFilename must fall back safely rather than emit an activation-invalid filename.
+	derivedOverlong, _ := deriveProposedFilename(strings.Repeat("数", 53), "handout", strings.Repeat("卷", 90)+".pdf")
+	if !safeSubmissionFileName(derivedOverlong) {
+		t.Fatalf("deriveProposedFilename returned activation-invalid name: %q", derivedOverlong)
+	}
+	derivedFallback, _ := deriveProposedFilename(strings.Repeat("数", 53), "handout", "bad..name.pdf")
+	if !safeSubmissionFileName(derivedFallback) {
+		t.Fatalf("deriveProposedFilename fallback invalid: %q", derivedFallback)
+	}
+
+	// Console-only fields keep rune-based limits (41 CJK chars = 123 bytes <= 120 runes).
+	if !safeSubmissionText(strings.Repeat("季", 41), 120) {
+		t.Fatal("expected 41-char CJK season name to pass")
+	}
+
+	// Upstream validateNaming rejections for subject (Finding 13).
+	for _, bad := range []string{
+		"../../.github", "高等数学/上", `高等数学\上`, ".hidden", "..", ".", "a..b",
+		"数学\x00分析", "数学\n分析", "数学\x1f分析", "数学\x7f分析",
+		"数据结构:C语言版", "高数,上", "高数?", "高数*", "高数<1>", "高数>1", "高数|线代", `高数"1"`,
+		".git", ".github", "docs", "scripts", "skills", "tests", ".public-materials-export", "Docs",
+	} {
 		if safeSubmissionSubject(bad) {
 			t.Fatalf("expected unsafe subject %q to be rejected", bad)
+		}
+	}
+
+	// Upstream validateNaming rejections for proposed_filename (Finding 13).
+	for _, bad := range []string{
+		"notes..v1.pdf", ".hidden.pdf", "a:b.pdf", "a,b.pdf", "a?b.pdf", "a*b.pdf",
+		"a<b.pdf", "a>b.pdf", "a|b.pdf", `a"b.pdf`, "a/b.pdf", `a\b.pdf`,
+		"复习副本.pdf", "未命名.pdf", "final_final.pdf", "新建文件.pdf", "~$temp.pdf",
+		"bad\x00.pdf", "bad\x1f.pdf", "bad\x7f.pdf",
+	} {
+		if safeSubmissionFileName(bad) {
+			t.Fatalf("expected unsafe filename %q to be rejected", bad)
 		}
 	}
 

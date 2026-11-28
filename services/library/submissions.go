@@ -101,6 +101,16 @@ var allowedSubmissionStatuses = map[string]bool{
 	"pr_failed":      true,
 }
 
+var reservedSubmissionSubjects = map[string]bool{
+	".git":                     true,
+	".github":                  true,
+	"docs":                     true,
+	"scripts":                  true,
+	"skills":                   true,
+	"tests":                    true,
+	".public-materials-export": true,
+}
+
 type MaterialAttribution struct {
 	Authors    []string `json:"authors,omitempty"`
 	Collectors []string `json:"collectors,omitempty"`
@@ -284,19 +294,26 @@ func scanSubmissionRow(scanner rowScanner) (submissionRow, error) {
 	return row, err
 }
 
+func hasControlOrInvalidUTF8(value string) bool {
+	if !utf8.ValidString(value) {
+		return true
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // safeSubmissionText validates non-empty submission/season strings by character
 // (rune) count rather than UTF-8 byte length, matching OpenAPI maxLength and
 // PostgreSQL char_length while rejecting NUL and control characters.
 func safeSubmissionText(value string, maxRunes int) bool {
-	if value == "" || !utf8.ValidString(value) || strings.TrimSpace(value) != value || utf8.RuneCountInString(value) > maxRunes {
+	if value == "" || strings.TrimSpace(value) != value || utf8.RuneCountInString(value) > maxRunes {
 		return false
 	}
-	for _, r := range value {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
+	return !hasControlOrInvalidUTF8(value)
 }
 
 // safeSubmissionNote validates note/summary strings by rune count while
@@ -305,37 +322,56 @@ func safeSubmissionNote(value string, maxRunes int, allowEmpty bool) bool {
 	if value == "" {
 		return allowEmpty
 	}
-	if !utf8.ValidString(value) || strings.TrimSpace(value) != value || utf8.RuneCountInString(value) > maxRunes {
+	if strings.TrimSpace(value) != value || utf8.RuneCountInString(value) > maxRunes {
 		return false
 	}
-	for _, r := range value {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
+	return !hasControlOrInvalidUTF8(value)
 }
 
-// safeSubmissionSubject enforces naming safety aligned with upstream
-// scripts/ingest-submission.mjs validateNaming: 1..160 runes, no control chars,
-// no path separators ('/', '\'), no traversal ('..'), and no leading '.'.
+// safeSubmissionSubject enforces both ActivatePublicRelease's manifest byte
+// limit (safeText <= 160 bytes) and upstream scripts/ingest-submission.mjs
+// validateNaming rules (no unsafe characters, no leading '.', no '..', and no
+// reserved repository directory names).
 func safeSubmissionSubject(value string) bool {
-	if !safeSubmissionText(value, 160) {
+	if !safeSubmissionText(value, 160) || !safeText(value, 160) {
 		return false
 	}
-	if strings.HasPrefix(value, ".") || strings.Contains(value, "/") || strings.Contains(value, `\`) || strings.Contains(value, "..") {
+	if strings.HasPrefix(value, ".") || strings.Contains(value, "..") || unsafeDownloadFileNamePattern.MatchString(value) {
+		return false
+	}
+	if reservedSubmissionSubjects[strings.ToLower(value)] {
 		return false
 	}
 	return true
 }
 
-// safeSubmissionFileName validates proposed filenames by rune count (<= 255)
-// with the same path/special-character exclusions as safeDownloadFileName.
+// safeSubmissionTitle enforces both the contract rune limit (<= 255) and
+// ActivatePublicRelease's exact manifest title validators: full title <= 255
+// bytes and extension-stripped presentation title <= 200 bytes (non-empty).
+func safeSubmissionTitle(value string) bool {
+	if !safeSubmissionText(value, 255) || !safeText(value, 255) {
+		return false
+	}
+	stripped := strings.TrimSuffix(value, path.Ext(value))
+	return safeText(stripped, 200)
+}
+
+// safeSubmissionFileName enforces ActivatePublicRelease's safeDownloadFileName
+// (<= 255 bytes, no leading '.', no unsafe chars, no temporary-name patterns)
+// plus upstream validateNaming's rejection of '..' anywhere in the filename.
 func safeSubmissionFileName(value string) bool {
-	if !safeSubmissionText(value, 255) || value == "." || value == ".." || strings.HasPrefix(value, ".") || unsafeDownloadFileNamePattern.MatchString(value) || temporaryDownloadFileNamePattern.MatchString(value) {
+	if !safeSubmissionText(value, 255) || !safeDownloadFileName(value) || strings.Contains(value, "..") {
 		return false
 	}
 	return true
+}
+
+func validateSubmissionManifestPath(subject, materialType, proposedFilename string) bool {
+	role, ok := materialTypeToPublishableRole[materialType]
+	if !ok {
+		return false
+	}
+	return safePublicPath(subject + "/" + role + "/" + proposedFilename)
 }
 
 func containsContactDetails(value string) bool {
@@ -607,8 +643,20 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 		return
 	}
 	origName := strings.TrimSpace(req.OriginalFilename)
-	if !safeSubmissionText(origName, 255) || !submissionExtensionPattern.MatchString(origName) {
-		writeError(w, r, http.StatusBadRequest, "SUBMISSION_EXTENSION_NOT_ALLOWED", "仅支持 pdf、pptx、ppt、docx、md、txt、zip 格式文件且文件名不可包含控制字符")
+	if origName == "" {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请填写文件名后再上传")
+		return
+	}
+	if hasControlOrInvalidUTF8(origName) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "文件名过长、包含不支持的字符或为临时文件名，请重命名后再上传")
+		return
+	}
+	if !submissionExtensionPattern.MatchString(origName) {
+		writeError(w, r, http.StatusBadRequest, "SUBMISSION_EXTENSION_NOT_ALLOWED", "仅支持 pdf、pptx、ppt、docx、md、txt、zip 格式文件")
+		return
+	}
+	if !safeSubmissionFileName(origName) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "文件名过长、包含不支持的字符或为临时文件名，请重命名后再上传")
 		return
 	}
 	req.Subject = strings.TrimSpace(req.Subject)
@@ -623,8 +671,16 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "资料类型不受支持")
 		return
 	}
-	if !safeSubmissionSubject(req.Subject) || !safeSubmissionText(req.Title, 255) || !safeSubmissionText(req.ContentType, 160) || !digestPattern.MatchString(req.SHA256) {
-		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "投稿基础元数据不合法")
+	if !safeSubmissionSubject(req.Subject) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "课程名称过长、包含不支持的字符或不可用，请精简并修改后再提交")
+		return
+	}
+	if !safeSubmissionTitle(req.Title) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "资料标题过长或包含不支持的字符，请精简并修改后再提交")
+		return
+	}
+	if !safeSubmissionText(req.ContentType, 160) || !digestPattern.MatchString(req.SHA256) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "文件类型或校验信息不合法，请重新选择文件后再提交")
 		return
 	}
 	if (req.Year != "" && !safeSubmissionText(req.Year, 64)) || (req.College != "" && !safeSubmissionText(req.College, 120)) {
@@ -636,7 +692,7 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if !safeSubmissionNote(req.SourceNote, 1000, false) || containsContactDetails(req.SourceNote) {
-		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请填写不含控制字符和个人联系方式的有效来源说明")
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请填写 1–1000 字的有效来源说明，不要换行，也不要包含个人联系方式")
 		return
 	}
 	if !req.NoPIIConfirmed || !req.CopyrightConfirmed {
@@ -651,9 +707,15 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 	if req.AttributionMode == "named" {
 		displayName = strings.TrimSpace(req.PublicDisplayName)
 		if !safeSubmissionText(displayName, 64) || containsContactDetails(displayName) {
-			writeError(w, r, http.StatusBadRequest, "SUBMISSION_ATTRIBUTION_INVALID", "实名署名须为 1-64 个字符且不得包含控制字符、邮箱、手机号、QQ、微信号或学号")
+			writeError(w, r, http.StatusBadRequest, "SUBMISSION_ATTRIBUTION_INVALID", "实名署名须为 1–64 个字符，且不得包含邮箱、手机号、QQ、微信号或学号")
 			return
 		}
+	}
+
+	proposedName, safeKeyFile := deriveProposedFilename(req.Subject, req.MaterialType, origName)
+	if !safeSubmissionFileName(proposedName) || !validateSubmissionManifestPath(req.Subject, req.MaterialType, proposedName) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "课程名称或文件名过长，请精简后再提交")
+		return
 	}
 
 	if !h.checkSubmissionRateLimit(w, r, actorID, "upload-intents", h.rateLimits.UploadIntentLimit, h.rateLimits.UploadIntentWindow) {
@@ -665,7 +727,6 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 	}
 
 	subID := uuid.New()
-	proposedName, safeKeyFile := deriveProposedFilename(req.Subject, req.MaterialType, origName)
 	ossKey := submissionPendingPrefix + subID.String() + "/" + safeKeyFile
 	if !validSubmissionObjectKey(ossKey) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "无法生成安全暂存路径")
