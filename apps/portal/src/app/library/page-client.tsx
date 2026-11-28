@@ -2,14 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  fetchLibraryLeaderboard,
   fetchLibraryMaterials,
+  fetchSession,
   portalErrorRequestId,
 } from "@/lib/api/client";
+import type { PortalSession, PublicLibraryLeaderboardData } from "@/lib/api/types";
 import type { Material } from "@/lib/library/mock";
 import { rememberLibraryMaterials, toMaterial } from "@/lib/library/gateway";
 import { MATERIAL_TYPES, type MaterialType } from "@/lib/library/material-types";
 import { readableMaterialTitle } from "@/lib/library/material-title";
+import ContributorStrip from "@/components/library/contributor-strip";
+import LeaderboardDrawer from "@/components/library/leaderboard-drawer";
 import MaterialCard from "@/components/library/material-card";
+import SubmissionModal from "@/components/library/submission-modal";
 import SubHero from "@/components/site-hero/sub-hero";
 import { SceneBooks } from "@/components/site-hero/scenes";
 import { useReveal } from "@/components/account/use-reveal";
@@ -43,6 +49,12 @@ export default function LibraryHomePage() {
   const [statistics, setStatistics] = useState<LibraryStatistics | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [leaderboard, setLeaderboard] = useState<PublicLibraryLeaderboardData | null>(null);
+  const [leaderboardState, setLeaderboardState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [session, setSession] = useState<PortalSession | null | undefined>(undefined);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [submitModalOpen, setSubmitModalOpen] = useState(false);
+  const [submitTab, setSubmitTab] = useState<"upload" | "mine">("upload");
   const filtersRef = useRef<HTMLDivElement>(null);
   useReveal();
   useScrollRestoration(loadState === "ready");
@@ -82,10 +94,28 @@ export default function LibraryHomePage() {
     }
   }, []);
 
+  const loadLeaderboard = useCallback(async () => {
+    setLeaderboardState("loading");
+    try {
+      const resp = await fetchLibraryLeaderboard();
+      setLeaderboard(resp.data);
+      setLeaderboardState("ready");
+    } catch {
+      setLeaderboard(null);
+      setLeaderboardState("unavailable");
+    }
+  }, []);
+
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
+    const timer = window.setTimeout(() => {
+      void load();
+      void loadLeaderboard();
+      void fetchSession()
+        .then((resolved) => setSession(resolved))
+        .catch(() => setSession(null));
+    }, 0);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, loadLeaderboard]);
 
   const subjects = useMemo(
     () => Array.from(new Set(materials.map((m) => m.subject))),
@@ -139,15 +169,30 @@ export default function LibraryHomePage() {
         compactOnMobile
       />
 
-      <div className="mx-auto max-w-site px-5 py-6 md:px-8 lg:py-10">
+      <div className="mx-auto max-w-site px-5 py-4 md:px-8 md:py-6 lg:py-10">
         {loadState === "error" && error && (
           <ErrorBanner
             message={error.message}
             requestId={error.requestId}
             onRetry={() => void load()}
-            className="mb-6"
+            className="mb-4 md:mb-6"
           />
         )}
+
+        <ContributorStrip
+          leaderboard={leaderboard}
+          leaderboardState={leaderboardState}
+          isSignedIn={Boolean(session)}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenSubmit={() => {
+            setSubmitTab("upload");
+            setSubmitModalOpen(true);
+          }}
+          onOpenMySubmissions={() => {
+            setSubmitTab("mine");
+            setSubmitModalOpen(true);
+          }}
+        />
 
         {/* 搜索 + 筛选行 */}
         <div
@@ -237,6 +282,29 @@ export default function LibraryHomePage() {
           )}
         </div>
       </div>
+
+      <LeaderboardDrawer
+        open={leaderboardOpen}
+        onOpenChange={setLeaderboardOpen}
+        leaderboard={leaderboard}
+        leaderboardState={leaderboardState}
+        onRetry={() => void loadLeaderboard()}
+        onStartSubmit={() => {
+          setLeaderboardOpen(false);
+          setSubmitTab("upload");
+          setSubmitModalOpen(true);
+        }}
+      />
+
+      <SubmissionModal
+        open={submitModalOpen}
+        activeTab={submitTab}
+        onTabChange={setSubmitTab}
+        subjects={subjects}
+        session={session}
+        onSessionResolved={setSession}
+        onOpenChange={setSubmitModalOpen}
+      />
     </main>
   );
 }

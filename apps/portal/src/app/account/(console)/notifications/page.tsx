@@ -12,6 +12,7 @@ import {
 import type { AccountNotification, AccountNotificationsResponse } from "@/lib/api/types";
 import { formatTimestamp } from "@/lib/format-date";
 import { commandKey } from "@/lib/idempotency";
+import { safeNotificationActionHref } from "@/lib/library/submissions";
 
 type NotificationsState =
   | { kind: "loading" }
@@ -160,6 +161,11 @@ export default function NotificationsPage() {
             <div className="border-t border-ink">
               {notifications.map((notification) => {
                 const unread = !notification.read_at;
+                const ticketHref = notification.ticket_reference
+                  ? `/account/tickets?ticket=${encodeURIComponent(notification.ticket_reference)}`
+                  : null;
+                const actionHref = safeNotificationActionHref(notification.action_href);
+                const showActionHref = Boolean(actionHref && actionHref !== ticketHref);
                 return (
                   <article key={notification.id} className="border-b border-line py-5">
                     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -172,10 +178,10 @@ export default function NotificationsPage() {
                             <span className="font-mono text-xs text-ink/60">已读</span>
                           )}
                         </div>
-                        {notification.ticket_reference ? (
+                        {notification.ticket_reference && ticketHref ? (
                           <p className="mt-2 font-mono text-xs text-ink/60">
                             <Link
-                              href={`/account/tickets?ticket=${encodeURIComponent(notification.ticket_reference)}`}
+                              href={ticketHref}
                               className="inline-flex min-h-11 items-center underline underline-offset-4 transition-colors hover:text-accent-text"
                             >
                               关联工单 <span className="ml-1 tracking-[0.12em]">{notification.ticket_reference}</span> →
@@ -183,6 +189,16 @@ export default function NotificationsPage() {
                           </p>
                         ) : null}
                         <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-ink/75">{notification.body}</p>
+                        {showActionHref && actionHref ? (
+                          <p className="mt-2 font-mono text-xs text-ink/70">
+                            <Link
+                              href={actionHref}
+                              className="inline-flex min-h-11 items-center underline underline-offset-4 transition-colors hover:text-accent-text focus-visible:outline-2 focus-visible:outline-focus-ring"
+                            >
+                              查看详情 →
+                            </Link>
+                          </p>
+                        ) : null}
                         <p className="mt-3 font-mono text-xs text-ink/60">{formatTimestamp(notification.created_at)}</p>
                       </div>
                       {unread ? (

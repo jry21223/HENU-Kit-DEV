@@ -43,7 +43,14 @@ import type {
   MaterialListResponse,
   NoticeListResponse,
   PersonalPracticeStatsEnvelope,
+  PortalLibrarySubmissionFinalizeInput,
+  PortalLibrarySubmissionResponse,
+  PortalLibrarySubmissionsResponse,
+  PortalLibrarySubmissionUploadIntentInput,
+  PortalLibrarySubmissionUploadIntentResponse,
+  PortalLibrarySubmissionWithdrawInput,
   PortalSession,
+  PublicLibraryLeaderboardResponse,
 	PortalPracticeAnswerInput,
 	PortalPracticeAnswerResponse,
 	PortalPracticeFeedbackInput,
@@ -112,6 +119,8 @@ export class PortalHttpError extends PortalApiError {
   readonly errorCode?: string;
   /** The error envelope's user-facing message; formatPortalError decides whether to show it. */
   readonly serverMessage?: string;
+  /** Optional Retry-After header value (seconds or HTTP-date), e.g. on 429 rate limits. */
+  readonly retryAfter?: string;
 
   constructor(
     path: string,
@@ -119,7 +128,8 @@ export class PortalHttpError extends PortalApiError {
     message: string,
     requestId?: string,
     errorCode?: string,
-    serverMessage?: string
+    serverMessage?: string,
+    retryAfter?: string
   ) {
     super(message, {
       code: "PORTAL_HTTP_ERROR",
@@ -130,6 +140,7 @@ export class PortalHttpError extends PortalApiError {
     this.name = "PortalHttpError";
     this.errorCode = errorCode;
     this.serverMessage = serverMessage;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -187,8 +198,15 @@ function baseUrlOrEmpty(): string {
 
 async function parseErrorBody(
   res: Response
-): Promise<{ message: string; requestId?: string; errorCode?: string; serverMessage?: string }> {
+): Promise<{
+  message: string;
+  requestId?: string;
+  errorCode?: string;
+  serverMessage?: string;
+  retryAfter?: string;
+}> {
   const headerRequestId = res.headers.get("X-Request-Id")?.trim() || undefined;
+  const retryAfter = res.headers.get("Retry-After")?.trim() || undefined;
   try {
     const body = (await res.json()) as ErrorEnvelope;
     // Gateway errors are a flat string; Career upstream errors are forwarded
@@ -207,9 +225,10 @@ async function parseErrorBody(
       // codes, so portal-api's flat not_found stays withheld; a nested
       // {code, message} is an upstream body passed through.
       serverMessage: typeof raw === "string" ? body.message : undefined,
+      retryAfter,
     };
   } catch {
-    return { message: res.statusText || `HTTP ${res.status}`, requestId: headerRequestId };
+    return { message: res.statusText || `HTTP ${res.status}`, requestId: headerRequestId, retryAfter };
   }
 }
 
@@ -263,8 +282,8 @@ async function apiFetch<T>(
   }
 
   if (!res.ok) {
-    const { message, requestId, errorCode, serverMessage } = await parseErrorBody(res);
-    throw new PortalHttpError(path, res.status, message, requestId, errorCode, serverMessage);
+    const { message, requestId, errorCode, serverMessage, retryAfter } = await parseErrorBody(res);
+    throw new PortalHttpError(path, res.status, message, requestId, errorCode, serverMessage, retryAfter);
   }
 
   try {
@@ -545,6 +564,70 @@ export async function fetchLibraryMaterialDetail(
 export function libraryMaterialDownloadURL(id: string): string {
   assertGatewayConfigured();
   return `${gatewayUrlRaw()}/api/v1/library/materials/${encodeURIComponent(id)}/download`;
+}
+
+/** Public seasonal & all-time contributor leaderboard; forwards session cookie when present. */
+export async function fetchLibraryLeaderboard(): Promise<PublicLibraryLeaderboardResponse> {
+  return apiFetchRequired<PublicLibraryLeaderboardResponse>("/api/v1/library/leaderboard", {
+    cache: "no-store",
+  });
+}
+
+function librarySubmissionCommandInit(idempotencyKey: string, body: unknown): RequestInit {
+  const key = idempotencyKey.trim();
+  if (key.length < 8 || key.length > 200) {
+    throw new PortalApiError("Invalid Library submission idempotency key", {
+      code: "PORTAL_INVALID_LIBRARY_SUBMISSION_IDEMPOTENCY_KEY",
+    });
+  }
+  return {
+    method: "POST",
+    cache: "no-store",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": key,
+    },
+    body: JSON.stringify(body),
+  };
+}
+
+export async function createLibrarySubmissionUploadIntent(
+  input: PortalLibrarySubmissionUploadIntentInput,
+  idempotencyKey: string
+): Promise<PortalLibrarySubmissionUploadIntentResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionUploadIntentResponse>(
+    "/api/v1/library/submissions/upload-intents",
+    librarySubmissionCommandInit(idempotencyKey, input)
+  );
+}
+
+export async function finalizeLibrarySubmission(
+  submissionID: string,
+  input: PortalLibrarySubmissionFinalizeInput,
+  idempotencyKey: string
+): Promise<PortalLibrarySubmissionResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionResponse>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionID)}/finalize`,
+    librarySubmissionCommandInit(idempotencyKey, input)
+  );
+}
+
+export async function fetchMyLibrarySubmissions(): Promise<PortalLibrarySubmissionsResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionsResponse>("/api/v1/library/submissions/mine", {
+    cache: "no-store",
+  });
+}
+
+export async function withdrawLibrarySubmission(
+  submissionID: string,
+  input: PortalLibrarySubmissionWithdrawInput,
+  idempotencyKey: string
+): Promise<PortalLibrarySubmissionResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionResponse>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionID)}/withdraw`,
+    librarySubmissionCommandInit(idempotencyKey, input)
+  );
 }
 
 // ---- Food ----

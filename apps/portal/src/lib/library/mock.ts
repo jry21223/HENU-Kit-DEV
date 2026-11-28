@@ -6,10 +6,12 @@
 
 // ---------------------------------------------------------------- 类型
 
+import type { MaterialAttribution } from "@/lib/api/types";
 import type { MaterialType } from "./material-types";
 
 export { MATERIAL_TYPES } from "./material-types";
 export type { MaterialType } from "./material-types";
+export type { MaterialAttribution } from "@/lib/api/types";
 
 /** 遗留类型占位；OSS-only 资料永远不填充在线幻灯片。 */
 export interface Slide {
@@ -34,6 +36,7 @@ export interface Material {
   /** 是否展示 owner 下载入口；静态 mock 不构造下载地址或授权 */
   downloadAvailable: boolean;
   fileSize?: number;
+  attribution?: MaterialAttribution;
   /** OSS-only contract: absent/empty */
   slides?: Slide[];
 }

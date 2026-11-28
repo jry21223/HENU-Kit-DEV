@@ -9,9 +9,14 @@
 export const GATEWAY_USER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   // 资料库
   "LIBRARY_TEMPORARILY_UNAVAILABLE",
+  "LIBRARY_INVALID_RESPONSE",
   "MATERIAL_NOT_AVAILABLE",
   "DOWNLOAD_TEMPORARILY_UNAVAILABLE",
   "INVALID_REQUEST",
+  "REQUEST_TOO_LARGE",
+  "SUBMISSION_NOT_FOUND",
+  "SUBMISSION_CONFLICT",
+  "SUBMISSION_RATE_LIMITED",
   // 刷题
   "practice access denied",
   "practice authorization is temporarily unavailable",
@@ -70,11 +75,13 @@ const GENERIC_NOT_FOUND = "通用的“不存在”，多用于只说“内容�
 export const GATEWAY_WITHHELD_CODES: Readonly<Record<string, string>> = {
   "not authenticated": "Gateway 对从没登录过的访客也说“登录已过期”；401 用 Portal 自己的登录提示。",
   "not found": GENERIC_NOT_FOUND,
+  NOT_FOUND: GENERIC_NOT_FOUND,
   account_resource_not_found: GENERIC_NOT_FOUND,
   account_idempotency_key_invalid: PORTAL_IDEMPOTENCY_KEY,
   career_idempotency_key_invalid: PORTAL_IDEMPOTENCY_KEY,
   food_post_idempotency_key_invalid: PORTAL_IDEMPOTENCY_KEY,
   practice_idempotency_key_invalid: PORTAL_IDEMPOTENCY_KEY,
+  INVALID_IDEMPOTENCY_KEY: PORTAL_IDEMPOTENCY_KEY,
   STATE_UNAVAILABLE: OAUTH_NAVIGATION,
   "session encode error": OAUTH_NAVIGATION,
   exchange_error: OAUTH_NAVIGATION,
