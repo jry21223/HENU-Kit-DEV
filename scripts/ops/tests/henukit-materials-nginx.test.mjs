@@ -16,9 +16,14 @@ function docker(args) {
   return spawnSync("docker", args, { encoding: "utf8" });
 }
 
-function get(port, path, host = "henukit.cn") {
+function sendRequest(port, { method = "GET", path, host = "henukit.cn", body = "" }) {
   return new Promise((resolve, reject) => {
-    const outgoing = request({ hostname: "127.0.0.1", port, path, headers: { Host: host } }, (incoming) => {
+    const headers = { Host: host };
+    if (body) {
+      headers["Content-Type"] = "application/json";
+      headers["Content-Length"] = Buffer.byteLength(body);
+    }
+    const outgoing = request({ hostname: "127.0.0.1", port, method, path, headers }, (incoming) => {
       const chunks = [];
       incoming.on("data", (chunk) => chunks.push(chunk));
       incoming.on("end", () =>
@@ -26,8 +31,15 @@ function get(port, path, host = "henukit.cn") {
       );
     });
     outgoing.on("error", reject);
+    if (body) {
+      outgoing.write(body);
+    }
     outgoing.end();
   });
+}
+
+function get(port, path, host = "henukit.cn") {
+  return sendRequest(port, { method: "GET", path, host });
 }
 
 async function waitForNginx(port) {
@@ -104,7 +116,7 @@ test("all local material links return one actionable no-store response", () => {
   assert.doesNotMatch(nginx, /alias \/srv\/materials\//);
 });
 
-test("the real nginx edge rejects all local material URLs and fences the Library API", async (context) => {
+test("the real nginx edge rejects all local material URLs, fences the Library API, and routes internal GHA callbacks safely", async (context) => {
   const dockerInfo = docker(["info", "--format", "{{.ServerVersion}}"]).status;
   if (dockerInfo !== 0) {
     context.skip("Docker daemon is unavailable; CI runs this seam with Docker");
@@ -115,17 +127,75 @@ test("the real nginx edge rejects all local material URLs and fences the Library
   const materialsRoot = join(fixture, "materials");
   const releaseID = `${"a".repeat(40)}-${"b".repeat(16)}`;
   const publicRelease = join(materialsRoot, "releases", releaseID, "public");
-  const container = `henukit-materials-nginx-${process.pid}-${Date.now()}`;
+  const suffix = `${process.pid}-${Date.now()}`;
+  const network = `henukit-nginx-net-${suffix}`;
+  const container = `henukit-materials-nginx-${suffix}`;
+  const libraryStub = `henukit-library-stub-${suffix}`;
+  const consoleStub = `henukit-console-stub-${suffix}`;
+  const libraryStubConf = `server { listen 8095; location / { default_type application/json; return 200 '{"upstream":"library","method":"$request_method","uri":"$uri"}'; } }`;
+  const consoleStubConf = `server { listen 8082; location / { default_type application/json; return 200 '{"upstream":"console-gateway","method":"$request_method","uri":"$uri"}'; } }`;
   mkdirSync(publicRelease, { recursive: true });
   writeFileSync(join(publicRelease, "guide.txt"), "reviewed material\n");
   writeFileSync(join(publicRelease, ".internal"), "must not be public\n");
 
   try {
+    const syntaxCheck = docker([
+      "run",
+      "--rm",
+      "--volume",
+      `${nginxConfigPath}:/etc/nginx/conf.d/default.conf:ro`,
+      "nginx:1.27-alpine",
+      "nginx",
+      "-t",
+    ]);
+    assert.equal(syntaxCheck.status, 0, `nginx -t failed: ${syntaxCheck.stderr}`);
+
+    const createdNet = docker(["network", "create", network]);
+    assert.equal(createdNet.status, 0, `docker network create failed: ${createdNet.stderr}`);
+
+    const startedLibrary = docker([
+      "run",
+      "--detach",
+      "--name",
+      libraryStub,
+      "--network",
+      network,
+      "--network-alias",
+      "library",
+      "--env",
+      `STUB_CONF=${libraryStubConf}`,
+      "nginx:1.27-alpine",
+      "sh",
+      "-c",
+      'printf "%s\n" "$STUB_CONF" > /etc/nginx/conf.d/default.conf && exec nginx -g "daemon off;"',
+    ]);
+    assert.equal(startedLibrary.status, 0, `library stub must start: ${startedLibrary.stderr}`);
+
+    const startedConsole = docker([
+      "run",
+      "--detach",
+      "--name",
+      consoleStub,
+      "--network",
+      network,
+      "--network-alias",
+      "console-gateway",
+      "--env",
+      `STUB_CONF=${consoleStubConf}`,
+      "nginx:1.27-alpine",
+      "sh",
+      "-c",
+      'printf "%s\n" "$STUB_CONF" > /etc/nginx/conf.d/default.conf && exec nginx -g "daemon off;"',
+    ]);
+    assert.equal(startedConsole.status, 0, `console stub must start: ${startedConsole.stderr}`);
+
     const started = docker([
       "run",
       "--detach",
       "--name",
       container,
+      "--network",
+      network,
       "--publish",
       "127.0.0.1::80",
       "--volume",
@@ -158,6 +228,19 @@ test("the real nginx edge rejects all local material URLs and fences the Library
       assert.doesNotMatch(response.headers.server || "", /nginx\/\d/);
     }
 
+    const validID = "12345678-90ab-4cde-8f01-23456789abcd";
+
+    // Without .maintenance, console.henukit.cn must NOT route internal submission path to library:8095.
+    const consoleInternalNoMaint = await sendRequest(port, {
+      method: "POST",
+      path: `/api/v1/library/internal/submissions/${validID}/ingest-payload`,
+      host: "console.henukit.cn",
+      body: `{"ingest_token":"tok"}`,
+    });
+    assert.equal(consoleInternalNoMaint.status, 200);
+    assert.equal(JSON.parse(consoleInternalNoMaint.body).upstream, "console-gateway");
+
+    // Enable activation maintenance fence.
     writeFileSync(join(materialsRoot, ".maintenance"), "");
     for (const host of ["henukit.cn", "console.henukit.cn"]) {
       const fencedAPI = await get(port, "/api/v1/library/workspace", host);
@@ -170,8 +253,78 @@ test("the real nginx edge rejects all local material URLs and fences the Library
       assert.equal(payload.error.message, "资料库正在更新，请稍后重试。");
       assert.match(payload.request_id, /^[a-f0-9]{32}$/);
     }
+
+    // Console subdomain remains fenced on internal path under .maintenance.
+    const consoleInternalMaint = await sendRequest(port, {
+      method: "POST",
+      path: `/api/v1/library/internal/submissions/${validID}/ingest-payload`,
+      host: "console.henukit.cn",
+      body: `{"ingest_token":"tok"}`,
+    });
+    assert.equal(consoleInternalMaint.status, 503);
+    assert.equal(JSON.parse(consoleInternalMaint.body).error.code, "LIBRARY_MAINTENANCE");
+
+    // Exact canonical lowercase UUID POST routes on henukit.cn are exempt from .maintenance
+    // and rewrite directly to library:8095/api/v1/internal/submissions/<uuid>/<action>.
+    for (const action of ["ingest-payload", "pr-callback"]) {
+      const res = await sendRequest(port, {
+        method: "POST",
+        path: `/api/v1/library/internal/submissions/${validID}/${action}`,
+        host: "henukit.cn",
+        body: `{"ok":true}`,
+      });
+      assert.equal(res.status, 200, `${action} should bypass .maintenance and hit library: ${res.body}`);
+      assert.equal(res.headers["cache-control"], "no-store");
+      assert.equal(res.headers["x-content-type-options"], "nosniff");
+      const payload = JSON.parse(res.body);
+      assert.equal(payload.upstream, "library");
+      assert.equal(payload.method, "POST");
+      assert.equal(payload.uri, `/api/v1/internal/submissions/${validID}/${action}`);
+    }
+
+    // Non-POST methods on the exact internal routes are denied with 403.
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      const denied = await sendRequest(port, {
+        method,
+        path: `/api/v1/library/internal/submissions/${validID}/ingest-payload`,
+        host: "henukit.cn",
+      });
+      assert.equal(denied.status, 403, `${method} must be rejected with 403`);
+    }
+
+    // Bodies over 64 KiB on internal submission routes are rejected with 413.
+    const tooLarge = await sendRequest(port, {
+      method: "POST",
+      path: `/api/v1/library/internal/submissions/${validID}/pr-callback`,
+      host: "henukit.cn",
+      body: `{"pad":"${"a".repeat(70 * 1024)}"}`,
+    });
+    assert.equal(tooLarge.status, 413, `>64k payload must be rejected with 413`);
+
+    // Invalid UUID, uppercase UUID, and arbitrary /api/v1/library/internal/* fail closed with 404 JSON.
+    for (const badPath of [
+      `/api/v1/library/internal/submissions/not-a-uuid/ingest-payload`,
+      `/api/v1/library/internal/submissions/${validID.toUpperCase()}/ingest-payload`,
+      `/api/v1/library/internal/submissions/${validID}/unknown`,
+      `/api/v1/library/internal`,
+      `/api/v1/library/internal/anything`,
+    ]) {
+      const notFound = await sendRequest(port, {
+        method: "POST",
+        path: badPath,
+        host: "henukit.cn",
+        body: `{}`,
+      });
+      assert.equal(notFound.status, 404, `${badPath} must return 404`);
+      assert.match(notFound.headers["content-type"] || "", /^application\/json;.*charset=utf-8/i);
+      assert.equal(notFound.headers["cache-control"], "no-store");
+      assert.equal(notFound.headers["x-content-type-options"], "nosniff");
+      const payload = JSON.parse(notFound.body);
+      assert.equal(payload.error.code, "NOT_FOUND");
+    }
   } finally {
-    docker(["rm", "--force", container]);
+    docker(["rm", "--force", container, libraryStub, consoleStub]);
+    docker(["network", "rm", network]);
     rmSync(fixture, { recursive: true, force: true });
   }
 });
