@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -280,6 +281,19 @@ func (h *Handler) Router() chi.Router {
 	r.Get("/api/v1/library/materials", h.libraryCatalog)
 	r.Get("/api/v1/library/material-counts", h.libraryMaterialCounts)
 	r.Get("/api/v1/library/materials/{material_id}", h.libraryMaterial)
+	r.Get("/api/v1/library/leaderboard", h.libraryLeaderboard)
+	r.Route("/api/v1/library/submissions", func(sub chi.Router) {
+		sub.Post("/upload-intents", h.createLibrarySubmissionUploadIntent)
+		sub.Get("/mine", h.listMyLibrarySubmissions)
+		sub.Post("/{id}/finalize", h.finalizeLibrarySubmission)
+		sub.Post("/{id}/withdraw", h.withdrawLibrarySubmission)
+		sub.HandleFunc("/*", h.libraryNotFound)
+		sub.HandleFunc("/", h.libraryNotFound)
+	})
+	// Internal GHA ingestion/callback routes are handled directly by Nginx -> Library
+	// and must never fall through to portal-api.
+	r.HandleFunc("/api/v1/library/internal", h.libraryNotFound)
+	r.HandleFunc("/api/v1/library/internal/*", h.libraryNotFound)
 
 	// Product data — proxy to portal-api (public, no auth required)
 	r.Get("/api/v1/library/*", h.proxyToPortalAPI)
@@ -338,19 +352,20 @@ func (h *Handler) Router() chi.Router {
 }
 
 type browserLibraryMaterial struct {
-	ID                string     `json:"id"`
-	Type              string     `json:"type"`
-	Subject           string     `json:"subject"`
-	Title             string     `json:"title"`
-	Author            string     `json:"author"`
-	Intro             string     `json:"intro"`
-	TOC               []string   `json:"toc"`
-	Pages             [][]string `json:"pages"`
-	Price             int64      `json:"price"`
-	PreviewPages      int64      `json:"previewPages"`
-	Downloads         int64      `json:"downloads"`
-	DownloadAvailable bool       `json:"downloadAvailable"`
-	FileSize          int64      `json:"fileSize"`
+	ID                string                               `json:"id"`
+	Type              string                               `json:"type"`
+	Subject           string                               `json:"subject"`
+	Title             string                               `json:"title"`
+	Author            string                               `json:"author"`
+	Intro             string                               `json:"intro"`
+	TOC               []string                             `json:"toc"`
+	Pages             [][]string                           `json:"pages"`
+	Price             int64                                `json:"price"`
+	PreviewPages      int64                                `json:"previewPages"`
+	Downloads         int64                                `json:"downloads"`
+	DownloadAvailable bool                                 `json:"downloadAvailable"`
+	FileSize          int64                                `json:"fileSize"`
+	Attribution       *librarydownload.MaterialAttribution `json:"attribution,omitempty"`
 }
 
 func (h *Handler) libraryCatalog(w http.ResponseWriter, r *http.Request) {
@@ -449,11 +464,18 @@ func (h *Handler) libraryMaterial(w http.ResponseWriter, r *http.Request) {
 }
 
 func toBrowserLibraryMaterial(material librarydownload.PublicMaterial) browserLibraryMaterial {
+	var attribution *librarydownload.MaterialAttribution
+	if material.Attribution != nil && !material.Attribution.Empty() {
+		attribution = &librarydownload.MaterialAttribution{
+			Authors:    slices.Clone(material.Attribution.Authors),
+			Collectors: slices.Clone(material.Attribution.Collectors),
+		}
+	}
 	return browserLibraryMaterial{
 		ID: material.ID, Type: material.Type, Subject: material.Subject, Title: material.Title,
 		Author: "资料库收录", Intro: "", TOC: []string{}, Pages: [][]string{}, Price: 0,
 		PreviewPages: 0, Downloads: material.Downloads, DownloadAvailable: material.DownloadAvailable,
-		FileSize: material.FileSize,
+		FileSize: material.FileSize, Attribution: attribution,
 	}
 }
 

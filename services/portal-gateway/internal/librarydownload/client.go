@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"henukit.dev/portal-gateway/internal/serviceauth"
 )
@@ -53,16 +54,26 @@ var (
 	ErrInvalid        = errors.New("Library download owner returned an invalid capability")
 )
 
+type MaterialAttribution struct {
+	Authors    []string `json:"authors,omitempty"`
+	Collectors []string `json:"collectors,omitempty"`
+}
+
+func (a *MaterialAttribution) Empty() bool {
+	return a == nil || (len(a.Authors) == 0 && len(a.Collectors) == 0)
+}
+
 type PublicMaterial struct {
-	ID                string `json:"id"`
-	Type              string `json:"type"`
-	Subject           string `json:"subject"`
-	Title             string `json:"title"`
-	Role              string `json:"role"`
-	FileName          string `json:"file_name"`
-	FileSize          int64  `json:"file_size"`
-	Downloads         int64  `json:"downloads"`
-	DownloadAvailable bool   `json:"download_available"`
+	ID                string               `json:"id"`
+	Type              string               `json:"type"`
+	Subject           string               `json:"subject"`
+	Title             string               `json:"title"`
+	Role              string               `json:"role"`
+	FileName          string               `json:"file_name"`
+	FileSize          int64                `json:"file_size"`
+	Downloads         int64                `json:"downloads"`
+	DownloadAvailable bool                 `json:"download_available"`
+	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 
 type Catalog struct {
@@ -414,7 +425,32 @@ func validPublicMaterial(material PublicMaterial) bool {
 			}
 		}
 	}
-	return !strings.ContainsAny(material.FileName, `/\\`)
+	if strings.ContainsAny(material.FileName, `/\\`) {
+		return false
+	}
+	if material.Attribution != nil && !validMaterialAttribution(*material.Attribution) {
+		return false
+	}
+	return true
+}
+
+func validMaterialAttribution(attribution MaterialAttribution) bool {
+	if len(attribution.Authors) > 20 || len(attribution.Collectors) > 20 {
+		return false
+	}
+	for _, list := range [][]string{attribution.Authors, attribution.Collectors} {
+		for _, item := range list {
+			if !utf8.ValidString(item) || strings.TrimSpace(item) == "" || strings.TrimSpace(item) != item || utf8.RuneCountInString(item) > 80 {
+				return false
+			}
+			for _, char := range item {
+				if unicode.IsControl(char) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func safeAttachmentDisposition(value string) bool {
