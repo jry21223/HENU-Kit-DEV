@@ -1,6 +1,8 @@
 import { CompassOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Descriptions, Drawer, Form, Input, List, Result, Select, Space, Tabs, Tag } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LibraryContributionSeasonsTab } from "@/components/library/LibraryContributionSeasonsTab";
+import { LibrarySubmissionReviewTab } from "@/components/library/LibrarySubmissionReviewTab";
 import { ModuleStateView } from "@/components/ModuleStateView";
 import { hasConsoleAccess, useConsole } from "@/lib/console-context";
 import { readCatalogReadiness, readCatalogWorkspace, writeCatalog, workspaceWriteFeedback, type CatalogReadiness, type CatalogCommand, type CatalogCourse, type CatalogMaterial, type CatalogCorrection, type CatalogWorkspace } from "@/lib/console-extensions";
@@ -133,6 +135,8 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
   const capabilities = readiness.capabilities;
   const manage = capabilities.commands && hasConsoleAccess(permissions, scopes, "library.manage", "library");
   const review = capabilities.commands && hasConsoleAccess(permissions, scopes, "library.review", "library");
+  const canReviewSubmissions = hasConsoleAccess(permissions, scopes, "library.review", "library");
+  const canManageSeasons = hasConsoleAccess(permissions, scopes, "library.manage", "library");
   useEffect(() => {
     const controller = new AbortController();
     void readCatalogWorkspace(controller.signal).then((result) => {
@@ -209,6 +213,16 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
         </List.Item>
       )} />
     </> },
+    {
+      key: "user-submissions",
+      label: "用户投稿审核",
+      children: <LibrarySubmissionReviewTab canReview={canReviewSubmissions} />,
+    },
+    {
+      key: "contribution-seasons",
+      label: "贡献榜赛季管理",
+      children: <LibraryContributionSeasonsTab canManage={canManageSeasons} />,
+    },
   ];
   return (
     <Card>
