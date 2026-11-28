@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -243,7 +244,7 @@ func StartNotificationOutboxWorker(ctx context.Context, db *pgxpool.Pool, cfg In
 func sanitizeShortError(msg string) string {
 	clean := strings.TrimSpace(msg)
 	clean = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r

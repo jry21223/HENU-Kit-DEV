@@ -30,31 +30,43 @@ import (
 const testCallbackSecret = "submission-callback-hmac-secret-at-least-32-bytes"
 
 type fakeSubmissionStore struct {
-	mu      sync.Mutex
-	objects map[string][]byte
-	heads   map[string]library.StagedObjectHead
-	putErr  error
-	getErr  error
+	mu                   sync.Mutex
+	versions             map[string]map[string][]byte
+	latestVersion        map[string]string
+	nextVersionSeq       int
+	putPresignCalls      int
+	presignedGetVersions map[string][]string
+	openVersionOverride  *string
+	putErr               error
+	getErr               error
 }
 
 func newFakeSubmissionStore() *fakeSubmissionStore {
 	return &fakeSubmissionStore{
-		objects: map[string][]byte{},
-		heads:   map[string]library.StagedObjectHead{},
+		versions:             map[string]map[string][]byte{},
+		latestVersion:        map[string]string{},
+		presignedGetVersions: map[string][]string{},
 	}
 }
 
-func (s *fakeSubmissionStore) putObject(key string, content []byte) {
+func (s *fakeSubmissionStore) putObject(key string, content []byte) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.nextVersionSeq++
+	ver := fmt.Sprintf("ver-%d", s.nextVersionSeq)
 	copied := append([]byte(nil), content...)
-	s.objects[key] = copied
-	s.heads[key] = library.StagedObjectHead{ContentLength: int64(len(copied))}
+	if s.versions[key] == nil {
+		s.versions[key] = map[string][]byte{}
+	}
+	s.versions[key][ver] = copied
+	s.latestVersion[key] = ver
+	return ver
 }
 
 func (s *fakeSubmissionStore) PresignSubmissionPut(_ context.Context, key, contentType string, ttl time.Duration) (library.SignedUpload, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.putPresignCalls++
 	if s.putErr != nil {
 		return library.SignedUpload{}, s.putErr
 	}
@@ -69,46 +81,76 @@ func (s *fakeSubmissionStore) PresignSubmissionPut(_ context.Context, key, conte
 	}, nil
 }
 
-func (s *fakeSubmissionStore) HeadSubmissionObject(_ context.Context, key string) (library.StagedObjectHead, bool, error) {
+func (s *fakeSubmissionStore) HeadSubmissionObject(_ context.Context, key, versionID string) (library.StagedObjectHead, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	head, ok := s.heads[key]
-	return head, ok, nil
+	if versionID == "" {
+		versionID = s.latestVersion[key]
+	}
+	if versionID == "" {
+		return library.StagedObjectHead{}, false, nil
+	}
+	data, ok := s.versions[key][versionID]
+	if !ok {
+		return library.StagedObjectHead{}, false, nil
+	}
+	return library.StagedObjectHead{
+		ContentLength: int64(len(data)),
+		VersionID:     versionID,
+	}, true, nil
 }
 
-func (s *fakeSubmissionStore) OpenSubmissionObject(_ context.Context, key string) (io.ReadCloser, bool, error) {
+func (s *fakeSubmissionStore) OpenSubmissionObject(_ context.Context, key string) (io.ReadCloser, string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.getErr != nil {
-		return nil, false, s.getErr
+		return nil, "", false, s.getErr
 	}
-	data, ok := s.objects[key]
+	ver := s.latestVersion[key]
+	if ver == "" {
+		return nil, "", false, nil
+	}
+	data, ok := s.versions[key][ver]
 	if !ok {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
-	return io.NopCloser(bytes.NewReader(data)), true, nil
+	returnedVer := ver
+	if s.openVersionOverride != nil {
+		returnedVer = *s.openVersionOverride
+	}
+	return io.NopCloser(bytes.NewReader(data)), returnedVer, true, nil
 }
 
-func (s *fakeSubmissionStore) PresignSubmissionGet(_ context.Context, key, _ string, ttl time.Duration) (library.SignedDownload, error) {
+func (s *fakeSubmissionStore) PresignSubmissionGet(_ context.Context, key, versionID, _ string, ttl time.Duration) (library.SignedDownload, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if versionID == "" {
+		return library.SignedDownload{}, errors.New("version id is required")
+	}
+	s.presignedGetVersions[key] = append(s.presignedGetVersions[key], versionID)
 	return library.SignedDownload{
-		URL:       "https://henukit.oss-cn-beijing.aliyuncs.com/" + key + "?x-oss-signature=testget",
+		URL:       fmt.Sprintf("https://henukit.oss-cn-beijing.aliyuncs.com/%s?versionId=%s&x-oss-signature=testget", key, versionID),
 		ExpiresAt: time.Now().UTC().Add(ttl),
 	}, nil
 }
 
 type fakeWorkflowDispatcher struct {
-	mu          sync.Mutex
-	err         error
-	dispatches  []struct{ SubmissionID, Token string }
+	mu         sync.Mutex
+	err        error
+	onDispatch func(ctx context.Context) error
+	dispatches []struct{ SubmissionID, Token string }
 }
 
-func (d *fakeWorkflowDispatcher) DispatchSubmissionIngest(_ context.Context, submissionID, ingestToken string) error {
+func (d *fakeWorkflowDispatcher) DispatchSubmissionIngest(ctx context.Context, submissionID, ingestToken string) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.dispatches = append(d.dispatches, struct{ SubmissionID, Token string }{submissionID, ingestToken})
-	return d.err
+	hook := d.onDispatch
+	defaultErr := d.err
+	d.mu.Unlock()
+	if hook != nil {
+		return hook(ctx)
+	}
+	return defaultErr
 }
 
 func (d *fakeWorkflowDispatcher) lastToken() string {
@@ -120,7 +162,23 @@ func (d *fakeWorkflowDispatcher) lastToken() string {
 	return d.dispatches[len(d.dispatches)-1].Token
 }
 
+type submissionTestEnvOpts struct {
+	clock                    *time.Time
+	rateLimits               *library.SubmissionRateLimitConfig
+	leaderboardSalt          *string
+	exposeCatalogAttribution bool
+	redisAddrOverride        string
+}
+
 func newSubmissionTestEnv(t *testing.T, clock *time.Time, rateLimits *library.SubmissionRateLimitConfig) (*httptest.Server, *pgxpool.Pool, *fakeSubmissionStore, *fakeWorkflowDispatcher) {
+	t.Helper()
+	return newSubmissionTestEnvWithOptions(t, submissionTestEnvOpts{
+		clock:      clock,
+		rateLimits: rateLimits,
+	})
+}
+
+func newSubmissionTestEnvWithOptions(t *testing.T, opts submissionTestEnvOpts) (*httptest.Server, *pgxpool.Pool, *fakeSubmissionStore, *fakeWorkflowDispatcher) {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), envDatabaseURL(t))
 	if err != nil {
@@ -128,10 +186,22 @@ func newSubmissionTestEnv(t *testing.T, clock *time.Time, rateLimits *library.Su
 	}
 	t.Cleanup(pool.Close)
 
-	redisClient := redis.NewClient(&redis.Options{Addr: envRedisAddr(t)})
+	redisAddr := envRedisAddr(t)
+	if opts.redisAddrOverride != "" {
+		redisAddr = opts.redisAddrOverride
+	}
+	redisClient := redis.NewClient(&redis.Options{
+		Addr:         redisAddr,
+		DialTimeout:  200 * time.Millisecond,
+		ReadTimeout:  500 * time.Millisecond,
+		WriteTimeout: 500 * time.Millisecond,
+		MaxRetries:   0,
+	})
 	t.Cleanup(func() { _ = redisClient.Close() })
-	if err := redisClient.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
+	if opts.redisAddrOverride == "" {
+		if err := redisClient.FlushDB(context.Background()).Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Clean submission/season/outbox tables for isolated test determinism.
@@ -151,10 +221,15 @@ func newSubmissionTestEnv(t *testing.T, clock *time.Time, rateLimits *library.Su
 	nowFn := func() time.Time {
 		nowMu.Lock()
 		defer nowMu.Unlock()
-		if clock != nil {
-			return *clock
+		if opts.clock != nil {
+			return *opts.clock
 		}
 		return time.Now().UTC()
+	}
+
+	salt := "test-leaderboard-salt-32-bytes-00"
+	if opts.leaderboardSalt != nil {
+		salt = *opts.leaderboardSalt
 	}
 
 	handler, err := library.New(library.Config{
@@ -168,8 +243,9 @@ func newSubmissionTestEnv(t *testing.T, clock *time.Time, rateLimits *library.Su
 		SubmissionStore:          subStore,
 		WorkflowDispatcher:       dispatcher,
 		SubmissionCallbackSecret: testCallbackSecret,
-		LeaderboardSalt:          "test-leaderboard-salt-32-bytes-00",
-		RateLimits:               rateLimits,
+		LeaderboardSalt:          salt,
+		ExposeCatalogAttribution: opts.exposeCatalogAttribution,
+		RateLimits:               opts.rateLimits,
 		Now:                      nowFn,
 	})
 	if err != nil {
@@ -775,10 +851,72 @@ func TestConsoleReviewTextbookDispatchFailureRetryAndCallbacks(t *testing.T) {
 	}
 }
 
+type attributedTestAsset struct {
+	path       string
+	title      string
+	body       []byte
+	collectors []string
+}
+
+func buildAttributedBundle(t0 time.Time, assets []attributedTestAsset, store *activationStore) library.PublicReleaseActivation {
+	manifestAssets := make([]map[string]any, 0, len(assets))
+	for _, a := range assets {
+		entry := map[string]any{
+			"subject": "高等数学", "role": "复习讲义", "title": a.title,
+			"publicPath": a.path, "bytes": len(a.body), "sha256": sha256Of(a.body),
+		}
+		if len(a.collectors) > 0 {
+			entry["attribution"] = map[string]any{"collectors": a.collectors}
+		}
+		manifestAssets = append(manifestAssets, entry)
+	}
+	manifest, _ := json.Marshal(map[string]any{
+		"version": 1, "generatedAt": t0.Format(time.RFC3339),
+		"subjects": []map[string]any{{"name": "高等数学", "note": "公开资料", "assets": manifestAssets}},
+	})
+	manifestDigest := sha256Of(manifest)
+	sourceSHA := strings.Repeat("d", 40)
+	releaseID := sourceSHA + "-" + manifestDigest[:16]
+	receipt, _ := json.Marshal(map[string]any{
+		"version": 1, "release_id": releaseID,
+		"source":           map[string]any{"repository": "https://github.com/jry21223/HENU-Final-Review.git", "ref": "refs/heads/main", "sha": sourceSHA},
+		"manifest_sha256":  manifestDigest,
+		"inventory_sha256": strings.Repeat("e", 64), "tree_sha256": strings.Repeat("f", 64),
+		"reviewed_assets": len(assets),
+		"slides":          map[string]any{"status": "disabled", "source_slide_assets": 0},
+	})
+	receiptDigest := sha256Of(receipt)
+	emptySlides := sha256Of([]byte("[]\n"))
+	emptyIndex := sha256Of([]byte(fmt.Sprintf("{\n  \"version\": 1,\n  \"release_id\": %q,\n  \"assets\": []\n}\n", releaseID)))
+	bundle := library.PublicReleaseActivation{
+		Version: 1, ReleaseID: releaseID, ManifestJSON: manifest, SealedReceiptJSON: receipt,
+		Derived: library.PublicReleaseDerivedArtifacts{ReleaseID: releaseID, SlidesSHA256: emptySlides, IndexSHA256: emptyIndex},
+	}
+	commitAssets := make([]map[string]any, 0, len(assets))
+	for _, a := range assets {
+		sha := sha256Of(a.body)
+		key := "releases/" + releaseID + "/receipts/" + receiptDigest + "/objects/" + sha + "/" + a.path
+		ver := "version-" + sha[:16]
+		bundle.Objects = append(bundle.Objects, library.PublicReleaseObject{PublicPath: a.path, ObjectKey: key, ObjectVersionID: ver})
+		commitAssets = append(commitAssets, map[string]any{"public_path": a.path, "sha256": sha, "bytes": len(a.body), "object_key": key, "object_version_id": ver})
+		store.objects[key] = library.DownloadObjectState{Bytes: int64(len(a.body)), SHA256: sha, Encryption: "AES256", VersionID: ver}
+	}
+	bundle.ReleaseCommitJSON, _ = json.Marshal(map[string]any{
+		"version": 1, "state": "release_committed_not_activated", "release_id": releaseID,
+		"receipt_sha256": receiptDigest, "manifest_sha256": manifestDigest,
+		"inventory_sha256": strings.Repeat("e", 64), "tree_sha256": strings.Repeat("f", 64),
+		"asset_count": len(assets), "assets": commitAssets,
+	})
+	return bundle
+}
+
 func TestActivationReconciliationRollbackSeasonPinningAndLeaderboard(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	now := t0
-	server, pool, _, _ := newSubmissionTestEnv(t, &now, nil)
+	server, pool, _, _ := newSubmissionTestEnvWithOptions(t, submissionTestEnvOpts{
+		clock:                    &now,
+		exposeCatalogAttribution: true,
+	})
 
 	// Start cleanly with no active release
 	clearPublicCatalog(t, pool)
@@ -824,75 +962,13 @@ func TestActivationReconciliationRollbackSeasonPinningAndLeaderboard(t *testing.
 	}
 
 	subA1 := insertSub(userA, "pr_open", "named", "老张", bodyA1, t0.Add(-30*time.Minute))
-	subA2 := insertSub(userA, "pr_failed", "anonymous", "", bodyA2, t0.Add(-20*time.Minute))      // callback failed, still credited on activation!
-	subB1 := insertSub(userB, "pr_creating", "named", "小李", bodyB1, t0.Add(-10*time.Minute))    // callback lost, still credited on activation!
+	subA2 := insertSub(userA, "pr_failed", "anonymous", "", bodyA2, t0.Add(-20*time.Minute)) // callback failed, still credited on activation!
+	subB1 := insertSub(userB, "pr_creating", "named", "小李", bodyB1, t0.Add(-10*time.Minute)) // callback lost, still credited on activation!
 	subUnapproved := insertSub(userB, "pending_review", "named", "小李", bodyUnapproved, t0.Add(-5*time.Minute))
-
-	// Helper to build activation bundle with attribution support
-	buildAttributedBundle := func(assets []struct {
-		path       string
-		title      string
-		body       []byte
-		collectors []string
-	}, store *activationStore) library.PublicReleaseActivation {
-		manifestAssets := make([]map[string]any, 0, len(assets))
-		for _, a := range assets {
-			entry := map[string]any{
-				"subject": "高等数学", "role": "复习讲义", "title": a.title,
-				"publicPath": a.path, "bytes": len(a.body), "sha256": sha256Of(a.body),
-			}
-			if len(a.collectors) > 0 {
-				entry["attribution"] = map[string]any{"collectors": a.collectors}
-			}
-			manifestAssets = append(manifestAssets, entry)
-		}
-		manifest, _ := json.Marshal(map[string]any{
-			"version": 1, "generatedAt": t0.Format(time.RFC3339),
-			"subjects": []map[string]any{{"name": "高等数学", "note": "公开资料", "assets": manifestAssets}},
-		})
-		manifestDigest := sha256Of(manifest)
-		sourceSHA := strings.Repeat("d", 40)
-		releaseID := sourceSHA + "-" + manifestDigest[:16]
-		receipt, _ := json.Marshal(map[string]any{
-			"version": 1, "release_id": releaseID,
-			"source":           map[string]any{"repository": "https://github.com/jry21223/HENU-Final-Review.git", "ref": "refs/heads/main", "sha": sourceSHA},
-			"manifest_sha256":  manifestDigest,
-			"inventory_sha256": strings.Repeat("e", 64), "tree_sha256": strings.Repeat("f", 64),
-			"reviewed_assets": len(assets),
-			"slides":          map[string]any{"status": "disabled", "source_slide_assets": 0},
-		})
-		receiptDigest := sha256Of(receipt)
-		emptySlides := sha256Of([]byte("[]\n"))
-		emptyIndex := sha256Of([]byte(fmt.Sprintf("{\n  \"version\": 1,\n  \"release_id\": %q,\n  \"assets\": []\n}\n", releaseID)))
-		bundle := library.PublicReleaseActivation{
-			Version: 1, ReleaseID: releaseID, ManifestJSON: manifest, SealedReceiptJSON: receipt,
-			Derived: library.PublicReleaseDerivedArtifacts{ReleaseID: releaseID, SlidesSHA256: emptySlides, IndexSHA256: emptyIndex},
-		}
-		commitAssets := make([]map[string]any, 0, len(assets))
-		for _, a := range assets {
-			sha := sha256Of(a.body)
-			key := "releases/" + releaseID + "/receipts/" + receiptDigest + "/objects/" + sha + "/" + a.path
-			ver := "version-" + sha[:16]
-			bundle.Objects = append(bundle.Objects, library.PublicReleaseObject{PublicPath: a.path, ObjectKey: key, ObjectVersionID: ver})
-			commitAssets = append(commitAssets, map[string]any{"public_path": a.path, "sha256": sha, "bytes": len(a.body), "object_key": key, "object_version_id": ver})
-			store.objects[key] = library.DownloadObjectState{Bytes: int64(len(a.body)), SHA256: sha, Encryption: "AES256", VersionID: ver}
-		}
-		bundle.ReleaseCommitJSON, _ = json.Marshal(map[string]any{
-			"version": 1, "state": "release_committed_not_activated", "release_id": releaseID,
-			"receipt_sha256": receiptDigest, "manifest_sha256": manifestDigest,
-			"inventory_sha256": strings.Repeat("e", 64), "tree_sha256": strings.Repeat("f", 64),
-			"asset_count": len(assets), "assets": commitAssets,
-		})
-		return bundle
-	}
 
 	// Activate Release 1 containing A1 (with historical attribution), A2, B1, and Unapproved's SHA
 	store1 := &activationStore{objects: map[string]library.DownloadObjectState{}}
-	bundle1 := buildAttributedBundle([]struct {
-		path, title string
-		body        []byte
-		collectors  []string
-	}{
+	bundle1 := buildAttributedBundle(t0, []attributedTestAsset{
 		{path: "高等数学/复习讲义/a1.pdf", title: "A1讲义.pdf", body: bodyA1, collectors: []string{"历史贡献者甲"}},
 		{path: "高等数学/复习讲义/a2.pdf", title: "A2讲义.pdf", body: bodyA2},
 		{path: "高等数学/复习讲义/b1.pdf", title: "B1讲义.pdf", body: bodyB1},
@@ -991,11 +1067,7 @@ func TestActivationReconciliationRollbackSeasonPinningAndLeaderboard(t *testing.
 	}
 
 	store2 := &activationStore{objects: map[string]library.DownloadObjectState{}}
-	bundle2 := buildAttributedBundle([]struct {
-		path, title string
-		body        []byte
-		collectors  []string
-	}{
+	bundle2 := buildAttributedBundle(t0, []attributedTestAsset{
 		{path: "高等数学/复习讲义/a1.pdf", title: "A1讲义.pdf", body: bodyA1, collectors: []string{"历史贡献者甲"}},
 		{path: "高等数学/复习讲义/b1.pdf", title: "B1讲义.pdf", body: bodyB1},
 	}, store2)
@@ -1201,5 +1273,662 @@ func TestMigration000007DownUpRoundTripInIsolatedSchema(t *testing.T) {
 		if _, err := conn.Exec(ctx, string(sqlBytes)); err != nil {
 			t.Fatalf("apply %s in isolated schema: %v", name, err)
 		}
+	}
+}
+
+func TestCatalogAttributionCompatibilityGateAndLeaderboardSaltFailClosed(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. Default ExposeCatalogAttribution=false keeps legacy strict Portal Gateway decoder happy
+	// while activation still persists attribution and leaderboard still exposes historical_acknowledgements.
+	serverDefault, pool, _, _ := newSubmissionTestEnvWithOptions(t, submissionTestEnvOpts{
+		clock:                    &now,
+		exposeCatalogAttribution: false,
+	})
+	store := &activationStore{objects: map[string]library.DownloadObjectState{}}
+	bundle := buildAttributedBundle(now, []attributedTestAsset{
+		{path: "高等数学/复习讲义/compat.pdf", title: "兼容性测试讲义.pdf", body: []byte("compat-" + uuid.NewString()), collectors: []string{"历史贡献者兼容"}},
+	}, store)
+	if _, err := library.ActivatePublicRelease(context.Background(), pool, store, bundle, func() time.Time { return now }); err != nil {
+		t.Fatal(err)
+	}
+
+	catResp := sendPortalSub(t, serverDefault.URL, http.MethodGet, "/api/v1/public-materials", "", nil, "", now)
+	if catResp.StatusCode != http.StatusOK {
+		t.Fatalf("default catalog status = %d, want 200", catResp.StatusCode)
+	}
+	// Decode with DisallowUnknownFields into a struct WITHOUT Attribution (exact legacy Portal Gateway shape).
+	type legacyPublicMaterial struct {
+		ID                string `json:"id"`
+		Type              string `json:"type"`
+		Subject           string `json:"subject"`
+		Title             string `json:"title"`
+		Role              string `json:"role"`
+		FileName          string `json:"file_name"`
+		FileSize          int64  `json:"file_size"`
+		Downloads         int64  `json:"downloads"`
+		DownloadAvailable bool   `json:"download_available"`
+	}
+	type legacyCatalogEnvelope struct {
+		Data struct {
+			ReleaseID      *string                `json:"release_id"`
+			Materials      []legacyPublicMaterial `json:"materials"`
+			MaterialCount  int                    `json:"material_count"`
+			DownloadStarts int64                  `json:"download_starts"`
+			CountingSince  *string                `json:"counting_since"`
+			AsOf           string                 `json:"as_of"`
+		} `json:"data"`
+		RequestID string `json:"request_id"`
+	}
+	dec := json.NewDecoder(catResp.Body)
+	dec.DisallowUnknownFields()
+	var parsed legacyCatalogEnvelope
+	if err := dec.Decode(&parsed); err != nil {
+		t.Fatalf("legacy strict Portal Gateway decoder rejected default catalog: %v", err)
+	}
+	catResp.Body.Close()
+	if len(parsed.Data.Materials) != 1 {
+		t.Fatalf("expected 1 material in default catalog, got %d", len(parsed.Data.Materials))
+	}
+
+	// Leaderboard still reads attribution from snapshot for historical_acknowledgements.
+	lbResp := sendPortalSub(t, serverDefault.URL, http.MethodGet, "/api/v1/public-leaderboard", "", nil, "", now)
+	if lbResp.StatusCode != http.StatusOK {
+		t.Fatalf("leaderboard status = %d, want 200", lbResp.StatusCode)
+	}
+	lbEnv, _ := decodeEnvelope(t, lbResp)
+	acks := lbEnv["data"].(map[string]any)["historical_acknowledgements"].([]any)
+	if len(acks) != 1 || acks[0].(map[string]any)["name"] != "历史贡献者兼容" {
+		t.Fatalf("expected historical_acknowledgements from snapshot even when catalog attribution is off, got %v", acks)
+	}
+
+	// 2. ExposeCatalogAttribution=true includes attribution on catalog materials.
+	serverExposed, _, _, _ := newSubmissionTestEnvWithOptions(t, submissionTestEnvOpts{
+		clock:                    &now,
+		exposeCatalogAttribution: true,
+	})
+	catExposedResp := sendPortalSub(t, serverExposed.URL, http.MethodGet, "/api/v1/public-materials", "", nil, "", now)
+	if catExposedResp.StatusCode != http.StatusOK {
+		t.Fatalf("exposed catalog status = %d, want 200", catExposedResp.StatusCode)
+	}
+	catExposedEnv, _ := decodeEnvelope(t, catExposedResp)
+	mats := catExposedEnv["data"].(map[string]any)["materials"].([]any)
+	if mats[0].(map[string]any)["attribution"] == nil {
+		t.Fatalf("expected attribution when ExposeCatalogAttribution=true, got %v", mats[0])
+	}
+
+	// 3. Missing or short LeaderboardSalt fails closed with 503 DEPENDENCY_UNAVAILABLE (Finding 3).
+	for _, badSalt := range []string{"", "short-salt-under-32-bytes"} {
+		s := badSalt
+		srvBadSalt, _, _, _ := newSubmissionTestEnvWithOptions(t, submissionTestEnvOpts{
+			clock:           &now,
+			leaderboardSalt: &s,
+		})
+		resp := sendPortalSub(t, srvBadSalt.URL, http.MethodGet, "/api/v1/public-leaderboard", "", nil, "", now)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("salt=%q status = %d, want 503", badSalt, resp.StatusCode)
+		}
+		if _, code := decodeEnvelope(t, resp); code != "DEPENDENCY_UNAVAILABLE" {
+			t.Fatalf("salt=%q code = %q, want DEPENDENCY_UNAVAILABLE", badSalt, code)
+		}
+	}
+}
+
+func TestDuplicateConsistencyAcrossPRFailedAndRemovedPublished(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	server, pool, subStore, dispatcher := newSubmissionTestEnv(t, &now, nil)
+
+	studentA := uuid.NewString()
+	studentB := uuid.NewString()
+	reviewer := uuid.NewString()
+	fileBytes := []byte("dup-consistency-pdf-" + uuid.NewString())
+	sum := sha256.Sum256(fileBytes)
+	fileHash := hex.EncodeToString(sum[:])
+
+	seasonID := uuid.New()
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO library_contribution_seasons (id, slug, name, starts_at, ends_at, status, version)
+		VALUES ($1, $2, '去重一致性测试赛季', $3, $4, 'active', 1)
+	`, seasonID, "dup-season-"+seasonID.String()[:8], now.Add(-time.Hour), now.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	makeIntent := func(title string) []byte {
+		b, _ := json.Marshal(map[string]any{
+			"subject":             "计算机网络",
+			"material_type":       "handout",
+			"title":               title,
+			"original_filename":   "net.pdf",
+			"content_type":        "application/pdf",
+			"byte_size":           len(fileBytes),
+			"sha256":              fileHash,
+			"attribution_mode":    "named",
+			"attribution_role":    "collector",
+			"public_display_name": "小陈",
+			"source_type":         "student-recall",
+			"source_note":         "同校整理，无隐私。",
+			"license_status":      "learning-reference",
+			"no_pii_confirmed":    true,
+			"copyright_confirmed": true,
+		})
+		return b
+	}
+
+	// Both A and B create uploading intents before either finalizes.
+	respA := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", studentA, makeIntent("网络复习A"), "idem-dup-a-1", now)
+	if respA.StatusCode != http.StatusCreated {
+		t.Fatalf("intent A status = %d", respA.StatusCode)
+	}
+	envA, _ := decodeEnvelope(t, respA)
+	subID_A := envA["data"].(map[string]any)["submission"].(map[string]any)["id"].(string)
+	urlA := envA["data"].(map[string]any)["upload_url"].(string)
+	keyA := urlA[strings.Index(urlA, "submissions/pending/"):strings.Index(urlA, "?")]
+
+	respB := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", studentB, makeIntent("网络复习B"), "idem-dup-b-1", now)
+	if respB.StatusCode != http.StatusCreated {
+		t.Fatalf("intent B status = %d", respB.StatusCode)
+	}
+	envB, _ := decodeEnvelope(t, respB)
+	subID_B := envB["data"].(map[string]any)["submission"].(map[string]any)["id"].(string)
+	urlB := envB["data"].(map[string]any)["upload_url"].(string)
+	keyB := urlB[strings.Index(urlB, "submissions/pending/"):strings.Index(urlB, "?")]
+
+	subStore.putObject(keyA, fileBytes)
+	subStore.putObject(keyB, fileBytes)
+	finBody, _ := json.Marshal(map[string]any{"sha256": fileHash, "byte_size": len(fileBytes)})
+
+	// A finalizes -> pending_review; approve with failing dispatch -> pr_failed.
+	finA := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/"+subID_A+"/finalize", studentA, finBody, "idem-dup-fin-a", now)
+	if finA.StatusCode != http.StatusOK {
+		t.Fatalf("finalize A status = %d", finA.StatusCode)
+	}
+	finA.Body.Close()
+
+	dispatcher.err = errors.New("github unavailable")
+	appBody, _ := json.Marshal(map[string]any{"version": 2})
+	appResp := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID_A+"/approve", appBody, "idem-dup-app-a", now)
+	if appResp.StatusCode != http.StatusOK {
+		t.Fatalf("approve A status = %d", appResp.StatusCode)
+	}
+	appEnv, _ := decodeEnvelope(t, appResp)
+	if appEnv["data"].(map[string]any)["status"] != "pr_failed" {
+		t.Fatalf("expected pr_failed, got %v", appEnv["data"].(map[string]any)["status"])
+	}
+
+	// While A is pr_failed: B's finalize AND any new upload-intent MUST fail with 409 SUBMISSION_DUPLICATE_MATERIAL!
+	finB := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/"+subID_B+"/finalize", studentB, finBody, "idem-dup-fin-b", now)
+	if finB.StatusCode != http.StatusConflict {
+		t.Fatalf("finalize B while A is pr_failed status = %d, want 409", finB.StatusCode)
+	}
+	if _, code := decodeEnvelope(t, finB); code != "SUBMISSION_DUPLICATE_MATERIAL" {
+		t.Fatalf("finalize B code = %q, want SUBMISSION_DUPLICATE_MATERIAL", code)
+	}
+
+	intentC := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", uuid.NewString(), makeIntent("网络复习C"), "idem-dup-c-1", now)
+	if intentC.StatusCode != http.StatusConflict {
+		t.Fatalf("upload-intent C while A is pr_failed status = %d, want 409", intentC.StatusCode)
+	}
+	if _, code := decodeEnvelope(t, intentC); code != "SUBMISSION_DUPLICATE_MATERIAL" {
+		t.Fatalf("upload-intent C code = %q, want SUBMISSION_DUPLICATE_MATERIAL", code)
+	}
+
+	// Activate release containing fileBytes -> A is published and credited (+1).
+	store1 := &activationStore{objects: map[string]library.DownloadObjectState{}}
+	bundle1 := buildAttributedBundle(now, []attributedTestAsset{
+		{path: "高等数学/复习讲义/net.pdf", title: "网络复习A.pdf", body: fileBytes},
+	}, store1)
+	if _, err := library.ActivatePublicRelease(context.Background(), pool, store1, bundle1, func() time.Time { return now.Add(time.Minute) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// Next release removes fileBytes -> A gets -1 removed_after_publish (net=0, status still published).
+	store2 := &activationStore{objects: map[string]library.DownloadObjectState{}}
+	bundle2 := buildAttributedBundle(now, []attributedTestAsset{
+		{path: "高等数学/复习讲义/other.pdf", title: "其他讲义.pdf", body: []byte("other-" + uuid.NewString())},
+	}, store2)
+	if _, err := library.ActivatePublicRelease(context.Background(), pool, store2, bundle2, func() time.Time { return now.Add(2 * time.Minute) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// While fileBytes is removed (A is published with net=0), B still cannot re-submit same sha256!
+	intentD := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", uuid.NewString(), makeIntent("网络复习D"), "idem-dup-d-1", now)
+	if intentD.StatusCode != http.StatusConflict {
+		t.Fatalf("upload-intent D after removal status = %d, want 409", intentD.StatusCode)
+	}
+	if _, code := decodeEnvelope(t, intentD); code != "SUBMISSION_DUPLICATE_MATERIAL" {
+		t.Fatalf("upload-intent D code = %q, want SUBMISSION_DUPLICATE_MATERIAL", code)
+	}
+}
+
+func TestDispatchFailureDetachedContextAndNoStalePRCreating(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	server, pool, subStore, dispatcher := newSubmissionTestEnv(t, &now, nil)
+
+	student := uuid.NewString()
+	reviewer := uuid.NewString()
+	fileBytes := []byte("detached-ctx-pdf-" + uuid.NewString())
+	sum := sha256.Sum256(fileBytes)
+	fileHash := hex.EncodeToString(sum[:])
+
+	intentBody, _ := json.Marshal(map[string]any{
+		"subject":             "操作系统",
+		"material_type":       "handout",
+		"title":               "OS 讲义",
+		"original_filename":   "os.pdf",
+		"content_type":        "application/pdf",
+		"byte_size":           len(fileBytes),
+		"sha256":              fileHash,
+		"attribution_mode":    "anonymous",
+		"attribution_role":    "collector",
+		"source_type":         "student-recall",
+		"source_note":         "同校整理，无隐私。",
+		"license_status":      "learning-reference",
+		"no_pii_confirmed":    true,
+		"copyright_confirmed": true,
+	})
+	resp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, intentBody, "idem-det-1", now)
+	env, _ := decodeEnvelope(t, resp)
+	subID := env["data"].(map[string]any)["submission"].(map[string]any)["id"].(string)
+	u := env["data"].(map[string]any)["upload_url"].(string)
+	key := u[strings.Index(u, "submissions/pending/"):strings.Index(u, "?")]
+	subStore.putObject(key, fileBytes)
+	finBody, _ := json.Marshal(map[string]any{"sha256": fileHash, "byte_size": len(fileBytes)})
+	finResp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/"+subID+"/finalize", student, finBody, "idem-det-fin", now)
+	if finResp.StatusCode != http.StatusOK {
+		t.Fatalf("finalize status = %d", finResp.StatusCode)
+	}
+	finResp.Body.Close()
+
+	// Cancel the HTTP client request context mid-dispatch, then fail dispatch:
+	// the detached context must remain alive and persist status=pr_failed cleanly.
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	dispatchDone := make(chan error, 1)
+	dispatcher.onDispatch = func(ctx context.Context) error {
+		cancelReq()
+		time.Sleep(50 * time.Millisecond)
+		if ctx.Err() != nil {
+			dispatchDone <- fmt.Errorf("dispatch context was cancelled by client disconnect: %v", ctx.Err())
+		} else {
+			dispatchDone <- nil
+		}
+		return errors.New("upstream github timeout")
+	}
+
+	appBody, _ := json.Marshal(map[string]any{"version": 2})
+	appPath := "/api/v1/console/submissions/" + subID + "/approve"
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, server.URL+appPath, bytes.NewReader(appBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.SetBasicAuth("console-gateway", serviceSecret)
+	req.Header.Set("X-Service-Id", "console-gateway")
+	req.Header.Set("X-Key-Id", "active")
+	req.Header.Set("X-Actor-User-Id", reviewer)
+	req.Header.Set("X-Permission-Code", "library.review")
+	req.Header.Set("X-Scope-Kind", "product")
+	req.Header.Set("X-Product-Code", "library")
+	req.Header.Set("Idempotency-Key", "idem-det-app")
+	ts := strconv.FormatInt(now.UTC().Unix(), 10)
+	nonce := base64.RawURLEncoding.EncodeToString([]byte(uuid.NewString()[:24]))
+	bodyDigest := sha256.Sum256(appBody)
+	canonical := strings.Join([]string{http.MethodPost, appPath, ts, nonce, hex.EncodeToString(bodyDigest[:])}, "\n")
+	mac := hmac.New(sha256.New, []byte(serviceSecret))
+	_, _ = mac.Write([]byte(canonical))
+	req.Header.Set("X-Timestamp", ts)
+	req.Header.Set("X-Nonce", nonce)
+	req.Header.Set("X-Signature", base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))
+
+	if _, doErr := http.DefaultClient.Do(req); doErr == nil {
+		t.Log("client received response before cancel propagated")
+	}
+	if ctxErr := <-dispatchDone; ctxErr != nil {
+		t.Fatal(ctxErr)
+	}
+
+	// Poll briefly for the detached DB write to finish committing pr_failed.
+	var status string
+	var prErr *string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := pool.QueryRow(context.Background(), `SELECT status, pr_error FROM library_submissions WHERE id = $1`, subID).Scan(&status, &prErr); err == nil && status == "pr_failed" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if status != "pr_failed" || prErr == nil || !strings.Contains(*prErr, "upstream github timeout") {
+		t.Fatalf("expected detached failure write to persist pr_failed, got status=%q pr_error=%v", status, prErr)
+	}
+}
+
+func TestSubmissionValidationControlCharsRuneLengthsAndSubjectPath(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	server, _, subStore, _ := newSubmissionTestEnv(t, &now, &library.SubmissionRateLimitConfig{
+		UploadIntentLimit:  5,
+		UploadIntentWindow: time.Hour,
+		FinalizeLimit:      5,
+		FinalizeWindow:     time.Hour,
+	})
+	student := uuid.NewString()
+	reviewer := uuid.NewString()
+	manager := uuid.NewString()
+	fileBytes := []byte("validation-pdf-" + uuid.NewString())
+	sum := sha256.Sum256(fileBytes)
+	fileHash := hex.EncodeToString(sum[:])
+
+	makeIntent := func(overrides map[string]any) []byte {
+		m := map[string]any{
+			"subject":             "高等数学",
+			"material_type":       "handout",
+			"title":               "复习讲义",
+			"original_filename":   "math.pdf",
+			"content_type":        "application/pdf",
+			"byte_size":           len(fileBytes),
+			"sha256":              fileHash,
+			"attribution_mode":    "anonymous",
+			"attribution_role":    "collector",
+			"source_type":         "student-recall",
+			"source_note":         "同校整理，无隐私。",
+			"license_status":      "learning-reference",
+			"no_pii_confirmed":    true,
+			"copyright_confirmed": true,
+		}
+		for k, v := range overrides {
+			m[k] = v
+		}
+		b, _ := json.Marshal(m)
+		return b
+	}
+
+	// Finding 7: NUL / control chars in original_filename, content_type, source_note return 400 (never 503) and never presign PUT.
+	badInputs := []map[string]any{
+		{"original_filename": "bad\x00name.pdf"},
+		{"content_type": "application/pdf\x00"},
+		{"source_note": "合法说明\x00隐藏内容"},
+		{"source_note": "合法说明\n换行控制符"},
+		// Finding 10: path-like subject values rejected at intake.
+		{"subject": "../../.github"},
+		{"subject": "高等数学/上册"},
+		{"subject": `高等数学\上册`},
+		{"subject": ".hidden"},
+		{"subject": "a..b"},
+	}
+	for i, bad := range badInputs {
+		resp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, makeIntent(bad), fmt.Sprintf("idem-bad-input-%d", i), now)
+		if resp.StatusCode != http.StatusBadRequest {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			t.Fatalf("bad input #%d (%v) status = %d, want 400; body=%s", i, bad, resp.StatusCode, body)
+		}
+		resp.Body.Close()
+	}
+	if subStore.putPresignCalls != 0 {
+		t.Fatalf("invalid inputs must not presign PUT URLs, got %d calls", subStore.putPresignCalls)
+	}
+
+	// Finding 8: 54-char Chinese subject (162 bytes) & 86-char Chinese title (258 bytes) MUST succeed (rune-based limits).
+	longSubject := strings.Repeat("数", 54)
+	longTitle := strings.Repeat("题", 86)
+	okResp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, makeIntent(map[string]any{
+		"subject": longSubject,
+		"title":   longTitle,
+	}), "idem-rune-ok-1", now)
+	if okResp.StatusCode != http.StatusCreated {
+		body, _ := io.ReadAll(okResp.Body)
+		okResp.Body.Close()
+		t.Fatalf("54-char Chinese subject + 86-char Chinese title status = %d, want 201; body=%s", okResp.StatusCode, body)
+	}
+	okEnv, _ := decodeEnvelope(t, okResp)
+	subID := okEnv["data"].(map[string]any)["submission"].(map[string]any)["id"].(string)
+	u := okEnv["data"].(map[string]any)["upload_url"].(string)
+	key := u[strings.Index(u, "submissions/pending/"):strings.Index(u, "?")]
+	subStore.putObject(key, fileBytes)
+	finBody, _ := json.Marshal(map[string]any{"sha256": fileHash, "byte_size": len(fileBytes)})
+	finResp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/"+subID+"/finalize", student, finBody, "idem-rune-fin", now)
+	if finResp.StatusCode != http.StatusOK {
+		t.Fatalf("finalize rune test status = %d", finResp.StatusCode)
+	}
+	finResp.Body.Close()
+
+	// Console approve rejects path-like subject and NUL in review_note with 400.
+	badApproveSubject, _ := json.Marshal(map[string]any{"version": 2, "subject": "../../.github"})
+	r1 := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", badApproveSubject, "idem-app-bad-subj", now)
+	if r1.StatusCode != http.StatusBadRequest {
+		t.Fatalf("approve path subject status = %d, want 400", r1.StatusCode)
+	}
+	r1.Body.Close()
+
+	badApproveNote, _ := json.Marshal(map[string]any{"version": 2, "review_note": "ok\x00bad"})
+	r2 := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", badApproveNote, "idem-app-bad-note", now)
+	if r2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("approve NUL review_note status = %d, want 400", r2.StatusCode)
+	}
+	r2.Body.Close()
+
+	badRejectNote, _ := json.Marshal(map[string]any{"version": 2, "review_note": "reject\x00bad"})
+	r3 := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/reject", badRejectNote, "idem-rej-bad-note", now)
+	if r3.StatusCode != http.StatusBadRequest {
+		t.Fatalf("reject NUL review_note status = %d, want 400", r3.StatusCode)
+	}
+	r3.Body.Close()
+
+	// Season create & patch: NUL in prize_summary / claim_guidance -> 400; 41-char Chinese name -> 201!
+	badSeasonBody, _ := json.Marshal(map[string]any{
+		"slug":           "bad-season-1",
+		"name":           "测试赛季",
+		"starts_at":      now.Format(time.RFC3339),
+		"ends_at":        now.Add(24 * time.Hour).Format(time.RFC3339),
+		"prize_summary":  "奖品\x00说明",
+		"claim_guidance": "领取指引",
+		"status":         "draft",
+	})
+	rs1 := sendConsoleSub(t, server.URL, manager, "library.manage", http.MethodPost, "/api/v1/console/contribution-seasons", badSeasonBody, "idem-sea-bad-1", now)
+	if rs1.StatusCode != http.StatusBadRequest {
+		t.Fatalf("season NUL prize_summary status = %d, want 400", rs1.StatusCode)
+	}
+	rs1.Body.Close()
+
+	longSeasonBody, _ := json.Marshal(map[string]any{
+		"slug":           "rune-season-" + uuid.NewString()[:8],
+		"name":           strings.Repeat("季", 41),
+		"starts_at":      now.Format(time.RFC3339),
+		"ends_at":        now.Add(24 * time.Hour).Format(time.RFC3339),
+		"prize_summary":  "奖品说明",
+		"claim_guidance": "领取指引",
+		"status":         "draft",
+	})
+	rs2 := sendConsoleSub(t, server.URL, manager, "library.manage", http.MethodPost, "/api/v1/console/contribution-seasons", longSeasonBody, "idem-sea-ok-1", now)
+	if rs2.StatusCode != http.StatusCreated {
+		body, _ := io.ReadAll(rs2.Body)
+		rs2.Body.Close()
+		t.Fatalf("41-char Chinese season name status = %d, want 201; body=%s", rs2.StatusCode, body)
+	}
+	rs2Env, _ := decodeEnvelope(t, rs2)
+	seasonID := rs2Env["data"].(map[string]any)["id"].(string)
+
+	badPatchBody, _ := json.Marshal(map[string]any{
+		"version":        1,
+		"claim_guidance": "指引\x00异常",
+	})
+	rs3 := sendConsoleSub(t, server.URL, manager, "library.manage", http.MethodPatch, "/api/v1/console/contribution-seasons/"+seasonID, badPatchBody, "idem-sea-patch-bad", now)
+	if rs3.StatusCode != http.StatusBadRequest {
+		t.Fatalf("season patch NUL claim_guidance status = %d, want 400", rs3.StatusCode)
+	}
+	rs3.Body.Close()
+}
+
+func TestAtomicRateLimiterConcurrencyAndRedisFailClosed(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	server, _, _, _ := newSubmissionTestEnv(t, &now, &library.SubmissionRateLimitConfig{
+		UploadIntentLimit:  3,
+		UploadIntentWindow: time.Hour,
+		FinalizeLimit:      10,
+		FinalizeWindow:     time.Hour,
+	})
+	student := uuid.NewString()
+
+	const workers = 12
+	var wg sync.WaitGroup
+	statuses := make([]int, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			payload := []byte(fmt.Sprintf("concurrent-file-%d-%s", idx, uuid.NewString()))
+			sum := sha256.Sum256(payload)
+			body, _ := json.Marshal(map[string]any{
+				"subject":             "概率论",
+				"material_type":       "handout",
+				"title":               fmt.Sprintf("并发测试 %d", idx),
+				"original_filename":   fmt.Sprintf("p%d.pdf", idx),
+				"content_type":        "application/pdf",
+				"byte_size":           len(payload),
+				"sha256":              hex.EncodeToString(sum[:]),
+				"attribution_mode":    "anonymous",
+				"attribution_role":    "collector",
+				"source_type":         "student-recall",
+				"source_note":         "同校整理，无隐私。",
+				"license_status":      "learning-reference",
+				"no_pii_confirmed":    true,
+				"copyright_confirmed": true,
+			})
+			resp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, body, fmt.Sprintf("idem-conc-%d-%s", idx, uuid.NewString()[:8]), now)
+			statuses[idx] = resp.StatusCode
+			resp.Body.Close()
+		}(i)
+	}
+	wg.Wait()
+
+	created, limited := 0, 0
+	for _, st := range statuses {
+		switch st {
+		case http.StatusCreated:
+			created++
+		case http.StatusTooManyRequests:
+			limited++
+		default:
+			t.Fatalf("unexpected concurrent status: %d (all=%v)", st, statuses)
+		}
+	}
+	if created != 3 || limited != workers-3 {
+		t.Fatalf("atomic rate limiter violated: created=%d limited=%d (want 3/%d)", created, limited, workers-3)
+	}
+
+	// Dead Redis must fail closed with 503 DEPENDENCY_UNAVAILABLE.
+	deadServer, _, _, _ := newSubmissionTestEnvWithOptions(t, submissionTestEnvOpts{
+		clock:             &now,
+		redisAddrOverride: "127.0.0.1:1",
+	})
+	payload := []byte("dead-redis-" + uuid.NewString())
+	sum := sha256.Sum256(payload)
+	body, _ := json.Marshal(map[string]any{
+		"subject":             "概率论",
+		"material_type":       "handout",
+		"title":               "Redis 宕机测试",
+		"original_filename":   "down.pdf",
+		"content_type":        "application/pdf",
+		"byte_size":           len(payload),
+		"sha256":              hex.EncodeToString(sum[:]),
+		"attribution_mode":    "anonymous",
+		"attribution_role":    "collector",
+		"source_type":         "student-recall",
+		"source_note":         "同校整理，无隐私。",
+		"license_status":      "learning-reference",
+		"no_pii_confirmed":    true,
+		"copyright_confirmed": true,
+	})
+	deadResp := sendPortalSub(t, deadServer.URL, http.MethodPost, "/api/v1/submissions/upload-intents", uuid.NewString(), body, "idem-dead-redis-1", now)
+	if deadResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("dead Redis status = %d, want 503", deadResp.StatusCode)
+	}
+	deadResp.Body.Close()
+}
+
+func TestOSSVersionPinningPreventsOverwriteAttack(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	server, pool, subStore, dispatcher := newSubmissionTestEnv(t, &now, nil)
+
+	student := uuid.NewString()
+	reviewer := uuid.NewString()
+	contentV1 := []byte("original-hashed-content-v1-" + uuid.NewString())
+	sumV1 := sha256.Sum256(contentV1)
+	hashV1 := hex.EncodeToString(sumV1[:])
+
+	intentBody, _ := json.Marshal(map[string]any{
+		"subject":             "离散数学",
+		"material_type":       "handout",
+		"title":               "版本锁定测试",
+		"original_filename":   "discrete.pdf",
+		"content_type":        "application/pdf",
+		"byte_size":           len(contentV1),
+		"sha256":              hashV1,
+		"attribution_mode":    "anonymous",
+		"attribution_role":    "collector",
+		"source_type":         "student-recall",
+		"source_note":         "同校整理，无隐私。",
+		"license_status":      "learning-reference",
+		"no_pii_confirmed":    true,
+		"copyright_confirmed": true,
+	})
+	resp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/upload-intents", student, intentBody, "idem-ver-1", now)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("intent status = %d", resp.StatusCode)
+	}
+	env, _ := decodeEnvelope(t, resp)
+	subID := env["data"].(map[string]any)["submission"].(map[string]any)["id"].(string)
+	u := env["data"].(map[string]any)["upload_url"].(string)
+	key := u[strings.Index(u, "submissions/pending/"):strings.Index(u, "?")]
+
+	// Step 1: Student uploads v1 and finalizes -> oss_version_id is pinned to v1.
+	ver1 := subStore.putObject(key, contentV1)
+	finBody, _ := json.Marshal(map[string]any{"sha256": hashV1, "byte_size": len(contentV1)})
+	finResp := sendPortalSub(t, server.URL, http.MethodPost, "/api/v1/submissions/"+subID+"/finalize", student, finBody, "idem-ver-fin", now)
+	if finResp.StatusCode != http.StatusOK {
+		t.Fatalf("finalize status = %d", finResp.StatusCode)
+	}
+	finResp.Body.Close()
+
+	var storedVersion string
+	if err := pool.QueryRow(context.Background(), `SELECT oss_version_id FROM library_submissions WHERE id = $1`, subID).Scan(&storedVersion); err != nil {
+		t.Fatal(err)
+	}
+	if storedVersion != ver1 {
+		t.Fatalf("stored oss_version_id = %q, want %q", storedVersion, ver1)
+	}
+
+	// Step 2: Student overwrites the same OSS key with a decoy v2 while PUT URL is still valid!
+	ver2 := subStore.putObject(key, []byte("decoy-content-v2"))
+	if ver2 == ver1 {
+		t.Fatal("expected distinct version id for overwrite")
+	}
+
+	// Step 3: Reviewer requests download-grant -> MUST be pinned to ver1 (NOT ver2)!
+	grantResp := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/download-grant", nil, "", now)
+	if grantResp.StatusCode != http.StatusCreated {
+		t.Fatalf("review grant status = %d, want 201", grantResp.StatusCode)
+	}
+	grantEnv, _ := decodeEnvelope(t, grantResp)
+	reviewURL := grantEnv["data"].(map[string]any)["location"].(string)
+	if !strings.Contains(reviewURL, "versionId="+ver1) || strings.Contains(reviewURL, "versionId="+ver2) {
+		t.Fatalf("review download URL must pin %s, got %s", ver1, reviewURL)
+	}
+
+	// Step 4: Reviewer approves and GHA fetches ingest-payload -> MUST also pin ver1!
+	appBody, _ := json.Marshal(map[string]any{"version": 2})
+	appResp := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+subID+"/approve", appBody, "idem-ver-app", now)
+	if appResp.StatusCode != http.StatusOK {
+		t.Fatalf("approve status = %d", appResp.StatusCode)
+	}
+	appResp.Body.Close()
+
+	ingestBody, _ := json.Marshal(map[string]any{"ingest_token": dispatcher.lastToken()})
+	ingestResp := sendInternalSubCallback(t, server.URL, subID, "ingest-payload", ingestBody, testCallbackSecret, now.Unix(), "nonce_ver_pin_12345678")
+	if ingestResp.StatusCode != http.StatusOK {
+		t.Fatalf("ingest-payload status = %d", ingestResp.StatusCode)
+	}
+	ingestEnv, _ := decodeEnvelope(t, ingestResp)
+	ingestURL := ingestEnv["data"].(map[string]any)["download_url"].(string)
+	if !strings.Contains(ingestURL, "versionId="+ver1) || strings.Contains(ingestURL, "versionId="+ver2) {
+		t.Fatalf("ingest download URL must pin %s, got %s", ver1, ingestURL)
 	}
 }

@@ -33,6 +33,7 @@ type Config struct {
 	WorkflowDispatcher       WorkflowDispatcher
 	SubmissionCallbackSecret string
 	LeaderboardSalt          string
+	ExposeCatalogAttribution bool
 	RateLimits               *SubmissionRateLimitConfig
 	Now                      func() time.Time
 }
@@ -50,6 +51,7 @@ type service struct {
 	workflowDispatcher       WorkflowDispatcher
 	submissionCallbackSecret string
 	leaderboardSalt          string
+	exposeCatalogAttribution bool
 	rateLimits               SubmissionRateLimitConfig
 }
 
@@ -101,6 +103,7 @@ func New(config Config) (http.Handler, error) {
 		workflowDispatcher:       config.WorkflowDispatcher,
 		submissionCallbackSecret: strings.TrimSpace(config.SubmissionCallbackSecret),
 		leaderboardSalt:          strings.TrimSpace(config.LeaderboardSalt),
+		exposeCatalogAttribution: config.ExposeCatalogAttribution,
 		rateLimits:               rateLimits,
 	}
 	router := chi.NewRouter()

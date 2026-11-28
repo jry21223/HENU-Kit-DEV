@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // authenticateSubmissionCallback authenticates the isolated GitHub Actions
@@ -159,7 +160,11 @@ func (h *service) consumeInternalSubmissionIngestPayload(w http.ResponseWriter, 
 		reviewStatus = *locked.ReviewStatus
 	}
 
-	signed, err := h.submissionStore.PresignSubmissionGet(r.Context(), locked.OSSObjectKey, "", submissionIngestGrantTTL)
+	if locked.OSSVersionID == nil || !safeObjectVersionID(*locked.OSSVersionID) {
+		writeError(w, r, http.StatusConflict, "SUBMISSION_INVALID_STATE", "submission object version is not pinned")
+		return
+	}
+	signed, err := h.submissionStore.PresignSubmissionGet(r.Context(), locked.OSSObjectKey, *locked.OSSVersionID, "", submissionIngestGrantTTL)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to presign submission ingest download URL")
 		return
@@ -241,7 +246,7 @@ func (h *service) recordInternalSubmissionPRCallback(w http.ResponseWriter, r *h
 		prURL = strings.TrimSpace(*req.GitHubPRURL)
 		prBranch = strings.TrimSpace(*req.GitHubBranch)
 		parsed, err := url.Parse(prURL)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || len(prURL) > 512 || !safeText(prBranch, 160) {
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || !safeSubmissionText(prURL, 512) || !safeSubmissionText(prBranch, 160) {
 			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "github_pr_url or github_branch is invalid")
 			return
 		}
@@ -308,6 +313,11 @@ func (h *service) recordInternalSubmissionPRCallback(w http.ResponseWriter, r *h
 				updated_at = $5
 			WHERE id = $1
 		`, subID, prNumber, prURL, prBranch, now); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				writeError(w, r, http.StatusConflict, "SUBMISSION_DUPLICATE_MATERIAL", "duplicate active submission for material sha256")
+				return
+			}
 			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to record pr_open callback")
 			return
 		}

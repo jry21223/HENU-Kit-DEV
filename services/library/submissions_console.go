@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -139,7 +138,11 @@ func (h *service) createConsoleSubmissionDownloadGrant(w http.ResponseWriter, r 
 		writeError(w, r, http.StatusConflict, "SUBMISSION_INVALID_STATE", "当前状态不可签发复核下载链接")
 		return
 	}
-	_, found, err := h.submissionStore.HeadSubmissionObject(r.Context(), row.OSSObjectKey)
+	if row.OSSVersionID == nil || !safeObjectVersionID(*row.OSSVersionID) {
+		writeError(w, r, http.StatusConflict, "SUBMISSION_INVALID_STATE", "暂存对象版本尚未锁定，无法签发复核下载链接")
+		return
+	}
+	_, found, err := h.submissionStore.HeadSubmissionObject(r.Context(), row.OSSObjectKey, *row.OSSVersionID)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to inspect staged object")
 		return
@@ -152,7 +155,7 @@ func (h *service) createConsoleSubmissionDownloadGrant(w http.ResponseWriter, r 
 	if !ok {
 		disposition = "attachment"
 	}
-	signed, err := h.submissionStore.PresignSubmissionGet(r.Context(), row.OSSObjectKey, disposition, submissionReviewGrantTTL)
+	signed, err := h.submissionStore.PresignSubmissionGet(r.Context(), row.OSSObjectKey, *row.OSSVersionID, disposition, submissionReviewGrantTTL)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to presign review download grant")
 		return
@@ -281,8 +284,8 @@ func (h *service) approveConsoleSubmission(w http.ResponseWriter, r *http.Reques
 	var reviewNote *string
 	if req.ReviewNote != nil {
 		trimmed := strings.TrimSpace(*req.ReviewNote)
-		if utf8.RuneCountInString(trimmed) > 1000 {
-			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "review_note is too long")
+		if !safeSubmissionNote(trimmed, 1000, true) {
+			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "review_note is invalid")
 			return
 		}
 		if trimmed != "" {
@@ -298,11 +301,11 @@ func (h *service) approveConsoleSubmission(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, http.StatusBadRequest, "SUBMISSION_EXTENSION_NOT_ALLOWED", "proposed_filename extension is not allowed")
 		return
 	}
-	if !safeText(subject, 160) || !safeText(title, 255) || !safeDownloadFileName(proposedFilename) {
+	if !safeSubmissionSubject(subject) || !safeSubmissionText(title, 255) || !safeSubmissionFileName(proposedFilename) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "normalized submission metadata is invalid")
 		return
 	}
-	if (year != "" && !safeText(year, 64)) || (college != "" && !safeText(college, 120)) {
+	if (year != "" && !safeSubmissionText(year, 64)) || (college != "" && !safeSubmissionText(college, 120)) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "year or college is invalid")
 		return
 	}
@@ -310,8 +313,8 @@ func (h *service) approveConsoleSubmission(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "source_type or license_status is invalid")
 		return
 	}
-	if sourceNote == "" || utf8.RuneCountInString(sourceNote) > 1000 || containsContactDetails(sourceNote) {
-		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "source_note must be non-empty and free of contact details")
+	if !safeSubmissionNote(sourceNote, 1000, false) || containsContactDetails(sourceNote) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "source_note must be non-empty, control-character free, and free of contact details")
 		return
 	}
 
@@ -368,6 +371,11 @@ func (h *service) approveConsoleSubmission(w http.ResponseWriter, r *http.Reques
 		now, tokenHash, expiresAt,
 	))
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			writeError(w, r, http.StatusConflict, "SUBMISSION_DUPLICATE_MATERIAL", "该文件已存在重复的有效投稿记录")
+			return
+		}
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to approve submission")
 		return
 	}
@@ -376,26 +384,73 @@ func (h *service) approveConsoleSubmission(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Dispatch GitHub Actions workflow outside the DB transaction.
+	h.dispatchAndFinalizeSubmission(w, r, subID, plainToken, updated, actorID, routeKey, idemKey, reqHash)
+}
+
+func (h *service) dispatchAndFinalizeSubmission(
+	w http.ResponseWriter,
+	r *http.Request,
+	subID uuid.UUID,
+	plainToken string,
+	updated submissionRow,
+	actorID uuid.UUID,
+	routeKey, idemKey, reqHash string,
+) {
+	// Detach from the caller's request context so a short gateway timeout (e.g. 5s)
+	// cannot cancel an in-flight workflow dispatch or its follow-up DB persistence.
+	detachedBase := context.WithoutCancel(r.Context())
+	dispatchCtx, dispatchCancel := context.WithTimeout(detachedBase, 20*time.Second)
+	defer dispatchCancel()
+
 	finalRow := updated
-	if dispatchErr := h.dispatchWorkflow(r.Context(), subID.String(), plainToken); dispatchErr != nil {
+	dispatchErr := h.dispatchWorkflow(dispatchCtx, subID.String(), plainToken)
+
+	persistCtx, persistCancel := context.WithTimeout(detachedBase, 10*time.Second)
+	defer persistCancel()
+
+	idemTx, err := h.database.Begin(persistCtx)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to persist workflow dispatch outcome")
+		return
+	}
+	defer func() { _ = idemTx.Rollback(persistCtx) }()
+
+	if dispatchErr != nil {
 		sanitized := sanitizeShortError(dispatchErr.Error())
 		failNow := h.now().UTC()
-		if failedRow, err := scanSubmissionRow(h.database.QueryRow(r.Context(), `
+		failedRow, updateErr := scanSubmissionRow(idemTx.QueryRow(persistCtx, `
 			UPDATE library_submissions
 			SET status = 'pr_failed', pr_error = $2, version = version + 1, updated_at = $3
 			WHERE id = $1 AND status = 'pr_creating'
 			RETURNING `+submissionSelectColumns,
 			subID, sanitized, failNow,
-		)); err == nil {
+		))
+		if updateErr == nil {
 			finalRow = failedRow
+		} else if errors.Is(updateErr, pgx.ErrNoRows) {
+			// A concurrent callback or activation may have already advanced the row;
+			// re-read it and refuse to return a stale pr_creating state.
+			currentRow, readErr := scanSubmissionRow(idemTx.QueryRow(persistCtx, `
+				SELECT `+submissionSelectColumns+` FROM library_submissions WHERE id = $1
+			`, subID))
+			if readErr != nil || currentRow.Status == "pr_creating" {
+				writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to persist pr_failed state after dispatch failure")
+				return
+			}
+			finalRow = currentRow
+		} else {
+			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to persist pr_failed state after dispatch failure")
+			return
 		}
 	}
 
-	// Record idempotency result with the final durable submission state (pr_creating or pr_failed).
-	if idemTx, err := h.database.Begin(r.Context()); err == nil {
-		_ = saveSubmissionIdempotencyTx(r.Context(), idemTx, "console", actorID, http.MethodPost, routeKey, idemKey, reqHash, http.StatusOK, finalRow.ConsoleLibrarySubmission, h.now().UTC())
-		_ = idemTx.Commit(r.Context())
+	if err := saveSubmissionIdempotencyTx(persistCtx, idemTx, "console", actorID, http.MethodPost, routeKey, idemKey, reqHash, http.StatusOK, finalRow.ConsoleLibrarySubmission, h.now().UTC()); err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to record idempotency state")
+		return
+	}
+	if err := idemTx.Commit(persistCtx); err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to commit workflow dispatch outcome")
+		return
 	}
 	writeData(w, r, http.StatusOK, finalRow.ConsoleLibrarySubmission)
 }
@@ -437,8 +492,8 @@ func (h *service) rejectConsoleSubmission(w http.ResponseWriter, r *http.Request
 		return
 	}
 	req.ReviewNote = strings.TrimSpace(req.ReviewNote)
-	if req.Version < 1 || req.ReviewNote == "" || utf8.RuneCountInString(req.ReviewNote) > 1000 {
-		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "version and non-empty review_note are required")
+	if req.Version < 1 || !safeSubmissionNote(req.ReviewNote, 1000, false) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "version and valid non-empty review_note are required")
 		return
 	}
 	sum := sha256.Sum256(rawBody)
@@ -612,6 +667,11 @@ func (h *service) retryConsoleSubmissionPR(w http.ResponseWriter, r *http.Reques
 		subID, tokenHash, expiresAt, now,
 	))
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			writeError(w, r, http.StatusConflict, "SUBMISSION_DUPLICATE_MATERIAL", "该文件已存在重复的有效投稿记录")
+			return
+		}
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to update submission for retry")
 		return
 	}
@@ -620,26 +680,7 @@ func (h *service) retryConsoleSubmissionPR(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	finalRow := updated
-	if dispatchErr := h.dispatchWorkflow(r.Context(), subID.String(), plainToken); dispatchErr != nil {
-		sanitized := sanitizeShortError(dispatchErr.Error())
-		failNow := h.now().UTC()
-		if failedRow, err := scanSubmissionRow(h.database.QueryRow(r.Context(), `
-			UPDATE library_submissions
-			SET status = 'pr_failed', pr_error = $2, version = version + 1, updated_at = $3
-			WHERE id = $1 AND status = 'pr_creating'
-			RETURNING `+submissionSelectColumns,
-			subID, sanitized, failNow,
-		)); err == nil {
-			finalRow = failedRow
-		}
-	}
-
-	if idemTx, err := h.database.Begin(r.Context()); err == nil {
-		_ = saveSubmissionIdempotencyTx(r.Context(), idemTx, "console", actorID, http.MethodPost, routeKey, idemKey, reqHash, http.StatusOK, finalRow.ConsoleLibrarySubmission, h.now().UTC())
-		_ = idemTx.Commit(r.Context())
-	}
-	writeData(w, r, http.StatusOK, finalRow.ConsoleLibrarySubmission)
+	h.dispatchAndFinalizeSubmission(w, r, subID, plainToken, updated, actorID, routeKey, idemKey, reqHash)
 }
 
 func scanSeasonRow(scanner rowScanner) (ContributionSeason, error) {
@@ -724,12 +765,12 @@ func (h *service) createConsoleContributionSeason(w http.ResponseWriter, r *http
 	req.Name = strings.TrimSpace(req.Name)
 	req.PrizeSummary = strings.TrimSpace(req.PrizeSummary)
 	req.ClaimGuidance = strings.TrimSpace(req.ClaimGuidance)
-	if !seasonSlugPattern.MatchString(req.Slug) || !safeText(req.Name, 120) {
+	if !seasonSlugPattern.MatchString(req.Slug) || !safeSubmissionText(req.Name, 120) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "season slug or name is invalid")
 		return
 	}
-	if utf8.RuneCountInString(req.PrizeSummary) > 1000 || utf8.RuneCountInString(req.ClaimGuidance) > 1000 {
-		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "season prize_summary or claim_guidance is too long")
+	if !safeSubmissionNote(req.PrizeSummary, 1000, true) || !safeSubmissionNote(req.ClaimGuidance, 1000, true) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "season prize_summary or claim_guidance is invalid")
 		return
 	}
 	if req.Status != "draft" && req.Status != "active" && req.Status != "ended" {
@@ -858,7 +899,7 @@ func (h *service) updateConsoleContributionSeason(w http.ResponseWriter, r *http
 	name := current.Name
 	if req.Name != nil {
 		name = strings.TrimSpace(*req.Name)
-		if !safeText(name, 120) {
+		if !safeSubmissionText(name, 120) {
 			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "season name is invalid")
 			return
 		}
@@ -888,16 +929,16 @@ func (h *service) updateConsoleContributionSeason(w http.ResponseWriter, r *http
 	prizeSummary := current.PrizeSummary
 	if req.PrizeSummary != nil {
 		prizeSummary = strings.TrimSpace(*req.PrizeSummary)
-		if utf8.RuneCountInString(prizeSummary) > 1000 {
-			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "prize_summary is too long")
+		if !safeSubmissionNote(prizeSummary, 1000, true) {
+			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "prize_summary is invalid")
 			return
 		}
 	}
 	claimGuidance := current.ClaimGuidance
 	if req.ClaimGuidance != nil {
 		claimGuidance = strings.TrimSpace(*req.ClaimGuidance)
-		if utf8.RuneCountInString(claimGuidance) > 1000 {
-			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "claim_guidance is too long")
+		if !safeSubmissionNote(claimGuidance, 1000, true) {
+			writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "claim_guidance is invalid")
 			return
 		}
 	}

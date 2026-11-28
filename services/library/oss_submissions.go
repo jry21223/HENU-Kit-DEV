@@ -27,6 +27,7 @@ type SignedUpload struct {
 
 type StagedObjectHead struct {
 	ContentLength int64
+	VersionID     string
 }
 
 // SubmissionObjectStore isolates private OSS staging operations under
@@ -34,9 +35,9 @@ type StagedObjectHead struct {
 // remains strictly separated from student upload staging.
 type SubmissionObjectStore interface {
 	PresignSubmissionPut(ctx context.Context, key, contentType string, ttl time.Duration) (SignedUpload, error)
-	HeadSubmissionObject(ctx context.Context, key string) (StagedObjectHead, bool, error)
-	OpenSubmissionObject(ctx context.Context, key string) (io.ReadCloser, bool, error)
-	PresignSubmissionGet(ctx context.Context, key, contentDisposition string, ttl time.Duration) (SignedDownload, error)
+	HeadSubmissionObject(ctx context.Context, key, versionID string) (StagedObjectHead, bool, error)
+	OpenSubmissionObject(ctx context.Context, key string) (io.ReadCloser, string, bool, error)
+	PresignSubmissionGet(ctx context.Context, key, versionID, contentDisposition string, ttl time.Duration) (SignedDownload, error)
 }
 
 func validSubmissionObjectKey(key string) bool {
@@ -84,26 +85,36 @@ func (s *AliyunDownloadStore) PresignSubmissionPut(ctx context.Context, key, con
 	}, nil
 }
 
-func (s *AliyunDownloadStore) HeadSubmissionObject(ctx context.Context, key string) (StagedObjectHead, bool, error) {
+func (s *AliyunDownloadStore) HeadSubmissionObject(ctx context.Context, key, versionID string) (StagedObjectHead, bool, error) {
 	if !validSubmissionObjectKey(key) {
 		return StagedObjectHead{}, false, errors.New("submission object key is invalid")
 	}
-	result, err := s.internalClient.HeadObject(ctx, &oss.HeadObjectRequest{
+	req := &oss.HeadObjectRequest{
 		Bucket: oss.Ptr(s.bucket),
 		Key:    oss.Ptr(key),
-	})
+	}
+	if versionID != "" {
+		if !safeObjectVersionID(versionID) {
+			return StagedObjectHead{}, false, errors.New("submission object version id is invalid")
+		}
+		req.VersionId = oss.Ptr(versionID)
+	}
+	result, err := s.internalClient.HeadObject(ctx, req)
 	if err != nil {
 		if isDownloadObjectNotFound(err) {
 			return StagedObjectHead{}, false, nil
 		}
 		return StagedObjectHead{}, false, safeDownloadOSSFailure("head_submission_object", err)
 	}
-	return StagedObjectHead{ContentLength: result.ContentLength}, true, nil
+	return StagedObjectHead{
+		ContentLength: result.ContentLength,
+		VersionID:     oss.ToString(result.VersionId),
+	}, true, nil
 }
 
-func (s *AliyunDownloadStore) OpenSubmissionObject(ctx context.Context, key string) (io.ReadCloser, bool, error) {
+func (s *AliyunDownloadStore) OpenSubmissionObject(ctx context.Context, key string) (io.ReadCloser, string, bool, error) {
 	if !validSubmissionObjectKey(key) {
-		return nil, false, errors.New("submission object key is invalid")
+		return nil, "", false, errors.New("submission object key is invalid")
 	}
 	result, err := s.internalClient.GetObject(ctx, &oss.GetObjectRequest{
 		Bucket: oss.Ptr(s.bucket),
@@ -111,20 +122,21 @@ func (s *AliyunDownloadStore) OpenSubmissionObject(ctx context.Context, key stri
 	})
 	if err != nil {
 		if isDownloadObjectNotFound(err) {
-			return nil, false, nil
+			return nil, "", false, nil
 		}
-		return nil, false, safeDownloadOSSFailure("get_submission_object", err)
+		return nil, "", false, safeDownloadOSSFailure("get_submission_object", err)
 	}
-	return result.Body, true, nil
+	return result.Body, oss.ToString(result.VersionId), true, nil
 }
 
-func (s *AliyunDownloadStore) PresignSubmissionGet(ctx context.Context, key, contentDisposition string, ttl time.Duration) (SignedDownload, error) {
-	if !validSubmissionObjectKey(key) || ttl <= 0 || ttl > submissionIngestGrantTTL {
+func (s *AliyunDownloadStore) PresignSubmissionGet(ctx context.Context, key, versionID, contentDisposition string, ttl time.Duration) (SignedDownload, error) {
+	if !validSubmissionObjectKey(key) || !safeObjectVersionID(versionID) || ttl <= 0 || ttl > submissionIngestGrantTTL {
 		return SignedDownload{}, errors.New("submission download presign parameters are invalid")
 	}
 	req := &oss.GetObjectRequest{
 		Bucket:               oss.Ptr(s.bucket),
 		Key:                  oss.Ptr(key),
+		VersionId:            oss.Ptr(versionID),
 		ResponseCacheControl: oss.Ptr("private, no-store"),
 	}
 	if strings.TrimSpace(contentDisposition) != "" {

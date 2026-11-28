@@ -39,15 +39,16 @@ type contributionSubmissionSummary struct {
 	LastPlusOneAt     time.Time
 }
 
-func anonymousContributorHandle(salt, userID string) string {
-	key := salt
-	if key == "" {
-		key = "henukit-default-leaderboard-salt"
+const minLeaderboardSaltLen = 32
+
+func anonymousContributorHandle(salt, userID string) (string, error) {
+	if len(salt) < minLeaderboardSaltLen {
+		return "", errors.New("leaderboard salt is not configured")
 	}
-	mac := hmac.New(sha256.New, []byte(key))
+	mac := hmac.New(sha256.New, []byte(salt))
 	_, _ = mac.Write([]byte(strings.ToLower(strings.TrimSpace(userID))))
 	sum := hex.EncodeToString(mac.Sum(nil))
-	return "匿名同学 #" + sum[:4]
+	return "匿名同学 #" + sum[:4], nil
 }
 
 // buildLeaderboardRankings applies ADR-0061 §4–§5 rules:
@@ -60,7 +61,10 @@ func anonymousContributorHandle(salt, userID string) string {
 //   - Otherwise, display_name is the public_display_name of the user's most
 //     recently credited named submission in the scope.
 //   - Ties break by ascending last_credited_at (earliest reaching current score).
-func buildLeaderboardRankings(rows []contributionSubmissionSummary, salt string) ([]LeaderboardRankingEntry, map[string]LeaderboardRankingEntry) {
+func buildLeaderboardRankings(rows []contributionSubmissionSummary, salt string) ([]LeaderboardRankingEntry, map[string]LeaderboardRankingEntry, error) {
+	if len(salt) < minLeaderboardSaltLen {
+		return nil, nil, errors.New("leaderboard salt is not configured")
+	}
 	type userAgg struct {
 		userID          string
 		count           int
@@ -118,7 +122,11 @@ func buildLeaderboardRankings(rows []contributionSubmissionSummary, salt string)
 		isAnon := agg.hasAnonymous || strings.TrimSpace(agg.latestNamedName) == ""
 		displayName := agg.latestNamedName
 		if isAnon {
-			displayName = anonymousContributorHandle(salt, agg.userID)
+			handle, err := anonymousContributorHandle(salt, agg.userID)
+			if err != nil {
+				return nil, nil, err
+			}
+			displayName = handle
 		}
 		entry := LeaderboardRankingEntry{
 			Rank:           idx + 1,
@@ -130,7 +138,7 @@ func buildLeaderboardRankings(rows []contributionSubmissionSummary, salt string)
 		ranked = append(ranked, entry)
 		byUserRank[agg.userID] = entry
 	}
-	return ranked, byUserRank
+	return ranked, byUserRank, nil
 }
 
 func queryContributionSummariesTx(ctx context.Context, tx pgx.Tx, seasonID *string) ([]contributionSubmissionSummary, error) {
@@ -262,6 +270,10 @@ func queryHistoricalAcknowledgementsTx(ctx context.Context, tx pgx.Tx) ([]Histor
 }
 
 func (h *service) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
+	if len(h.leaderboardSalt) < minLeaderboardSaltLen {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "leaderboard is not configured")
+		return
+	}
 	var actorUserID string
 	if rawActor := strings.TrimSpace(r.Header.Get("X-Actor-User-Id")); rawActor != "" {
 		parsed, err := uuid.Parse(rawActor)
@@ -301,7 +313,11 @@ func (h *service) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "leaderboard is temporarily unavailable")
 			return
 		}
-		ranked, byUser := buildLeaderboardRankings(seasonSummaries, h.leaderboardSalt)
+		ranked, byUser, err := buildLeaderboardRankings(seasonSummaries, h.leaderboardSalt)
+		if err != nil {
+			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "leaderboard is not configured")
+			return
+		}
 		if actorUserID != "" {
 			if entry, ok := byUser[actorUserID]; ok {
 				copyEntry := entry
@@ -319,7 +335,11 @@ func (h *service) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "leaderboard is temporarily unavailable")
 		return
 	}
-	allTimeRankings, _ := buildLeaderboardRankings(allTimeSummaries, h.leaderboardSalt)
+	allTimeRankings, _, err := buildLeaderboardRankings(allTimeSummaries, h.leaderboardSalt)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "leaderboard is not configured")
+		return
+	}
 	if len(allTimeRankings) > 100 {
 		allTimeRankings = allTimeRankings[:100]
 	}

@@ -62,7 +62,7 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 				writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "public material catalog is temporarily unavailable")
 				return
 			}
-			if len(attrRaw) > 0 {
+			if h.exposeCatalogAttribution && len(attrRaw) > 0 {
 				var attr MaterialAttribution
 				if json.Unmarshal(attrRaw, &attr) == nil && !attr.Empty() {
 					material.Attribution = &attr

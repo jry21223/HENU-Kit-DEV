@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -49,12 +50,12 @@ var (
 	submissionNoncePattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	submissionSigPattern       = regexp.MustCompile(`^sha256=[0-9a-f]{64}$`)
 
-	contactEmailPattern    = regexp.MustCompile(`(?i)[A-Z0-9._%+-]+\s*@\s*[A-Z0-9.-]+\.[A-Z]{2,}`)
-	contactPhonePattern    = regexp.MustCompile(`(?:^|[^0-9])1[3-9][0-9]{9}(?:$|[^0-9])`)
-	contactQQPattern       = regexp.MustCompile(`(?i)qq\s*[:：]?\s*[1-9][0-9]{4,11}`)
-	contactWeChatPattern   = regexp.MustCompile(`微信\s*[:：]?`)
+	contactEmailPattern     = regexp.MustCompile(`(?i)[A-Z0-9._%+-]+\s*@\s*[A-Z0-9.-]+\.[A-Z]{2,}`)
+	contactPhonePattern     = regexp.MustCompile(`(?:^|[^0-9])1[3-9][0-9]{9}(?:$|[^0-9])`)
+	contactQQPattern        = regexp.MustCompile(`(?i)qq\s*[:：]?\s*[1-9][0-9]{4,11}`)
+	contactWeChatPattern    = regexp.MustCompile(`微信\s*[:：]?`)
 	contactStudentIDPattern = regexp.MustCompile(`(?:^|[^0-9])[0-9]{10,12}(?:$|[^0-9])`)
-	contactKeywordPattern  = regexp.MustCompile(`联系方式|联系邮箱|联系电话|手机号|二维码|学号`)
+	contactKeywordPattern   = regexp.MustCompile(`联系方式|联系邮箱|联系电话|手机号|二维码|学号`)
 )
 
 var materialTypeToPublishableRole = map[string]string{
@@ -213,6 +214,7 @@ type ContributionSeason struct {
 
 type submissionRow struct {
 	ConsoleLibrarySubmission
+	OSSVersionID          *string
 	IngestTokenHash       *string
 	IngestTokenExpiresAt  *time.Time
 	IngestTokenConsumedAt *time.Time
@@ -255,7 +257,7 @@ func (s submissionRow) toPortal() LibrarySubmission {
 const submissionSelectColumns = `
 	id::text, submitter_user_id::text, status, subject, material_type, title,
 	proposed_filename, original_filename, content_type, year, college, byte_size,
-	sha256, oss_object_key, attribution_mode, attribution_role, public_display_name,
+	sha256, oss_object_key, oss_version_id, attribution_mode, attribution_role, public_display_name,
 	source_type, source_note, license_status, review_status, no_pii_confirmed,
 	copyright_confirmed, reviewer_user_id::text, review_note, reviewed_at,
 	github_pr_number, github_pr_url, github_branch, pr_error, published_release_id,
@@ -272,7 +274,7 @@ func scanSubmissionRow(scanner rowScanner) (submissionRow, error) {
 	err := scanner.Scan(
 		&row.ID, &row.SubmitterUserID, &row.Status, &row.Subject, &row.MaterialType, &row.Title,
 		&row.ProposedFilename, &row.OriginalFilename, &row.ContentType, &row.Year, &row.College, &row.ByteSize,
-		&row.SHA256, &row.OSSObjectKey, &row.AttributionMode, &row.AttributionRole, &row.PublicDisplayName,
+		&row.SHA256, &row.OSSObjectKey, &row.OSSVersionID, &row.AttributionMode, &row.AttributionRole, &row.PublicDisplayName,
 		&row.SourceType, &row.SourceNote, &row.LicenseStatus, &row.ReviewStatus, &row.NoPIIConfirmed,
 		&row.CopyrightConfirmed, &row.ReviewerUserID, &row.ReviewNote, &row.ReviewedAt,
 		&row.GitHubPRNumber, &row.GitHubPRURL, &row.GitHubBranch, &row.PRError, &row.PublishedReleaseID,
@@ -280,6 +282,60 @@ func scanSubmissionRow(scanner rowScanner) (submissionRow, error) {
 		&row.IngestTokenHash, &row.IngestTokenExpiresAt, &row.IngestTokenConsumedAt,
 	)
 	return row, err
+}
+
+// safeSubmissionText validates non-empty submission/season strings by character
+// (rune) count rather than UTF-8 byte length, matching OpenAPI maxLength and
+// PostgreSQL char_length while rejecting NUL and control characters.
+func safeSubmissionText(value string, maxRunes int) bool {
+	if value == "" || !utf8.ValidString(value) || strings.TrimSpace(value) != value || utf8.RuneCountInString(value) > maxRunes {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// safeSubmissionNote validates note/summary strings by rune count while
+// rejecting NUL and control characters so invalid text returns 400 instead of 503.
+func safeSubmissionNote(value string, maxRunes int, allowEmpty bool) bool {
+	if value == "" {
+		return allowEmpty
+	}
+	if !utf8.ValidString(value) || strings.TrimSpace(value) != value || utf8.RuneCountInString(value) > maxRunes {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// safeSubmissionSubject enforces naming safety aligned with upstream
+// scripts/ingest-submission.mjs validateNaming: 1..160 runes, no control chars,
+// no path separators ('/', '\'), no traversal ('..'), and no leading '.'.
+func safeSubmissionSubject(value string) bool {
+	if !safeSubmissionText(value, 160) {
+		return false
+	}
+	if strings.HasPrefix(value, ".") || strings.Contains(value, "/") || strings.Contains(value, `\`) || strings.Contains(value, "..") {
+		return false
+	}
+	return true
+}
+
+// safeSubmissionFileName validates proposed filenames by rune count (<= 255)
+// with the same path/special-character exclusions as safeDownloadFileName.
+func safeSubmissionFileName(value string) bool {
+	if !safeSubmissionText(value, 255) || value == "." || value == ".." || strings.HasPrefix(value, ".") || unsafeDownloadFileNamePattern.MatchString(value) || temporaryDownloadFileNamePattern.MatchString(value) {
+		return false
+	}
+	return true
 }
 
 func containsContactDetails(value string) bool {
@@ -294,13 +350,13 @@ func containsContactDetails(value string) bool {
 func deriveProposedFilename(subject, materialType, originalFilename string) (string, string) {
 	ext := strings.ToLower(path.Ext(strings.TrimSpace(originalFilename)))
 	base := strings.TrimSpace(originalFilename)
-	if safeDownloadFileName(base) && submissionExtensionPattern.MatchString(base) {
+	if safeSubmissionFileName(base) && submissionExtensionPattern.MatchString(base) {
 		return base, safeStagingFileName(base, ext)
 	}
 	cleanSubject := strings.TrimSpace(subject)
 	role := materialTypeToPublishableRole[materialType]
 	fallback := fmt.Sprintf("%s_%s%s", cleanSubject, role, ext)
-	if !safeDownloadFileName(fallback) {
+	if !safeSubmissionFileName(fallback) {
 		fallback = "material" + ext
 	}
 	return fallback, safeStagingFileName(fallback, ext)
@@ -308,7 +364,7 @@ func deriveProposedFilename(subject, materialType, originalFilename string) (str
 
 func safeStagingFileName(filename, ext string) string {
 	name := strings.TrimSpace(path.Base(filename))
-	if safeDownloadFileName(name) && len(name) <= 180 {
+	if safeSubmissionFileName(name) && len(name) <= 180 {
 		return name
 	}
 	return "upload" + ext
@@ -326,36 +382,82 @@ func requirePortalActor(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool
 
 func requireIdempotencyKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if len(key) < 8 || len(key) > 200 {
+	if utf8.RuneCountInString(key) < 8 || !safeSubmissionText(key, 200) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key is required")
 		return "", false
 	}
 	return key, true
 }
 
+// slidingWindowRateLimitScript atomically prunes expired entries, checks the
+// limit, and records the new timestamped member in a single Redis eval so
+// concurrent requests cannot race past the quota. Uses millisecond timestamps
+// which stay exact within IEEE-754 double / Lua 5.1 number precision.
+var slidingWindowRateLimitScript = redis.NewScript(`
+local key = KEYS[1]
+local window_start = tonumber(ARGV[1])
+local now_ms = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+local expire_sec = tonumber(ARGV[5])
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', window_start)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  local oldest_score = "0"
+  if oldest[2] then
+    oldest_score = tostring(oldest[2])
+  end
+  return {0, oldest_score}
+end
+redis.call('ZADD', key, now_ms, member)
+redis.call('EXPIRE', key, expire_sec)
+return {1, "0"}
+`)
+
 func (h *service) checkSubmissionRateLimit(w http.ResponseWriter, r *http.Request, userID uuid.UUID, operation string, limit int, window time.Duration) bool {
 	if limit <= 0 || window <= 0 {
 		return true
 	}
 	now := h.now().UTC()
-	windowStart := now.Add(-window).UnixNano()
+	nowMs := now.UnixMilli()
+	windowStartMs := now.Add(-window).UnixMilli()
+	expireSec := int64((window + time.Minute).Seconds())
+	if expireSec < 1 {
+		expireSec = 60
+	}
 	key := fmt.Sprintf("library:ratelimit:%s:%s", operation, userID.String())
-	ctx := r.Context()
+	member := fmt.Sprintf("%d:%s", nowMs, uuid.NewString())
 
-	pipe := h.redis.TxPipeline()
-	pipe.ZRemRangeByScore(ctx, key, "-inf", strconv.FormatInt(windowStart, 10))
-	countCmd := pipe.ZCard(ctx, key)
-	oldestCmd := pipe.ZRangeWithScores(ctx, key, 0, 0)
-	if _, err := pipe.Exec(ctx); err != nil {
+	rawRes, err := slidingWindowRateLimitScript.Run(
+		r.Context(),
+		h.redis,
+		[]string{key},
+		windowStartMs,
+		nowMs,
+		limit,
+		member,
+		expireSec,
+	).Result()
+	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "rate limit store is unavailable")
 		return false
 	}
-	if int(countCmd.Val()) >= limit {
+	resSlice, ok := rawRes.([]any)
+	if !ok || len(resSlice) < 2 {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "rate limit store is unavailable")
+		return false
+	}
+	allowed, _ := resSlice[0].(int64)
+	if allowed == 0 {
 		retryAfter := int(window.Seconds())
-		if entries := oldestCmd.Val(); len(entries) > 0 {
-			oldest := time.Unix(0, int64(entries[0].Score)).UTC()
-			if rem := int(oldest.Add(window).Sub(now).Seconds()) + 1; rem > 0 && rem < retryAfter {
-				retryAfter = rem
+		if oldestStr, ok := resSlice[1].(string); ok {
+			if oldestMs, parseErr := strconv.ParseInt(strings.SplitN(oldestStr, ".", 2)[0], 10, 64); parseErr == nil && oldestMs > 0 {
+				oldest := time.UnixMilli(oldestMs).UTC()
+				if rem := int(oldest.Add(window).Sub(now).Seconds()) + 1; rem > 0 && rem < retryAfter {
+					retryAfter = rem
+				}
 			}
 		}
 		if retryAfter < 1 {
@@ -363,14 +465,6 @@ func (h *service) checkSubmissionRateLimit(w http.ResponseWriter, r *http.Reques
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeError(w, r, http.StatusTooManyRequests, "SUBMISSION_RATE_LIMITED", "请求过于频繁，请稍后再试")
-		return false
-	}
-	member := fmt.Sprintf("%d:%s", now.UnixNano(), uuid.NewString())
-	addPipe := h.redis.TxPipeline()
-	addPipe.ZAdd(ctx, key, redis.Z{Score: float64(now.UnixNano()), Member: member})
-	addPipe.Expire(ctx, key, window+time.Minute)
-	if _, err := addPipe.Exec(ctx); err != nil {
-		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "rate limit store is unavailable")
 		return false
 	}
 	return true
@@ -448,7 +542,7 @@ func (h *service) checkDuplicateSHA256Tx(ctx context.Context, tx pgx.Tx, digest 
 		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS(
 				SELECT 1 FROM library_submissions
-				WHERE sha256 = $1 AND status IN ('pending_review', 'pr_creating', 'pr_open') AND id <> $2
+				WHERE sha256 = $1 AND status IN ('pending_review', 'pr_creating', 'pr_open', 'pr_failed', 'published') AND id <> $2
 			)
 		`, digest, *excludeSubmissionID).Scan(&inSubmissions); err != nil {
 			return false, err
@@ -457,7 +551,7 @@ func (h *service) checkDuplicateSHA256Tx(ctx context.Context, tx pgx.Tx, digest 
 		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS(
 				SELECT 1 FROM library_submissions
-				WHERE sha256 = $1 AND status IN ('pending_review', 'pr_creating', 'pr_open')
+				WHERE sha256 = $1 AND status IN ('pending_review', 'pr_creating', 'pr_open', 'pr_failed', 'published')
 			)
 		`, digest).Scan(&inSubmissions); err != nil {
 			return false, err
@@ -506,22 +600,15 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 	if replayed, ok := h.lookupSubmissionIdempotency(w, r, "portal", actorID, http.MethodPost, submissionUploadIntentsRoute, idemKey, reqHash); !ok || replayed {
 		return
 	}
-	if !h.checkSubmissionRateLimit(w, r, actorID, "upload-intents", h.rateLimits.UploadIntentLimit, h.rateLimits.UploadIntentWindow) {
-		return
-	}
-	if h.submissionStore == nil {
-		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "submission object store is not configured")
-		return
-	}
 
-	// Validate inputs with canonical error codes (ADR-0061 §7).
+	// Validate inputs before consuming rate-limit quota or presigning OSS URLs.
 	if req.ByteSize < 1 || req.ByteSize > maxSubmissionBytes {
 		writeError(w, r, http.StatusBadRequest, "SUBMISSION_FILE_TOO_LARGE", "单个投稿文件大小须在 1 字节至 100,000,000 字节（100 MB）之间")
 		return
 	}
 	origName := strings.TrimSpace(req.OriginalFilename)
-	if origName == "" || utf8.RuneCountInString(origName) > 255 || !submissionExtensionPattern.MatchString(origName) {
-		writeError(w, r, http.StatusBadRequest, "SUBMISSION_EXTENSION_NOT_ALLOWED", "仅支持 pdf、pptx、ppt、docx、md、txt、zip 格式文件")
+	if !safeSubmissionText(origName, 255) || !submissionExtensionPattern.MatchString(origName) {
+		writeError(w, r, http.StatusBadRequest, "SUBMISSION_EXTENSION_NOT_ALLOWED", "仅支持 pdf、pptx、ppt、docx、md、txt、zip 格式文件且文件名不可包含控制字符")
 		return
 	}
 	req.Subject = strings.TrimSpace(req.Subject)
@@ -536,11 +623,11 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "资料类型不受支持")
 		return
 	}
-	if !safeText(req.Subject, 160) || !safeText(req.Title, 255) || req.ContentType == "" || len(req.ContentType) > 160 || !digestPattern.MatchString(req.SHA256) {
+	if !safeSubmissionSubject(req.Subject) || !safeSubmissionText(req.Title, 255) || !safeSubmissionText(req.ContentType, 160) || !digestPattern.MatchString(req.SHA256) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "投稿基础元数据不合法")
 		return
 	}
-	if (req.Year != "" && !safeText(req.Year, 64)) || (req.College != "" && !safeText(req.College, 120)) {
+	if (req.Year != "" && !safeSubmissionText(req.Year, 64)) || (req.College != "" && !safeSubmissionText(req.College, 120)) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "年份或学院字段不合法")
 		return
 	}
@@ -548,8 +635,8 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "资料来源类型或授权边界不合法")
 		return
 	}
-	if req.SourceNote == "" || utf8.RuneCountInString(req.SourceNote) > 1000 || containsContactDetails(req.SourceNote) {
-		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请填写不含个人联系方式的有效来源说明")
+	if !safeSubmissionNote(req.SourceNote, 1000, false) || containsContactDetails(req.SourceNote) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "请填写不含控制字符和个人联系方式的有效来源说明")
 		return
 	}
 	if !req.NoPIIConfirmed || !req.CopyrightConfirmed {
@@ -563,10 +650,18 @@ func (h *service) createSubmissionUploadIntent(w http.ResponseWriter, r *http.Re
 	displayName := ""
 	if req.AttributionMode == "named" {
 		displayName = strings.TrimSpace(req.PublicDisplayName)
-		if displayName == "" || utf8.RuneCountInString(displayName) > 64 || !safeText(displayName, 255) || containsContactDetails(displayName) {
-			writeError(w, r, http.StatusBadRequest, "SUBMISSION_ATTRIBUTION_INVALID", "实名署名须为 1-64 个字符且不得包含邮箱、手机号、QQ、微信号或学号")
+		if !safeSubmissionText(displayName, 64) || containsContactDetails(displayName) {
+			writeError(w, r, http.StatusBadRequest, "SUBMISSION_ATTRIBUTION_INVALID", "实名署名须为 1-64 个字符且不得包含控制字符、邮箱、手机号、QQ、微信号或学号")
 			return
 		}
+	}
+
+	if !h.checkSubmissionRateLimit(w, r, actorID, "upload-intents", h.rateLimits.UploadIntentLimit, h.rateLimits.UploadIntentWindow) {
+		return
+	}
+	if h.submissionStore == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "submission object store is not configured")
+		return
 	}
 
 	subID := uuid.New()
@@ -674,13 +769,6 @@ func (h *service) finalizeSubmission(w http.ResponseWriter, r *http.Request) {
 	if replayed, ok := h.lookupSubmissionIdempotency(w, r, "portal", actorID, http.MethodPost, routeKey, idemKey, reqHash); !ok || replayed {
 		return
 	}
-	if !h.checkSubmissionRateLimit(w, r, actorID, "finalize", h.rateLimits.FinalizeLimit, h.rateLimits.FinalizeWindow) {
-		return
-	}
-	if h.submissionStore == nil {
-		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "submission object store is not configured")
-		return
-	}
 	req.SHA256 = strings.ToLower(strings.TrimSpace(req.SHA256))
 	if req.ByteSize < 1 || req.ByteSize > maxSubmissionBytes {
 		writeError(w, r, http.StatusBadRequest, "SUBMISSION_FILE_TOO_LARGE", "文件大小超出 100,000,000 字节上限")
@@ -688,6 +776,13 @@ func (h *service) finalizeSubmission(w http.ResponseWriter, r *http.Request) {
 	}
 	if !digestPattern.MatchString(req.SHA256) {
 		writeError(w, r, http.StatusBadRequest, "SUBMISSION_DIGEST_MISMATCH", "文件 SHA-256 摘要格式无效")
+		return
+	}
+	if !h.checkSubmissionRateLimit(w, r, actorID, "finalize", h.rateLimits.FinalizeLimit, h.rateLimits.FinalizeWindow) {
+		return
+	}
+	if h.submissionStore == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "submission object store is not configured")
 		return
 	}
 
@@ -713,7 +808,7 @@ func (h *service) finalizeSubmission(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Step 1: HeadObject fail-fast on existence and Content-Length.
-	head, found, err := h.submissionStore.HeadSubmissionObject(r.Context(), existing.OSSObjectKey)
+	head, found, err := h.submissionStore.HeadSubmissionObject(r.Context(), existing.OSSObjectKey, "")
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to verify staged object")
 		return
@@ -731,8 +826,9 @@ func (h *service) finalizeSubmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Step 2: Stream GetObject directly into sha256.New() bounded at maxSubmissionBytes+1 (zero disk buffering).
-	bodyStream, streamFound, err := h.submissionStore.OpenSubmissionObject(r.Context(), existing.OSSObjectKey)
+	// Step 2: Stream GetObject directly into sha256.New() bounded at maxSubmissionBytes+1 (zero disk buffering)
+	// and pin the exact OSS VersionId of the hashed object version so later overwrites cannot alter review/ingest.
+	bodyStream, versionID, streamFound, err := h.submissionStore.OpenSubmissionObject(r.Context(), existing.OSSObjectKey)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to read staged object for digest verification")
 		return
@@ -746,6 +842,10 @@ func (h *service) finalizeSubmission(w http.ResponseWriter, r *http.Request) {
 	_ = bodyStream.Close()
 	if copyErr != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to stream staged object digest")
+		return
+	}
+	if !safeObjectVersionID(versionID) {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "staged object version id is unavailable")
 		return
 	}
 	if streamedBytes > maxSubmissionBytes {
@@ -794,10 +894,10 @@ func (h *service) finalizeSubmission(w http.ResponseWriter, r *http.Request) {
 	now := h.now().UTC()
 	updated, err := scanSubmissionRow(tx.QueryRow(r.Context(), `
 		UPDATE library_submissions
-		SET status = 'pending_review', version = version + 1, updated_at = $2
+		SET status = 'pending_review', oss_version_id = $3, version = version + 1, updated_at = $2
 		WHERE id = $1 AND status = 'uploading'
 		RETURNING `+submissionSelectColumns,
-		subID, now,
+		subID, now, versionID,
 	))
 	if err != nil {
 		var pgErr *pgconn.PgError

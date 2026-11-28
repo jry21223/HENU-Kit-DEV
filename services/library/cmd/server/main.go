@@ -64,6 +64,7 @@ func main() {
 		WorkflowDispatcher:       dispatcher,
 		SubmissionCallbackSecret: os.Getenv("HENUKIT_SUBMISSION_CALLBACK_SECRET"),
 		LeaderboardSalt:          os.Getenv("LIBRARY_LEADERBOARD_SALT"),
+		ExposeCatalogAttribution: strings.EqualFold(strings.TrimSpace(os.Getenv("LIBRARY_CATALOG_EXPOSE_ATTRIBUTION")), "true"),
 	})
 	if err != nil {
 		log.Fatal(err)

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS library_submissions (
     byte_size bigint NOT NULL CHECK (byte_size >= 1 AND byte_size <= 100000000),
     sha256 text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
     oss_object_key text NOT NULL CHECK (char_length(oss_object_key) BETWEEN 1 AND 1024 AND oss_object_key LIKE 'submissions/pending/%'),
+    oss_version_id text CHECK (oss_version_id IS NULL OR (char_length(oss_version_id) BETWEEN 1 AND 1024 AND oss_version_id <> 'null')),
     attribution_mode text NOT NULL CHECK (attribution_mode IN ('named', 'anonymous')),
     attribution_role text NOT NULL CHECK (attribution_role IN ('collector', 'author')),
     public_display_name text NOT NULL DEFAULT '' CHECK (char_length(public_display_name) <= 64),
@@ -73,7 +74,7 @@ CREATE INDEX IF NOT EXISTS library_submissions_sha256_idx
 
 CREATE UNIQUE INDEX IF NOT EXISTS library_submissions_open_sha256_idx
     ON library_submissions (sha256)
-    WHERE status IN ('pending_review', 'pr_creating', 'pr_open');
+    WHERE status IN ('pending_review', 'pr_creating', 'pr_open', 'pr_failed', 'published');
 
 CREATE TABLE IF NOT EXISTS library_contribution_events (
     id uuid PRIMARY KEY,

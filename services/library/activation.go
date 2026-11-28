@@ -568,6 +568,96 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 	return PublicReleaseActivationResult{ReleaseID: prepared.releaseID, PreviousReleaseID: currentRelease, MaterialCount: len(prepared.materials)}, nil
 }
 
+type activationSubmissionCandidate struct {
+	id              uuid.UUID
+	submitterUserID uuid.UUID
+	status          string
+	sha256          string
+	title           string
+	seasonID        *uuid.UUID
+	reviewedAt      *time.Time
+	createdAt       time.Time
+	netDelta        int
+}
+
+type activationCreditActionKind string
+
+const (
+	activationActionPublish   activationCreditActionKind = "publish"
+	activationActionRepublish activationCreditActionKind = "republish"
+	activationActionReverse   activationCreditActionKind = "reverse"
+)
+
+type activationCreditAction struct {
+	candidate  activationSubmissionCandidate
+	materialID uuid.UUID
+	kind       activationCreditActionKind
+}
+
+// selectActivationCreditActions enforces that at most one submission holds net=+1
+// per active-catalog SHA-256. Deterministic winner priority when multiple
+// candidates share a SHA-256:
+//  1. Already net-credited (netDelta == 1)
+//  2. Previously published (status == "published")
+//  3. Earliest reviewed_at (non-nil before nil)
+//  4. Earliest created_at
+//  5. Lexicographically smallest submission id
+func selectActivationCreditActions(candidates []activationSubmissionCandidate, activeBySHA map[string]uuid.UUID) []activationCreditAction {
+	ordered := append([]activationSubmissionCandidate(nil), candidates...)
+	sort.Slice(ordered, func(i, j int) bool {
+		a, b := ordered[i], ordered[j]
+		if (a.netDelta == 1) != (b.netDelta == 1) {
+			return a.netDelta == 1
+		}
+		if (a.status == "published") != (b.status == "published") {
+			return a.status == "published"
+		}
+		if (a.reviewedAt != nil) != (b.reviewedAt != nil) {
+			return a.reviewedAt != nil
+		}
+		if a.reviewedAt != nil && b.reviewedAt != nil && !a.reviewedAt.Equal(*b.reviewedAt) {
+			return a.reviewedAt.Before(*b.reviewedAt)
+		}
+		if !a.createdAt.Equal(b.createdAt) {
+			return a.createdAt.Before(b.createdAt)
+		}
+		return a.id.String() < b.id.String()
+	})
+
+	winnerBySHA := make(map[string]uuid.UUID)
+	actions := make([]activationCreditAction, 0)
+	for _, c := range ordered {
+		matID, inCatalog := activeBySHA[c.sha256]
+		if inCatalog {
+			if _, claimed := winnerBySHA[c.sha256]; !claimed {
+				winnerBySHA[c.sha256] = c.id
+				if c.netDelta == 0 {
+					kind := activationActionPublish
+					if c.status == "published" {
+						kind = activationActionRepublish
+					}
+					actions = append(actions, activationCreditAction{
+						candidate:  c,
+						materialID: matID,
+						kind:       kind,
+					})
+				}
+			} else if c.netDelta == 1 {
+				actions = append(actions, activationCreditAction{
+					candidate: c,
+					kind:      activationActionReverse,
+				})
+			}
+		} else if c.netDelta == 1 {
+			actions = append(actions, activationCreditAction{
+				candidate: c,
+				kind:      activationActionReverse,
+			})
+		}
+	}
+	return actions
+}
+
 // reconcileSubmissionsOnActivation applies ADR-0061 §5 state-based contribution
 // scoring and reversal inside the same atomic ActivatePublicRelease transaction.
 // Crediting covers all approved post-review states (pr_creating, pr_open,
@@ -616,16 +706,8 @@ func reconcileSubmissionsOnActivation(ctx context.Context, tx pgx.Tx, releaseID 
 		return err
 	}
 
-	type subCandidate struct {
-		id              uuid.UUID
-		submitterUserID uuid.UUID
-		status          string
-		sha256          string
-		title           string
-		seasonID        *uuid.UUID
-	}
 	subRows, err := tx.Query(ctx, `
-		SELECT id, submitter_user_id, status, sha256, title, season_id
+		SELECT id, submitter_user_id, status, sha256, title, season_id, reviewed_at, created_at
 		FROM library_submissions
 		WHERE status IN ('pr_creating', 'pr_open', 'pr_failed', 'published')
 		ORDER BY created_at ASC, id ASC
@@ -634,10 +716,10 @@ func reconcileSubmissionsOnActivation(ctx context.Context, tx pgx.Tx, releaseID 
 	if err != nil {
 		return err
 	}
-	candidates := make([]subCandidate, 0)
+	candidates := make([]activationSubmissionCandidate, 0)
 	for subRows.Next() {
-		var c subCandidate
-		if err := subRows.Scan(&c.id, &c.submitterUserID, &c.status, &c.sha256, &c.title, &c.seasonID); err != nil {
+		var c activationSubmissionCandidate
+		if err := subRows.Scan(&c.id, &c.submitterUserID, &c.status, &c.sha256, &c.title, &c.seasonID, &c.reviewedAt, &c.createdAt); err != nil {
 			subRows.Close()
 			return err
 		}
@@ -649,65 +731,66 @@ func reconcileSubmissionsOnActivation(ctx context.Context, tx pgx.Tx, releaseID 
 	}
 	subRows.Close()
 
-	for _, c := range candidates {
-		var net int
+	for i := range candidates {
 		if err := tx.QueryRow(ctx, `
 			SELECT COALESCE(SUM(delta), 0)::int
 			FROM library_contribution_events
 			WHERE submission_id = $1
-		`, c.id).Scan(&net); err != nil {
+		`, candidates[i].id).Scan(&candidates[i].netDelta); err != nil {
 			return err
 		}
-		matID, inCatalog := activeBySHA[c.sha256]
-		if inCatalog && net == 0 {
-			if c.status != "published" {
-				// First publication from pr_creating / pr_open / pr_failed.
-				if _, err := tx.Exec(ctx, `
-					UPDATE library_submissions
-					SET status = 'published',
-						pr_error = NULL,
-						published_release_id = $2,
-						published_material_id = $3,
-						published_at = COALESCE(published_at, $4),
-						season_id = $5,
-						version = version + 1,
-						updated_at = $4
-					WHERE id = $1
-				`, c.id, releaseID, matID, activatedAt, activeSeasonID); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `
-					INSERT INTO library_contribution_events
-						(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
-					VALUES ($1, $2, $3, $4, $5, $6, 1, 'published', $7)
-				`, uuid.New(), c.id, c.submitterUserID, activeSeasonID, releaseID, activationEventID, activatedAt); err != nil {
-					return err
-				}
-				notifBody := fmt.Sprintf("感谢贡献！您投稿的《%s》已正式上架 HENU Kit 资料库并计入贡献记录。", c.title)
-				if err := enqueueNotificationTx(ctx, tx, "library:submission:"+c.id.String()+":published", c.submitterUserID, "submission_published", "资料投稿已正式上架", notifBody, "/library"); err != nil {
-					return err
-				}
-			} else {
-				// Previously removed/rolled back, now restored in the newly activated release.
-				if _, err := tx.Exec(ctx, `
-					UPDATE library_submissions
-					SET published_release_id = $2,
-						published_material_id = $3,
-						version = version + 1,
-						updated_at = $4
-					WHERE id = $1
-				`, c.id, releaseID, matID, activatedAt); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `
-					INSERT INTO library_contribution_events
-						(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
-					VALUES ($1, $2, $3, $4, $5, $6, 1, 'republished', $7)
-				`, uuid.New(), c.id, c.submitterUserID, c.seasonID, releaseID, activationEventID, activatedAt); err != nil {
-					return err
-				}
+	}
+
+	for _, action := range selectActivationCreditActions(candidates, activeBySHA) {
+		c := action.candidate
+		switch action.kind {
+		case activationActionPublish:
+			// First publication from pr_creating / pr_open / pr_failed.
+			if _, err := tx.Exec(ctx, `
+				UPDATE library_submissions
+				SET status = 'published',
+					pr_error = NULL,
+					published_release_id = $2,
+					published_material_id = $3,
+					published_at = COALESCE(published_at, $4),
+					season_id = $5,
+					version = version + 1,
+					updated_at = $4
+				WHERE id = $1
+			`, c.id, releaseID, action.materialID, activatedAt, activeSeasonID); err != nil {
+				return err
 			}
-		} else if !inCatalog && net == 1 {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO library_contribution_events
+					(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, 1, 'published', $7)
+			`, uuid.New(), c.id, c.submitterUserID, activeSeasonID, releaseID, activationEventID, activatedAt); err != nil {
+				return err
+			}
+			notifBody := fmt.Sprintf("感谢贡献！您投稿的《%s》已正式上架 HENU Kit 资料库并计入贡献记录。", c.title)
+			if err := enqueueNotificationTx(ctx, tx, "library:submission:"+c.id.String()+":published", c.submitterUserID, "submission_published", "资料投稿已正式上架", notifBody, "/library"); err != nil {
+				return err
+			}
+		case activationActionRepublish:
+			// Previously removed/rolled back, now restored in the newly activated release.
+			if _, err := tx.Exec(ctx, `
+				UPDATE library_submissions
+				SET published_release_id = $2,
+					published_material_id = $3,
+					version = version + 1,
+					updated_at = $4
+				WHERE id = $1
+			`, c.id, releaseID, action.materialID, activatedAt); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO library_contribution_events
+					(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, 1, 'republished', $7)
+			`, uuid.New(), c.id, c.submitterUserID, c.seasonID, releaseID, activationEventID, activatedAt); err != nil {
+				return err
+			}
+		case activationActionReverse:
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO library_contribution_events
 					(id, submission_id, user_id, season_id, release_id, activation_event_id, delta, reason, created_at)
