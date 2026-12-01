@@ -560,7 +560,7 @@ paths:
         - $ref: "#/components/parameters/RequiredIdempotencyKey"
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleLibrarySubmissionApproveRequest" } } } }
       responses:
-        "200": { description: Persisted submission after approval (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure), content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "200": { description: "Persisted submission after approval (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure)", content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -606,7 +606,7 @@ paths:
         - $ref: "#/components/parameters/RequiredIdempotencyKey"
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ConsoleLibrarySubmissionRetryPRRequest" } } } }
       responses:
-        "200": { description: Persisted submission after retry dispatch (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure), content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
+        "200": { description: "Persisted submission after retry dispatch (status=pr_creating on dispatch 2xx, or status=pr_failed with sanitized pr_error on synchronous dispatch failure)", content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ConsoleLibrarySubmission" } } }] } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
