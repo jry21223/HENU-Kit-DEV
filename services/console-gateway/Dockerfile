@@ -9,7 +9,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 /usr/local/go/bin/go build -trimpath -ldflags="-s -w" -o /out/console-gateway ./cmd/server
 
 FROM docker.m.daocloud.io/library/alpine:3.22
-RUN addgroup -S gateway && adduser -S -G gateway gateway
+RUN apk upgrade --no-cache && addgroup -S gateway && adduser -S -G gateway gateway
 COPY --from=build /out/console-gateway /usr/local/bin/console-gateway
 USER gateway
 EXPOSE 8082

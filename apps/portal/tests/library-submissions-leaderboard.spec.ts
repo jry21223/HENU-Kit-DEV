@@ -132,6 +132,201 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
   expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
 });
 
+test("375x812 mobile first screen keeps 2nd material card heading above the fold and top-3 entries unclipped across all states", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mockCatalog(page);
+
+  const assertTop3VisibleWithoutClipping = async (
+    expectedHeading: string,
+    expectedEntries: Array<{ rank: number; display_name: string; count: number }>
+  ) => {
+    const strip = page.locator("[data-library-contributor-strip]");
+    const headingSpan = strip.locator("span").first();
+    await expect(headingSpan).toHaveText(expectedHeading);
+    await expect(headingSpan).toHaveAttribute("title", expectedHeading);
+
+    const ol = strip.getByRole("list", { name: "贡献前三名" });
+    await expect(ol).toBeVisible();
+    const items = ol.locator("li");
+    await expect(items).toHaveCount(expectedEntries.length);
+
+    const olBox = await ol.boundingBox();
+    expect(olBox).not.toBeNull();
+    expect(olBox!.width).toBeGreaterThan(0);
+
+    for (let i = 0; i < expectedEntries.length; i += 1) {
+      const entry = expectedEntries[i];
+      const item = items.nth(i);
+      await expect(item).toBeVisible();
+      const liBox = await item.boundingBox();
+      expect(liBox).not.toBeNull();
+      expect(liBox!.width).toBeGreaterThan(0);
+      expect(liBox!.x).toBeGreaterThanOrEqual(olBox!.x - 0.5);
+      expect(liBox!.x + liBox!.width).toBeLessThanOrEqual(olBox!.x + olBox!.width + 0.5);
+
+      const rankSpan = item.locator("span").nth(0);
+      const nameSpan = item.locator("span").nth(1);
+      const countSpan = item.locator("span").nth(2);
+
+      await expect(rankSpan).toHaveText(`#${entry.rank}`);
+      await expect(nameSpan).toHaveText(entry.display_name);
+      await expect(nameSpan).toHaveAttribute("title", entry.display_name);
+      await expect(countSpan).toHaveText(`${entry.count}份`);
+
+      for (const criticalSpan of [rankSpan, countSpan]) {
+        const box = await criticalSpan.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.width).toBeGreaterThan(0);
+        expect(box!.x).toBeGreaterThanOrEqual(liBox!.x - 0.5);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(liBox!.x + liBox!.width + 0.5);
+        expect(box!.x).toBeGreaterThanOrEqual(olBox!.x - 0.5);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(olBox!.x + olBox!.width + 0.5);
+        const clipped = await criticalSpan.evaluate((el) => el.scrollWidth > el.clientWidth + 0.5);
+        expect(clipped).toBe(false);
+      }
+
+      const nameBox = await nameSpan.boundingBox();
+      expect(nameBox).not.toBeNull();
+      expect(nameBox!.width).toBeGreaterThan(0);
+      expect(nameBox!.x).toBeGreaterThanOrEqual(liBox!.x - 0.5);
+      expect(nameBox!.x + nameBox!.width).toBeLessThanOrEqual(liBox!.x + liBox!.width + 0.5);
+    }
+  };
+
+  const assertFirstScreenInvariants = async (expectedButtonCount: number) => {
+    const strip = page.locator("[data-library-contributor-strip]");
+    await expect(strip).toBeVisible();
+    const stripBox = await strip.boundingBox();
+    expect(stripBox).not.toBeNull();
+
+    const stripButtons = strip.getByRole("button");
+    await expect(stripButtons).toHaveCount(expectedButtonCount);
+    const buttonBoxes = await Promise.all(
+      (await stripButtons.all()).map((button) => button.boundingBox())
+    );
+    for (const box of buttonBoxes) {
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+    const rowTops = new Set(buttonBoxes.map((box) => Math.round(box!.y)));
+    expect(rowTops.size).toBe(1);
+
+    const cards = page.locator('main a[href^="/library/item/"]');
+    await expect(cards).toHaveCount(2);
+    const secondTitle = cards.nth(1).getByRole("heading");
+    await expect(secondTitle).toBeInViewport({ ratio: 1 });
+    const titleBox = await secondTitle.boundingBox();
+    expect(titleBox).not.toBeNull();
+    expect(812 - (titleBox!.y + titleBox!.height)).toBeGreaterThanOrEqual(15);
+
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);
+    return Math.round(stripBox!.height);
+  };
+
+  // 1) Ready state — standard fixture (signed-in, active season + 3 contributors + 3 buttons)
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(SESSION) })
+  );
+  await page.route("**/api/v1/library/leaderboard", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(LEADERBOARD_RESPONSE) })
+  );
+  await page.goto("/library");
+  await assertTop3VisibleWithoutClipping(
+    LEADERBOARD_RESPONSE.data.season.name,
+    LEADERBOARD_RESPONSE.data.season_rankings
+  );
+  const readyHeight = await assertFirstScreenInvariants(3);
+
+  // 2) Ready state — long season name + long contributor display names at 375px and 360px
+  const longSeasonResponse = {
+    ...LEADERBOARD_RESPONSE,
+    data: {
+      ...LEADERBOARD_RESPONSE.data,
+      season: {
+        ...LEADERBOARD_RESPONSE.data.season,
+        name: "2026—2027 学年秋季学期公开学习资料共创赛",
+      },
+      season_rankings: [
+        { rank: 1, display_name: "河南大学计算机学院资料整理同学", is_anonymous: false, count: 16, last_credited_at: "2026-11-20T08:00:00Z" },
+        { rank: 2, display_name: "匿名同学 #a1b2c3d4", is_anonymous: true, count: 12, last_credited_at: "2026-11-21T08:00:00Z" },
+        { rank: 3, display_name: "河大软件工程真题志愿整理员", is_anonymous: false, count: 9, last_credited_at: "2026-11-22T08:00:00Z" },
+      ],
+    },
+  };
+  await page.unroute("**/api/v1/library/leaderboard");
+  await page.route("**/api/v1/library/leaderboard", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(longSeasonResponse) })
+  );
+  await page.goto("/library");
+  await assertTop3VisibleWithoutClipping(
+    longSeasonResponse.data.season.name,
+    longSeasonResponse.data.season_rankings
+  );
+  const longReadyHeight = await assertFirstScreenInvariants(3);
+  expect(longReadyHeight).toBe(readyHeight);
+
+  // Narrowest supported mobile width (360px): all 3 entries, ranks & counts still stay unclipped with zero overflow
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/library");
+  await assertTop3VisibleWithoutClipping(
+    longSeasonResponse.data.season.name,
+    longSeasonResponse.data.season_rankings
+  );
+  const overflow360 = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    client: document.documentElement.clientWidth,
+  }));
+  expect(overflow360.scroll).toBeLessThanOrEqual(overflow360.client);
+  await page.setViewportSize({ width: 375, height: 812 });
+
+  // 3) Unavailable / 503 state (guest, 2 buttons) — constant strip height (0px CLS)
+  await page.unroute("**/api/v1/session");
+  await page.unroute("**/api/v1/library/leaderboard");
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "not authenticated" }) })
+  );
+  await page.route("**/api/v1/library/leaderboard", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "LIBRARY_TEMPORARILY_UNAVAILABLE", message: "贡献排行榜暂时无法加载，请稍后重试。" }),
+    })
+  );
+  await page.goto("/library");
+  await expect(page.locator("[data-library-contributor-strip]")).toContainText(
+    "榜单暂未加载，不影响浏览与投稿"
+  );
+  const unavailableHeight = await assertFirstScreenInvariants(2);
+  expect(unavailableHeight).toBe(readyHeight);
+
+  // 4) Loading state (pending leaderboard response, guest, 2 buttons) — constant strip height (0px CLS)
+  let releaseLeaderboard!: () => void;
+  const leaderboardPending = new Promise<void>((resolve) => {
+    releaseLeaderboard = resolve;
+  });
+  await page.unroute("**/api/v1/library/leaderboard");
+  await page.route("**/api/v1/library/leaderboard", async (route) => {
+    await leaderboardPending;
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(LEADERBOARD_RESPONSE) });
+  });
+  try {
+    await page.goto("/library");
+    await expect(page.locator("[data-library-contributor-strip]")).toContainText("贡献榜加载中…");
+    const loadingHeight = await assertFirstScreenInvariants(2);
+    expect(loadingHeight).toBe(readyHeight);
+  } finally {
+    releaseLeaderboard();
+  }
+});
+
 test("leaderboard 503 degrades gracefully without role=alert and keeps catalog & submit entry usable", async ({ page }) => {
   await mockCatalog(page);
   await page.route("**/api/v1/session", (route) =>

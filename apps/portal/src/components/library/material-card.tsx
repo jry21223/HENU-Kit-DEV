@@ -13,7 +13,7 @@ export default function MaterialCard({ material }: { material: Material }) {
   return (
     <Link href={`/library/item/${material.id}`} className="group block min-w-0 border border-ink/25 bg-paper transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring">
       {/* 封面 */}
-      <div className="bg-blueprint relative flex flex-col gap-2 p-3 md:h-36 md:justify-between md:border-b md:border-line">
+      <div className="bg-blueprint relative flex flex-col gap-1.5 p-2.5 md:h-36 md:justify-between md:gap-2 md:border-b md:border-line md:p-3">
         {/* 类型只写中文名，与资料库的类型筛选同一叫法。 */}
         <div className="flex min-w-0 gap-3 font-mono text-xs text-ink/60">
           <span className="shrink-0">{t.name}</span>
@@ -26,8 +26,8 @@ export default function MaterialCard({ material }: { material: Material }) {
         </div>
       </div>
 
-      <div className="px-3 pb-3 md:p-4">
-        <div className="flex items-center gap-3 border-t border-line pt-2 font-mono text-xs text-ink/60 md:pt-3">
+      <div className="px-2.5 pb-2 md:p-4">
+        <div className="flex items-center gap-3 border-t border-line pt-1.5 font-mono text-xs text-ink/60 md:pt-3">
           <span className="truncate">{material.author}</span>
           {material.rating !== undefined && (
             <span className="ml-auto shrink-0">★ {material.rating.toFixed(1)}</span>

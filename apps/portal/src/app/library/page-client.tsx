@@ -169,7 +169,7 @@ export default function LibraryHomePage() {
         compactOnMobile
       />
 
-      <div className="mx-auto max-w-site px-5 py-4 md:px-8 md:py-6 lg:py-10">
+      <div className="mx-auto max-w-site px-5 py-2 md:px-8 md:py-6 lg:py-10">
         {loadState === "error" && error && (
           <ErrorBanner
             message={error.message}
@@ -201,11 +201,11 @@ export default function LibraryHomePage() {
           role="search"
           aria-label="资料搜索与筛选"
           tabIndex={-1}
-          className="space-y-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring"
+          className="space-y-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring md:space-y-4"
         >
           <div className="flex max-w-3xl items-end gap-3">
             <div className="min-w-0 flex-1">
-              <label htmlFor="library-query" className="mb-1 block font-mono text-xs text-ink/70">搜索资料</label>
+              <label htmlFor="library-query" className="mb-0.5 block font-mono text-xs text-ink/70 md:mb-1">搜索资料</label>
               <input
                 id="library-query"
                 type="search"
@@ -216,7 +216,7 @@ export default function LibraryHomePage() {
               />
             </div>
             <div className="max-w-[45%]">
-              <label htmlFor="library-subject" className="mb-1 block font-mono text-xs text-ink/70">科目</label>
+              <label htmlFor="library-subject" className="mb-0.5 block font-mono text-xs text-ink/70 md:mb-1">科目</label>
               <select
                 id="library-subject"
                 aria-label="按科目筛选"
@@ -232,7 +232,7 @@ export default function LibraryHomePage() {
             </div>
           </div>
           {/* 公开目录只收免费资料（契约 price 恒为 0），不提供价格筛选。 */}
-          <div role="group" aria-label="资料类型" className="flex flex-wrap gap-2">
+          <div role="group" aria-label="资料类型" className="flex flex-wrap gap-1.5 md:gap-2">
             {(["all", ...TYPE_KEYS] as const).map((t) => (
               <button
                 key={t}
@@ -240,7 +240,7 @@ export default function LibraryHomePage() {
                 onClick={() => changeFilters({ type: t })}
                 aria-pressed={type === t}
                 className={cn(
-                  "min-h-11 min-w-11 border px-3 py-1.5 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring",
+                  "min-h-11 min-w-11 border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3 md:py-1.5",
                   type === t ? "border-ink bg-ink text-paper" : "border-line text-ink/60 hover:border-ink/40"
                 )}
               >
@@ -251,7 +251,7 @@ export default function LibraryHomePage() {
         </div>
 
         {/* 书架网格 */}
-        <div data-enter className="mt-4 md:mt-8">
+        <div data-enter className="mt-2 md:mt-8">
           {loadState === "loading" ? (
             <LoadingBlock label="加载资料" />
           ) : loadState === "error" ? null : items.length === 0 ? (
@@ -261,10 +261,10 @@ export default function LibraryHomePage() {
             />
           ) : (
             <>
-              <p role="status" className="mb-3 font-mono text-xs text-ink/60">
+              <p role="status" className="mb-1.5 font-mono text-xs text-ink/60 md:mb-3">
                 已显示 {Math.min(visibleCount, items.length)} / {items.length} 份
               </p>
-              <div className="grid gap-3 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
+              <div className="grid gap-2 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
                 {items.slice(0, visibleCount).map((m) => (
                   <MaterialCard key={m.id} material={m} />
                 ))}
