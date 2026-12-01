@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 b341de38b8d4713bdf5dc19bc8b2c5a10abd558b839b88402fe6b07a5a007f9b); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 adab2aa67138abafd185c4f032636e915c91f5336248fb9d7811fdcaec851acc); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
