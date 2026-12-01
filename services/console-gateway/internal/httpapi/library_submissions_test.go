@@ -125,8 +125,7 @@ func TestConsoleLibrarySubmissionsAndSeasonsRoutes(t *testing.T) {
 	}
 	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
 	platform := &fakePlatform{
-		exchange:           platformcore.Exchange{ExchangeToken: token},
-		libraryPermissions: []string{"library.read", "library.review", "library.manage"},
+		exchange: platformcore.Exchange{ExchangeToken: token},
 	}
 	handler, err := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback", platform, nil, fakeOverview{}, testRedis(t), codec, slog.New(slog.NewJSONHandler(io.Discard, nil)), client)
 	if err != nil {
@@ -246,15 +245,21 @@ func TestConsoleLibrarySubmissionsAndSeasonsRoutes(t *testing.T) {
 		t.Fatalf("oversized body => %d, want 413", rec.Code)
 	}
 
-	// Auth & RBAC enforcement: unauthenticated 401; read-only user cannot review/manage (403)
+	// Auth & RBAC enforcement: unauthenticated 401; forbidden check returns 403 and checks exact permission code
 	if rec = doReq(http.MethodGet, "/api/v1/library/submissions", "", "", false); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated => %d, want 401", rec.Code)
 	}
-	platform.libraryPermissions = []string{"library.read"}
+	platform.checkErr = platformcore.ErrForbidden
 	if rec = doReq(http.MethodPost, "/api/v1/library/submissions/"+subID+"/download-grant", "", "", true); rec.Code != http.StatusForbidden {
 		t.Fatalf("missing library.review => %d, want 403", rec.Code)
 	}
+	if got := platform.libraryPermissions[len(platform.libraryPermissions)-1]; got != "library.review" {
+		t.Fatalf("download-grant checked permission %q, want library.review", got)
+	}
 	if rec = doReq(http.MethodPost, "/api/v1/library/contribution-seasons", `{"slug":"s3"}`, "idem-rbac-1234", true); rec.Code != http.StatusForbidden {
 		t.Fatalf("missing library.manage => %d, want 403", rec.Code)
+	}
+	if got := platform.libraryPermissions[len(platform.libraryPermissions)-1]; got != "library.manage" {
+		t.Fatalf("create season checked permission %q, want library.manage", got)
 	}
 }
