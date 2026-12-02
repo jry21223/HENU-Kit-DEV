@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PortalHttpError, PortalUnauthorizedError } from "@/lib/api/client";
 import { toMaterial } from "./gateway";
 import {
@@ -12,6 +12,7 @@ import {
   safeNotificationActionHref,
   sanitizeSingleLineNote,
   suggestTitleFromFilename,
+  uploadFileToPresignedUrl,
   validateSubmissionSubject,
   validateSubmissionTitle,
 } from "./submissions";
@@ -143,5 +144,60 @@ describe("library submission validation & formatting", () => {
     expect(safeNotificationActionHref("/\\evil.example")).toBeNull();
     expect(safeNotificationActionHref("/library\r\nSet-Cookie:a=b")).toBeNull();
     expect(safeNotificationActionHref(null)).toBeNull();
+  });
+});
+
+describe("uploadFileToPresignedUrl", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("deduplicates mixed-case header keys before calling xhr.setRequestHeader", async () => {
+    const headerCalls: Array<[string, string]> = [];
+    class MockXMLHttpRequest {
+      status = 200;
+      upload: { onprogress?: (event: ProgressEvent) => void } = {};
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+
+      open() {}
+      abort() {}
+      setRequestHeader(key: string, value: string) {
+        headerCalls.push([key, value]);
+      }
+      send() {
+        this.onload?.();
+      }
+    }
+
+    vi.stubGlobal("XMLHttpRequest", MockXMLHttpRequest);
+
+    await uploadFileToPresignedUrl({
+      url: "https://oss-cn-beijing.aliyuncs.com/submissions/pending/test.pdf",
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/pdf",
+        "x-oss-server-side-encryption": "AES256",
+        "X-Oss-Server-Side-Encryption": "AES256",
+        "  x-custom-tag  ": "first",
+        "X-Custom-Tag": "second",
+        "x-keep-non-empty": "valid",
+        "X-Keep-Non-Empty": "   ",
+        "   ": "ignored-blank-key",
+        "x-empty": "",
+      },
+      file: new Blob(["pdf-bytes"], { type: "application/pdf" }),
+    });
+
+    const normalized = headerCalls.map(([key, value]) => [key.toLowerCase(), value]);
+    const lowerKeys = normalized.map(([key]) => key);
+    expect(new Set(lowerKeys).size).toBe(lowerKeys.length);
+    expect(normalized).toEqual([
+      ["content-type", "application/pdf"],
+      ["x-oss-server-side-encryption", "AES256"],
+      ["x-custom-tag", "second"],
+      ["x-keep-non-empty", "valid"],
+    ]);
   });
 });
