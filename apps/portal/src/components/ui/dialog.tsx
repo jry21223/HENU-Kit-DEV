@@ -52,24 +52,30 @@ const DialogContent = React.forwardRef<
           onEscapeKeyDown?.(event);
         }}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-visible border border-ink bg-paper p-6 text-ink shadow-lg outline-none",
-          className
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-visible border border-ink bg-paper text-ink shadow-lg outline-none",
+          className,
+          "p-0"
         )}
         {...props}
       >
         <DialogPopoverHostContext.Provider value={popoverHost}>
-          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+          <div
+            data-dialog-scroll-body="true"
+            className="relative min-h-0 flex-1 overflow-y-auto p-5 sm:p-6"
+          >
+            {children}
+            <DialogPrimitive.Close
+              aria-label="关闭窗口"
+              className="absolute top-3 right-3 inline-flex size-11 items-center justify-center border border-transparent font-mono text-sm text-ink/60 transition-colors hover:border-ink/30 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+            >
+              ✕
+            </DialogPrimitive.Close>
+          </div>
         </DialogPopoverHostContext.Provider>
         <div
           ref={setPopoverHost}
           className="pointer-events-none absolute inset-0 z-60 overflow-visible"
         />
-        <DialogPrimitive.Close
-          aria-label="关闭窗口"
-          className="absolute top-3 right-3 inline-flex size-11 items-center justify-center border border-transparent font-mono text-sm text-ink/60 transition-colors hover:border-ink/30 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
-        >
-          ✕
-        </DialogPrimitive.Close>
       </DialogPrimitive.Content>
     </DialogPortal>
   );

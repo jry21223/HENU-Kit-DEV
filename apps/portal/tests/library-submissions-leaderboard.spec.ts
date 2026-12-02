@@ -750,4 +750,54 @@ test("custom paper-ink Select and Combobox work cleanly on /library and inside S
   await expect(customOpt).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await expect(subjectInput).toHaveValue("离散数学");
+
+  // 4) Scrolling SubmissionModal scrolls the close button away cleanly without overlapping form controls or clipping popovers
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 375, height: 812 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const scrollBody = dialog.locator('[data-dialog-scroll-body="true"]');
+    await expect(scrollBody).toBeVisible();
+    await scrollBody.evaluate((el) => {
+      el.scrollTop = 260;
+    });
+
+    const dialogBox = await dialog.boundingBox();
+    const closeBox = await dialog.getByRole("button", { name: "关闭窗口" }).boundingBox();
+    expect(dialogBox).not.toBeNull();
+    expect(closeBox).not.toBeNull();
+
+    // Close button scrolls out of the dialog's visible top edge and never overlaps visible scrolled-up controls
+    const closeScrolledAboveDialog = closeBox!.y + closeBox!.height <= dialogBox!.y + 1;
+    if (!closeScrolledAboveDialog) {
+      for (const selector of [
+        "#submission-type",
+        "#submission-source-type",
+        "#submission-license-status",
+        "#submission-attribution-mode",
+        "#submission-attribution-role",
+      ]) {
+        const controlBox = await dialog.locator(selector).boundingBox();
+        if (!controlBox) continue;
+        const overlaps =
+          closeBox!.x < controlBox.x + controlBox.width &&
+          controlBox.x < closeBox!.x + closeBox!.width &&
+          closeBox!.y < controlBox.y + controlBox.height &&
+          controlBox.y < closeBox!.y + closeBox!.height;
+        expect(overlaps, `${viewport.width}px close button overlaps ${selector}`).toBe(false);
+      }
+    }
+
+    // Popover opened after scrolling remains visible and unclipped
+    const roleTrigger = dialog.locator("#submission-attribution-role");
+    await roleTrigger.scrollIntoViewIfNeeded();
+    await roleTrigger.click();
+    const roleListbox = page.getByRole("listbox");
+    await expect(roleListbox).toBeVisible();
+    await expect(roleListbox).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(roleListbox).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+  }
 });

@@ -149,7 +149,7 @@ export function Select({
       hostRect,
       preferredMaxHeight: searchable ? 312 : 272,
       minWidth: searchable ? 216 : 148,
-      maxWidth: 360,
+      maxWidth: Math.max(360, triggerRect.width),
       gap: GAP,
       margin: MARGIN,
     });
@@ -439,7 +439,7 @@ export function Select({
                         setHighlightedIndex(0);
                       }}
                       onKeyDown={handleNavigationKeyDown}
-                      className="min-h-11 w-full bg-transparent py-2 font-mono text-xs text-ink outline-none placeholder:text-ink/55 md:text-sm"
+                      className="min-h-11 w-full bg-transparent py-2 font-mono text-base text-ink outline-none placeholder:text-ink/55 md:text-sm"
                     />
                   </div>
                 </div>

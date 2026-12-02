@@ -148,5 +148,14 @@ describe("select-utils", () => {
     expect(flippedInDialog.left).toBe(20);
     expect(flippedInDialog.maxHeight).toBe(280);
     expect(flippedInDialog.top).toBe(336); // (700 - 4 - 280) - 80
+
+    const wideTrigger = computePopoverPosition({
+      triggerRect: { top: 240, left: 100, width: 480, height: 44, bottom: 284, right: 580 },
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      maxWidth: Math.max(360, 480),
+    });
+    expect(wideTrigger.width).toBe(480);
+    expect(wideTrigger.left).toBe(100);
   });
 });
