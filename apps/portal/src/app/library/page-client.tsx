@@ -16,6 +16,8 @@ import ContributorStrip from "@/components/library/contributor-strip";
 import LeaderboardDrawer from "@/components/library/leaderboard-drawer";
 import MaterialCard from "@/components/library/material-card";
 import SubmissionModal from "@/components/library/submission-modal";
+import { Combobox } from "@/components/ui/combobox";
+import type { SelectOption } from "@/components/ui/select";
 import SubHero from "@/components/site-hero/sub-hero";
 import { SceneBooks } from "@/components/site-hero/scenes";
 import { useReveal } from "@/components/account/use-reveal";
@@ -117,10 +119,26 @@ export default function LibraryHomePage() {
     return () => window.clearTimeout(timer);
   }, [load, loadLeaderboard]);
 
-  const subjects = useMemo(
-    () => Array.from(new Set(materials.map((m) => m.subject))),
-    [materials]
-  );
+  const { subjects, subjectOptions } = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const material of materials) {
+      counts.set(material.subject, (counts.get(material.subject) ?? 0) + 1);
+    }
+    const list = Array.from(counts.keys());
+    const options: SelectOption[] = [
+      {
+        value: "all",
+        label: "全部科目",
+        badge: materials.length > 0 ? materials.length : undefined,
+      },
+      ...list.map((name) => ({
+        value: name,
+        label: name,
+        badge: counts.get(name) ?? 0,
+      })),
+    ];
+    return { subjects: list, subjectOptions: options };
+  }, [materials]);
 
   const items = materials.filter(
     (m) =>
@@ -215,20 +233,18 @@ export default function LibraryHomePage() {
                 className="min-h-11 w-full border-b border-ink/30 bg-transparent py-2 font-mono text-base outline-none placeholder:text-ink/60 focus:border-focus-ring md:text-sm"
               />
             </div>
-            <div className="max-w-[45%]">
+            <div className="max-w-[45%] min-w-28">
               <label htmlFor="library-subject" className="mb-0.5 block font-mono text-xs text-ink/70 md:mb-1">科目</label>
-              <select
+              <Combobox
                 id="library-subject"
                 aria-label="按科目筛选"
                 value={subject}
-                onChange={(e) => changeFilters({ subject: e.target.value })}
-                className="min-h-11 w-full border border-line bg-paper px-3 py-2 font-mono text-xs text-ink/70 outline-none focus:border-ink"
-              >
-                <option value="all">全部科目</option>
-                {subjects.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
+                onValueChange={(next) => changeFilters({ subject: next })}
+                options={subjectOptions}
+                searchPlaceholder="搜索科目…"
+                emptyMessage="无匹配科目"
+                triggerClassName="border-line bg-paper text-xs text-ink/70 hover:border-ink hover:text-ink"
+              />
             </div>
           </div>
           {/* 公开目录只收免费资料（契约 price 恒为 0），不提供价格筛选。 */}

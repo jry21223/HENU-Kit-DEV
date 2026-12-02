@@ -229,14 +229,21 @@ test.describe("Campus 弹窗与多图展示", () => {
     }
   });
 
-  test("/food 排序下拉框使用 appearance: none 与自定义 SVG 箭头", async ({ page }) => {
+  test("/food 排序下拉框使用自定义纸墨下拉菜单与自定义 SVG 箭头", async ({ page }) => {
     await page.route("**/api/v1/food/posts", (route) =>
       route.fulfill({ json: { posts: [], request_id: "req_food_select" } })
     );
     await page.goto("/food", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("select")).toHaveCount(0);
     const select = page.getByLabel("排序");
     await expect(select).toBeVisible();
+    await expect(select).toHaveAttribute("role", "combobox");
     const appearance = await select.evaluate((el) => getComputedStyle(el).appearance);
     expect(appearance).toBe("none");
+    await select.click();
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await page.getByRole("option", { name: "最新发布", exact: true }).click();
+    await expect(select).toHaveAttribute("data-value", "latest");
+    await expect(select).toContainText("最新发布");
   });
 });

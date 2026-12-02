@@ -182,7 +182,8 @@ test("library filters with no match offer to clear them and bring the shelf back
   const search = page.getByLabel("搜索资料");
   const subject = page.getByRole("combobox", { name: "按科目筛选" });
   const types = page.getByRole("group", { name: "资料类型" });
-  await subject.selectOption("高等数学");
+  await subject.click();
+  await page.getByRole("option", { name: /高等数学/ }).click();
   await types.getByRole("button", { name: "往年真题", exact: true }).click();
   await search.fill("极限");
   await expect(page.getByText("无匹配资料", { exact: true })).toBeVisible();
@@ -198,7 +199,8 @@ test("library filters with no match offer to clear them and bring the shelf back
   await page.keyboard.press("Tab");
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
-  await expect(subject).toHaveValue("all");
+  await expect(subject).toHaveAttribute("data-value", "all");
+  await expect(subject).toContainText("全部科目");
   await expect(types.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "清除筛选" })).toHaveCount(0);
 });

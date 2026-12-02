@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import TransitionLink from "@/components/practice/transition/transition-link";
+import { Select, type SelectOption } from "@/components/ui/select";
 import { fetchQuizCraftCatalog } from "@/lib/api/client";
 import type { QuizCraftCatalogChapter } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
@@ -48,6 +49,17 @@ export default function SessionSetup({
   const [startError, setStartError] = useState("");
   const [chaptersRetry, setChaptersRetry] = useState(0);
   const [chaptersState, setChaptersState] = useState<ChaptersState>({ kind: "loading" });
+
+  const chapterOptions = useMemo<SelectOption[]>(() => {
+    if (chaptersState.kind !== "ready") return [{ value: "", label: "请选择章节" }];
+    return [
+      { value: "", label: "请选择章节" },
+      ...chaptersState.chapters.map((chapter) => ({
+        value: chapter.id,
+        label: chapter.name,
+      })),
+    ];
+  }, [chaptersState]);
 
   useEffect(() => {
     let cancelled = false;
@@ -239,22 +251,20 @@ export default function SessionSetup({
                       <label htmlFor="session-chapter" className="font-mono text-xs text-ink/60">
                         选择章节
                       </label>
-                      <select
+                      <Select
                         id="session-chapter"
                         value={chapterID}
-                        onChange={(event) => {
-                          setChapterID(event.target.value);
+                        onValueChange={(next) => {
+                          setChapterID(next);
                           setStartError("");
                         }}
-                        className="mt-2 block min-h-11 w-full max-w-md border border-ink/30 bg-paper px-3 py-2 font-mono text-sm outline-none transition-colors focus:border-ink md:w-auto"
-                      >
-                        <option value="">请选择章节</option>
-                        {chaptersState.chapters.map((chapter) => (
-                          <option key={chapter.id} value={chapter.id}>
-                            {chapter.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={chapterOptions}
+                        searchable={chaptersState.chapters.length > 8}
+                        searchPlaceholder="搜索章节…"
+                        emptyMessage="无匹配章节"
+                        className="mt-2 block w-full max-w-md md:w-64"
+                        triggerClassName="bg-paper"
+                      />
                     </div>
                     {countInput}
                   </div>

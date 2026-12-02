@@ -6,6 +6,7 @@ import { useAccountConsoleUnauthorizedHandler } from "@/components/account/accou
 import { useReveal } from "@/components/account/use-reveal";
 import TicketDetail, { statusLabel, type DetailState } from "@/components/account/ticket-detail-panel";
 import Collapse from "@/components/ui/collapse";
+import { Select } from "@/components/ui/select";
 import {
   createAccountTicket,
   createAccountTicketFollowUp,
@@ -269,20 +270,16 @@ export default function TicketsPage() {
             </label>
             <label className="block">
               <span className="font-mono text-xs text-ink/60">类别</span>
-              <select
+              <Select
+                variant="underline"
                 value={category}
-                onChange={(event) => {
+                onValueChange={(next) => {
                   resetCreateKeyOnEdit();
-                  setCategory(event.target.value as (typeof CATEGORY_OPTIONS)[number]["value"]);
+                  setCategory(next as (typeof CATEGORY_OPTIONS)[number]["value"]);
                 }}
-                className="min-h-11 mt-2 w-full border-b border-ink/30 bg-paper px-0 py-2 text-sm outline-none transition-colors focus:border-ink"
-              >
-                {CATEGORY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+                options={CATEGORY_OPTIONS}
+                className="mt-2"
+              />
             </label>
           </div>
           <label className="mt-5 block">

@@ -35,7 +35,8 @@ test("资料目录分批显示，筛选全目录，详情返回保留筛选与�
   await expect(secondTitle).toBeInViewport({ ratio: 1 });
 
   await page.getByLabel("搜索资料").fill("复习");
-  await page.getByRole("combobox", { name: "按科目筛选" }).selectOption("高等数学");
+  await page.getByRole("combobox", { name: "按科目筛选" }).click();
+  await page.getByRole("option", { name: /高等数学/ }).click();
   await page.getByRole("button", { name: "笔记总结", exact: true }).click();
   await expect(page.getByText("已显示 24 / 50 份", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "加载更多资料" }).click();
@@ -47,7 +48,8 @@ test("资料目录分批显示，筛选全目录，详情返回保留筛选与�
   await expect(page.getByRole("heading", { level: 1, name: "复习笔记36", exact: true })).toBeVisible();
   await page.locator('header a[href="/library"]').click();
   await expect(page.getByLabel("搜索资料")).toHaveValue("复习");
-  await expect(page.getByRole("combobox", { name: "按科目筛选" })).toHaveValue("高等数学");
+  await expect(page.getByRole("combobox", { name: "按科目筛选" })).toHaveAttribute("data-value", "高等数学");
+  await expect(page.getByRole("combobox", { name: "按科目筛选" })).toContainText("高等数学");
   await expect(page.getByRole("button", { name: "笔记总结", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(cards).toHaveCount(48);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(offset - 100);
