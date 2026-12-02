@@ -54,7 +54,7 @@ const DialogContent = React.forwardRef<
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-visible border border-ink bg-paper text-ink shadow-lg outline-none",
           className,
-          "p-0"
+          "p-0 sm:p-0 md:p-0 lg:p-0"
         )}
         {...props}
       >
