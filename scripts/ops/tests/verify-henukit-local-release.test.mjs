@@ -40,6 +40,7 @@ const images = [
   "henukit-food",
   "henukit-food-mcp",
   "henukit-library",
+  "henukit-library-mcp",
   "henukit-career-opportunities",
   "henukit-getwork-mcp",
   "henukit-career-mcp",

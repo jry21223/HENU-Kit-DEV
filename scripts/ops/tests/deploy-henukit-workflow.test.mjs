@@ -80,6 +80,7 @@ test("CI builds the primary HENU runtime without legacy Study or standalone Quiz
     "henukit-food",
     "henukit-food-mcp",
     "henukit-library",
+    "henukit-library-mcp",
     "henukit-career-opportunities",
     "henukit-getwork-mcp",
     "henukit-career-mcp",
@@ -658,6 +659,7 @@ test("runtime artifact starts HENU images without compiling or replacing Study",
     "henukit-career-opportunities",
     "henukit-career-mcp",
     "henukit-library",
+    "henukit-library-mcp",
     "henukit-quizcraft",
   ];
 

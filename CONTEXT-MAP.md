@@ -10,6 +10,7 @@
 - [Career Opportunities](./services/career-opportunities/CONTEXT.md) — public job opportunities, member-owned career preferences, matching, tracking, and digest ownership.
 - [Console Gateway](./services/console-gateway/CONTEXT.md) — Console-local authorization callback, Session cookie, and verified access-context boundary.
 - [Library Compatibility](./services/library/CONTEXT.md) — Library Module terms, public download ownership, student material submissions (Git PR loop), seasonal contributor leaderboard, bounded legacy translation, idempotency, and degradation semantics.
+- [Library Read-Only MCP](./services/library-mcp/README.md) — Streamable HTTP read-only MCP boundary for public Library catalog search, download links, subject counts, and contributor leaderboard (ADR-0033 / ADR-0031 Download-Only).
 - [Food Operations](./services/food/CONTEXT.md) — Food-owned submissions, anomaly tickets, tier adjustments, idempotency, and stale semantics.
 - [Notice Service](./services/notice/CONTEXT.md) — notice sources, immutable versions, review, audience, and distribution.
 - [QuizCraft](./products/quizcraft/CONTEXT.md) — Practice Core, stable question identity, versioned banks, explicit imports, and workshop boundaries.
@@ -27,5 +28,6 @@
 - **Portal Gateway → QuizCraft**: ADR-0018 permits only dark, signed create-session and submit-answer commands; QuizCraft retains question, scoring, attempt, and anonymous-identity ownership.
 - **Portal Gateway → Library**: forwards anonymous public catalog, download-grant, and leaderboard reads, plus authenticated `@henu.edu.cn` student submission commands (`upload-intents`, `finalize`, `mine`, `withdraw`) under ADR-0061; Library remains the sole submission and leaderboard owner.
 - **Library → Account Portfolio**: delivers submission lifecycle notifications (`submission_rejected`, `submission_pr_opened`, `submission_published`) asynchronously from `library_notification_outbox` to `POST /api/v1/internal/notifications` using an isolated internal notification keyring, idempotent on `(source_service, source_event_id)`.
+- **Library Read-Only MCP → Library**: reads active public catalog snapshots, type counts, and contributor leaderboard using Library's download-service HMAC ring while enforcing download-only exposure (no full-text preview or submissions mutation).
 - **Notice, Library, QuizCraft, and Food → Console Gateway**: each remains the sole data owner and exposes versioned contracts.
 - **Study Legacy Admin → Study Legacy API**: remains physically separate from HENUKit Console during migration and retirement.

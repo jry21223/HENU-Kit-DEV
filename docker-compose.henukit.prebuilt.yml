@@ -163,6 +163,22 @@ services:
       # Host loopback publish so the host nginx (henukit.cn/mcp/career) and
       # same-host MCP clients (LangBot) can reach the MCP entry.
       - "127.0.0.1:8099:8099"
+  library-mcp:
+    image: henukit-library-mcp:${RELEASE_SHA:?RELEASE_SHA is required}
+    build: !reset null
+    pull_policy: never
+    environment:
+      LIBRARY_MCP_ADDR: ${LIBRARY_MCP_ADDR:-:8101}
+      LIBRARY_MCP_ACCESS_TOKEN: ${LIBRARY_MCP_ACCESS_TOKEN:-}
+      LIBRARY_URL: ${LIBRARY_URL:-http://library:8095}
+      LIBRARY_PUBLIC_BASE_URL: ${LIBRARY_PUBLIC_BASE_URL:-https://henukit.cn}
+      LIBRARY_DOWNLOAD_CLIENT_ID: ${LIBRARY_DOWNLOAD_CLIENT_ID:?LIBRARY_DOWNLOAD_CLIENT_ID is required}
+      LIBRARY_DOWNLOAD_KEY_ID: ${LIBRARY_DOWNLOAD_KEY_ID:?LIBRARY_DOWNLOAD_KEY_ID is required}
+      LIBRARY_DOWNLOAD_SECRET: ${LIBRARY_DOWNLOAD_CLIENT_SECRET:?LIBRARY_DOWNLOAD_CLIENT_SECRET is required}
+    ports:
+      # Host loopback publish so same-host MCP clients / nginx can reach
+      # the read-only Library MCP entry.
+      - "127.0.0.1:8101:8101"
   library:
     image: henukit-library:${RELEASE_SHA:?RELEASE_SHA is required}
     build: !reset null

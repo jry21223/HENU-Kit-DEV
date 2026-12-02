@@ -1,0 +1,33 @@
+name: Library MCP
+
+on:
+  pull_request:
+    paths:
+      - services/library-mcp/**
+      - .github/workflows/library-mcp.yml
+  push:
+    branches: [main]
+    paths:
+      - services/library-mcp/**
+      - .github/workflows/library-mcp.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/library-mcp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: services/library-mcp/go.mod
+          cache-dependency-path: services/library-mcp/go.sum
+      - name: Vet Library MCP
+        run: go vet ./...
+      - name: Test Library MCP with race detection
+        run: CGO_ENABLED=1 go test -race -count=1 ./...
