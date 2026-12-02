@@ -303,7 +303,7 @@ func (h *Handler) resolveConsoleUserIdentities(writer http.ResponseWriter, reque
 		UserIDs        []string `json:"user_ids"`
 		PermissionCode string   `json:"permission_code"`
 	}](writer, request)
-	if !ok || len(body.UserIDs) == 0 || len(body.UserIDs) > 100 || !consoleTicketIdentityPermission(body.PermissionCode) {
+	if !ok || len(body.UserIDs) == 0 || len(body.UserIDs) > 100 || !consoleAccountIdentityPermission(body.PermissionCode) {
 		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "Console identity request is invalid")
 		return
 	}
@@ -321,8 +321,8 @@ func (h *Handler) resolveConsoleUserIdentities(writer http.ResponseWriter, reque
 	writeSuccess(writer, request, http.StatusOK, identities)
 }
 
-func consoleTicketIdentityPermission(permission string) bool {
-	return permission == "account.tickets.read" || permission == "account.tickets.reply" || permission == "account.tickets.transition" || permission == "account.orders.read"
+func consoleAccountIdentityPermission(permission string) bool {
+	return permission == "account.tickets.read" || permission == "account.tickets.reply" || permission == "account.tickets.transition" || permission == "account.orders.read" || permission == "account.membership.write"
 }
 
 // resolveUserDisplayNames is the ADR-0038 read-only boundary that resolves a

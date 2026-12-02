@@ -1,6 +1,7 @@
 package accountportfolio
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -12,15 +13,19 @@ import (
 )
 
 func consoleReadLimit(query url.Values, fallback, maximum int) (int, bool) {
-	values, present := query["limit"]
+	return consoleReadInteger(query, "limit", fallback, 1, maximum)
+}
+
+func consoleReadInteger(query url.Values, name string, fallback, minimum, maximum int) (int, bool) {
+	values, present := query[name]
 	if !present {
 		return fallback, true
 	}
 	if len(values) != 1 {
 		return 0, false
 	}
-	limit, err := strconv.Atoi(values[0])
-	return limit, err == nil && limit >= 1 && limit <= maximum
+	value, err := strconv.Atoi(values[0])
+	return value, err == nil && value >= minimum && value <= maximum
 }
 
 func (h *service) consolePoints(w http.ResponseWriter, r *http.Request) {
@@ -151,4 +156,102 @@ func (h *service) consoleMembershipOrders(w http.ResponseWriter, r *http.Request
 		}
 	}
 	writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio membership orders are unavailable")
+}
+
+type consoleMembershipDirectoryItem struct {
+	UserID    string    `json:"user_id"`
+	Plan      string    `json:"plan"`
+	Lifetime  bool      `json:"lifetime"`
+	Source    string    `json:"source"`
+	Version   int       `json:"version"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type consoleMembershipPage struct {
+	Summary struct {
+		LifetimeTotal        int64 `json:"lifetime_total"`
+		PaidLifetimeTotal    int64 `json:"paid_lifetime_total"`
+		OperatorGrantedTotal int64 `json:"operator_granted_total"`
+		FreeTotal            int64 `json:"free_total"`
+	} `json:"summary"`
+	Items  []consoleMembershipDirectoryItem `json:"items"`
+	Total  int64                            `json:"total"`
+	Limit  int                              `json:"limit"`
+	Offset int                              `json:"offset"`
+}
+
+func consoleMembershipFilters(raw string) (plan string, limit, offset int, valid bool) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return "", 0, 0, false
+	}
+	for key, values := range query {
+		if len(values) != 1 || (key != "plan" && key != "limit" && key != "offset") {
+			return "", 0, 0, false
+		}
+	}
+	plan = query.Get("plan")
+	limit, validLimit := consoleReadLimit(query, 20, 100)
+	offset, validOffset := consoleReadInteger(query, "offset", 0, 0, 100000)
+	return plan, limit, offset, validLimit && validOffset && (plan == "" || plan == "lifetime" || plan == "free")
+}
+
+func (h *service) consoleMemberships(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.prepareConsole(w, r); !ok {
+		return
+	}
+	plan, limit, offset, ok := consoleMembershipFilters(r.URL.RawQuery)
+	if !ok {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "Membership filters are invalid")
+		return
+	}
+	data, err := h.readConsoleMemberships(r.Context(), plan, limit, offset)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio memberships are unavailable")
+		return
+	}
+	writeData(w, r, http.StatusOK, data)
+}
+
+func (h *service) readConsoleMemberships(ctx context.Context, plan string, limit, offset int) (consoleMembershipPage, error) {
+	page := consoleMembershipPage{Limit: limit, Offset: offset}
+	tx, err := h.database.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE plan = 'lifetime'),
+		       count(*) FILTER (WHERE plan = 'lifetime' AND source = 'payment'),
+		       count(*) FILTER (WHERE plan = 'lifetime' AND source = 'operator_grant'),
+		       count(*) FILTER (WHERE plan = 'free')
+		FROM account_portfolio_memberships`).Scan(&page.Summary.LifetimeTotal, &page.Summary.PaidLifetimeTotal,
+		&page.Summary.OperatorGrantedTotal, &page.Summary.FreeTotal); err != nil {
+		return page, err
+	}
+	switch plan {
+	case "lifetime":
+		page.Total = page.Summary.LifetimeTotal
+	case "free":
+		page.Total = page.Summary.FreeTotal
+	default:
+		page.Total = page.Summary.FreeTotal + page.Summary.LifetimeTotal
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT user_id::text, plan, plan = 'lifetime', source, version, updated_at
+		FROM account_portfolio_memberships
+		WHERE ($1 = '' OR plan = $1)
+		ORDER BY updated_at DESC, user_id ASC
+		LIMIT $2 OFFSET $3`, plan, limit, offset)
+	if err != nil {
+		return page, err
+	}
+	page.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[consoleMembershipDirectoryItem])
+	if err != nil {
+		return page, err
+	}
+	if page.Items == nil {
+		page.Items = []consoleMembershipDirectoryItem{}
+	}
+	return page, tx.Commit(ctx)
 }

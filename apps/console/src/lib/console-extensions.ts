@@ -1,5 +1,5 @@
 import { consoleRequest, readConsoleJSON } from "./console-session";
-import type { ConsolePointLedgerEntry, PlatformOperationsInboxItem } from "./console-gateway";
+import type { ConsoleAccountMembership, ConsoleMembershipAccountSummary, ConsolePointLedgerEntry, PlatformOperationsInboxItem } from "./console-gateway";
 
 export interface CatalogCourse {
   id: string;
@@ -348,6 +348,69 @@ export async function fetchAccountPointsDetail(
     const payload = await safeJson(response);
     const data = unwrapData<ConsolePointsAccountDetail>(payload);
     if (!data || typeof data.balance !== "number" || !Array.isArray(data.entries)) {
+      return { state: "unavailable" };
+    }
+    return { state: "authenticated", data };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+export interface ConsoleMembershipSummary {
+  lifetime_total: number;
+  paid_lifetime_total: number;
+  operator_granted_total: number;
+  free_total: number;
+}
+
+export interface ConsoleMembershipDirectoryItem extends ConsoleAccountMembership {
+  user_id: string;
+  source: string;
+  updated_at: string;
+  display_name?: string;
+  email?: string;
+  status?: ConsoleMembershipAccountSummary["status"];
+}
+
+export interface ConsoleMembershipDirectory {
+  summary: ConsoleMembershipSummary;
+  items: ConsoleMembershipDirectoryItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export type MembershipDirectoryParams = {
+  plan?: ConsoleAccountMembership["plan"];
+  limit?: number;
+  offset?: number;
+};
+
+export async function fetchAccountMemberships(
+  params: MembershipDirectoryParams = {},
+  signal?: AbortSignal,
+): Promise<ExtensionReadResult<ConsoleMembershipDirectory>> {
+  try {
+    const query = new URLSearchParams();
+    if (params.plan !== undefined) query.set("plan", params.plan);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    const response = await consoleRequest(`/api/v1/account/memberships${qs ? `?${qs}` : ""}`, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const data = unwrapData<ConsoleMembershipDirectory>(await safeJson(response));
+    if (!data?.summary || !Array.isArray(data.items) || ![
+      data.summary.lifetime_total, data.summary.paid_lifetime_total,
+      data.summary.operator_granted_total, data.summary.free_total,
+      data.total, data.limit, data.offset,
+    ].every((value) => Number.isSafeInteger(value) && value >= 0) || data.limit < 1) {
       return { state: "unavailable" };
     }
     return { state: "authenticated", data };

@@ -24,6 +24,7 @@ import {
   Tag,
   Typography,
 } from "antd";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ModuleStateView } from "@/components/ModuleStateView";
@@ -34,8 +35,10 @@ import {
   closeAccountMembershipOrder,
   fetchAccountMembershipOrderRefund,
   fetchAccountMembershipOrders,
+  fetchAccountMemberships,
   refundAccountMembershipOrder,
   type ConsoleMembershipOrderItem,
+  type MembershipDirectoryParams,
 } from "@/lib/console-extensions";
 import {
   fetchAccountMembership,
@@ -55,6 +58,30 @@ import {
   writePendingMembershipOperation,
   type PendingMembershipOperation,
 } from "@/lib/pending-operations";
+
+const MEMBERSHIP_DIRECTORY_KEY = "account-membership-directory";
+const LIFETIME_PAGE_SIZE = 20;
+const MAX_LIFETIME_PAGE = 100_000 / LIFETIME_PAGE_SIZE + 1;
+
+type MembershipAccount = Omit<ConsoleMembershipAccountSummary, "email" | "status"> &
+  Partial<Pick<ConsoleMembershipAccountSummary, "email" | "status">> & { source?: string };
+
+async function readMembershipDirectory(params: MembershipDirectoryParams, signal: AbortSignal) {
+  const result = await fetchAccountMemberships(params, signal);
+  if (result.state !== "authenticated") throw new Error(result.state);
+  return result.data;
+}
+
+function directoryReadError(error: Error | null) {
+  if (error?.message === "denied" || error?.message === "signed_out") return error.message;
+  if (error) return "unavailable";
+}
+
+function membershipSourceTag(source: string) {
+  if (source === "payment") return <Tag color="blue">付费开通</Tag>;
+  if (source === "operator_grant") return <Tag color="purple">人工发放</Tag>;
+  return <Tag>来源未记录</Tag>;
+}
 
 function membershipTag(membership: ConsoleAccountMembership | null) {
   if (!membership) return <Tag>未初始化</Tag>;
@@ -105,7 +132,8 @@ function validOutcome(command: PendingMembershipOperation, value: ConsoleAccount
 
 export function AccountMembershipsPage() {
   const { message } = AntApp.useApp();
-  const { authState, operatorId, permissions } = useConsole();
+  const { authState, operatorId, permissions, principalGeneration } = useConsole();
+  const queryClient = useQueryClient();
 
   const canWrite = permissions.includes("account.membership.write");
   const canReadOrders = permissions.includes("account.orders.read");
@@ -127,7 +155,46 @@ export function AccountMembershipsPage() {
     "loading" | "ready" | "empty" | "denied" | "signed_out" | "invalid" | "unavailable"
   >("loading");
 
-  const [selected, setSelected] = useState<ConsoleMembershipAccountSummary | null>(null);
+  const [view, setView] = useState<"all" | "lifetime">("all");
+  const [lifetimePage, setLifetimePage] = useState(1);
+  const lifetimeOnly = view === "lifetime";
+  const canReadMemberships = authState === "authenticated" && canWrite;
+  const summaryQuery = useQuery({
+    queryKey: [MEMBERSHIP_DIRECTORY_KEY, principalGeneration, "summary"],
+    queryFn: async ({ signal }) => (await readMembershipDirectory({ limit: 1 }, signal)).summary,
+    enabled: canReadMemberships && !lifetimeOnly,
+    retry: false,
+  });
+  const lifetimeQuery = useQuery({
+    queryKey: [MEMBERSHIP_DIRECTORY_KEY, principalGeneration, "lifetime", lifetimePage],
+    queryFn: ({ signal }) => readMembershipDirectory({
+      plan: "lifetime", limit: LIFETIME_PAGE_SIZE, offset: (lifetimePage - 1) * LIFETIME_PAGE_SIZE,
+    }, signal),
+    enabled: canReadMemberships && lifetimeOnly,
+    retry: false,
+  });
+  const membershipReadError = directoryReadError(lifetimeOnly ? lifetimeQuery.error : summaryQuery.error);
+  const membershipAccessLost = membershipReadError === "denied" || membershipReadError === "signed_out";
+  const lifetimeTotal = lifetimeQuery.data?.total;
+  const lifetimePages = lifetimeTotal === undefined
+    ? undefined
+    : Math.min(MAX_LIFETIME_PAGE, Math.max(1, Math.ceil(lifetimeTotal / LIFETIME_PAGE_SIZE)));
+  const lifetimeSummary = lifetimeQuery.data?.summary;
+  useEffect(() => {
+    if (lifetimeOnly && lifetimeSummary) {
+      queryClient.setQueryData([MEMBERSHIP_DIRECTORY_KEY, principalGeneration, "summary"], lifetimeSummary);
+    }
+  }, [lifetimeOnly, lifetimeSummary, principalGeneration, queryClient]);
+  useEffect(() => {
+    if (lifetimePages !== undefined && lifetimePage > lifetimePages) setLifetimePage(lifetimePages);
+  }, [lifetimePage, lifetimePages]);
+
+  const refreshMembershipDirectory = useCallback(() => {
+    const filters = { queryKey: [MEMBERSHIP_DIRECTORY_KEY, principalGeneration] };
+    void queryClient.cancelQueries(filters).then(() => queryClient.invalidateQueries(filters));
+  }, [principalGeneration, queryClient]);
+
+  const [selected, setSelected] = useState<MembershipAccount | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [reason, setReason] = useState("");
   const [confirmOpen, setConfirmOpen] = useState<"grant" | "revoke" | null>(null);
@@ -251,6 +318,7 @@ export function AccountMembershipsPage() {
             : prev,
         );
         setReason("");
+        refreshMembershipDirectory();
         message.success(
           command.operation === "membership_grant" ? "已发放终身会员权益。" : "已撤销终身会员权益。",
         );
@@ -280,7 +348,7 @@ export function AccountMembershipsPage() {
         );
       }
     },
-    [message, selected],
+    [message, refreshMembershipDirectory, selected],
   );
 
   const resolvePending = useCallback(
@@ -325,7 +393,8 @@ export function AccountMembershipsPage() {
   };
 
   const handleConfirmMutation = async () => {
-    if (!selected?.membership || !confirmOpen || !operatorId || busy || pending) return;
+    if (!selected?.membership || !selected.email || !selected.status || membershipAccessLost ||
+      !confirmOpen || !operatorId || busy || pending) return;
     const trimmedReason = reason.trim();
     if (!trimmedReason) return;
     const operation = confirmOpen === "grant" ? "membership_grant" : "membership_revoke";
@@ -394,6 +463,7 @@ export function AccountMembershipsPage() {
       void loadOrders(orderStatusFilter);
       if (kind === "refund" && canWrite) {
         void loadAccounts(page, activeQuery);
+        refreshMembershipDirectory();
       }
     } else if (res.state === "conflict") {
       message.warning("该订单状态刚刚发生变化，已为你刷新最新订单列表。");
@@ -413,20 +483,32 @@ export function AccountMembershipsPage() {
     if (res.state === "authenticated") {
       message.success(`最新退款状态：${refundStatusLabel(res.data.refund.status)}`);
       void loadOrders(orderStatusFilter);
+      if (canWrite) refreshMembershipDirectory();
     } else {
       message.error("暂时无法同步退款状态，请稍后重试。");
     }
   };
 
-  const accountColumns: ColumnsType<ConsoleMembershipAccountSummary> = [
+  const summary = membershipAccessLost ? undefined : (lifetimeOnly ? lifetimeSummary : undefined) ?? summaryQuery.data;
+  const lifetimeAccounts: MembershipAccount[] = (lifetimeQuery.data?.items ?? []).map((item) => ({
+    id: item.user_id,
+    display_name: item.display_name,
+    email: item.email,
+    status: item.status,
+    source: item.source,
+    membership: { plan: item.plan, lifetime: item.lifetime, version: item.version },
+  }));
+  const accountColumns: ColumnsType<MembershipAccount> = [
     {
       title: "用户",
       key: "user",
       render: (_, item) => (
         <div>
-          <Typography.Text strong>{accountName(item.display_name)}</Typography.Text>
+          <Typography.Text strong>
+            {item.email ? accountName(item.display_name) : "身份暂不可用"}
+          </Typography.Text>
           <div style={{ fontSize: 12, color: "#64748b", wordBreak: "break-all" }}>
-            {item.email}
+            {item.email ?? item.id}
           </div>
         </div>
       ),
@@ -435,17 +517,22 @@ export function AccountMembershipsPage() {
       title: "账户状态",
       dataIndex: "status",
       width: 110,
-      render: (status: string) => (
+      render: (status: MembershipAccount["status"]) => status ? (
         <Tag color={status === "active" ? "success" : status === "suspended" ? "warning" : "error"}>
           {accountStatusLabel(status)}
         </Tag>
-      ),
+      ) : <Tag>暂不可用</Tag>,
     },
     {
       title: "当前会员权益",
       key: "membership",
       width: 130,
-      render: (_, item) => membershipTag(item.membership),
+      render: (_, item) => (
+        <Space wrap size={4}>
+          {membershipTag(item.membership)}
+          {item.source !== undefined && membershipSourceTag(item.source)}
+        </Space>
+      ),
     },
     {
       title: "操作",
@@ -567,83 +654,132 @@ export function AccountMembershipsPage() {
     },
   ];
 
+  const visiblePage = lifetimeOnly ? lifetimePage : page;
+  const visibleLoading = lifetimeOnly ? lifetimeQuery.isFetching : listState === "loading";
+  const visibleError = lifetimeOnly
+    ? membershipReadError
+    : (listState === "unavailable" || listState === "invalid" ? listState : undefined);
+  const visibleNextPage = lifetimeOnly
+    ? (lifetimePages !== undefined && lifetimePage < lifetimePages ? lifetimePage + 1 : null)
+    : nextPage;
+  const changeMembershipPage = (target: number) => {
+    if (lifetimeOnly) setLifetimePage(target);
+    else void loadAccounts(target, activeQuery);
+  };
+
   const tabItems = [
     ...(canWrite
       ? [
           {
             key: "entitlements",
-            label: "会员权益管理",
+            label: summary ? `会员权益管理 (${summary.lifetime_total})` : "会员权益管理",
             children: (
               <>
+                {summary && (
+                  <Space wrap size={8} style={{ display: "flex", marginBottom: 12 }}>
+                    <Tag color="gold">终身会员总数 {summary.lifetime_total}</Tag>
+                    <Tag color="blue">付费开通 {summary.paid_lifetime_total}</Tag>
+                    <Tag color="purple">人工发放 {summary.operator_granted_total}</Tag>
+                  </Space>
+                )}
+                {!lifetimeOnly && membershipReadError && (
+                  <Typography.Paragraph type="secondary">
+                    {membershipAccessLost
+                      ? "当前账户无法读取会员统计，请核对登录状态和权限。"
+                      : summary ? "会员统计暂未更新，请刷新列表重试。" : "暂时无法读取会员统计，请刷新列表重试。"}
+                  </Typography.Paragraph>
+                )}
                 <Space wrap style={{ marginBottom: 16 }}>
-                  <Input
-                    allowClear
-                    prefix={<SearchOutlined />}
-                    placeholder="输入显示名称或完整邮箱…"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    onPressEnter={handleSearch}
-                    style={{ width: 280 }}
+                  <Segmented<"all" | "lifetime">
+                    aria-label="会员筛选"
+                    options={[{ label: "全部用户", value: "all" }, { label: "仅看终身会员", value: "lifetime" }]}
+                    value={view}
+                    onChange={(next) => {
+                      setView(next);
+                      setSelected(null);
+                      setLifetimePage(1);
+                    }}
                   />
-                  <Button type="primary" loading={listState === "loading"} onClick={handleSearch}>
-                    搜索用户
-                  </Button>
-                  {activeQuery && (
-                    <Button
-                      onClick={() => {
-                        setSearchInput("");
-                        setActiveQuery("");
-                        void loadAccounts(1, "");
-                      }}
-                    >
-                      清除筛选
-                    </Button>
+                  {!lifetimeOnly && (
+                    <>
+                      <Input
+                        allowClear
+                        prefix={<SearchOutlined />}
+                        placeholder="输入显示名称或完整邮箱…"
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        onPressEnter={handleSearch}
+                        style={{ width: 280 }}
+                      />
+                      <Button type="primary" loading={listState === "loading"} onClick={handleSearch}>
+                        搜索用户
+                      </Button>
+                      {activeQuery && (
+                        <Button
+                          onClick={() => {
+                            setSearchInput("");
+                            setActiveQuery("");
+                            void loadAccounts(1, "");
+                          }}
+                        >
+                          清除筛选
+                        </Button>
+                      )}
+                    </>
                   )}
                 </Space>
 
-                {listState === "unavailable" || listState === "invalid" ? (
+                {visibleError && (
                   <ModuleStateView
-                    state={listState}
+                    state={visibleError}
                     invalidTitle="搜索条件无效"
                     invalidDescription="请检查姓名或邮箱格式后重试。"
-                    onRetry={() => void loadAccounts(page, activeQuery)}
+                    onRetry={() => {
+                      if (lifetimeOnly) void lifetimeQuery.refetch();
+                      else void loadAccounts(page, activeQuery);
+                    }}
                   />
-                ) : (
+                )}
+                {(!visibleError || (lifetimeOnly && visibleError === "unavailable" && lifetimeQuery.data)) && (
                   <>
-                    <Table
+                    <Table<MembershipAccount>
                       rowKey="id"
-                      loading={listState === "loading"}
+                      loading={visibleLoading}
                       columns={accountColumns}
-                      dataSource={accounts}
+                      dataSource={lifetimeOnly ? lifetimeAccounts : accounts}
                       scroll={{ x: "max-content" }}
                       pagination={false}
-                      locale={{ emptyText: "没有找到匹配的用户，可清空搜索词查看列表" }}
+                      locale={{ emptyText: lifetimeOnly ? "暂无终身会员" : "没有找到匹配的用户，可清空搜索词查看列表" }}
                     />
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        marginTop: 16,
-                      }}
-                    >
-                      <Button
-                        icon={<LeftOutlined />}
-                        disabled={page <= 1 || listState === "loading"}
-                        onClick={() => void loadAccounts(page - 1, activeQuery)}
-                      >
-                        上一页
-                      </Button>
-                      <Typography.Text type="secondary">第 {page} 页（每页最多 20 人）</Typography.Text>
-                      <Button
-                        icon={<RightOutlined />}
-                        iconPlacement="end"
-                        disabled={nextPage === null || listState === "loading"}
-                        onClick={() => nextPage && void loadAccounts(nextPage, activeQuery)}
-                      >
-                        下一页
-                      </Button>
-                    </div>
+                    {(!lifetimeOnly || (lifetimePages !== undefined && lifetimePage <= lifetimePages)) && (
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 16 }}>
+                        <Button
+                          icon={<LeftOutlined />}
+                          disabled={visiblePage <= 1 || visibleLoading}
+                          onClick={() => changeMembershipPage(visiblePage - 1)}
+                        >
+                          上一页
+                        </Button>
+                        <Typography.Text type="secondary">
+                          {lifetimeOnly
+                            ? `第 ${lifetimePage} / ${lifetimePages} 页（共 ${lifetimeTotal} 位终身会员）`
+                            : `第 ${page} 页（每页最多 20 人）`}
+                        </Typography.Text>
+                        <Button
+                          icon={<RightOutlined />}
+                          iconPlacement="end"
+                          disabled={visibleNextPage === null || visibleLoading}
+                          onClick={() => visibleNextPage !== null && changeMembershipPage(visibleNextPage)}
+                        >
+                          下一页
+                        </Button>
+                      </div>
+                    )}
+                    {lifetimeOnly && lifetimeTotal !== undefined && lifetimeTotal > MAX_LIFETIME_PAGE * LIFETIME_PAGE_SIZE && (
+                      <Typography.Paragraph type="secondary">
+                        此视图最多展示前 100,020 位终身会员。你可以切换到「全部用户」按姓名或邮箱查找。
+                      </Typography.Paragraph>
+                    )}
                   </>
                 )}
               </>
@@ -730,7 +866,10 @@ export function AccountMembershipsPage() {
         <Button
           icon={<ReloadOutlined />}
           onClick={() => {
-            if (canWrite) void loadAccounts(page, activeQuery);
+            if (canWrite) {
+              refreshMembershipDirectory();
+              if (!lifetimeOnly) void loadAccounts(page, activeQuery);
+            }
             if (canReadOrders) void loadOrders(orderStatusFilter);
           }}
         >
@@ -762,7 +901,7 @@ export function AccountMembershipsPage() {
 
       {/* 右侧会员权益管理抽屉 */}
       <Drawer
-        open={Boolean(selected)}
+        open={Boolean(selected) && !membershipAccessLost}
         title="管理会员权益"
         size={480}
         onClose={() => setSelected(null)}
@@ -770,10 +909,13 @@ export function AccountMembershipsPage() {
         {selected && (
           <Space orientation="vertical" size={16} style={{ width: "100%" }}>
             <Descriptions bordered size="small" column={1}>
-              <Descriptions.Item label="用户姓名">{accountName(selected.display_name)}</Descriptions.Item>
-              <Descriptions.Item label="学校邮箱">{selected.email}</Descriptions.Item>
+              <Descriptions.Item label="用户姓名">
+                {selected.email ? accountName(selected.display_name) : "暂不可用"}
+              </Descriptions.Item>
+              <Descriptions.Item label="学校邮箱">{selected.email ?? "暂不可用"}</Descriptions.Item>
+              {!selected.email && <Descriptions.Item label="用户编号">{selected.id}</Descriptions.Item>}
               <Descriptions.Item label="账户状态">
-                {accountStatusLabel(selected.status)}
+                {selected.status ? accountStatusLabel(selected.status) : "暂不可用"}
               </Descriptions.Item>
               <Descriptions.Item label="当前会员">
                 {detailLoading ? "刷新中…" : membershipTag(selected.membership)}
@@ -786,6 +928,13 @@ export function AccountMembershipsPage() {
                 showIcon
                 title="该用户尚未激活账户中心"
                 description="用户至少登录过一次主站账户中心后才会建立权益记录，目前暂时无法发放会员。"
+              />
+            ) : !selected.email || !selected.status ? (
+              <Alert
+                type="warning"
+                showIcon
+                title="暂时无法核对用户身份"
+                description="请关闭面板后刷新列表，或在「全部用户」中核对账户后再管理权益。"
               />
             ) : (
               <Card
@@ -828,7 +977,7 @@ export function AccountMembershipsPage() {
 
       {/* 会员权益高风险确认弹窗 */}
       <Modal
-        open={Boolean(confirmOpen)}
+        open={Boolean(confirmOpen) && !membershipAccessLost}
         title={confirmOpen === "grant" ? "确认发放终身会员？" : "确认撤销终身会员？"}
         okText="确认执行"
         cancelText="取消"

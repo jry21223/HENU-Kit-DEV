@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -213,4 +215,75 @@ func TestSameOriginAllowedStrictProductionAndLoopbackHTTP(t *testing.T) {
 			t.Errorf("%s: sameOriginAllowed = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+}
+
+func TestMembershipDirectoryRequiresMembershipPermissionAndEnrichesBestEffort(t *testing.T) {
+	redisClient := testRedis(t)
+	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
+	const operator = "11111111-1111-4111-8111-111111111111"
+	const userID = "22222222-2222-4222-8222-222222222222"
+	const token = "exchange_token_with_at_least_32_characters"
+	const route = "/api/v1/account/memberships"
+	payload := json.RawMessage(`{"summary":{"lifetime_total":24,"paid_lifetime_total":12,"operator_granted_total":12,"free_total":3},"items":[{"user_id":"22222222-2222-4222-8222-222222222222","plan":"lifetime","lifetime":true,"source":"payment","version":2,"updated_at":"2026-11-20T00:00:00Z"}],"total":24,"limit":20,"offset":20}`)
+	account := &fakeMembershipDirectory{fakeAccountPortfolio: &fakeAccountPortfolio{}, data: payload}
+	platform := &fakePlatform{exchange: platformcore.Exchange{ExchangeToken: token}}
+	handler, err := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback",
+		platform, nil, fakeOverview{}, redisClient, codec, slog.New(slog.NewJSONHandler(io.Discard, nil)), nil, nil, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, err := codec.Encode(session.Value{UserID: operator, ExchangeToken: token, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(query string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "https://console.henukit.test"+route+query, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s: status=%d, want %d: %s", query, res.Code, want, res.Body)
+		}
+		return res.Body.String()
+	}
+	platform.accountErrors = map[string]error{"account.membership.write": platformcore.ErrForbidden}
+	get("", http.StatusForbidden)
+	platform.accountErrors = nil
+	for _, q := range []string{"?plan=other", "?plan=free&plan=lifetime", "?limit=0", "?limit=101", "?limit=bad", "?offset=-1", "?offset=100001", "?unknown=1"} {
+		if !strings.Contains(get(q, http.StatusBadRequest), "INVALID_REQUEST") {
+			t.Errorf("%s: missing invalid request code", q)
+		}
+	}
+	if account.query != nil {
+		t.Fatal("invalid requests reached Account Portfolio")
+	}
+	const valid = "?plan=lifetime&limit=20&offset=20"
+	body := get(valid, http.StatusOK)
+	if account.actor != operator || account.query.Encode() != "limit=20&offset=20&plan=lifetime" ||
+		platform.identityPermission != "account.membership.write" || len(platform.identityUserIDs) != 1 || platform.identityUserIDs[0] != userID {
+		t.Fatalf("incorrect upstream request: %v %s %v", account.query, platform.identityPermission, platform.identityUserIDs)
+	}
+	for _, expected := range []string{`"lifetime_total":24`, `"free_total":3`, `"limit":20`, `"offset":20`, `"total":24`, `"display_name":"测试用户"`, `"email":"student@henu.edu.cn"`, `"status":"active"`} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("missing %s: %s", expected, body)
+		}
+	}
+	platform.identityErr = platformcore.ErrForbidden
+	body = get(valid, http.StatusOK)
+	if strings.Contains(body, "display_name") || !strings.Contains(body, string(payload)) {
+		t.Fatalf("expected intact owner data after failed enrichment: %s", body)
+	}
+}
+
+type fakeMembershipDirectory struct {
+	*fakeAccountPortfolio
+	actor string
+	query url.Values
+	data  json.RawMessage
+}
+
+func (f *fakeMembershipDirectory) Memberships(_ context.Context, actor string, query url.Values) (json.RawMessage, error) {
+	f.actor, f.query = actor, query
+	return f.data, nil
 }
