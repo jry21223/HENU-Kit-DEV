@@ -187,6 +187,7 @@ Phase 1 部署完成后，执行以下容器级核查：
     up -d --no-deps --force-recreate library
   ```
   注意行为语义：审批操作仍会在事务中将投稿记为 `pr_creating` 并随即因缺少令牌而在同步派发阶段 fail-closed 转为 `pr_failed`（记录 `pr_error`），**不会退回 `pending_review`**；恢复令牌并重建 `library` 后，审核员可通过 `retry-pr` 继续触发 PR。
+- **关闭 PR 生成失败的投稿**：审核员可驳回 `pr_failed` 投稿，解除该投稿对文件的去重占用。PR 可能已经创建，但回调未送达。驳回前请在上游仓库按 `submission/<投稿编号>` 分支查找，并关闭仍处于开放状态的对应 PR。
 - **阻断上游 GHA 回调**：在 env 文件中清空 `HENUKIT_SUBMISSION_CALLBACK_SECRET` 并按上述命令 `--force-recreate library`，所有外部 `ingest-payload` 与 `pr-callback` 请求将 fail-closed 返回 `401 SUBMISSION_SIGNATURE_INVALID`。处理期间滞留在 `pr_creating` 的投稿需等待 15 分钟 `ingest_token` 过期后，在恢复 Secret 后再通过 `retry-pr` 重新派发。
 - **回退公开署名字段与单服务回滚顺序**：将 `LIBRARY_CATALOG_EXPOSE_ATTRIBUTION` 改回 `false` 并执行 `--force-recreate library`，即可立即从公开目录响应中移除 `attribution` 字段。**顺序红线**：若需单独将 `portal-gateway` 回退到 `#665` 之前的版本，**必须先执行 `LIBRARY_CATALOG_EXPOSE_ATTRIBUTION=false` 并 `--force-recreate library`，再降级 `portal-gateway`**，否则旧版 `portal-gateway` 的 `DisallowUnknownFields()` 解码会报错。
 - **保留增量数据库迁移**：`library` 的 `000007_library_submissions_and_leaderboard.up.sql` 与 `account-portfolio` 的 `000009_service_notifications.up.sql` 均为向后兼容的增量 schema（additive DDL）。若需回退应用容器版本，保持数据库当前迁移状态不变，切勿执行 `.down.sql` 以避免丢失已提交的投稿、审计账本与通知记录。

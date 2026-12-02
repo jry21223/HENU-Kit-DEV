@@ -79,7 +79,8 @@ public-boundary enforcement, or compromising ADR-0031's download-only posture.
   `uploading` → `pending_review` → `pr_creating` → `pr_open` → `published`,
   with terminal/recoverable branches `withdrawn` (by submitter before approval),
   `rejected` (by reviewer with mandatory `review_note`), and `pr_failed`
-  (retryable by reviewer via `retry-pr`).
+  (the reviewer can retry via `retry-pr` or reject the submission to release
+  its SHA-256 for resubmission).
 - **Stuck `pr_creating` prevention, dispatch failure response, and recovery**:
   - During `approve` (from `pending_review`) or `retry-pr` (from `pr_failed` or
     expired `pr_creating`), Library commits `status = 'pr_creating'` with a new

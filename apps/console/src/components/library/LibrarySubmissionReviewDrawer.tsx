@@ -5,10 +5,10 @@ import {
 } from "@ant-design/icons";
 import {
   Alert,
+  App,
   Button,
   Card,
   Descriptions,
-  Divider,
   Drawer,
   Form,
   Input,
@@ -38,6 +38,7 @@ import {
   fetchLibrarySubmissionDetail,
   rejectLibrarySubmission,
   retryLibrarySubmissionPR,
+  workspaceWriteFeedback,
   type ApproveLibrarySubmissionInput,
   type ConsoleLibrarySubmission,
   type LibraryMaterialType,
@@ -62,6 +63,10 @@ interface RejectFormValues {
   review_note: string;
 }
 
+function latestSubmission(current: ConsoleLibrarySubmission, incoming: ConsoleLibrarySubmission) {
+  return current.id !== incoming.id || incoming.version >= current.version ? incoming : current;
+}
+
 export function LibrarySubmissionReviewDrawer({
   submission,
   canReview,
@@ -77,6 +82,7 @@ export function LibrarySubmissionReviewDrawer({
   onUpdated: (updated: ConsoleLibrarySubmission) => void;
   onRefreshList: () => void;
 }) {
+  const { message } = App.useApp();
   const [detail, setDetail] = useState<ConsoleLibrarySubmission>(submission);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [downloadMessage, setDownloadMessage] = useState<{
@@ -99,14 +105,15 @@ export function LibrarySubmissionReviewDrawer({
     description?: string;
   }>();
 
+  const rejectReplayRef = useRef<{ body: string; key: string } | undefined>(undefined);
   const retryReplayRef = useRef<{ body: string; key: string } | undefined>(undefined);
   const topOutcomeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (detail.status !== "pending_review" && approveOutcome) {
+    if ((detail.status !== "pending_review" && approveOutcome) || rejectSuccess) {
       topOutcomeRef.current?.scrollIntoView?.({ block: "nearest" });
     }
-  }, [approveOutcome, detail.status]);
+  }, [approveOutcome, detail.status, rejectSuccess]);
 
   useEffect(() => {
     setDetail(submission);
@@ -120,9 +127,7 @@ export function LibrarySubmissionReviewDrawer({
   }, [submission.id]);
 
   useEffect(() => {
-    setDetail((prev) =>
-      prev.id !== submission.id || submission.version >= prev.version ? submission : prev,
-    );
+    setDetail((current) => latestSubmission(current, submission));
   }, [submission]);
 
   useEffect(() => {
@@ -130,7 +135,7 @@ export function LibrarySubmissionReviewDrawer({
     void fetchLibrarySubmissionDetail(submission.id, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       if (result.state === "authenticated") {
-        setDetail(result.data);
+        setDetail((current) => latestSubmission(current, result.data));
       }
     });
     return () => controller.abort();
@@ -142,8 +147,9 @@ export function LibrarySubmissionReviewDrawer({
   };
   const anyBusy = downloadBusy || approveBusy || rejectBusy || retryBusy;
   const canDownload = canReview && detail.status !== "uploading" && detail.status !== "withdrawn";
-  const canRetryPR =
-    canReview && (detail.status === "pr_failed" || detail.status === "pr_creating");
+  const isPRFailed = detail.status === "pr_failed";
+  const canReject = canReview && (detail.status === "pending_review" || isPRFailed);
+  const canRetryPR = canReview && (isPRFailed || detail.status === "pr_creating");
   const isDuplicateConflict =
     duplicateCount > 1 || Boolean(detail.pr_error && /DUPLICATE|重复/i.test(detail.pr_error));
 
@@ -296,7 +302,7 @@ export function LibrarySubmissionReviewDrawer({
   }
 
   async function handleRetryPR() {
-    if (retryBusy) return;
+    if (retryBusy || rejectBusy) return;
     const input = { version: detail.version };
     const serialized = JSON.stringify({ id: detail.id, input });
     if (retryReplayRef.current?.body !== serialized) {
@@ -342,6 +348,48 @@ export function LibrarySubmissionReviewDrawer({
       }
     } finally {
       setRetryBusy(false);
+    }
+  }
+
+  async function handleReject(values: RejectFormValues) {
+    if (approveBusy || rejectBusy || retryBusy) return;
+    const reviewNote = normalizeSingleLineNote(values.review_note);
+    if (!reviewNote) {
+      setRejectError("请填写驳回原因。");
+      return;
+    }
+    const input = { version: detail.version, review_note: reviewNote };
+    const serialized = JSON.stringify({ id: detail.id, input });
+    if (rejectReplayRef.current?.body !== serialized) {
+      rejectReplayRef.current = { body: serialized, key: crypto.randomUUID() };
+    }
+
+    setRejectBusy(true);
+    setRejectError("");
+    setRejectSuccess(false);
+    try {
+      const result = await rejectLibrarySubmission(
+        detail.id,
+        input,
+        rejectReplayRef.current.key,
+      );
+      if (result.state === "succeeded") {
+        setDetail(result.data);
+        setApproveOutcome(undefined);
+        setRejectSuccess(true);
+        onUpdated(result.data);
+      } else if (result.state === "conflict") {
+        void message.warning("此次驳回未完成，请核对最新投稿状态后再操作。");
+        onRefreshList();
+      } else if (result.state === "invalid") {
+        setRejectError("驳回原因无法提交，请检查内容后重试。");
+      } else if (result.state === "unavailable") {
+        setRejectError("暂时无法确认驳回结果，请稍后重试。");
+      } else {
+        setRejectError(workspaceWriteFeedback[result.state]);
+      }
+    } finally {
+      setRejectBusy(false);
     }
   }
 
@@ -391,11 +439,13 @@ export function LibrarySubmissionReviewDrawer({
         )}
 
         {rejectSuccess && (
-          <Alert
-            type="success"
-            showIcon
-            title="已驳回该投稿并发送通知"
-          />
+          <div ref={topOutcomeRef}>
+            <Alert
+              type="success"
+              showIcon
+              title="已驳回投稿，将通过站内通知告知投稿人。"
+            />
+          </div>
         )}
 
         <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }} items={metadataItems} />
@@ -431,6 +481,7 @@ export function LibrarySubmissionReviewDrawer({
                 type="primary"
                 icon={<RedoOutlined />}
                 loading={retryBusy}
+                disabled={rejectBusy}
                 onClick={() => void handleRetryPR()}
               >
                 重试创建 PR
@@ -448,17 +499,13 @@ export function LibrarySubmissionReviewDrawer({
         )}
 
         {canReview && detail.status === "pending_review" && (
-          <PendingSubmissionActions
+          <PendingSubmissionApproval
             detail={detail}
             approveBusy={approveBusy}
             approveOutcome={approveOutcome}
             rejectBusy={rejectBusy}
-            rejectError={rejectError}
             setApproveBusy={setApproveBusy}
             setApproveOutcome={setApproveOutcome}
-            setRejectBusy={setRejectBusy}
-            setRejectError={setRejectError}
-            setRejectSuccess={setRejectSuccess}
             onUpdated={(updated) => {
               setDetail(updated);
               onUpdated(updated);
@@ -466,22 +513,52 @@ export function LibrarySubmissionReviewDrawer({
             onRefreshList={onRefreshList}
           />
         )}
+        {canReject && (
+          <Card size="small" title={isPRFailed ? "关闭投稿" : "驳回投稿"}>
+            {isPRFailed && (
+              <Typography.Paragraph type="secondary">
+                {`请先检查 GitHub 上是否已有这份投稿的 PR，可在上游仓库按分支名 submission/${detail.id} 查找。`}
+                如有仍开放的 PR，请先关闭，再驳回。驳回将关闭本次投稿并通知投稿人。投稿人可重新上传，资料库会再次检查文件是否重复。
+              </Typography.Paragraph>
+            )}
+            <Form<RejectFormValues>
+              key={detail.id}
+              name="submission-reject"
+              layout="vertical"
+              disabled={approveBusy || retryBusy}
+              onFinish={(values) => void handleReject(values)}
+            >
+              <Form.Item
+                name="review_note"
+                label="驳回原因"
+                extra="驳回原因将通过站内通知发送给投稿人，最多 1000 个字符，换行会自动转为空格。"
+                rules={[{ required: true, whitespace: true, message: "请填写驳回原因" }]}
+              >
+                <Input.TextArea rows={3} maxLength={1000} />
+              </Form.Item>
+
+              {rejectError && (
+                <Alert type="error" showIcon style={{ marginBottom: 12 }} title={rejectError} />
+              )}
+
+              <Button danger htmlType="submit" loading={rejectBusy}>
+                {isPRFailed ? "驳回并释放稿件" : "确认驳回"}
+              </Button>
+            </Form>
+          </Card>
+        )}
       </Space>
     </Drawer>
   );
 }
 
-function PendingSubmissionActions({
+function PendingSubmissionApproval({
   detail,
   approveBusy,
   approveOutcome,
   rejectBusy,
-  rejectError,
   setApproveBusy,
   setApproveOutcome,
-  setRejectBusy,
-  setRejectError,
-  setRejectSuccess,
   onUpdated,
   onRefreshList,
 }: {
@@ -493,24 +570,18 @@ function PendingSubmissionActions({
     description?: string;
   };
   rejectBusy: boolean;
-  rejectError: string;
   setApproveBusy: (busy: boolean) => void;
   setApproveOutcome: (outcome: {
     type: "success" | "warning" | "error";
     title: string;
     description?: string;
   } | undefined) => void;
-  setRejectBusy: (busy: boolean) => void;
-  setRejectError: (message: string) => void;
-  setRejectSuccess: (ok: boolean) => void;
   onUpdated: (updated: ConsoleLibrarySubmission) => void;
   onRefreshList: () => void;
 }) {
   const [approveForm] = Form.useForm<ApproveFormValues>();
-  const [rejectForm] = Form.useForm<RejectFormValues>();
   const watchedMaterialType = Form.useWatch("material_type", approveForm);
   const approveReplayRef = useRef<{ body: string; key: string } | undefined>(undefined);
-  const rejectReplayRef = useRef<{ body: string; key: string } | undefined>(undefined);
 
   useEffect(() => {
     approveForm.setFieldsValue({
@@ -529,7 +600,6 @@ function PendingSubmissionActions({
           : "basic-reviewed",
       review_note: detail.review_note ?? "",
     });
-    rejectForm.resetFields();
     // Only reset/reseed pending forms when opening a different submission.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.id]);
@@ -537,7 +607,7 @@ function PendingSubmissionActions({
   const effectiveMaterialType = watchedMaterialType ?? detail.material_type;
 
   async function handleApprove(values: ApproveFormValues) {
-    if (approveBusy) return;
+    if (approveBusy || rejectBusy) return;
     const normalizedSourceNote = normalizeSingleLineNote(values.source_note);
     const normalizedReviewNote = normalizeSingleLineNote(values.review_note);
     if (!normalizedSourceNote) {
@@ -620,196 +690,126 @@ function PendingSubmissionActions({
     }
   }
 
-  async function handleReject(values: RejectFormValues) {
-    if (rejectBusy) return;
-    const reviewNote = normalizeSingleLineNote(values.review_note);
-    if (!reviewNote) {
-      setRejectError("请填写非空驳回原因（不支持换行控制符，提交时将自动转为空格）。");
-      return;
-    }
-    const input = { version: detail.version, review_note: reviewNote };
-    const serialized = JSON.stringify({ id: detail.id, input });
-    if (rejectReplayRef.current?.body !== serialized) {
-      rejectReplayRef.current = { body: serialized, key: crypto.randomUUID() };
-    }
-
-    setRejectBusy(true);
-    setRejectError("");
-    setRejectSuccess(false);
-    try {
-      const result = await rejectLibrarySubmission(
-        detail.id,
-        input,
-        rejectReplayRef.current.key,
-      );
-      if (result.state === "succeeded") {
-        setRejectSuccess(true);
-        onUpdated(result.data);
-      } else {
-        setRejectError(getLibraryExtensionErrorMessage(result));
-        if (result.state === "conflict") {
-          onRefreshList();
-        }
-      }
-    } finally {
-      setRejectBusy(false);
-    }
-  }
-
   return (
-    <>
-      <Card size="small" title="规范化元数据并审核通过">
-        <Form
-          name="submission-approve"
-          form={approveForm}
-          layout="vertical"
-          onFinish={(values) => void handleApprove(values)}
+    <Card size="small" title="规范化元数据并审核通过">
+      <Form
+        name="submission-approve"
+        form={approveForm}
+        layout="vertical"
+        onFinish={(values) => void handleApprove(values)}
+      >
+        {effectiveMaterialType === "textbook" && (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 12 }}
+            title="电子版教材强制核验规则"
+            description="资料类型为「电子版教材 (textbook)」时，必须选择「授权核验 (verified)」、「授权再分发 (authorized-redistribution)」，并填写非空授权来源说明。"
+          />
+        )}
+
+        <Form.Item
+          name="subject"
+          label="学科目录 (subject)"
+          rules={[{ required: true, whitespace: true, message: "请输入学科目录" }]}
         >
-          {effectiveMaterialType === "textbook" && (
-            <Alert
-              type="info"
-              showIcon
-              style={{ marginBottom: 12 }}
-              title="电子版教材强制核验规则"
-              description="资料类型为「电子版教材 (textbook)」时，必须选择「授权核验 (verified)」、「授权再分发 (authorized-redistribution)」，并填写非空授权来源说明。"
-            />
-          )}
+          <Input maxLength={160} />
+        </Form.Item>
 
-          <Form.Item
-            name="subject"
-            label="学科目录 (subject)"
-            rules={[{ required: true, whitespace: true, message: "请输入学科目录" }]}
-          >
-            <Input maxLength={160} />
-          </Form.Item>
-
-          <Form.Item
-            name="material_type"
-            label="资料类型 (material_type)"
-            rules={[{ required: true, message: "请选择资料类型" }]}
-          >
-            <Select options={mapRecordOptions(SUBMISSION_MATERIAL_TYPE_LABELS)} />
-          </Form.Item>
-
-          <Form.Item
-            name="title"
-            label="资料标题 (title)"
-            rules={[{ required: true, whitespace: true, message: "请输入资料标题" }]}
-          >
-            <Input maxLength={255} />
-          </Form.Item>
-
-          <Form.Item
-            name="proposed_filename"
-            label="目标文件名 (proposed_filename)"
-            rules={[
-              { required: true, whitespace: true, message: "请输入目标文件名" },
-              {
-                pattern: ALLOWED_SUBMISSION_EXTENSION_PATTERN,
-                message: "后缀仅支持 pdf / pptx / ppt / docx / md / txt / zip",
-              },
-            ]}
-          >
-            <Input maxLength={255} />
-          </Form.Item>
-
-          <Space style={{ display: "flex", width: "100%" }} wrap>
-            <Form.Item name="year" label="年份 (可选)">
-              <Input maxLength={64} placeholder="如 2025-2026" />
-            </Form.Item>
-            <Form.Item name="college" label="学院 (可选)">
-              <Input maxLength={120} placeholder="如 计算机与信息工程学院" />
-            </Form.Item>
-          </Space>
-
-          <Form.Item
-            name="source_type"
-            label="来源分类 (source_type)"
-            rules={[{ required: true, message: "请选择来源分类" }]}
-          >
-            <Select options={mapRecordOptions(SUBMISSION_SOURCE_TYPE_LABELS)} />
-          </Form.Item>
-
-          <Form.Item
-            name="source_note"
-            label="来源与授权说明 (source_note)"
-            extra="不支持换行与控制字符，系统会在提交时自动将换行转为空格；请勿包含微信号、QQ、手机号等个人联系方式。"
-            rules={[{ required: true, whitespace: true, message: "请填写非空来源说明" }]}
-          >
-            <Input.TextArea rows={2} maxLength={1000} />
-          </Form.Item>
-
-          <Form.Item
-            name="license_status"
-            label="许可状态 (license_status)"
-            rules={[{ required: true, message: "请选择许可状态" }]}
-          >
-            <Select options={mapRecordOptions(SUBMISSION_LICENSE_STATUS_LABELS)} />
-          </Form.Item>
-
-          <Form.Item
-            name="review_status"
-            label="复核等级 (review_status)"
-            rules={[{ required: true, message: "请选择复核等级" }]}
-          >
-            <Select options={mapRecordOptions(SUBMISSION_REVIEW_STATUS_LABELS)} />
-          </Form.Item>
-
-          <Form.Item
-            name="review_note"
-            label="审核备注 (review_note，可选)"
-            extra="不支持换行与控制字符，系统会在提交时自动将换行转为空格。"
-          >
-            <Input.TextArea rows={2} maxLength={1000} />
-          </Form.Item>
-
-          {approveOutcome && (
-            <Alert
-              type={approveOutcome.type}
-              showIcon
-              style={{ marginBottom: 12 }}
-              title={approveOutcome.title}
-              description={approveOutcome.description}
-            />
-          )}
-
-          <Button type="primary" htmlType="submit" loading={approveBusy}>
-            审核通过并创建 PR
-          </Button>
-        </Form>
-      </Card>
-
-      <Divider style={{ margin: "4px 0" }} />
-
-      <Card size="small" title="驳回投稿">
-        <Form
-          name="submission-reject"
-          form={rejectForm}
-          layout="vertical"
-          onFinish={(values) => void handleReject(values)}
+        <Form.Item
+          name="material_type"
+          label="资料类型 (material_type)"
+          rules={[{ required: true, message: "请选择资料类型" }]}
         >
-          <Form.Item
-            name="review_note"
-            label="驳回原因 (review_note，必填)"
-            extra="驳回原因将通过站内通知发送给投稿学生，最多 1000 字符，换行会自动转为空格。"
-            rules={[{ required: true, whitespace: true, message: "请填写驳回原因" }]}
-          >
-            <Input.TextArea
-              rows={3}
-              maxLength={1000}
-              placeholder="请清晰说明文件不合规、来源不清或重复原因，便于修改后重投。"
-            />
+          <Select options={mapRecordOptions(SUBMISSION_MATERIAL_TYPE_LABELS)} />
+        </Form.Item>
+
+        <Form.Item
+          name="title"
+          label="资料标题 (title)"
+          rules={[{ required: true, whitespace: true, message: "请输入资料标题" }]}
+        >
+          <Input maxLength={255} />
+        </Form.Item>
+
+        <Form.Item
+          name="proposed_filename"
+          label="目标文件名 (proposed_filename)"
+          rules={[
+            { required: true, whitespace: true, message: "请输入目标文件名" },
+            {
+              pattern: ALLOWED_SUBMISSION_EXTENSION_PATTERN,
+              message: "后缀仅支持 pdf / pptx / ppt / docx / md / txt / zip",
+            },
+          ]}
+        >
+          <Input maxLength={255} />
+        </Form.Item>
+
+        <Space style={{ display: "flex", width: "100%" }} wrap>
+          <Form.Item name="year" label="年份 (可选)">
+            <Input maxLength={64} placeholder="如 2025-2026" />
           </Form.Item>
+          <Form.Item name="college" label="学院 (可选)">
+            <Input maxLength={120} placeholder="如 计算机与信息工程学院" />
+          </Form.Item>
+        </Space>
 
-          {rejectError && (
-            <Alert type="error" showIcon style={{ marginBottom: 12 }} title={rejectError} />
-          )}
+        <Form.Item
+          name="source_type"
+          label="来源分类 (source_type)"
+          rules={[{ required: true, message: "请选择来源分类" }]}
+        >
+          <Select options={mapRecordOptions(SUBMISSION_SOURCE_TYPE_LABELS)} />
+        </Form.Item>
 
-          <Button danger htmlType="submit" loading={rejectBusy}>
-            确认驳回
-          </Button>
-        </Form>
-      </Card>
-    </>
+        <Form.Item
+          name="source_note"
+          label="来源与授权说明 (source_note)"
+          extra="不支持换行与控制字符，系统会在提交时自动将换行转为空格；请勿包含微信号、QQ、手机号等个人联系方式。"
+          rules={[{ required: true, whitespace: true, message: "请填写非空来源说明" }]}
+        >
+          <Input.TextArea rows={2} maxLength={1000} />
+        </Form.Item>
+
+        <Form.Item
+          name="license_status"
+          label="许可状态 (license_status)"
+          rules={[{ required: true, message: "请选择许可状态" }]}
+        >
+          <Select options={mapRecordOptions(SUBMISSION_LICENSE_STATUS_LABELS)} />
+        </Form.Item>
+
+        <Form.Item
+          name="review_status"
+          label="复核等级 (review_status)"
+          rules={[{ required: true, message: "请选择复核等级" }]}
+        >
+          <Select options={mapRecordOptions(SUBMISSION_REVIEW_STATUS_LABELS)} />
+        </Form.Item>
+
+        <Form.Item
+          name="review_note"
+          label="审核备注 (review_note，可选)"
+          extra="不支持换行与控制字符，系统会在提交时自动将换行转为空格。"
+        >
+          <Input.TextArea rows={2} maxLength={1000} />
+        </Form.Item>
+
+        {approveOutcome && (
+          <Alert
+            type={approveOutcome.type}
+            showIcon
+            style={{ marginBottom: 12 }}
+            title={approveOutcome.title}
+            description={approveOutcome.description}
+          />
+        )}
+
+        <Button type="primary" htmlType="submit" loading={approveBusy} disabled={rejectBusy}>
+          审核通过并创建 PR
+        </Button>
+      </Form>
+    </Card>
   );
 }
