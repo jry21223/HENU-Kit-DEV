@@ -66,6 +66,7 @@ export function LibrarySubmissionReviewDrawer({
   submission,
   canReview,
   duplicateCount,
+  preflightBlocked,
   onClose,
   onUpdated,
   onRefreshList,
@@ -73,6 +74,7 @@ export function LibrarySubmissionReviewDrawer({
   submission: ConsoleLibrarySubmission;
   canReview: boolean;
   duplicateCount: number;
+  preflightBlocked: boolean;
   onClose: () => void;
   onUpdated: (updated: ConsoleLibrarySubmission) => void;
   onRefreshList: () => void;
@@ -450,6 +452,7 @@ export function LibrarySubmissionReviewDrawer({
         {canReview && detail.status === "pending_review" && (
           <PendingSubmissionActions
             detail={detail}
+            preflightBlocked={preflightBlocked}
             approveBusy={approveBusy}
             approveOutcome={approveOutcome}
             rejectBusy={rejectBusy}
@@ -473,6 +476,7 @@ export function LibrarySubmissionReviewDrawer({
 
 function PendingSubmissionActions({
   detail,
+  preflightBlocked,
   approveBusy,
   approveOutcome,
   rejectBusy,
@@ -486,6 +490,7 @@ function PendingSubmissionActions({
   onRefreshList,
 }: {
   detail: ConsoleLibrarySubmission;
+  preflightBlocked: boolean;
   approveBusy: boolean;
   approveOutcome?: {
     type: "success" | "warning" | "error";
@@ -537,7 +542,7 @@ function PendingSubmissionActions({
   const effectiveMaterialType = watchedMaterialType ?? detail.material_type;
 
   async function handleApprove(values: ApproveFormValues) {
-    if (approveBusy) return;
+    if (approveBusy || preflightBlocked) return;
     const normalizedSourceNote = normalizeSingleLineNote(values.source_note);
     const normalizedReviewNote = normalizeSingleLineNote(values.review_note);
     if (!normalizedSourceNote) {
@@ -659,7 +664,10 @@ function PendingSubmissionActions({
   return (
     <>
       <Card size="small" title="规范化元数据并审核通过">
+        {preflightBlocked && <Alert showIcon type="warning" title="当前文件暂不能确认通过"
+          description="请先完成报告导入或核对暂缓公开原因。确需替换文件时，请用修订版本重新投稿。" />}
         <Form
+          disabled={preflightBlocked}
           name="submission-approve"
           form={approveForm}
           layout="vertical"

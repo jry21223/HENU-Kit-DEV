@@ -24,6 +24,22 @@ const make = (id: string, digit: string, title: string): ConsoleLibrarySubmissio
   created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
 });
 
+function importJson(json: string, read = async () => json) {
+  const file = new File([json], "report.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: read });
+  fireEvent.change(screen.getByLabelText("本地预审报告"), { target: { files: [file] } });
+}
+function report(item: ConsoleLibrarySubmission, findings: Array<Record<string, unknown>> = []) {
+  return JSON.stringify({ schema_version: 1, files: [{ sha256: item.sha256, byte_size: item.byte_size, pages: 3, findings }] });
+}
+async function selectClean(title: string) {
+  const row = (await screen.findByText(title)).closest("tr")!;
+  const checkbox = await within(row).findByRole("checkbox") as HTMLInputElement;
+  await waitFor(() => expect(checkbox.disabled).toBe(false));
+  fireEvent.click(checkbox);
+  return screen.findByRole("button", { name: "批量确认（1）" });
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -42,9 +58,7 @@ describe("Console preflight batch", () => {
       sha256: item.sha256, byte_size: item.byte_size, pages: 3,
       findings: item.id === flagged.id ? [{ code: "missing_pages", expected: 4 }] : [],
     })) });
-    const file = new File([json], "report.json", { type: "application/json" });
-    Object.defineProperty(file, "text", { value: async () => json });
-    fireEvent.change(screen.getByLabelText("本地预审报告"), { target: { files: [file] } });
+    importJson(json);
 
     const eligibleRow = (await screen.findByText(clean.title)).closest("tr")!;
     const blockedRow = (await screen.findByText(flagged.title)).closest("tr")!;
@@ -55,9 +69,53 @@ describe("Console preflight batch", () => {
     expect(approveLibrarySubmission).not.toHaveBeenCalled();
     fireEvent.click(button);
     expect(approveLibrarySubmission).not.toHaveBeenCalled();
+    expect(await screen.findByText(/提交到公开 GitHub PR/)).toBeTruthy();
+    expect(screen.getByText(clean.sha256.slice(0, 12))).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "确认进入 PR 流程" }));
     await waitFor(() => expect(approveLibrarySubmission).toHaveBeenCalledTimes(1));
     expect(approveLibrarySubmission).toHaveBeenCalledWith(clean.id, expect.objectContaining({ version: 1 }), expect.any(String));
     expect(await screen.findByText(/已进入 PR 流程 1 份.*尚未发布到 Kit/)).toBeTruthy();
+  });
+});
+
+describe("Console preflight snapshots", () => {
+  it("invalidates open confirmation as soon as a replacement report begins reading", { timeout: 15000 }, async () => {
+    const item = make("waiting", "c", "待证据更新的试卷");
+    vi.mocked(fetchLibrarySubmissions).mockResolvedValue({ state: "authenticated", data: [item] });
+    render(<ConfigProvider theme={{ token: { motion: false } }}><LibrarySubmissionReviewTab canReview /></ConfigProvider>);
+    await screen.findByText(item.title);
+    importJson(report(item));
+    fireEvent.click(await selectClean(item.title));
+    await screen.findByRole("button", { name: "确认进入 PR 流程" });
+    let finish!: (json: string) => void;
+    const deferred = new Promise<string>(resolve => { finish = resolve; });
+    const replacement = report(item, [{ code: "qr_unchecked" }]);
+    importJson(replacement, () => deferred);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "确认进入 PR 流程" })).toBeNull());
+    expect(approveLibrarySubmission).not.toHaveBeenCalled();
+    finish(replacement);
+    expect(await screen.findByText("二维码检测未完成")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "批量确认（1）" })).toBeNull();
+  });
+
+  it("clears selections on refresh and skips a version changed since the next selection", { timeout: 15000 }, async () => {
+    const item = make("changed", "d", "版本变动的试卷");
+    let currentVersion = 1;
+    vi.mocked(fetchLibrarySubmissions).mockImplementation(async () => ({
+      state: "authenticated", data: [{ ...item, version: currentVersion }],
+    }));
+    vi.mocked(fetchLibrarySubmissionDetail).mockResolvedValue({ state: "authenticated", data: { ...item, version: 3 } });
+    render(<ConfigProvider theme={{ token: { motion: false } }}><LibrarySubmissionReviewTab canReview /></ConfigProvider>);
+    await screen.findByText(item.title);
+    importJson(report(item));
+    await selectClean(item.title);
+    currentVersion = 2;
+    fireEvent.click(screen.getByRole("button", { name: "刷新投稿列表" }));
+    await screen.findByText(item.title);
+    expect(screen.queryByRole("button", { name: "批量确认（1）" })).toBeNull();
+    fireEvent.click(await selectClean(item.title));
+    fireEvent.click(await screen.findByRole("button", { name: "确认进入 PR 流程" }));
+    expect(await screen.findByText(/已跳过 1 份/)).toBeTruthy();
+    expect(approveLibrarySubmission).not.toHaveBeenCalled();
   });
 });

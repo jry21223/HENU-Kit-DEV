@@ -25,6 +25,10 @@ export type PreflightFile = { sha256: string; byte_size: number; pages: number; 
 export type Triage = "unreviewed" | "needs_evidence" | "hold" | "ready";
 const HOLD = new Set<FindingCode>(["contact", "personal_data", "distribution_restriction", "qr_code", "encrypted"]);
 
+export function isHardHoldFinding(code: FindingCode): boolean {
+  return HOLD.has(code);
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
@@ -68,8 +72,8 @@ export function submissionTriage(
   const notes = report.findings
     .filter(hit => hit.code !== "pagination_unclear" || item.material_type === "exam")
     .map(hit => `${hit.page ? `第 ${hit.page} 张扫描页：` : ""}${PREFLIGHT_LABELS[hit.code]}${hit.expected ? `（共 ${hit.expected} 页）` : ""}`);
-  if (report.findings.some(hit => HOLD.has(hit.code))) return { state: "hold", notes };
-  if (duplicateCount > 1) notes.push("列表中有同 SHA-256 的活跃投稿。");
+  if (report.findings.some(hit => isHardHoldFinding(hit.code))) return { state: "hold", notes };
+  if (duplicateCount > 1) notes.push("当前加载的列表里有同 SHA-256 的活跃投稿。");
   if (item.license_status !== "authorized-redistribution" || !item.source_note?.trim() || !item.copyright_confirmed) {
     notes.push("需要核实来源和公开转载依据。");
   }
