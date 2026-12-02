@@ -14,6 +14,7 @@
 - [`henukit-materials-oss-canary.md`](./henukit-materials-oss-canary.md)：单对象私有 OSS canary 的验证与精确版本清理边界。
 - [`henukit-materials-oss-release.md`](./henukit-materials-oss-release.md)：完整资料 OSS release commit、跨表面激活恢复与 forward rollback Runbook。
 - [`library-submissions-release.md`](./library-submissions-release.md)：资料投稿（Git PR 闭环）与贡献榜生产发布顺序、环境变量、OSS/Nginx 门禁及应急降级 Runbook。
+- [`library-material-preflight.md`](./library-material-preflight.md)：本地 PDF 预审、异常队列与 Console 批量人工确认。
 - [`wechat-pay-native.md`](./wechat-pay-native.md)：微信支付 Native 联调与上线准备。
 
 Monorepo 的统一 CI/CD、灰度和回滚规范以 [`../development/engineering-release-spec.md`](../development/engineering-release-spec.md) 为准。目录中的旧部署命令仅适用于相应旧服务，不能直接推广到 Platform Core、Portal 或 QuizCraft。

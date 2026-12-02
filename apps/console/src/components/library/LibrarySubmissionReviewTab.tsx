@@ -1,5 +1,5 @@
 import { EyeOutlined, LinkOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Select, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Popconfirm, Select, Space, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -13,17 +13,38 @@ import {
 import { LibrarySubmissionReviewDrawer } from "@/components/library/LibrarySubmissionReviewDrawer";
 import { ModuleStateView } from "@/components/ModuleStateView";
 import {
+  approveLibrarySubmission,
+  fetchLibrarySubmissionDetail,
   fetchLibrarySubmissions,
   type ConsoleLibrarySubmission,
   type LibrarySubmissionStatus,
 } from "@/lib/console-extensions";
+import {
+  readPreflightReport, submissionTriage, type PreflightFile, type Triage,
+} from "@/components/library/librarySubmissionPreflight";
 import { localDateTimeSeconds } from "@/lib/format";
+
+const TRIAGE_META: Record<Triage, { label: string; color: string }> = {
+  unreviewed: { label: "未预审", color: "default" },
+  needs_evidence: { label: "待补证据", color: "warning" },
+  hold: { label: "暂缓公开", color: "error" },
+  ready: { label: "可人工确认", color: "processing" },
+};
 
 export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }) {
   const [statusFilter, setStatusFilter] = useState<"all" | LibrarySubmissionStatus>("all");
   const [state, setState] = useState<"loading" | "ready" | "signed_out" | "denied" | "unavailable">("loading");
   const [submissions, setSubmissions] = useState<ConsoleLibrarySubmission[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
+  const [reports, setReports] = useState(new Map<string, PreflightFile>());
+  const [preflightFilter, setPreflightFilter] = useState<"all" | Triage>("all");
+  const [checked, setChecked] = useState<string[]>([]);
+  const [preflightMessage, setPreflightMessage] = useState<{ type: "info" | "warning" | "error"; text: string }>();
+  const [batchBusy, setBatchBusy] = useState(false);
+  const runningBatch = useRef(false);
+  const importSequence = useRef(0);
+  const reportInput = useRef<HTMLInputElement>(null);
+  const approvalKeys = useRef(new Map<string, string>());
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -57,6 +78,87 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
     return counts;
   }, [submissions]);
 
+  const triage = (item: ConsoleLibrarySubmission) =>
+    submissionTriage(item, reports.get(item.sha256), sha256Counts.get(item.sha256) ?? 0);
+  const visible = submissions.filter(item => preflightFilter === "all"
+    || (item.status === "pending_review" && triage(item).state === preflightFilter));
+  const eligible = visible.filter(item => checked.includes(item.id)
+    && item.status === "pending_review" && triage(item).state === "ready");
+
+  async function importReport(file: File) {
+    if (!canReview || runningBatch.current) return;
+    const attempt = ++importSequence.current;
+    try {
+      if (file.size > 2_000_000) throw new Error("oversize report");
+      const report = readPreflightReport(JSON.parse(await file.text()));
+      if (attempt !== importSequence.current || runningBatch.current) return;
+      setReports(report);
+      setChecked([]);
+      setPreflightMessage({ type: "info", text: `报告包含 ${report.size} 份文件；列表只采用 SHA-256 和大小均匹配的条目。` });
+    } catch {
+      if (attempt !== importSequence.current) return;
+      setReports(new Map());
+      setChecked([]);
+      setPreflightMessage({ type: "error", text: "无法读取预审报告。请重新生成 JSON 报告再导入。" });
+    }
+  }
+
+  async function approveBatch() {
+    if (!canReview || runningBatch.current || eligible.length < 1 || eligible.length > 20) return;
+    runningBatch.current = true;
+    importSequence.current++;
+    setBatchBusy(true);
+    let dispatched = 0;
+    let skipped = 0;
+    let failed = 0;
+    let uncertain = 0;
+    try {
+      for (const item of eligible) {
+        const current = await fetchLibrarySubmissionDetail(item.id);
+        if (current.state === "signed_out" || current.state === "denied" || current.state === "unavailable") {
+          uncertain = eligible.length - dispatched - skipped - failed;
+          break;
+        }
+        if (current.state !== "authenticated" || current.data.id !== item.id
+          || current.data.version !== item.version || current.data.sha256 !== item.sha256
+          || current.data.status !== "pending_review" || triage(current.data).state !== "ready") {
+          skipped++;
+          continue;
+        }
+        const key = `${item.id}:${item.version}`;
+        if (!approvalKeys.current.has(key)) {
+          if (approvalKeys.current.size >= 500) approvalKeys.current.clear();
+          approvalKeys.current.set(key, crypto.randomUUID());
+        }
+        const result = await approveLibrarySubmission(item.id, {
+          version: item.version,
+          review_note: "审核人已确认来源与公开许可；采用同一文件的预审报告。",
+        }, approvalKeys.current.get(key)!);
+        if (result.state === "succeeded" && result.data.id === item.id && result.data.sha256 === item.sha256) {
+          handleUpdated(result.data);
+          if (result.data.status === "pr_creating" || result.data.status === "pr_open") dispatched++;
+          else failed++;
+        } else if (result.state === "conflict" || result.state === "not_found") {
+          skipped++;
+        } else {
+          uncertain = eligible.length - dispatched - skipped - failed;
+          break;
+        }
+      }
+    } catch {
+      uncertain = eligible.length - dispatched - skipped - failed;
+    } finally {
+      runningBatch.current = false;
+      setBatchBusy(false);
+      setChecked([]);
+      setPreflightMessage({
+        type: skipped || failed || uncertain ? "warning" : "info",
+        text: `已进入 PR 流程 ${dispatched} 份，已跳过 ${skipped} 份，未进入 PR 流程 ${failed} 份${uncertain ? `，状态待核或未处理 ${uncertain} 份，请刷新查看` : ""}。尚未发布到 Kit。`,
+      });
+      void load(statusFilter);
+    }
+  }
+
   const selectedSubmission = useMemo(
     () => submissions.find((item) => item.id === selectedId),
     [selectedId, submissions],
@@ -81,6 +183,22 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
           </div>
         </div>
       ),
+    },
+    {
+      title: "预审",
+      key: "preflight",
+      render: (_, item) => {
+        if (item.status !== "pending_review" || !canReview) return "—";
+        const result = triage(item);
+        const meta = TRIAGE_META[result.state];
+        return <Space orientation="vertical" size={4}>
+          <Tag color={meta.color}>{meta.label}</Tag>
+          {result.notes.length > 0 && <Typography.Text type="secondary">{result.notes[0]}</Typography.Text>}
+          {result.notes.length > 1 && <details><summary>查看全部</summary>
+            <ul>{result.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
+          </details>}
+        </Space>;
+      },
     },
     {
       title: "状态与 PR",
@@ -164,6 +282,7 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
         <Button
           size="small"
           icon={<EyeOutlined />}
+          disabled={batchBusy}
           onClick={() => setSelectedId(item.id)}
         >
           {canReview && (item.status === "pending_review" || item.status === "pr_failed")
@@ -193,17 +312,51 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
             style={{ minWidth: 220 }}
             value={statusFilter}
             options={SUBMISSION_STATUS_OPTIONS}
-            onChange={(value) => setStatusFilter(value)}
+            onChange={(value) => { setStatusFilter(value); setChecked([]); }}
+            disabled={batchBusy}
           />
         </Space>
         <Button
           icon={<ReloadOutlined />}
           loading={state === "loading"}
+          disabled={batchBusy}
           onClick={() => void load(statusFilter)}
         >
           刷新投稿列表
         </Button>
       </Space>
+
+      {canReview && (
+        <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+          <Space wrap>
+            <Select<"all" | Triage>
+              aria-label="预审筛选"
+              value={preflightFilter}
+              options={[{ value: "all", label: "全部预审状态" }, ...Object.entries(TRIAGE_META).map(([value, meta]) => ({ value: value as Triage, label: meta.label }))]}
+              onChange={(value) => { setPreflightFilter(value); setChecked([]); }}
+              disabled={batchBusy}
+              style={{ minWidth: 150 }}
+            />
+            <Button onClick={() => reportInput.current?.click()} disabled={batchBusy}>导入预审报告</Button>
+            <input ref={reportInput} hidden aria-label="本地预审报告" type="file" accept=".json,application/json" disabled={batchBusy}
+              onChange={event => {
+                const file = event.currentTarget.files?.[0];
+                if (file) void importReport(file);
+                event.currentTarget.value = "";
+              }}
+            />
+            {eligible.length > 0 && <Popconfirm
+              title={`确认 ${eligible.length} 份投稿进入 PR 流程？`}
+              description="确认你已核实每份的公开许可和隐私。此操作不会直接发布。"
+              okText="确认进入 PR 流程" cancelText="取消" onConfirm={approveBatch}
+            >
+              <Button type="primary" loading={batchBusy} disabled={eligible.length > 20}>批量确认（{eligible.length}）</Button>
+            </Popconfirm>}
+          </Space>
+          {preflightMessage && <Alert showIcon type={preflightMessage.type} title={preflightMessage.text} />}
+          {eligible.length > 20 && <Alert showIcon type="warning" title="每次最多确认 20 份，请减少所选项。" />}
+        </Space>
+      )}
 
       {state !== "ready" ? (
         <ModuleStateView
@@ -217,7 +370,14 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
           rowKey="id"
           size="middle"
           scroll={{ x: 960 }}
-          dataSource={submissions}
+          dataSource={visible}
+          rowSelection={canReview && reports.size > 0 ? {
+            selectedRowKeys: checked,
+            onChange: keys => setChecked(keys.map(String)),
+            getCheckboxProps: item => ({
+              disabled: batchBusy || item.status !== "pending_review" || triage(item).state !== "ready",
+            }),
+          } : undefined}
           columns={columns}
           pagination={{ pageSize: 15, hideOnSinglePage: true }}
           locale={{ emptyText: "当前筛选条件下暂无用户投稿" }}
