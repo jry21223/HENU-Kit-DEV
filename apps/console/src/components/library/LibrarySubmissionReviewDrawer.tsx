@@ -110,10 +110,10 @@ export function LibrarySubmissionReviewDrawer({
   const topOutcomeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (detail.status !== "pending_review" && approveOutcome) {
+    if ((detail.status !== "pending_review" && approveOutcome) || rejectSuccess) {
       topOutcomeRef.current?.scrollIntoView?.({ block: "nearest" });
     }
-  }, [approveOutcome, detail.status]);
+  }, [approveOutcome, detail.status, rejectSuccess]);
 
   useEffect(() => {
     setDetail(submission);
@@ -439,11 +439,13 @@ export function LibrarySubmissionReviewDrawer({
         )}
 
         {rejectSuccess && (
-          <Alert
-            type="success"
-            showIcon
-            title="已驳回投稿，将通过站内通知告知投稿人。"
-          />
+          <div ref={topOutcomeRef}>
+            <Alert
+              type="success"
+              showIcon
+              title="已驳回投稿，将通过站内通知告知投稿人。"
+            />
+          </div>
         )}
 
         <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }} items={metadataItems} />
