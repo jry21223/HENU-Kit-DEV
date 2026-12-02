@@ -165,6 +165,10 @@ func (f *fakeAccountPortfolio) Points(_ context.Context, actor, userID string, _
 	}
 	return json.RawMessage(`{"balance":0,"entries":[]}`), f.err
 }
+func (f *fakeAccountPortfolio) Memberships(_ context.Context, _ string, _ url.Values) (json.RawMessage, error) {
+	return nil, f.err
+}
+
 func (f *fakeAccountPortfolio) MembershipOrders(_ context.Context, actor string, _ url.Values) (json.RawMessage, error) {
 	f.actor = actor
 	if len(f.order) > 0 {

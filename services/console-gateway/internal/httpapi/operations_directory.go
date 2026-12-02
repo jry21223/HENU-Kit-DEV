@@ -157,22 +157,73 @@ func (h *Handler) listMembershipOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := h.account.MembershipOrders(accountapi.WithRequestID(r.Context(), requestID(r)), value.UserID, query)
 	if err == nil {
-		data = h.enrichOrderIdentitiesBestEffort(r.Context(), value.ExchangeToken, data)
+		data = h.enrichAccountIdentitiesBestEffort(r.Context(), value.ExchangeToken, "account.orders.read", "orders", data, "display_name", "email")
 	}
 	h.writeAccountMembershipResult(w, r, data, err)
 }
 
-func (h *Handler) enrichOrderIdentitiesBestEffort(ctx context.Context, exchangeToken string, data json.RawMessage) json.RawMessage {
-	var envelope struct {
-		Orders []map[string]any `json:"orders"`
+func (h *Handler) listMemberships(w http.ResponseWriter, r *http.Request) {
+	const permission = "account.membership.write"
+	value, ok := h.authorizeAccount(w, r, permission)
+	if !ok {
+		return
 	}
-	if err := json.Unmarshal(data, &envelope); err != nil || len(envelope.Orders) == 0 {
+	query, valid := membershipReadQuery(r.URL.RawQuery)
+	if !valid {
+		invalidDirectoryRequest(w, r)
+		return
+	}
+	data, err := h.account.Memberships(accountapi.WithRequestID(r.Context(), requestID(r)), value.UserID, query)
+	if err == nil {
+		data = h.enrichAccountIdentitiesBestEffort(r.Context(), value.ExchangeToken, permission, "items", data, "display_name", "email", "status")
+	}
+	h.writeAccountMembershipResult(w, r, data, err)
+}
+
+func membershipReadQuery(raw string) (url.Values, bool) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return nil, false
+	}
+	for key, values := range query {
+		if len(values) != 1 {
+			return nil, false
+		}
+		switch key {
+		case "plan":
+			if values[0] != "" && values[0] != "lifetime" && values[0] != "free" {
+				return nil, false
+			}
+		case "limit":
+			n, err := strconv.Atoi(values[0])
+			if err != nil || n < 1 || n > 100 {
+				return nil, false
+			}
+		case "offset":
+			n, err := strconv.Atoi(values[0])
+			if err != nil || n < 0 || n > 100000 {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	return query, true
+}
+
+func (h *Handler) enrichAccountIdentitiesBestEffort(ctx context.Context, exchangeToken, permission, collection string, data json.RawMessage, fields ...string) json.RawMessage {
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(data, &envelope); err != nil {
 		return data
 	}
-	userIDs := make([]string, 0, len(envelope.Orders))
-	seen := make(map[string]struct{}, len(envelope.Orders))
-	for _, order := range envelope.Orders {
-		if rawID, ok := order["user_id"].(string); ok && rawID != "" {
+	var rows []map[string]any
+	if err := json.Unmarshal(envelope[collection], &rows); err != nil || len(rows) == 0 {
+		return data
+	}
+	userIDs := make([]string, 0, len(rows))
+	seen := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		if rawID, ok := row["user_id"].(string); ok && rawID != "" {
 			if _, exists := seen[rawID]; !exists {
 				seen[rawID] = struct{}{}
 				userIDs = append(userIDs, rawID)
@@ -182,7 +233,7 @@ func (h *Handler) enrichOrderIdentitiesBestEffort(ctx context.Context, exchangeT
 	if len(userIDs) == 0 {
 		return data
 	}
-	raw, err := h.platform.UserIdentities(ctx, exchangeToken, "account.orders.read", userIDs)
+	raw, err := h.platform.UserIdentities(ctx, exchangeToken, permission, userIDs)
 	if err != nil {
 		return data
 	}
@@ -198,20 +249,24 @@ func (h *Handler) enrichOrderIdentitiesBestEffort(ctx context.Context, exchangeT
 			identities[id] = identity
 		}
 	}
-	for _, order := range envelope.Orders {
-		rawID, ok := order["user_id"].(string)
+	for _, row := range rows {
+		rawID, ok := row["user_id"].(string)
 		if !ok {
 			continue
 		}
 		if identity := identities[rawID]; identity != nil {
-			if name, ok := identity["display_name"].(string); ok && strings.TrimSpace(name) != "" {
-				order["display_name"] = name
-			}
-			if email, ok := identity["email"].(string); ok && strings.TrimSpace(email) != "" {
-				order["email"] = email
+			for _, field := range fields {
+				if value, ok := identity[field].(string); ok && strings.TrimSpace(value) != "" {
+					row[field] = value
+				}
 			}
 		}
 	}
+	projected, err := json.Marshal(rows)
+	if err != nil {
+		return data
+	}
+	envelope[collection] = projected
 	enriched, err := json.Marshal(envelope)
 	if err != nil {
 		return data

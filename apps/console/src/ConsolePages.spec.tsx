@@ -595,6 +595,105 @@ describe("Console module pages", () => {
     expect(await screen.findByText("¥19.90")).toBeTruthy();
   });
 
+  it("counts lifetime memberships, paginates the lifetime view, and refreshes after membership changes", async () => {
+    const id = "77777777-7777-4777-8777-777777777777";
+    const member = { id, display_name: "赵同学", email: "zhao@henu.edu.cn", status: "active" };
+    let lifetime = false;
+    let version = 1;
+    const listOffsets: number[] = [];
+    const writes: string[] = [];
+    const membership = () => ({ plan: lifetime ? "lifetime" : "free", lifetime, version });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(String(input), "https://console.example");
+      const reply = (data: unknown) => jsonResponse({ data, request_id: "req_memberships" });
+      if (url.pathname === "/api/v1/session") return reply(fullSession);
+      if (url.pathname === "/api/v1/account/memberships/search") {
+        return reply({ accounts: [{ ...member, membership: membership() }], next_page: null });
+      }
+      if (url.pathname === "/api/v1/account/memberships") {
+        const limit = Number(url.searchParams.get("limit"));
+        const offset = Number(url.searchParams.get("offset"));
+        if (limit === 20 && url.searchParams.get("plan") === "lifetime") listOffsets.push(offset);
+        return reply({
+          summary: {
+            lifetime_total: lifetime ? 22 : 21,
+            paid_lifetime_total: 20,
+            operator_granted_total: lifetime ? 2 : 1,
+            free_total: lifetime ? 0 : 1,
+          },
+          items: limit !== 20 ? [] : offset ? [
+            { user_id: "88888888-8888-4888-8888-888888888888", plan: "lifetime", lifetime: true, source: "payment", version: 2, updated_at: "2026-11-20T00:00:00Z" },
+          ] : [{
+            user_id: lifetime ? id : "99999999-9999-4999-8999-999999999999",
+            display_name: lifetime ? member.display_name : "已获赠同学",
+            email: lifetime ? member.email : "gift@henu.edu.cn",
+            status: "active", plan: "lifetime", lifetime: true, source: "operator_grant", version, updated_at: "2026-11-20T00:00:00Z",
+          }],
+          total: lifetime ? 22 : 21, limit, offset,
+        });
+      }
+      if (url.pathname === "/api/v1/account/membership-orders") return reply({ orders: [] });
+      if (url.pathname === `/api/v1/account/memberships/${id}/grants` || url.pathname === `/api/v1/account/memberships/${id}/revocations`) {
+        const operation = url.pathname.split("/").pop()!;
+        expect(JSON.parse(String(init?.body)).expected_version).toBe(version);
+        writes.push(operation);
+        lifetime = operation === "grants";
+        version++;
+        return reply({ membership: membership() });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderAt("/account/memberships");
+    expect(await screen.findByText("赵同学", { selector: "td strong" })).toBeTruthy();
+    expect(await screen.findByText("会员权益管理 (21)")).toBeTruthy();
+    expect(screen.getByText("终身会员总数 21")).toBeTruthy();
+    expect(screen.getByText("付费开通 20")).toBeTruthy();
+    expect(screen.getByText("人工发放 1")).toBeTruthy();
+
+    const operate = async (action: "发放" | "撤销") => {
+      fireEvent.click(screen.getByText("管理权益", { selector: "button span" }));
+      fireEvent.change(await screen.findByPlaceholderText(new RegExp(`请填写${action}`)), {
+        target: { value: "核对后变更会员权益" },
+      });
+      fireEvent.click(screen.getByText(`${action}终身会员`, { selector: "button span" }));
+      fireEvent.click(await screen.findByText("确认执行", { selector: "button span" }));
+    };
+    const closeDrawer = () => {
+      const drawer = screen.getByText("管理会员权益").closest('[role="dialog"]')!;
+      fireEvent.click(within(drawer as HTMLElement).getByLabelText("关闭", { selector: "button" }));
+    };
+    await operate("发放");
+    expect(await screen.findByText("会员权益管理 (22)")).toBeTruthy();
+    expect(screen.getByText("人工发放 2")).toBeTruthy();
+    closeDrawer();
+
+    fireEvent.click(screen.getByText("仅看终身会员"));
+    expect(await screen.findByText("第 1 / 2 页（共 22 位终身会员）")).toBeTruthy();
+    expect(screen.getByText("人工发放")).toBeTruthy();
+    fireEvent.click(screen.getByText("下一页", { selector: "button span" }));
+    expect(await screen.findByText("第 2 / 2 页（共 22 位终身会员）")).toBeTruthy();
+    expect(screen.getByText("付费开通")).toBeTruthy();
+    expect(screen.getByText(/88888888-8888/)).toBeTruthy();
+    fireEvent.click(screen.getByText("管理权益", { selector: "button span" }));
+    expect(await screen.findByText("暂时无法核对用户身份")).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/请填写撤销/)).toBeNull();
+    closeDrawer();
+    fireEvent.click(screen.getByText("上一页", { selector: "button span" }));
+    expect(await screen.findByText("赵同学", { selector: "td strong" })).toBeTruthy();
+
+    await operate("撤销");
+    expect(await screen.findByText("会员权益管理 (21)")).toBeTruthy();
+    expect(await screen.findByText("已获赠同学")).toBeTruthy();
+    expect(screen.getByText("第 1 / 2 页（共 21 位终身会员）")).toBeTruthy();
+    expect(listOffsets.slice(0, 4)).toEqual([0, 20, 0, 0]);
+    expect(writes).toEqual(["grants", "revocations"]);
+    closeDrawer();
+    fireEvent.click(screen.getByText("全部用户"));
+    expect(await screen.findByText("赵同学", { selector: "td strong" })).toBeTruthy();
+    expect(screen.getByPlaceholderText("输入显示名称或完整邮箱…")).toBeTruthy();
+  }, 15000);
+
   it("renders PlatformPage tabs and opens access drawer with preset role selector", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;

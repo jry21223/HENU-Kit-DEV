@@ -73,3 +73,46 @@ func validateConsoleOrders(raw json.RawMessage) error {
 	}
 	return nil
 }
+
+func (c *Client) Memberships(ctx context.Context, actor string, query url.Values) (json.RawMessage, error) {
+	return c.get(ctx, withQuery("/api/v1/console/memberships", query), actor, validateConsoleMemberships)
+}
+
+func validateConsoleMemberships(raw json.RawMessage) error {
+	var data struct {
+		Summary struct {
+			LifetimeTotal        *int64 `json:"lifetime_total"`
+			PaidLifetimeTotal    *int64 `json:"paid_lifetime_total"`
+			OperatorGrantedTotal *int64 `json:"operator_granted_total"`
+			FreeTotal            *int64 `json:"free_total"`
+		} `json:"summary"`
+		Items []struct {
+			UserID    string    `json:"user_id"`
+			Plan      string    `json:"plan"`
+			Lifetime  *bool     `json:"lifetime"`
+			Source    string    `json:"source"`
+			Version   int       `json:"version"`
+			UpdatedAt time.Time `json:"updated_at"`
+		} `json:"items"`
+		Total  *int64 `json:"total"`
+		Limit  int    `json:"limit"`
+		Offset *int64 `json:"offset"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&data); err != nil || data.Items == nil || data.Limit < 1 || data.Limit > 100 {
+		return ErrInvalid
+	}
+	for _, count := range []*int64{data.Summary.LifetimeTotal, data.Summary.PaidLifetimeTotal, data.Summary.OperatorGrantedTotal, data.Summary.FreeTotal, data.Total, data.Offset} {
+		if count == nil || *count < 0 {
+			return ErrInvalid
+		}
+	}
+	for _, item := range data.Items {
+		if !validUUID(item.UserID) || (item.Plan != "free" && item.Plan != "lifetime") || item.Lifetime == nil ||
+			*item.Lifetime != (item.Plan == "lifetime") || item.Version < 1 || item.UpdatedAt.IsZero() {
+			return ErrInvalid
+		}
+	}
+	return nil
+}

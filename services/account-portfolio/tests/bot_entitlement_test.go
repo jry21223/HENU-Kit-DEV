@@ -95,7 +95,7 @@ func TestBotEntitlementReadTracksGrantAndRevocationWithoutOwnerWrites(t *testing
 			t.Fatalf("status %d body %s", response.StatusCode, body)
 		}
 	}
-	for _, path := range []string{"/api/v1/account/summary", "/api/v1/account/membership", "/api/v1/console/tickets"} {
+	for _, path := range []string{"/api/v1/account/summary", "/api/v1/account/membership", "/api/v1/console/tickets", "/api/v1/console/memberships"} {
 		response := call(path, "denied-"+path)
 		if response.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s status %d", path, response.StatusCode)

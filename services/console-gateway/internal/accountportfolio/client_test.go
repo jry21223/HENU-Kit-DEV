@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -539,5 +540,36 @@ func assertActorBoundSignature(t *testing.T, request *http.Request) {
 	_, _ = mac.Write([]byte(canonical))
 	if request.Header.Get("X-Timestamp") == "" || request.Header.Get("X-Nonce") == "" || request.Header.Get("X-Signature") != base64.RawURLEncoding.EncodeToString(mac.Sum(nil)) {
 		t.Fatal("owner request did not use a valid actor-bound signature")
+	}
+}
+
+func TestMembershipDirectorySignsQueryAndKeepsPaymentFactPrivate(t *testing.T) {
+	const projection = `{"summary":{"lifetime_total":1,"paid_lifetime_total":1,"operator_granted_total":0,"free_total":0},"items":[{"user_id":"33333333-3333-4333-8333-333333333333","plan":"lifetime","lifetime":true,"source":"payment","version":2,"updated_at":"2026-11-20T00:00:00Z"}],"total":1,"limit":20,"offset":0}`
+	for _, tc := range []struct {
+		name, body string
+		wantErr    error
+	}{
+		{"projected row", projection, nil},
+		{"unexpected payment fact", strings.Replace(projection, `"source":"payment"`, `"source":"payment","payment_fact_id":"private"`, 1), ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assertActorBoundSignature(t, r)
+				if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v1/console/memberships?limit=20&offset=0&plan=lifetime" || r.Header.Get("X-Actor-User-Id") != operatorID {
+					t.Errorf("unexpected owner request: %s %s", r.Method, r.URL.RequestURI())
+				}
+				_, _ = io.WriteString(w, `{"data":`+tc.body+`,"request_id":"req_membership_owner"}`)
+			}))
+			defer server.Close()
+			client, err := New(server.URL, consoleClientID, consoleSecret, consoleKeyID, server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := WithRequestID(t.Context(), "req_membership_directory")
+			_, err = client.Memberships(ctx, operatorID, url.Values{"plan": {"lifetime"}, "limit": {"20"}, "offset": {"0"}})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got %v, want %v", err, tc.wantErr)
+			}
+		})
 	}
 }

@@ -234,3 +234,29 @@ func TestCheckQuizcraftUsesExactPermissionAndBankScope(t *testing.T) {
 		t.Fatal("invalid permission reached Platform")
 	}
 }
+
+func TestUserIdentitiesAllowsMembershipWrite(t *testing.T) {
+	const userID = "171f1c6f-7b10-4c92-91a2-b39bf5af5302"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Permission string   `json:"permission_code"`
+			IDs        []string `json:"user_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.URL.Path != "/api/v1/console-user-identities/resolutions" ||
+			body.Permission != "account.membership.write" || len(body.IDs) != 1 || body.IDs[0] != userID {
+			t.Errorf("unexpected identity request: %s %+v %v", r.URL.Path, body, err)
+		}
+		_, _ = io.WriteString(w, `{"data":{"identities":[]}}`)
+	}))
+	defer server.Close()
+	client, err := New(server.URL, "console-gateway", "test-console-client-secret-with-entropy", "active-key", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.UserIdentities(t.Context(), "exchange_token_with_at_least_32_characters", "account.membership.write", []string{userID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.UserIdentities(t.Context(), "exchange_token_with_at_least_32_characters", "account.points.adjust", []string{userID}); err != ErrInvalid {
+		t.Fatalf("unrelated permission: got %v, want ErrInvalid", err)
+	}
+}

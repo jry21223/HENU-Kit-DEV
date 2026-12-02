@@ -122,7 +122,7 @@ func (c *Client) AccountLookup(ctx context.Context, exchangeToken string, body [
 }
 
 func (c *Client) UserIdentities(ctx context.Context, exchangeToken, permission string, userIDs []string) (json.RawMessage, error) {
-	if len(userIDs) == 0 || len(userIDs) > 100 || (permission != "account.tickets.read" && permission != "account.tickets.reply" && permission != "account.tickets.transition" && permission != "account.orders.read") {
+	if len(userIDs) == 0 || len(userIDs) > 100 || (permission != "account.tickets.read" && permission != "account.tickets.reply" && permission != "account.tickets.transition" && permission != "account.orders.read" && permission != "account.membership.write") {
 		return nil, ErrInvalid
 	}
 	seen := make(map[string]struct{}, len(userIDs))
