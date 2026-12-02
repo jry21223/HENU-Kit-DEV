@@ -119,3 +119,18 @@ describe("Console preflight snapshots", () => {
     expect(approveLibrarySubmission).not.toHaveBeenCalled();
   });
 });
+
+it("keeps a known hard hold when a new report reuses the digest with a wrong size", { timeout: 15000 }, async () => {
+  const item = make("held", "e", "含联系方式的试卷");
+  vi.mocked(fetchLibrarySubmissions).mockResolvedValue({ state: "authenticated", data: [item] });
+  render(<ConfigProvider theme={{ token: { motion: false } }}><LibrarySubmissionReviewTab canReview /></ConfigProvider>);
+  await screen.findByText(item.title);
+  importJson(report(item, [{ code: "contact", page: 1 }]));
+  await screen.findByText("暂缓公开");
+  importJson(report({ ...item, byte_size: 250 }));
+  await screen.findByText(/列表只采用 SHA-256 和大小均匹配/);
+  expect(screen.getByText("暂缓公开")).toBeTruthy();
+  const row = screen.getByText(item.title).closest("tr")!;
+  expect((within(row).getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+  expect(approveLibrarySubmission).not.toHaveBeenCalled();
+});

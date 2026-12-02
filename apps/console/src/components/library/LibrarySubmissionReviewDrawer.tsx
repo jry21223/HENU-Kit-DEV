@@ -66,7 +66,7 @@ export function LibrarySubmissionReviewDrawer({
   submission,
   canReview,
   duplicateCount,
-  preflightBlocked,
+  isPreflightBlocked,
   onClose,
   onUpdated,
   onRefreshList,
@@ -74,7 +74,7 @@ export function LibrarySubmissionReviewDrawer({
   submission: ConsoleLibrarySubmission;
   canReview: boolean;
   duplicateCount: number;
-  preflightBlocked: boolean;
+  isPreflightBlocked: (current: ConsoleLibrarySubmission) => boolean;
   onClose: () => void;
   onUpdated: (updated: ConsoleLibrarySubmission) => void;
   onRefreshList: () => void;
@@ -144,8 +144,9 @@ export function LibrarySubmissionReviewDrawer({
   };
   const anyBusy = downloadBusy || approveBusy || rejectBusy || retryBusy;
   const canDownload = canReview && detail.status !== "uploading" && detail.status !== "withdrawn";
+  const preflightBlocked = isPreflightBlocked(detail);
   const canRetryPR =
-    canReview && (detail.status === "pr_failed" || detail.status === "pr_creating");
+    canReview && !preflightBlocked && (detail.status === "pr_failed" || detail.status === "pr_creating");
   const isDuplicateConflict =
     duplicateCount > 1 || Boolean(detail.pr_error && /DUPLICATE|重复/i.test(detail.pr_error));
 
@@ -298,7 +299,7 @@ export function LibrarySubmissionReviewDrawer({
   }
 
   async function handleRetryPR() {
-    if (retryBusy) return;
+    if (retryBusy || !canRetryPR) return;
     const input = { version: detail.version };
     const serialized = JSON.stringify({ id: detail.id, input });
     if (retryReplayRef.current?.body !== serialized) {

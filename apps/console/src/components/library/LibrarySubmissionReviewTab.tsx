@@ -31,6 +31,10 @@ const TRIAGE_META: Record<Triage, { label: string; color: string }> = {
   ready: { label: "可人工确认", color: "processing" },
 };
 
+function reportKey(item: { sha256: string; byte_size: number }) {
+  return `${item.sha256}:${item.byte_size}`;
+}
+
 export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }) {
   const [statusFilter, setStatusFilter] = useState<"all" | LibrarySubmissionStatus>("all");
   const [state, setState] = useState<"loading" | "ready" | "signed_out" | "denied" | "unavailable">("loading");
@@ -89,7 +93,7 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
   }, [submissions]);
 
   const triage = (item: ConsoleLibrarySubmission) =>
-    submissionTriage(item, reports.get(item.sha256), sha256Counts.get(item.sha256) ?? 0);
+    submissionTriage(item, reports.get(reportKey(item)), sha256Counts.get(item.sha256) ?? 0);
   const visible = submissions.filter(item => preflightFilter === "all"
     || (item.status === "pending_review" && triage(item).state === preflightFilter));
   const eligible = state === "ready" && !importBusy && validReport.current && !selectedId
@@ -112,11 +116,11 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
       // An existing hold stays visible if a second report omits the same risk.
       // Remediated copies have different bytes and are evaluated separately.
       setReports(previous => {
-        const combined = new Map(report);
-        for (const [sha, item] of previous) {
-          const newer = report.get(sha);
+        const combined = new Map([...report.values()].map(item => [reportKey(item), item]));
+        for (const [key, item] of previous) {
+          const newer = combined.get(key);
           const findings = item.findings.filter(finding => isHardHoldFinding(finding.code));
-          if (findings.length) combined.set(sha, newer
+          if (findings.length) combined.set(key, newer
             ? { ...newer, findings: [...newer.findings, ...findings.filter(finding => !newer.findings.some(x => x.code === finding.code && x.page === finding.page))] }
             : item);
         }
@@ -435,7 +439,7 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
           submission={selectedSubmission}
           canReview={canReview}
           duplicateCount={sha256Counts.get(selectedSubmission.sha256) ?? 0}
-          preflightBlocked={triage(selectedSubmission).state === "hold" || importBusy}
+          isPreflightBlocked={(current) => triage(current).state === "hold" || importBusy}
           onClose={() => setSelectedId(undefined)}
           onUpdated={handleUpdated}
           onRefreshList={() => void load(statusFilter)}
