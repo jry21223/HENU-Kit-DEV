@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"sort"
@@ -27,6 +28,22 @@ const (
 )
 
 var validMaterialTypes = []string{"handout", "exam", "slides", "exercise", "answer", "note", "textbook"}
+
+var materialTypeLabels = map[string]string{
+	"handout":  "复习讲义",
+	"exam":     "往年真题",
+	"slides":   "课件",
+	"exercise": "题库练习",
+	"answer":   "答案解析",
+	"note":     "笔记总结",
+	"textbook": "电子版教材",
+}
+
+var seasonStatusLabels = map[string]string{
+	"draft":  "草稿",
+	"active": "进行中",
+	"ended":  "已结束",
+}
 
 // Handler is the Library MCP HTTP handler.
 type Handler struct {
@@ -351,8 +368,8 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 	for idx, entry := range matches {
 		item := toMaterialResult(h.client, entry.material)
 		results = append(results, item)
-		lines = append(lines, fmt.Sprintf("%d. [%s] %s（%s，%s，下载 %d 次）\n   页面: %s\n   直链: %s",
-			idx+1, item.Subject, item.Title, item.Type, item.FileName, item.Downloads, item.DownloadPageURL, item.DownloadAPIURL))
+		lines = append(lines, fmt.Sprintf("%d. [%s] %s（%s，%s，下载 %d 次）\n   页面: %s\n   下载链接: %s",
+			idx+1, item.Subject, item.Title, formatMaterialTypeLabel(item.Type), item.FileName, item.Downloads, item.DownloadPageURL, item.DownloadAPIURL))
 	}
 
 	out := searchMaterialsOutput{
@@ -373,9 +390,10 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 }
 
 func (h *Handler) getMaterial(ctx context.Context, _ *mcpsdk.CallToolRequest, input getMaterialInput) (*mcpsdk.CallToolResult, getMaterialOutput, error) {
-	parsedID, err := uuid.Parse(strings.TrimSpace(input.MaterialID))
-	if err != nil {
-		return nil, getMaterialOutput{}, errors.New("material_id 必须是合法 UUID")
+	trimmedID := strings.TrimSpace(input.MaterialID)
+	parsedID, err := uuid.Parse(trimmedID)
+	if err != nil || !isCanonicalUUID(trimmedID) {
+		return nil, getMaterialOutput{}, errors.New("material_id 必须是标准 36 位 UUID")
 	}
 	catalog, err := h.client.Catalog(ctx)
 	if err != nil {
@@ -395,17 +413,22 @@ func (h *Handler) getMaterial(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 			DownloadOnly: true,
 			Material:     item,
 		}
-		text := fmt.Sprintf("公开资料详情（仅支持下载，不提供在线全文预览）：\n标题：%s\n科目：%s\n类型：%s\n文件名：%s（%d 字节，下载 %d 次）\n详情页：%s\n下载接口：%s",
-			item.Title, item.Subject, item.Type, item.FileName, item.FileSize, item.Downloads, item.DownloadPageURL, item.DownloadAPIURL)
-		return textResult(text), out, nil
+		detailLines := []string{
+			"公开资料详情（仅支持下载，不提供在线全文预览）：",
+			fmt.Sprintf("标题：%s", item.Title),
+			fmt.Sprintf("科目：%s", item.Subject),
+			fmt.Sprintf("类型：%s", formatMaterialTypeLabel(item.Type)),
+			fmt.Sprintf("文件名：%s（%s，下载 %d 次）", item.FileName, formatFileSize(item.FileSize), item.Downloads),
+		}
+		detailLines = append(detailLines, formatAttributionLines(item.Attribution)...)
+		detailLines = append(detailLines,
+			fmt.Sprintf("详情页：%s", item.DownloadPageURL),
+			fmt.Sprintf("下载链接：%s", item.DownloadAPIURL),
+		)
+		return textResult(strings.Join(detailLines, "\n")), out, nil
 	}
 
-	return &mcpsdk.CallToolResult{
-		IsError: true,
-		Content: []mcpsdk.Content{
-			&mcpsdk.TextContent{Text: fmt.Sprintf("未找到公开资料（material_id=%s），该资料可能未发布或已从当前发布版本移除。", wantID)},
-		},
-	}, getMaterialOutput{}, nil
+	return nil, getMaterialOutput{}, fmt.Errorf("未找到公开资料（material_id=%s），该资料可能未发布或已从当前发布版本移除。", wantID)
 }
 
 func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, input listSubjectsInput) (*mcpsdk.CallToolResult, listSubjectsOutput, error) {
@@ -413,9 +436,10 @@ func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	if err != nil {
 		return nil, listSubjectsOutput{}, upstreamMessage(err)
 	}
-	typeCounts, err := h.client.TypeCounts(ctx)
-	if err != nil {
-		return nil, listSubjectsOutput{}, upstreamMessage(err)
+
+	typeCounts := make(map[string]int64, len(validMaterialTypes))
+	for _, materialType := range validMaterialTypes {
+		typeCounts[materialType] = 0
 	}
 
 	type agg struct {
@@ -424,6 +448,10 @@ func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	}
 	bySubject := make(map[string]*agg)
 	for _, m := range catalog.Materials {
+		typeKey := strings.ToLower(strings.TrimSpace(m.Type))
+		if typeKey != "" {
+			typeCounts[typeKey]++
+		}
 		subj := strings.TrimSpace(m.Subject)
 		if subj == "" {
 			subj = "未分类"
@@ -438,7 +466,11 @@ func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		}
 		entry.count++
 		if input.IncludeTypeBreakdown {
-			entry.byType[m.Type]++
+			if typeKey != "" {
+				entry.byType[typeKey]++
+			} else {
+				entry.byType[m.Type]++
+			}
 		}
 	}
 
@@ -457,20 +489,21 @@ func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 		return subjects[i].Subject < subjects[j].Subject
 	})
 
+	materialCount := int64(len(catalog.Materials))
 	out := listSubjectsOutput{
-		ReleaseID:     typeCounts.ReleaseID,
-		MaterialCount: typeCounts.MaterialCount,
-		TypeCounts:    typeCounts.TypeCounts,
+		ReleaseID:     catalog.ReleaseID,
+		MaterialCount: materialCount,
+		TypeCounts:    typeCounts,
 		SubjectCount:  len(subjects),
 		Subjects:      subjects,
-		AsOf:          typeCounts.AsOf,
+		AsOf:          catalog.AsOf,
 	}
 
 	lines := make([]string, 0, len(subjects))
 	for _, s := range subjects {
 		lines = append(lines, fmt.Sprintf("- %s：%d 份", s.Subject, s.Count))
 	}
-	summary := fmt.Sprintf("当前公开资料库共 %d 个科目、总计 %d 份资料：", len(subjects), typeCounts.MaterialCount)
+	summary := fmt.Sprintf("当前公开资料库共 %d 个科目、总计 %d 份资料：", len(subjects), materialCount)
 	if len(lines) > 0 {
 		summary += "\n" + strings.Join(lines, "\n")
 	}
@@ -506,7 +539,7 @@ func (h *Handler) getLeaderboard(ctx context.Context, _ *mcpsdk.CallToolRequest,
 
 	var parts []string
 	if lb.Season != nil {
-		parts = append(parts, fmt.Sprintf("当前赛季：%s（状态：%s）", lb.Season.Name, lb.Season.Status))
+		parts = append(parts, fmt.Sprintf("当前赛季：%s（状态：%s）", lb.Season.Name, formatSeasonStatusLabel(lb.Season.Status)))
 	} else {
 		parts = append(parts, "当前无活跃赛季")
 	}
@@ -543,9 +576,6 @@ func matchScore(m libraryclient.PublicMaterial, tokens []string) (int, bool) {
 	if m.Attribution != nil {
 		attrParts = append(attrParts, m.Attribution.Authors...)
 		attrParts = append(attrParts, m.Attribution.Collectors...)
-		if m.Attribution.DisplayName != "" {
-			attrParts = append(attrParts, m.Attribution.DisplayName)
-		}
 	}
 	attrText := strings.ToLower(strings.Join(attrParts, " "))
 
@@ -612,15 +642,64 @@ func formatRankingSection(label string, entries []libraryclient.LeaderboardEntry
 	return strings.Join(lines, "\n")
 }
 
+func isCanonicalUUID(raw string) bool {
+	return len(raw) == 36 && raw[8] == '-' && raw[13] == '-' && raw[18] == '-' && raw[23] == '-'
+}
+
+func formatMaterialTypeLabel(raw string) string {
+	if label, ok := materialTypeLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
+		return label
+	}
+	return raw
+}
+
+func formatSeasonStatusLabel(raw string) string {
+	if label, ok := seasonStatusLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
+		return label
+	}
+	return raw
+}
+
+func formatFileSize(size int64) string {
+	if size >= 1024*1024 {
+		return fmt.Sprintf("%.1f MB", float64(size)/1024/1024)
+	}
+	if size >= 1024 {
+		return fmt.Sprintf("%.1f KB", float64(size)/1024)
+	}
+	if size < 0 {
+		size = 0
+	}
+	return fmt.Sprintf("%d B", size)
+}
+
+func formatAttributionLines(attr *libraryclient.MaterialAttribution) []string {
+	if attr == nil {
+		return nil
+	}
+	var lines []string
+	if len(attr.Authors) > 0 {
+		lines = append(lines, fmt.Sprintf("原创署名：%s", strings.Join(attr.Authors, "、")))
+	}
+	if len(attr.Collectors) > 0 {
+		lines = append(lines, fmt.Sprintf("整理贡献：%s", strings.Join(attr.Collectors, "、")))
+	}
+	return lines
+}
+
 func upstreamMessage(err error) error {
 	var upstream *libraryclient.UpstreamError
 	if errors.As(err, &upstream) {
-		return fmt.Errorf("资料库服务返回 %d（%s）：%s", upstream.StatusCode, upstream.Code, upstream.Message)
+		log.Printf("library upstream error: status=%d code=%q request_id=%q err=%v",
+			upstream.StatusCode, upstream.Code, upstream.RequestID, err)
+		return errors.New("资料库暂时不可用，请稍后再试。")
 	}
 	if errors.Is(err, libraryclient.ErrInvalidResponse) {
-		return fmt.Errorf("资料库服务返回了无效响应：%v", err)
+		log.Printf("library invalid response: err=%v", err)
+		return errors.New("资料库返回的数据异常，请稍后再试。")
 	}
-	return fmt.Errorf("资料库服务暂时不可用：%v", err)
+	log.Printf("library request failed: err=%v", err)
+	return errors.New("资料库暂时不可用，请稍后再试。")
 }
 
 func textResult(text string) *mcpsdk.CallToolResult {

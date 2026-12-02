@@ -228,6 +228,14 @@ modules:
     deploy_unit: career-mcp
     status: active
 
+  - id: library_mcp
+    kind: go_service
+    current_path: services/library-mcp
+    target_path: services/library-mcp
+    owner: library
+    deploy_unit: library-mcp
+    status: active
+
   - id: getwork_mcp
     kind: python_service
     current_path: services/getwork-mcp

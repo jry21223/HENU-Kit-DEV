@@ -40,7 +40,9 @@ type fakeLibrary struct {
 	typeCountCalls    atomic.Int32
 	leaderboardCalls  atomic.Int32
 	catalogStatus     int
+	catalogBody       string
 	typeCountStatus   int
+	typeCountBody     string
 	leaderboardStatus int
 }
 
@@ -58,7 +60,15 @@ func (f *fakeLibrary) handler() http.Handler {
 			f.catalogCalls.Add(1)
 			if f.catalogStatus != 0 && f.catalogStatus != http.StatusOK {
 				w.WriteHeader(f.catalogStatus)
+				if f.catalogBody != "" {
+					_, _ = w.Write([]byte(f.catalogBody))
+					return
+				}
 				_, _ = w.Write([]byte(`{"error":{"code":"DEPENDENCY_UNAVAILABLE","message":"catalog down"},"request_id":"req_fake"}`))
+				return
+			}
+			if f.catalogBody != "" {
+				_, _ = w.Write([]byte(f.catalogBody))
 				return
 			}
 			_, _ = w.Write([]byte(`{
@@ -97,8 +107,7 @@ func (f *fakeLibrary) handler() http.Handler {
 							"file_name":"net-guide.pdf",
 							"file_size":2097152,
 							"downloads":300,
-							"download_available":true,
-							"attribution":{"display_name":"王同学"}
+							"download_available":true
 						}
 					],
 					"material_count":3,
@@ -113,6 +122,10 @@ func (f *fakeLibrary) handler() http.Handler {
 			if f.typeCountStatus != 0 && f.typeCountStatus != http.StatusOK {
 				w.WriteHeader(f.typeCountStatus)
 				_, _ = w.Write([]byte(`{"error":{"code":"DEPENDENCY_UNAVAILABLE","message":"type counts down"},"request_id":"req_fake"}`))
+				return
+			}
+			if f.typeCountBody != "" {
+				_, _ = w.Write([]byte(f.typeCountBody))
 				return
 			}
 			_, _ = w.Write([]byte(`{
@@ -289,6 +302,19 @@ func connectMCPClient(t *testing.T, serverURL string) *mcpsdk.ClientSession {
 	return session
 }
 
+func resultText(res *mcpsdk.CallToolResult) string {
+	if res == nil {
+		return ""
+	}
+	var parts []string
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcpsdk.TextContent); ok {
+			parts = append(parts, tc.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 	upstream := &fakeLibrary{}
 	srv := newTestHarness(t, upstream)
@@ -333,9 +359,13 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 	if !strings.Contains(string(searchJSON), matExamID) || strings.Contains(string(searchJSON), matTextbookID) {
 		t.Fatalf("unexpected search results: %s", string(searchJSON))
 	}
-	if !strings.Contains(string(searchJSON), "https://henukit.cn/library?material="+matExamID) ||
+	if !strings.Contains(string(searchJSON), "https://henukit.cn/library/item/"+matExamID) ||
 		!strings.Contains(string(searchJSON), "https://henukit.cn/api/v1/library/materials/"+matExamID+"/download") {
 		t.Fatalf("missing public download links in search output: %s", string(searchJSON))
+	}
+	searchText := resultText(searchRes)
+	if !strings.Contains(searchText, "往年真题") || !strings.Contains(searchText, "下载链接:") || strings.Contains(searchText, "直链") {
+		t.Fatalf("expected human-readable type and download label in search text, got: %s", searchText)
 	}
 
 	// Second search filters by subject + material_type and must hit catalog cache (1 call total).
@@ -357,17 +387,23 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 		t.Fatalf("expected catalog cache hit across consecutive searches, got %d calls", got)
 	}
 
-	// 2. get_library_material: found vs not found vs invalid UUID
+	// 2. get_library_material: found vs not found (no StructuredContent) vs invalid UUID
 	detailRes, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
 		Name:      "get_library_material",
-		Arguments: map[string]any{"material_id": matTextbookID},
+		Arguments: map[string]any{"material_id": strings.ToUpper(matExamID)},
 	})
 	if err != nil || detailRes.IsError {
 		t.Fatalf("get_library_material failed: err=%v res=%+v", err, detailRes)
 	}
 	detailJSON, _ := json.Marshal(detailRes.StructuredContent)
-	if !strings.Contains(string(detailJSON), `"download_only":true`) || !strings.Contains(string(detailJSON), "王同学") {
+	if !strings.Contains(string(detailJSON), `"download_only":true`) || !strings.Contains(string(detailJSON), `"authors":["张同学"]`) || strings.Contains(string(detailJSON), "王同学") {
 		t.Fatalf("unexpected detail structured output: %s", string(detailJSON))
+	}
+	detailText := resultText(detailRes)
+	for _, want := range []string{"往年真题", "1.0 MB", "原创署名：张同学", "整理贡献：李同学", "https://henukit.cn/library/item/" + matExamID, "下载链接："} {
+		if !strings.Contains(detailText, want) {
+			t.Fatalf("expected %q in detail text, got: %s", want, detailText)
+		}
 	}
 
 	notFoundRes, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
@@ -379,6 +415,12 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 	}
 	if !notFoundRes.IsError {
 		t.Fatalf("expected IsError=true for missing material, got %+v", notFoundRes)
+	}
+	if notFoundRes.StructuredContent != nil {
+		t.Fatalf("expected nil StructuredContent for missing material, got %+v", notFoundRes.StructuredContent)
+	}
+	if !strings.Contains(resultText(notFoundRes), "未找到公开资料（material_id=99999999-9999-4999-8999-999999999999）") {
+		t.Fatalf("unexpected not-found text: %s", resultText(notFoundRes))
 	}
 
 	// 3. list_library_subjects with type breakdown
@@ -403,8 +445,12 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 		t.Fatalf("get_library_leaderboard failed: err=%v res=%+v", err, lbRes)
 	}
 	lbJSON, _ := json.Marshal(lbRes.StructuredContent)
-	if !strings.Contains(string(lbJSON), "2026 秋季资料征集赛季") || !strings.Contains(string(lbJSON), "陈学长") || strings.Contains(string(lbJSON), "匿名同学") {
+	if !strings.Contains(string(lbJSON), "2026 秋季资料征集赛季") || !strings.Contains(string(lbJSON), `"status":"active"`) || !strings.Contains(string(lbJSON), "陈学长") || strings.Contains(string(lbJSON), "匿名同学") {
 		t.Fatalf("unexpected leaderboard scoped/limited output: %s", string(lbJSON))
+	}
+	lbText := resultText(lbRes)
+	if !strings.Contains(lbText, "状态：进行中") || strings.Contains(lbText, "状态：active") {
+		t.Fatalf("expected localized season status in leaderboard text, got: %s", lbText)
 	}
 }
 
@@ -470,7 +516,7 @@ func TestSchemaValidationAndSortingEdgeCases(t *testing.T) {
 
 	session := connectMCPClient(t, srv.URL)
 
-	// Invalid enum / out-of-range limit must fail schema or input validation.
+	// Invalid enum / out-of-range limit / non-canonical UUID must fail schema or input validation.
 	for _, tc := range []struct {
 		name string
 		args map[string]any
@@ -478,6 +524,9 @@ func TestSchemaValidationAndSortingEdgeCases(t *testing.T) {
 		{"search_library_materials", map[string]any{"material_type": "video"}},
 		{"search_library_materials", map[string]any{"limit": 51}},
 		{"get_library_material", map[string]any{"material_id": "not-a-uuid"}},
+		{"get_library_material", map[string]any{"material_id": "{" + matExamID + "}"}},
+		{"get_library_material", map[string]any{"material_id": "urn:uuid:" + matExamID}},
+		{"get_library_material", map[string]any{"material_id": strings.ReplaceAll(matExamID, "-", "")}},
 		{"get_library_leaderboard", map[string]any{"scope": "weekly"}},
 	} {
 		res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
@@ -512,5 +561,173 @@ func TestSchemaValidationAndSortingEdgeCases(t *testing.T) {
 	rawLB, _ := json.Marshal(allTimeRes.StructuredContent)
 	if !strings.Contains(string(rawLB), "陈学长") || strings.Contains(string(rawLB), "匿名同学") {
 		t.Fatalf("unexpected all_time leaderboard output: %s", string(rawLB))
+	}
+}
+
+func TestUpstreamErrorMessagesAreRedacted(t *testing.T) {
+	cases := []struct {
+		name         string
+		setupHandler func() (*httptest.Server, string)
+		wantText     string
+	}{
+		{
+			name: "dial failure hides internal URL and IP",
+			setupHandler: func() (*httptest.Server, string) {
+				srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+				url := srv.URL
+				srv.Close()
+				return nil, url
+			},
+			wantText: "资料库暂时不可用，请稍后再试。",
+		},
+		{
+			name: "502 HTML hides markup and proxy details",
+			setupHandler: func() (*httptest.Server, string) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("X-Request-Id", "req_502_html")
+					w.WriteHeader(http.StatusBadGateway)
+					_, _ = w.Write([]byte("<html><head><title>502 Bad Gateway</title></head><body>10.0.0.1" + strings.Repeat(" padding", 400) + "</body></html>"))
+				}))
+				return srv, srv.URL
+			},
+			wantText: "资料库暂时不可用，请稍后再试。",
+		},
+		{
+			name: "401 JSON hides status code error code and upstream message",
+			setupHandler: func() (*httptest.Server, string) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(`{"error":{"code":"INVALID_SERVICE_AUTH","message":"service credentials are invalid"},"request_id":"req_401"}`))
+				}))
+				return srv, srv.URL
+			},
+			wantText: "资料库暂时不可用，请稍后再试。",
+		},
+		{
+			name: "200 null data returns fixed invalid-response message",
+			setupHandler: func() (*httptest.Server, string) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{"data":null,"request_id":"req_null"}`))
+				}))
+				return srv, srv.URL
+			},
+			wantText: "资料库返回的数据异常，请稍后再试。",
+		},
+	}
+
+	forbidden := []string{"http://", "127.0.0.1", "10.0.0.1", "401", "502", "503", "INVALID_SERVICE_AUTH", "<html", "Bad Gateway", "service credentials"}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upSrv, upURL := tc.setupHandler()
+			if upSrv != nil {
+				t.Cleanup(upSrv.Close)
+			}
+			client, err := libraryclient.NewClient(upURL, testPublicBase, testClientID, testSecret, testKeyID, 30*time.Second)
+			if err != nil {
+				t.Fatalf("NewClient failed: %v", err)
+			}
+			handler, err := mcp.NewHandler(mcp.Options{Client: client, AccessToken: testAccessToken})
+			if err != nil {
+				t.Fatalf("NewHandler failed: %v", err)
+			}
+			mcpSrv := httptest.NewServer(handler.Handler())
+			t.Cleanup(mcpSrv.Close)
+
+			session := connectMCPClient(t, mcpSrv.URL)
+			res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
+				Name:      "search_library_materials",
+				Arguments: map[string]any{},
+			})
+			if err != nil {
+				t.Fatalf("unexpected transport error: %v", err)
+			}
+			if !res.IsError {
+				t.Fatalf("expected IsError=true, got %+v", res)
+			}
+			got := resultText(res)
+			if got != tc.wantText {
+				t.Fatalf("error text = %q, want %q", got, tc.wantText)
+			}
+			for _, bad := range forbidden {
+				if strings.Contains(got, bad) {
+					t.Fatalf("error text leaked forbidden token %q: %q", bad, got)
+				}
+			}
+		})
+	}
+}
+
+func TestListSubjectsSnapshotConsistency(t *testing.T) {
+	upstream := &fakeLibrary{
+		catalogBody: `{
+			"data":{
+				"release_id":"release-B",
+				"materials":[
+					{"id":"` + matExamID + `","type":"exam","subject":"高等数学","title":"A","role":"真题","file_name":"a.pdf","file_size":1024,"downloads":1,"download_available":true},
+					{"id":"` + matHandoutID + `","type":"exam","subject":"高等数学","title":"B","role":"真题","file_name":"b.pdf","file_size":1024,"downloads":2,"download_available":true},
+					{"id":"` + matTextbookID + `","type":"handout","subject":"线性代数","title":"C","role":"讲义","file_name":"c.pdf","file_size":1024,"downloads":3,"download_available":true},
+					{"id":"44444444-4444-4444-8444-444444444444","type":"textbook","subject":"线性代数","title":"D","role":"教材","file_name":"d.pdf","file_size":1024,"downloads":4,"download_available":true}
+				],
+				"material_count":4,
+				"download_starts":10,
+				"as_of":"2026-12-03T00:00:00Z"
+			},
+			"request_id":"req_rel_b"
+		}`,
+		typeCountBody: `{
+			"data":{
+				"release_id":"release-A",
+				"material_count":1,
+				"type_counts":{"handout":1,"exam":0,"slides":0,"exercise":0,"answer":0,"note":0,"textbook":0},
+				"as_of":"2026-12-02T00:00:00Z"
+			},
+			"request_id":"req_rel_a"
+		}`,
+	}
+	srv := newTestHarness(t, upstream)
+	session := connectMCPClient(t, srv.URL)
+
+	res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
+		Name:      "list_library_subjects",
+		Arguments: map[string]any{"include_type_breakdown": true},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("list_library_subjects failed: err=%v res=%+v", err, res)
+	}
+	if got := upstream.typeCountCalls.Load(); got != 0 {
+		t.Fatalf("expected list_library_subjects to derive counts from catalog snapshot only, got %d type-counts calls", got)
+	}
+
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out struct {
+		ReleaseID     string           `json:"release_id"`
+		MaterialCount int64            `json:"material_count"`
+		TypeCounts    map[string]int64 `json:"type_counts"`
+		Subjects      []struct {
+			Subject string `json:"subject"`
+			Count   int    `json:"count"`
+		} `json:"subjects"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal list_library_subjects output: %v", err)
+	}
+	if out.ReleaseID != "release-B" || out.MaterialCount != 4 {
+		t.Fatalf("unexpected release/material_count: %+v", out)
+	}
+	subjectTotal := 0
+	for _, s := range out.Subjects {
+		subjectTotal += s.Count
+	}
+	if subjectTotal != 4 {
+		t.Fatalf("subject counts sum = %d, want 4", subjectTotal)
+	}
+	for _, key := range []string{"handout", "exam", "slides", "exercise", "answer", "note", "textbook"} {
+		if _, ok := out.TypeCounts[key]; !ok {
+			t.Fatalf("missing canonical type %q in type_counts: %+v", key, out.TypeCounts)
+		}
+	}
+	if out.TypeCounts["exam"] != 2 || out.TypeCounts["handout"] != 1 || out.TypeCounts["textbook"] != 1 || out.TypeCounts["slides"] != 0 {
+		t.Fatalf("unexpected type_counts: %+v", out.TypeCounts)
 	}
 }

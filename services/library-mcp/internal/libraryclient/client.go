@@ -4,6 +4,7 @@
 package libraryclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
 
 	"henukit.dev/library-mcp/internal/signing"
 )
@@ -23,6 +25,7 @@ import (
 const (
 	defaultPublicBaseURL = "https://henukit.cn"
 	defaultCacheTTL      = 30 * time.Second
+	defaultFetchTimeout  = 15 * time.Second
 
 	publicMaterialsPath  = "/api/v1/public-materials"
 	publicTypeCountsPath = "/api/v1/public-materials/type-counts"
@@ -52,9 +55,8 @@ var ErrInvalidResponse = errors.New("Library returned an invalid response")
 
 // MaterialAttribution carries optional contributor names when exposed on the catalog.
 type MaterialAttribution struct {
-	Authors     []string `json:"authors,omitempty"`
-	Collectors  []string `json:"collectors,omitempty"`
-	DisplayName string   `json:"display_name,omitempty"`
+	Authors    []string `json:"authors,omitempty"`
+	Collectors []string `json:"collectors,omitempty"`
 }
 
 // PublicMaterial represents one public-free material row from the active release.
@@ -132,6 +134,7 @@ type Leaderboard struct {
 
 type cacheSlot[T any] struct {
 	mu        sync.Mutex
+	group     singleflight.Group
 	hasValue  bool
 	expiresAt time.Time
 	value     T
@@ -144,6 +147,7 @@ type Client struct {
 	httpClient      *http.Client
 	signer          *signing.Signer
 	cacheTTL        time.Duration
+	fetchTimeout    time.Duration
 	now             func() time.Time
 	catalogCache    cacheSlot[Catalog]
 	typeCountsCache cacheSlot[TypeCounts]
@@ -175,9 +179,10 @@ func NewClient(baseURL, publicBaseURL, clientID, secret, keyID string, cacheTTL 
 	return &Client{
 		baseURL:       cleanBase,
 		publicBaseURL: cleanPublicBase,
-		httpClient:    &http.Client{Timeout: 15 * time.Second},
+		httpClient:    &http.Client{Timeout: defaultFetchTimeout},
 		signer:        signing.NewSigner(strings.TrimSpace(clientID), secret, strings.TrimSpace(keyID)),
 		cacheTTL:      cacheTTL,
+		fetchTimeout:  defaultFetchTimeout,
 		now:           time.Now,
 	}, nil
 }
@@ -200,7 +205,7 @@ func isPlaceholderSecret(secret string) bool {
 
 // DownloadPageURL builds the Portal web link for inspecting/downloading a material.
 func (c *Client) DownloadPageURL(materialID string) string {
-	return c.publicBaseURL + "/library?material=" + url.QueryEscape(materialID)
+	return c.publicBaseURL + "/library/item/" + url.PathEscape(materialID)
 }
 
 // DownloadAPIURL builds the Portal Gateway download endpoint URL for a material.
@@ -210,18 +215,18 @@ func (c *Client) DownloadAPIURL(materialID string) string {
 
 // Catalog returns the active public material catalog, cached in memory for cacheTTL.
 func (c *Client) Catalog(ctx context.Context) (Catalog, error) {
-	return getOrFetch(&c.catalogCache, c.cacheTTL, c.now, func() (Catalog, error) {
+	return getOrFetch(ctx, &c.catalogCache, c.cacheTTL, c.fetchTimeout, c.now, func(fetchCtx context.Context) (Catalog, error) {
 		var out Catalog
-		err := getSignedJSON(ctx, c, publicMaterialsPath, maxCatalogBodyBytes, &out)
+		err := getSignedJSON(fetchCtx, c, publicMaterialsPath, maxCatalogBodyBytes, &out)
 		return out, err
 	})
 }
 
 // TypeCounts returns the active public catalog material counts by type, cached for cacheTTL.
 func (c *Client) TypeCounts(ctx context.Context) (TypeCounts, error) {
-	return getOrFetch(&c.typeCountsCache, c.cacheTTL, c.now, func() (TypeCounts, error) {
+	return getOrFetch(ctx, &c.typeCountsCache, c.cacheTTL, c.fetchTimeout, c.now, func(fetchCtx context.Context) (TypeCounts, error) {
 		var out TypeCounts
-		err := getSignedJSON(ctx, c, publicTypeCountsPath, maxSmallBodyBytes, &out)
+		err := getSignedJSON(fetchCtx, c, publicTypeCountsPath, maxSmallBodyBytes, &out)
 		return out, err
 	})
 }
@@ -233,22 +238,66 @@ func (c *Client) Leaderboard(ctx context.Context) (Leaderboard, error) {
 	return out, err
 }
 
-func getOrFetch[T any](slot *cacheSlot[T], ttl time.Duration, nowFn func() time.Time, fetch func() (T, error)) (T, error) {
-	slot.mu.Lock()
-	defer slot.mu.Unlock()
-	now := nowFn()
-	if slot.hasValue && now.Before(slot.expiresAt) {
-		return slot.value, nil
-	}
-	val, err := fetch()
-	if err != nil {
+func getOrFetch[T any](
+	ctx context.Context,
+	slot *cacheSlot[T],
+	ttl time.Duration,
+	fetchTimeout time.Duration,
+	nowFn func() time.Time,
+	fetch func(context.Context) (T, error),
+) (T, error) {
+	if err := ctx.Err(); err != nil {
 		var zero T
-		return zero, err
+		return zero, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	slot.value = val
-	slot.expiresAt = now.Add(ttl)
-	slot.hasValue = true
-	return val, nil
+	slot.mu.Lock()
+	if slot.hasValue && nowFn().Before(slot.expiresAt) {
+		val := slot.value
+		slot.mu.Unlock()
+		return val, nil
+	}
+	slot.mu.Unlock()
+
+	if fetchTimeout <= 0 {
+		fetchTimeout = defaultFetchTimeout
+	}
+
+	ch := slot.group.DoChan("fetch", func() (any, error) {
+		slot.mu.Lock()
+		if slot.hasValue && nowFn().Before(slot.expiresAt) {
+			val := slot.value
+			slot.mu.Unlock()
+			return val, nil
+		}
+		slot.mu.Unlock()
+
+		fetchCtx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+		defer cancel()
+
+		val, err := fetch(fetchCtx)
+		if err != nil {
+			return nil, err
+		}
+
+		slot.mu.Lock()
+		slot.value = val
+		slot.expiresAt = nowFn().Add(ttl)
+		slot.hasValue = true
+		slot.mu.Unlock()
+		return val, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		var zero T
+		return zero, fmt.Errorf("%w: %w", ErrUnavailable, ctx.Err())
+	case res := <-ch:
+		if res.Err != nil {
+			var zero T
+			return zero, res.Err
+		}
+		return res.Val.(T), nil
+	}
 }
 
 func getSignedJSON[T any](ctx context.Context, c *Client, path string, limit int64, dst *T) error {
@@ -259,13 +308,14 @@ func getSignedJSON[T any](ctx context.Context, c *Client, path string, limit int
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	request.Header.Set("X-Request-Id", "req_"+strings.ReplaceAll(uuid.NewString(), "-", ""))
+	reqID := "req_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	request.Header.Set("X-Request-Id", reqID)
 	if err := c.signer.Sign(request); err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
@@ -275,21 +325,31 @@ func getSignedJSON[T any](ctx context.Context, c *Client, path string, limit int
 	if int64(len(raw)) > limit {
 		return fmt.Errorf("%w: response exceeds size limit", ErrInvalidResponse)
 	}
+	respReqID := strings.TrimSpace(response.Header.Get("X-Request-Id"))
+	if respReqID == "" {
+		respReqID = reqID
+	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return parseUpstreamError(response.StatusCode, raw)
+		return parseUpstreamError(response.StatusCode, respReqID, raw)
 	}
 	var envelope struct {
-		Data      T      `json:"data"`
-		RequestID string `json:"request_id"`
+		Data      json.RawMessage `json:"data"`
+		RequestID string          `json:"request_id"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidResponse, err)
 	}
-	*dst = envelope.Data
+	trimmedData := bytes.TrimSpace(envelope.Data)
+	if len(trimmedData) == 0 || bytes.Equal(trimmedData, []byte("null")) {
+		return fmt.Errorf("%w: missing or null data payload", ErrInvalidResponse)
+	}
+	if err := json.Unmarshal(trimmedData, dst); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidResponse, err)
+	}
 	return nil
 }
 
-func parseUpstreamError(status int, raw []byte) error {
+func parseUpstreamError(status int, headerReqID string, raw []byte) error {
 	var envelope struct {
 		Error struct {
 			Code    string `json:"code"`
@@ -298,16 +358,21 @@ func parseUpstreamError(status int, raw []byte) error {
 		RequestID string `json:"request_id"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err == nil && (envelope.Error.Code != "" || envelope.Error.Message != "") {
+		reqID := strings.TrimSpace(envelope.RequestID)
+		if reqID == "" {
+			reqID = strings.TrimSpace(headerReqID)
+		}
 		return &UpstreamError{
 			StatusCode: status,
 			Code:       envelope.Error.Code,
 			Message:    envelope.Error.Message,
-			RequestID:  envelope.RequestID,
+			RequestID:  reqID,
 		}
 	}
 	return &UpstreamError{
 		StatusCode: status,
 		Code:       fmt.Sprintf("HTTP_%d", status),
-		Message:    strings.TrimSpace(string(raw)),
+		Message:    http.StatusText(status),
+		RequestID:  strings.TrimSpace(headerReqID),
 	}
 }
