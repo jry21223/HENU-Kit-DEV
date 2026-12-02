@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -72,10 +73,28 @@ func (s *AliyunDownloadStore) PresignSubmissionPut(ctx context.Context, key, con
 		"Content-Type":                 contentType,
 		"x-oss-server-side-encryption": "AES256",
 	}
-	for k, v := range result.SignedHeaders {
-		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
-			headers[k] = v
+	lowerToCanonical := map[string]string{
+		"content-type":                 "Content-Type",
+		"x-oss-server-side-encryption": "x-oss-server-side-encryption",
+	}
+	signedKeys := make([]string, 0, len(result.SignedHeaders))
+	for k := range result.SignedHeaders {
+		signedKeys = append(signedKeys, k)
+	}
+	sort.Strings(signedKeys)
+	for _, k := range signedKeys {
+		v := result.SignedHeaders[k]
+		trimmedKey := strings.TrimSpace(k)
+		if trimmedKey == "" || strings.TrimSpace(v) == "" {
+			continue
 		}
+		lowerKey := strings.ToLower(trimmedKey)
+		canonicalKey, ok := lowerToCanonical[lowerKey]
+		if !ok {
+			canonicalKey = trimmedKey
+			lowerToCanonical[lowerKey] = canonicalKey
+		}
+		headers[canonicalKey] = v
 	}
 	return SignedUpload{
 		URL:       result.URL,

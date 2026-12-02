@@ -256,6 +256,20 @@ export interface DirectUploadParams {
  * Direct browser-to-OSS PUT upload using XMLHttpRequest for live upload progress.
  * Never logs or persists the short-lived presigned upload URL.
  */
+function normalizeUploadHeaders(headers: Record<string, string>): Array<[string, string]> {
+  const deduped = new Map<string, [string, string]>();
+  for (const [rawKey, rawValue] of Object.entries(headers)) {
+    const key = rawKey.trim();
+    if (!key || rawValue === undefined) continue;
+    const value = String(rawValue);
+    if (value.trim() === "") continue;
+    const lowerKey = key.toLowerCase();
+    const existing = deduped.get(lowerKey);
+    deduped.set(lowerKey, [existing ? existing[0] : key, value]);
+  }
+  return Array.from(deduped.values());
+}
+
 export function uploadFileToPresignedUrl({
   url,
   method = "PUT",
@@ -268,10 +282,8 @@ export function uploadFileToPresignedUrl({
     const xhr = new XMLHttpRequest();
     xhr.open(method, url, true);
     if (headers) {
-      for (const [key, value] of Object.entries(headers)) {
-        if (key && value !== undefined) {
-          xhr.setRequestHeader(key, value);
-        }
+      for (const [key, value] of normalizeUploadHeaders(headers)) {
+        xhr.setRequestHeader(key, value);
       }
     }
     const handleAbort = () => {
