@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -560,11 +561,17 @@ func (h *service) rejectConsoleSubmission(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "invalid submitter user id")
 		return
 	}
+	notificationReason := strings.TrimRightFunc(req.ReviewNote, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("。.！!？?；;", r)
+	})
+	if notificationReason == "" {
+		notificationReason = "审核员未提供具体说明"
+	}
 	notifTitle := "资料投稿未通过审核"
-	notifBody := fmt.Sprintf("您投稿的《%s》未通过审核：%s。修改后可在资料库重新投稿。", updated.Title, req.ReviewNote)
+	notifBody := fmt.Sprintf("您投稿的《%s》未通过审核：%s。修改后可在资料库重新投稿。", updated.Title, notificationReason)
 	if locked.Status == "pr_failed" {
 		notifTitle = "资料投稿已关闭"
-		notifBody = fmt.Sprintf("您投稿的《%s》因入库流程未完成，已由审核员关闭。驳回原因：%s。请参考驳回原因，您可以在资料库重新投稿。", updated.Title, req.ReviewNote)
+		notifBody = fmt.Sprintf("您投稿的《%s》未能完成入库，审核员已关闭这次投稿。原因：%s。您可以在资料库重新投稿。", updated.Title, notificationReason)
 	}
 	if err := enqueueNotificationTx(r.Context(), tx, "library:submission:"+updated.ID+":rejected", submitterID, "submission_rejected", notifTitle, notifBody, "/library"); err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to queue rejection notification")

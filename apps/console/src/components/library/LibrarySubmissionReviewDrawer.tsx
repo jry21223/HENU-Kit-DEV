@@ -515,7 +515,8 @@ export function LibrarySubmissionReviewDrawer({
           <Card size="small" title={isPRFailed ? "关闭投稿" : "驳回投稿"}>
             {isPRFailed && (
               <Typography.Paragraph type="secondary">
-                驳回将关闭本次投稿并通知投稿人。投稿人可重新上传，资料库会再次检查文件是否重复。
+                {`请先检查 GitHub 上是否已有这份投稿的 PR，可在上游仓库按分支名 submission/${detail.id} 查找。`}
+                如有仍开放的 PR，请先关闭，再驳回。驳回将关闭本次投稿并通知投稿人。投稿人可重新上传，资料库会再次检查文件是否重复。
               </Typography.Paragraph>
             )}
             <Form<RejectFormValues>

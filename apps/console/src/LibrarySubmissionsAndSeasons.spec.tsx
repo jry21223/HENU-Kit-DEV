@@ -373,9 +373,25 @@ describe("LibraryPage submission review & contribution season management", () =>
     expect(await within(retryDrawer).findByText("已重新触发 GitHub PR 创建")).toBeTruthy();
   }, 15000);
 
-  it("rejects a failed PR submission after validating the reason and retrying a failed request", async () => {
+  it.each([
+    {
+      failure: "service unavailable",
+      status: 503,
+      code: "DEPENDENCY_UNAVAILABLE",
+      notice: "暂时无法确认驳回结果，请稍后重试。",
+      retryVersion: 3,
+    },
+    {
+      failure: "version conflict",
+      status: 409,
+      code: "SUBMISSION_VERSION_CONFLICT",
+      notice: "此次驳回未完成，请核对最新投稿状态后再操作。",
+      retryVersion: 4,
+    },
+  ])("rejects a failed PR submission after $failure", async ({ status, code, notice, retryVersion }) => {
     let submission = { ...sampleFailedPRItem };
     const rejectCalls: { body: unknown; key: string | null }[] = [];
+    let listRequests = 0;
     const detailPath = `/api/v1/library/submissions/${submission.id}`;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -399,6 +415,7 @@ describe("LibraryPage submission review & contribution season management", () =>
         });
       }
       if (pathname === "/api/v1/library/submissions") {
+        listRequests++;
         return jsonResponse({ data: { submissions: [submission] }, request_id: "req_submissions" });
       }
       if (pathname === detailPath) return jsonResponse({ data: submission, request_id: "req_detail" });
@@ -406,12 +423,13 @@ describe("LibraryPage submission review & contribution season management", () =>
         const body = JSON.parse(String(init.body)) as { version: number; review_note: string };
         rejectCalls.push({ body, key: new Headers(init.headers).get("Idempotency-Key") });
         if (rejectCalls.length === 1) {
+          submission = { ...submission, version: retryVersion };
           return jsonResponse({
-            error: { code: "DEPENDENCY_UNAVAILABLE", message: "database is unavailable" },
-            request_id: "req_unavailable",
-          }, 503);
+            error: { code, message: "Reject request failed" },
+            request_id: "req_reject_failed",
+          }, status);
         }
-        submission = { ...submission, status: "rejected", version: 4, review_note: body.review_note };
+        submission = { ...submission, status: "rejected", version: body.version + 1, review_note: body.review_note };
         return jsonResponse({ data: submission, request_id: "req_rejected" });
       }
       return jsonResponse({}, 404);
@@ -424,6 +442,8 @@ describe("LibraryPage submission review & contribution season management", () =>
     const drawer = within(title.closest<HTMLElement>('[role="dialog"]')!);
     expect(drawer.queryByText("重试创建 PR")).toBeTruthy();
     expect(drawer.queryByText(/投稿人可重新上传，资料库会再次检查文件是否重复/)).toBeTruthy();
+    const upstreamHint = drawer.getByText(/请先检查 GitHub.*如有仍开放的 PR，请先关闭，再驳回/);
+    expect(upstreamHint.textContent).toContain(`submission/${submission.id}`);
     const reject = drawer.getByText("驳回并释放稿件").closest("button")!;
 
     fireEvent.click(reject);
@@ -433,7 +453,11 @@ describe("LibraryPage submission review & contribution season management", () =>
     const reason = "请核对公开授权后重新投稿";
     fireEvent.change(drawer.getByLabelText(/驳回原因/), { target: { value: reason } });
     fireEvent.click(reject);
-    expect(await drawer.findByText("暂时无法确认驳回结果，请稍后重试。")).toBeTruthy();
+    expect(await screen.findByText(notice)).toBeTruthy();
+    if (status === 409) {
+      await waitFor(() => expect(listRequests).toBe(2));
+    }
+    expect(await drawer.findByText(`v${retryVersion}`)).toBeTruthy();
     expect(drawer.getByText("PR 失败")).toBeTruthy();
     expect(drawer.getByLabelText(/驳回原因/)).toHaveProperty("value", reason);
     expect(rejectCalls[0].body).toEqual({ version: 3, review_note: reason });
@@ -442,10 +466,17 @@ describe("LibraryPage submission review & contribution season management", () =>
     fireEvent.click(reject);
     expect(await drawer.findByText("已驳回投稿，将通过站内通知告知投稿人。")).toBeTruthy();
     expect(drawer.getByText("已驳回")).toBeTruthy();
-    expect(drawer.getByText("v4")).toBeTruthy();
+    expect(drawer.getByText(`v${retryVersion + 1}`)).toBeTruthy();
     expect(drawer.queryByText("重试创建 PR")).toBeNull();
     expect(drawer.queryByText("驳回并释放稿件")).toBeNull();
-    expect(rejectCalls).toEqual([rejectCalls[0], rejectCalls[0]]);
+    expect(rejectCalls).toHaveLength(2);
+    expect(rejectCalls[1].body).toEqual({ version: retryVersion, review_note: reason });
+    if (status === 409) {
+      expect(rejectCalls[1].key).toBeTruthy();
+      expect(rejectCalls[1].key).not.toBe(rejectCalls[0].key);
+    } else {
+      expect(rejectCalls[1].key).toBe(rejectCalls[0].key);
+    }
   }, 15000);
 
   it("gates submission & season actions for library.read-only operator and renders active season published summary", async () => {

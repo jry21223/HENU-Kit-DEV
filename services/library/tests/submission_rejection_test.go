@@ -115,7 +115,7 @@ func TestRejectFailedSubmissionAllowsSameFileToBeResubmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if notificationTitle != "资料投稿已关闭" || !strings.Contains(notificationBody, reason) ||
-		!strings.Contains(notificationBody, "入库流程未完成") || !strings.Contains(notificationBody, "重新投稿") {
+		!strings.Contains(notificationBody, "未能完成入库") || !strings.Contains(notificationBody, "重新投稿") {
 		t.Fatalf("unexpected submitter notification: %q (%q)", notificationTitle, notificationBody)
 	}
 
@@ -132,6 +132,66 @@ func TestRejectFailedSubmissionAllowsSameFileToBeResubmitted(t *testing.T) {
 			resp := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost, "/api/v1/console/submissions/"+nextID+"/reject",
 				[]byte(`{"version":2,"review_note":"请重新核对"}`), "reject-"+status, now)
 			expectResponse(resp, http.StatusConflict, "SUBMISSION_INVALID_STATE")
+		})
+	}
+}
+
+func TestSubmissionRejectionNotificationPunctuation(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	server, pool, _, _ := newSubmissionTestEnv(t, &now, nil)
+	student, reviewer := uuid.NewString(), uuid.NewString()
+	const pendingBody = "您投稿的《复习笔记》未通过审核：请核对授权。修改后可在资料库重新投稿。"
+	const failedBody = "您投稿的《复习笔记》未能完成入库，审核员已关闭这次投稿。原因：请核对授权。您可以在资料库重新投稿。"
+
+	for _, tc := range []struct {
+		name, status, reason, wantBody string
+	}{
+		{"pending_with_punctuation", "pending_review", "请核对授权。", pendingBody},
+		{"pending_without_punctuation", "pending_review", "请核对授权", pendingBody},
+		{"failed_with_punctuation", "pr_failed", "请核对授权？　;!。", failedBody},
+		{"failed_without_punctuation", "pr_failed", "请核对授权", failedBody},
+		{"pending_punctuation_only", "pending_review", "。。。", "您投稿的《复习笔记》未通过审核：审核员未提供具体说明。修改后可在资料库重新投稿。"},
+		{"failed_punctuation_only", "pr_failed", "。。。", "您投稿的《复习笔记》未能完成入库，审核员已关闭这次投稿。原因：审核员未提供具体说明。您可以在资料库重新投稿。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.NewString()
+			_, err := pool.Exec(context.Background(), `
+				INSERT INTO library_submissions (
+					id, submitter_user_id, status, subject, material_type, title,
+					proposed_filename, original_filename, content_type, byte_size, sha256,
+					oss_object_key, attribution_mode, attribution_role, source_type,
+					source_note, license_status, no_pii_confirmed, copyright_confirmed
+				) VALUES (
+					$1, $2, $3, '数据结构', 'note', '复习笔记',
+					'notes.pdf', 'notes.pdf', 'application/pdf', 1024, $4,
+					$5, 'anonymous', 'author', 'personal-note', '个人整理',
+					'learning-reference', true, true
+				)
+			`, id, student, tc.status, sha256Of([]byte(id)), "submissions/pending/"+id+"/notes.pdf")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			body := []byte(fmt.Sprintf(`{"version":1,"review_note":%q}`, tc.reason))
+			resp := sendConsoleSub(t, server.URL, reviewer, "library.review", http.MethodPost,
+				"/api/v1/console/submissions/"+id+"/reject", body, "reject-"+tc.name, now)
+			env, code := decodeEnvelope(t, resp)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("reject status = %d, code = %q", resp.StatusCode, code)
+			}
+			if note := env["data"].(map[string]any)["review_note"]; note != tc.reason {
+				t.Fatalf("saved review note = %q, want %q", note, tc.reason)
+			}
+
+			var notification string
+			if err := pool.QueryRow(context.Background(), `
+				SELECT body FROM library_notification_outbox WHERE source_event_id = $1
+			`, "library:submission:"+id+":rejected").Scan(&notification); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(notification, "。。") || notification != tc.wantBody {
+				t.Fatalf("notification = %q, want %q", notification, tc.wantBody)
+			}
 		})
 	}
 }
