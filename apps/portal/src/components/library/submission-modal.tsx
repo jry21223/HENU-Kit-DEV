@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Combobox } from "@/components/ui/combobox";
 import {
   Dialog,
   DialogContent,
@@ -9,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Select, type SelectOption } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   createLibrarySubmissionUploadIntent,
@@ -61,9 +63,19 @@ export interface SubmissionModalProps {
 
 type UploadStep = "idle" | "hashing" | "intent" | "uploading" | "finalizing" | "done";
 
-const MATERIAL_TYPE_ENTRIES = Object.entries(MATERIAL_TYPES) as Array<
-  [MaterialType, { name: string }]
->;
+const MATERIAL_TYPE_OPTIONS: readonly SelectOption[] = (
+  Object.entries(MATERIAL_TYPES) as Array<[MaterialType, { name: string }]>
+).map(([key, meta]) => ({ value: key, label: meta.name }));
+
+const ATTRIBUTION_MODE_OPTIONS: readonly SelectOption[] = [
+  { value: "named", label: "实名署名（在资料页与榜单展示）" },
+  { value: "anonymous", label: "匿名投稿（榜单展示为「匿名同学 #xxxx」）" },
+];
+
+const ATTRIBUTION_ROLE_OPTIONS: readonly SelectOption[] = [
+  { value: "collector", label: "整理收集" },
+  { value: "author", label: "原创作者" },
+];
 
 function safeGithubPrUrl(raw?: string | null): string | null {
   if (!raw) return null;
@@ -87,6 +99,10 @@ export default function SubmissionModal({
   onSessionResolved,
   onOpenChange,
 }: SubmissionModalProps) {
+  const subjectOptions = useMemo<SelectOption[]>(
+    () => subjects.map((item) => ({ value: item, label: item })),
+    [subjects]
+  );
   // Upload form state
   const [file, setFile] = useState<File | null>(null);
   const [subject, setSubject] = useState("");
@@ -515,24 +531,20 @@ export default function SubmissionModal({
                       >
                         课程名称（必填）
                       </label>
-                      <input
+                      <Combobox
                         id="submission-subject"
-                        type="text"
-                        list="library-submission-subjects"
+                        allowCustomValue
+                        customValuePrefix="使用新课程："
                         value={subject}
                         disabled={isBusy}
-                        onChange={(e) => {
-                          setSubject(e.target.value);
+                        options={subjectOptions}
+                        onValueChange={(next) => {
+                          setSubject(next);
                           resetAttemptKeys();
                         }}
                         placeholder="如：高等数学 / 数据结构"
-                        className="min-h-11 w-full border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-ink"
+                        emptyMessage="无匹配课程，可直接输入新课程名"
                       />
-                      <datalist id="library-submission-subjects">
-                        {subjects.map((item) => (
-                          <option key={item} value={item} />
-                        ))}
-                      </datalist>
                     </div>
 
                     <div>
@@ -542,26 +554,21 @@ export default function SubmissionModal({
                       >
                         资料类型（必填）
                       </label>
-                      <select
+                      <Select
                         id="submission-type"
                         value={materialType}
                         disabled={isBusy}
-                        onChange={(e) => {
-                          const next = e.target.value as MaterialType;
+                        options={MATERIAL_TYPE_OPTIONS}
+                        onValueChange={(nextValue) => {
+                          const next = nextValue as MaterialType;
                           setMaterialType(next);
                           if (next === "textbook") {
                             setLicenseStatus("authorized-redistribution");
                           }
                           resetAttemptKeys();
                         }}
-                        className="min-h-11 w-full border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-ink"
-                      >
-                        {MATERIAL_TYPE_ENTRIES.map(([key, meta]) => (
-                          <option key={key} value={key}>
-                            {meta.name}
-                          </option>
-                        ))}
-                      </select>
+                        triggerClassName="border-line bg-paper text-sm"
+                      />
                     </div>
                   </div>
 
@@ -641,22 +648,17 @@ export default function SubmissionModal({
                       >
                         资料来源类别（必填）
                       </label>
-                      <select
+                      <Select
                         id="submission-source-type"
                         value={sourceType}
                         disabled={isBusy}
-                        onChange={(e) => {
-                          setSourceType(e.target.value as LibrarySubmissionSourceType);
+                        options={SUBMISSION_SOURCE_TYPE_OPTIONS}
+                        onValueChange={(nextValue) => {
+                          setSourceType(nextValue as LibrarySubmissionSourceType);
                           resetAttemptKeys();
                         }}
-                        className="min-h-11 w-full border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-ink"
-                      >
-                        {SUBMISSION_SOURCE_TYPE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                        triggerClassName="border-line bg-paper text-sm"
+                      />
                     </div>
 
                     <div>
@@ -666,22 +668,17 @@ export default function SubmissionModal({
                       >
                         分享授权边界（必填）
                       </label>
-                      <select
+                      <Select
                         id="submission-license-status"
                         value={licenseStatus}
                         disabled={isBusy}
-                        onChange={(e) => {
-                          setLicenseStatus(e.target.value as LibrarySubmissionLicenseStatus);
+                        options={SUBMISSION_LICENSE_STATUS_OPTIONS}
+                        onValueChange={(nextValue) => {
+                          setLicenseStatus(nextValue as LibrarySubmissionLicenseStatus);
                           resetAttemptKeys();
                         }}
-                        className="min-h-11 w-full border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-ink"
-                      >
-                        {SUBMISSION_LICENSE_STATUS_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                        triggerClassName="border-line bg-paper text-sm"
+                      />
                     </div>
                   </div>
 
@@ -727,21 +724,19 @@ export default function SubmissionModal({
                         >
                           署名方式
                         </label>
-                        <select
+                        <Select
                           id="submission-attribution-mode"
                           value={attributionMode}
                           disabled={isBusy}
-                          onChange={(e) => {
+                          options={ATTRIBUTION_MODE_OPTIONS}
+                          onValueChange={(nextValue) => {
                             setAttributionMode(
-                              e.target.value as LibrarySubmissionAttributionMode
+                              nextValue as LibrarySubmissionAttributionMode
                             );
                             resetAttemptKeys();
                           }}
-                          className="min-h-11 w-full border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-ink"
-                        >
-                          <option value="named">实名署名（在资料页与榜单展示）</option>
-                          <option value="anonymous">匿名投稿（榜单展示为「匿名同学 #xxxx」）</option>
-                        </select>
+                          triggerClassName="border-line bg-paper text-sm"
+                        />
                       </div>
                       <div>
                         <label
@@ -750,21 +745,19 @@ export default function SubmissionModal({
                         >
                           贡献角色
                         </label>
-                        <select
+                        <Select
                           id="submission-attribution-role"
                           value={attributionRole}
                           disabled={isBusy}
-                          onChange={(e) => {
+                          options={ATTRIBUTION_ROLE_OPTIONS}
+                          onValueChange={(nextValue) => {
                             setAttributionRole(
-                              e.target.value as LibrarySubmissionAttributionRole
+                              nextValue as LibrarySubmissionAttributionRole
                             );
                             resetAttemptKeys();
                           }}
-                          className="min-h-11 w-full border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-ink"
-                        >
-                          <option value="collector">整理收集</option>
-                          <option value="author">原创作者</option>
-                        </select>
+                          triggerClassName="border-line bg-paper text-sm"
+                        />
                       </div>
                     </div>
 

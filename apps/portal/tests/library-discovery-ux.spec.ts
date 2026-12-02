@@ -116,7 +116,17 @@ test("390px Library search and filters are reachable on arrival and preserve own
   await search.focus();
   await page.keyboard.press("Tab");
   await expect(subject).toBeFocused();
-  await subject.selectOption("C++");
+  await subject.click();
+  const subjectSearch = page.getByRole("searchbox", { name: "搜索科目…" });
+  await expect(subjectSearch).toBeFocused();
+  await subjectSearch.fill("不存在的科目");
+  await expect(page.getByText("无匹配科目", { exact: true })).toBeVisible();
+  await subjectSearch.fill("c++");
+  const cppOption = page.getByRole("option", { name: /C\+\+/ });
+  await expect(cppOption).toContainText("1");
+  await page.keyboard.press("Enter");
+  await expect(subject).toHaveAttribute("data-value", "C++");
+  await expect(subject).toContainText("C++");
   await textbooks.click();
   await expect(textbooks).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: "C++PrimerPlus第6版", exact: true })).toBeVisible();

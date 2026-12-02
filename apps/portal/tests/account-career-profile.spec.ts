@@ -63,7 +63,8 @@ test("account profile page renders the career profile and saves the full replace
   await expect(page.getByLabel("目标岗位 / 方向（≤500 字）")).toHaveValue("后端开发");
   await expect(page.getByLabel("技术栈关键词（≤1000 字）")).toHaveValue("go,postgres");
   await expect(page.getByLabel("目标城市（≤500 字）")).toHaveValue("郑州");
-  await expect(page.getByLabel("求职类型")).toHaveValue("daily_intern");
+  await expect(page.getByLabel("求职类型")).toHaveAttribute("data-value", "daily_intern");
+  await expect(page.getByLabel("求职类型")).toContainText("日常实习");
   await expect(page.getByLabel("毕业年份（选填）")).toHaveValue("2027");
   await expect(page.getByLabel("经历摘要（≤4000 字）")).toHaveValue("校内项目经历");
   await expect(page.getByLabel("扫描结果邮件通知")).toBeChecked();

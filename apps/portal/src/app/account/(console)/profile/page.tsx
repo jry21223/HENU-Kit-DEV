@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccountConsoleUnauthorizedHandler } from "@/components/account/account-console-session";
 import { useReveal } from "@/components/account/use-reveal";
 import { CareerResumeUpload, CareerResumeSummary, type UploadState, type SuificationState } from "@/components/account/career-resume-panel";
+import { Select } from "@/components/ui/select";
 import {
   createCareerResumeExtraction,
   createCareerResumeSuification,
@@ -492,18 +493,13 @@ export default function CareerProfilePage() {
                     <label htmlFor="career-job-type" className="mb-1 block font-mono text-xs text-ink/60">
                       求职类型
                     </label>
-                    <select
+                    <Select
                       id="career-job-type"
+                      variant="underline"
                       value={form.job_type}
-                      onChange={(e) => setField({ job_type: e.target.value as CareerJobType })}
-                      className="min-h-11 w-full border-b border-ink/30 bg-paper py-2 font-mono text-sm outline-none focus:border-ink"
-                    >
-                      {JOB_TYPE_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(next) => setField({ job_type: next as CareerJobType })}
+                      options={JOB_TYPE_OPTIONS}
+                    />
                   </div>
                   <div>
                     <label htmlFor="career-graduation-year" className="mb-1 block font-mono text-xs text-ink/60">

@@ -9,6 +9,12 @@ const DialogTrigger = DialogPrimitive.Trigger;
 const DialogPortal = DialogPrimitive.Portal;
 const DialogClose = DialogPrimitive.Close;
 
+const DialogPopoverHostContext = React.createContext<HTMLDivElement | null>(null);
+
+export function useDialogPopoverHost(): HTMLDivElement | null {
+  return React.useContext(DialogPopoverHostContext);
+}
+
 const DialogOverlay = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
@@ -27,27 +33,47 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "fixed top-1/2 left-1/2 z-50 max-h-[88vh] w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-ink bg-paper p-6 text-ink shadow-lg outline-none",
-        className
-      )}
-      {...props}
-    >
-      {children}
-      <DialogPrimitive.Close
-        aria-label="关闭窗口"
-        className="absolute top-3 right-3 inline-flex size-11 items-center justify-center border border-transparent font-mono text-sm text-ink/60 transition-colors hover:border-ink/30 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+>(({ className, children, onEscapeKeyDown, ...props }, ref) => {
+  const [popoverHost, setPopoverHost] = React.useState<HTMLDivElement | null>(null);
+
+  return (
+    <DialogPortal>
+      <DialogOverlay />
+      <DialogPrimitive.Content
+        ref={ref}
+        onEscapeKeyDown={(event) => {
+          if (
+            typeof document !== "undefined" &&
+            document.querySelector('[data-portal-select-popover="true"]')
+          ) {
+            event.preventDefault();
+            return;
+          }
+          onEscapeKeyDown?.(event);
+        }}
+        className={cn(
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[88vh] w-[min(92vw,34rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-visible border border-ink bg-paper p-6 text-ink shadow-lg outline-none",
+          className
+        )}
+        {...props}
       >
-        ✕
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPortal>
-));
+        <DialogPopoverHostContext.Provider value={popoverHost}>
+          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        </DialogPopoverHostContext.Provider>
+        <div
+          ref={setPopoverHost}
+          className="pointer-events-none absolute inset-0 z-60 overflow-visible"
+        />
+        <DialogPrimitive.Close
+          aria-label="关闭窗口"
+          className="absolute top-3 right-3 inline-flex size-11 items-center justify-center border border-transparent font-mono text-sm text-ink/60 transition-colors hover:border-ink/30 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          ✕
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPortal>
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

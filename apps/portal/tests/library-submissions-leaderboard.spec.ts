@@ -677,3 +677,77 @@ test("account notifications renders safe internal action_href and rejects off-si
   const box = await actionLinks.first().boundingBox();
   expect(box?.height).toBeGreaterThanOrEqual(44);
 });
+
+test("custom paper-ink Select and Combobox work cleanly on /library and inside SubmissionModal without clipping or closing the dialog on Escape", async ({
+  page,
+}) => {
+  await mockCatalog(page);
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(SESSION) })
+  );
+  await page.route("**/api/v1/library/leaderboard", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(LEADERBOARD_RESPONSE) })
+  );
+
+  await page.goto("/library");
+  await expect(page.locator("select")).toHaveCount(0);
+  await expect(page.locator("datalist")).toHaveCount(0);
+
+  // 1) /library subject searchable combobox: Escape closes popover and returns focus; ArrowDown + Enter selects
+  const subjectTrigger = page.getByRole("combobox", { name: "按科目筛选" });
+  await subjectTrigger.click();
+  const subjectSearch = page.getByRole("searchbox", { name: "搜索科目…" });
+  await expect(subjectSearch).toBeFocused();
+  await expect(page.getByRole("option", { name: /全部科目/ })).toContainText("2");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(subjectTrigger).toBeFocused();
+
+  await subjectTrigger.click();
+  await subjectSearch.fill("数据");
+  await expect(page.getByRole("option", { name: /数据结构/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(subjectTrigger).toHaveAttribute("data-value", "数据结构");
+  await expect(page.getByRole("link", { name: /期末真题汇编/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /极限与连续整理笔记/ })).toHaveCount(0);
+
+  // 2) SubmissionModal inside Radix Dialog: zero native select/datalist, Escape closes only popover, clicks select options cleanly
+  await page.getByRole("button", { name: "我要投稿 +" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("select")).toHaveCount(0);
+  await expect(dialog.locator("datalist")).toHaveCount(0);
+
+  const typeTrigger = dialog.locator("#submission-type");
+  await typeTrigger.click();
+  const typeListbox = page.getByRole("listbox");
+  await expect(typeListbox).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(typeListbox).toHaveCount(0);
+  // Dialog stays open after Escape dismissed the dropdown!
+  await expect(dialog).toBeVisible();
+
+  await typeTrigger.click();
+  await page.getByRole("option", { name: "电子版教材", exact: true }).click();
+  await expect(typeTrigger).toHaveAttribute("data-value", "textbook");
+  await expect(dialog.locator("#submission-license-status")).toHaveAttribute(
+    "data-value",
+    "authorized-redistribution"
+  );
+  await expect(dialog).toContainText("电子版教材合规提醒");
+
+  // 3) Subject editable Combobox (allowCustomValue): pick existing suggestion, then type brand-new subject + Escape safety
+  const subjectInput = dialog.locator("#submission-subject");
+  await subjectInput.click();
+  await expect(page.getByRole("option", { name: "数据结构", exact: true })).toBeVisible();
+  await page.getByRole("option", { name: "数据结构", exact: true }).click();
+  await expect(subjectInput).toHaveValue("数据结构");
+
+  await subjectInput.fill("离散数学");
+  const customOpt = page.getByRole("option", { name: /使用新课程：「离散数学」/ });
+  await expect(customOpt).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(customOpt).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(subjectInput).toHaveValue("离散数学");
+});

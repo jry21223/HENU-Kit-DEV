@@ -1,6 +1,6 @@
 "use client";
 
-import { Select } from "@/components/ui/select";
+import { Select, type SelectOption } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { matchesSearchText } from "@/lib/search-text";
 
@@ -20,6 +20,11 @@ import { INSET_FOCUS_RING, revealKeyboardFocus } from "@/lib/navigation/scroller
 // Like Library, retain only view state in this tab; owner data is always reread.
 // Effects never run on the server, and a new document starts at all campuses.
 let rememberedCampus: CampusKey | "all" = "all";
+
+const FOOD_ORDER_OPTIONS: readonly SelectOption[] = [
+  { value: "default", label: "默认" },
+  { value: "latest", label: "最新发布" },
+];
 
 export default function FoodBoardPage() {
   const { posts, loadState, error, requestId, load } = useFoodPosts();
@@ -131,10 +136,12 @@ export default function FoodBoardPage() {
             </label>
             <label className="flex shrink-0 flex-col gap-1 text-xs text-ink/70">
               <span className="sr-only md:not-sr-only">排序</span>
-              <Select value={order} onChange={(event) => setOrder(event.target.value)}>
-                <option value="default">默认</option>
-                <option value="latest">最新发布</option>
-              </Select>
+              <Select
+                value={order}
+                onValueChange={setOrder}
+                options={FOOD_ORDER_OPTIONS}
+                className="w-auto min-w-28"
+              />
             </label>
           </div>
           {/* 失败时只由下方 ErrorBanner 说明，这里不再挂着“还在同步”。 */}
