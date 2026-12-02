@@ -207,6 +207,42 @@ func (f *fakeLibrary) Operation(_ context.Context, actor, _, key string) (json.R
 	f.actor, f.key = actor, key
 	return f.result, nil
 }
+func (f *fakeLibrary) ListSubmissions(_ context.Context, actor, _ string, _ int) (json.RawMessage, error) {
+	f.actor = actor
+	return json.RawMessage(`{"submissions":[]}`), nil
+}
+func (f *fakeLibrary) GetSubmission(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
+func (f *fakeLibrary) CreateSubmissionDownloadGrant(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
+func (f *fakeLibrary) ApproveSubmission(_ context.Context, actor, _, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) RejectSubmission(_ context.Context, actor, _, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) RetrySubmissionPR(_ context.Context, actor, _, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) ListContributionSeasons(_ context.Context, actor string) (json.RawMessage, error) {
+	f.actor = actor
+	return json.RawMessage(`{"seasons":[]}`), nil
+}
+func (f *fakeLibrary) CreateContributionSeason(_ context.Context, actor, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) UpdateContributionSeason(_ context.Context, actor, _, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
 
 func (f *fakeNotice) Snapshot(_ context.Context, actor string) (json.RawMessage, error) {
 	f.actor = actor

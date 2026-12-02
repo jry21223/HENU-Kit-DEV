@@ -2,14 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  fetchLibraryLeaderboard,
   fetchLibraryMaterials,
+  fetchSession,
   portalErrorRequestId,
 } from "@/lib/api/client";
+import type { PortalSession, PublicLibraryLeaderboardData } from "@/lib/api/types";
 import type { Material } from "@/lib/library/mock";
 import { rememberLibraryMaterials, toMaterial } from "@/lib/library/gateway";
 import { MATERIAL_TYPES, type MaterialType } from "@/lib/library/material-types";
 import { readableMaterialTitle } from "@/lib/library/material-title";
+import ContributorStrip from "@/components/library/contributor-strip";
+import LeaderboardDrawer from "@/components/library/leaderboard-drawer";
 import MaterialCard from "@/components/library/material-card";
+import SubmissionModal from "@/components/library/submission-modal";
 import SubHero from "@/components/site-hero/sub-hero";
 import { SceneBooks } from "@/components/site-hero/scenes";
 import { useReveal } from "@/components/account/use-reveal";
@@ -43,6 +49,12 @@ export default function LibraryHomePage() {
   const [statistics, setStatistics] = useState<LibraryStatistics | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [leaderboard, setLeaderboard] = useState<PublicLibraryLeaderboardData | null>(null);
+  const [leaderboardState, setLeaderboardState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [session, setSession] = useState<PortalSession | null | undefined>(undefined);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [submitModalOpen, setSubmitModalOpen] = useState(false);
+  const [submitTab, setSubmitTab] = useState<"upload" | "mine">("upload");
   const filtersRef = useRef<HTMLDivElement>(null);
   useReveal();
   useScrollRestoration(loadState === "ready");
@@ -82,10 +94,28 @@ export default function LibraryHomePage() {
     }
   }, []);
 
+  const loadLeaderboard = useCallback(async () => {
+    setLeaderboardState("loading");
+    try {
+      const resp = await fetchLibraryLeaderboard();
+      setLeaderboard(resp.data);
+      setLeaderboardState("ready");
+    } catch {
+      setLeaderboard(null);
+      setLeaderboardState("unavailable");
+    }
+  }, []);
+
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
+    const timer = window.setTimeout(() => {
+      void load();
+      void loadLeaderboard();
+      void fetchSession()
+        .then((resolved) => setSession(resolved))
+        .catch(() => setSession(null));
+    }, 0);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, loadLeaderboard]);
 
   const subjects = useMemo(
     () => Array.from(new Set(materials.map((m) => m.subject))),
@@ -139,15 +169,30 @@ export default function LibraryHomePage() {
         compactOnMobile
       />
 
-      <div className="mx-auto max-w-site px-5 py-6 md:px-8 lg:py-10">
+      <div className="mx-auto max-w-site px-5 py-2 md:px-8 md:py-6 lg:py-10">
         {loadState === "error" && error && (
           <ErrorBanner
             message={error.message}
             requestId={error.requestId}
             onRetry={() => void load()}
-            className="mb-6"
+            className="mb-4 md:mb-6"
           />
         )}
+
+        <ContributorStrip
+          leaderboard={leaderboard}
+          leaderboardState={leaderboardState}
+          isSignedIn={Boolean(session)}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenSubmit={() => {
+            setSubmitTab("upload");
+            setSubmitModalOpen(true);
+          }}
+          onOpenMySubmissions={() => {
+            setSubmitTab("mine");
+            setSubmitModalOpen(true);
+          }}
+        />
 
         {/* 搜索 + 筛选行 */}
         <div
@@ -156,11 +201,11 @@ export default function LibraryHomePage() {
           role="search"
           aria-label="资料搜索与筛选"
           tabIndex={-1}
-          className="space-y-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring"
+          className="space-y-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring md:space-y-4"
         >
           <div className="flex max-w-3xl items-end gap-3">
             <div className="min-w-0 flex-1">
-              <label htmlFor="library-query" className="mb-1 block font-mono text-xs text-ink/70">搜索资料</label>
+              <label htmlFor="library-query" className="mb-0.5 block font-mono text-xs text-ink/70 md:mb-1">搜索资料</label>
               <input
                 id="library-query"
                 type="search"
@@ -171,7 +216,7 @@ export default function LibraryHomePage() {
               />
             </div>
             <div className="max-w-[45%]">
-              <label htmlFor="library-subject" className="mb-1 block font-mono text-xs text-ink/70">科目</label>
+              <label htmlFor="library-subject" className="mb-0.5 block font-mono text-xs text-ink/70 md:mb-1">科目</label>
               <select
                 id="library-subject"
                 aria-label="按科目筛选"
@@ -187,7 +232,7 @@ export default function LibraryHomePage() {
             </div>
           </div>
           {/* 公开目录只收免费资料（契约 price 恒为 0），不提供价格筛选。 */}
-          <div role="group" aria-label="资料类型" className="flex flex-wrap gap-2">
+          <div role="group" aria-label="资料类型" className="flex flex-wrap gap-1.5 md:gap-2">
             {(["all", ...TYPE_KEYS] as const).map((t) => (
               <button
                 key={t}
@@ -195,7 +240,7 @@ export default function LibraryHomePage() {
                 onClick={() => changeFilters({ type: t })}
                 aria-pressed={type === t}
                 className={cn(
-                  "min-h-11 min-w-11 border px-3 py-1.5 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring",
+                  "min-h-11 min-w-11 border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3 md:py-1.5",
                   type === t ? "border-ink bg-ink text-paper" : "border-line text-ink/60 hover:border-ink/40"
                 )}
               >
@@ -206,7 +251,7 @@ export default function LibraryHomePage() {
         </div>
 
         {/* 书架网格 */}
-        <div data-enter className="mt-4 md:mt-8">
+        <div data-enter className="mt-2 md:mt-8">
           {loadState === "loading" ? (
             <LoadingBlock label="加载资料" />
           ) : loadState === "error" ? null : items.length === 0 ? (
@@ -216,10 +261,10 @@ export default function LibraryHomePage() {
             />
           ) : (
             <>
-              <p role="status" className="mb-3 font-mono text-xs text-ink/60">
+              <p role="status" className="mb-1.5 font-mono text-xs text-ink/60 md:mb-3">
                 已显示 {Math.min(visibleCount, items.length)} / {items.length} 份
               </p>
-              <div className="grid gap-3 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
+              <div className="grid gap-2 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
                 {items.slice(0, visibleCount).map((m) => (
                   <MaterialCard key={m.id} material={m} />
                 ))}
@@ -237,6 +282,29 @@ export default function LibraryHomePage() {
           )}
         </div>
       </div>
+
+      <LeaderboardDrawer
+        open={leaderboardOpen}
+        onOpenChange={setLeaderboardOpen}
+        leaderboard={leaderboard}
+        leaderboardState={leaderboardState}
+        onRetry={() => void loadLeaderboard()}
+        onStartSubmit={() => {
+          setLeaderboardOpen(false);
+          setSubmitTab("upload");
+          setSubmitModalOpen(true);
+        }}
+      />
+
+      <SubmissionModal
+        open={submitModalOpen}
+        activeTab={submitTab}
+        onTabChange={setSubmitTab}
+        subjects={subjects}
+        session={session}
+        onSessionResolved={setSession}
+        onOpenChange={setSubmitModalOpen}
+      />
     </main>
   );
 }

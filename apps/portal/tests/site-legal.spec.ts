@@ -61,7 +61,7 @@ for (const doc of [
     for (const section of doc.sections) {
       await expect(page.getByRole("heading", { level: 2, name: section })).toBeVisible();
     }
-    await expect(page.locator("main")).toContainText("最近更新：2026 年 11 月 25 日");
+    await expect(page.locator("main")).toContainText("最近更新：2026 年 11 月 28 日");
     await expect(page.locator("main")).toContainText("非河南大学官方");
   });
 }
@@ -88,6 +88,21 @@ test("the user agreement reflects Campus Mutual Aid rules and no online custody"
   await expect(main).toContainText("双方同意后的联系方式交换");
   await expect(main).toContainText("不提供在线支付或资金托管");
   await expect(main).toContainText("线下交接与结算由双方自行核实");
+});
+
+test("the privacy policy and user agreement reflect Library submissions and contributor leaderboard", async ({ page }) => {
+  await page.goto("/privacy");
+  const privacyMain = page.locator("main");
+  await expect(page.getByRole("heading", { level: 3, name: "资料库" })).toBeVisible();
+  await expect(privacyMain).toContainText("SHA-256 摘要");
+  await expect(privacyMain).toContainText("匿名同学 #xxxx");
+  await expect(privacyMain).toContainText("站内通知私密联系领奖");
+
+  await page.goto("/terms");
+  const termsMain = page.locator("main");
+  await expect(termsMain).toContainText("单个文件不超过 100 MB");
+  await expect(termsMain).toContainText("电子版教材");
+  await expect(termsMain).toContainText("对应的贡献分值将同步扣减");
 });
 
 /** DESIGN_SYSTEM §1 的完整声明；§16 要求首页首屏出现它，页脚只放短版。 */

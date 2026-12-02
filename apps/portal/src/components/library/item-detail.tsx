@@ -11,6 +11,7 @@ import Collapse from "@/components/ui/collapse";
 import { useReveal } from "@/components/account/use-reveal";
 import { LibraryLoading, LibraryNotFound, LibraryUnavailable } from "@/components/library/material-states";
 import { useMaterialDetail } from "@/lib/library/use-material-detail";
+import { hasNonEmptyAttribution } from "@/lib/library/submissions";
 import MaterialDownloadButton from "@/components/library/material-download-button";
 import { useDocumentTitle } from "@/components/use-document-title";
 
@@ -75,6 +76,20 @@ export default function ItemDetail({ id }: { id: string }) {
             {` · ↓ ${material.downloads}`}
             {material.favs !== undefined ? ` · 收藏 ${material.favs}` : ""}
           </p>
+          {hasNonEmptyAttribution(material.attribution) && (
+            <div
+              data-enter
+              data-library-attribution
+              className="mt-4 max-w-xl border-l-2 border-ink/40 pl-3.5 font-mono text-xs leading-6 text-ink/75"
+            >
+              {material.attribution?.authors && material.attribution.authors.length > 0 ? (
+                <p>原创署名：{material.attribution.authors.join("、")}</p>
+              ) : null}
+              {material.attribution?.collectors && material.attribution.collectors.length > 0 ? (
+                <p>整理贡献：{material.attribution.collectors.join("、")}</p>
+              ) : null}
+            </div>
+          )}
           {material.intro && (
             <p data-enter className="mt-5 max-w-xl text-sm leading-7 text-ink/75">
               {material.intro}

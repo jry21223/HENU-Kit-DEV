@@ -168,7 +168,7 @@ func TestRollbackClearsVersionRecordSoServiceCanReconcileSchema(t *testing.T) {
 		t.Fatalf("initial ApplyMigrations() = %v", err)
 	}
 
-	for _, migration := range []string{"000008_membership_order_refunds.down.sql", "000007_membership_order_checkout_handle.down.sql", "000006_henukit_merchant_order_prefix.down.sql", "000005_admin_point_adjustments.down.sql", "000004_membership_order_payment_kernel.down.sql", "000003_membership_entitlements.down.sql", "000002_support_ticket_commands.down.sql", "000001_account_portfolio.down.sql"} {
+	for _, migration := range []string{"000009_service_notifications.down.sql", "000008_membership_order_refunds.down.sql", "000007_membership_order_checkout_handle.down.sql", "000006_henukit_merchant_order_prefix.down.sql", "000005_admin_point_adjustments.down.sql", "000004_membership_order_payment_kernel.down.sql", "000003_membership_entitlements.down.sql", "000002_support_ticket_commands.down.sql", "000001_account_portfolio.down.sql"} {
 		down, err := os.ReadFile(filepath.Join("..", "db", "migrations", migration))
 		if err != nil {
 			t.Fatal(err)
@@ -181,7 +181,7 @@ func TestRollbackClearsVersionRecordSoServiceCanReconcileSchema(t *testing.T) {
 		t.Fatalf("reconcile after rollback = %v", err)
 	}
 
-	var accountTable, commandsTable, membershipEventsTable, paymentIntentsTable, paymentFactsTable, pointAdjustmentAuditsTable, merchantOrderText, merchantOrderFormat, initialVersionRecorded, supportCommandsVersionRecorded, membershipEntitlementsVersionRecorded, paymentKernelVersionRecorded, pointAdjustmentsVersionRecorded, merchantOrderPrefixVersionRecorded bool
+	var accountTable, commandsTable, membershipEventsTable, paymentIntentsTable, paymentFactsTable, pointAdjustmentAuditsTable, merchantOrderText, merchantOrderFormat, initialVersionRecorded, supportCommandsVersionRecorded, membershipEntitlementsVersionRecorded, paymentKernelVersionRecorded, pointAdjustmentsVersionRecorded, merchantOrderPrefixVersionRecorded, serviceNotificationsVersionRecorded bool
 	if err := pool.QueryRow(ctx, `
 		SELECT
 			to_regclass('account_portfolio_accounts') IS NOT NULL,
@@ -209,12 +209,13 @@ func TestRollbackClearsVersionRecordSoServiceCanReconcileSchema(t *testing.T) {
 			EXISTS(SELECT 1 FROM account_portfolio_schema_migrations WHERE version='000003_membership_entitlements'),
 			EXISTS(SELECT 1 FROM account_portfolio_schema_migrations WHERE version='000004_membership_order_payment_kernel'),
 			EXISTS(SELECT 1 FROM account_portfolio_schema_migrations WHERE version='000005_admin_point_adjustments'),
-			EXISTS(SELECT 1 FROM account_portfolio_schema_migrations WHERE version='000006_henukit_merchant_order_prefix')
-	`).Scan(&accountTable, &commandsTable, &membershipEventsTable, &paymentIntentsTable, &paymentFactsTable, &pointAdjustmentAuditsTable, &merchantOrderText, &merchantOrderFormat, &initialVersionRecorded, &supportCommandsVersionRecorded, &membershipEntitlementsVersionRecorded, &paymentKernelVersionRecorded, &pointAdjustmentsVersionRecorded, &merchantOrderPrefixVersionRecorded); err != nil {
+			EXISTS(SELECT 1 FROM account_portfolio_schema_migrations WHERE version='000006_henukit_merchant_order_prefix'),
+			EXISTS(SELECT 1 FROM account_portfolio_schema_migrations WHERE version='000009_service_notifications')
+	`).Scan(&accountTable, &commandsTable, &membershipEventsTable, &paymentIntentsTable, &paymentFactsTable, &pointAdjustmentAuditsTable, &merchantOrderText, &merchantOrderFormat, &initialVersionRecorded, &supportCommandsVersionRecorded, &membershipEntitlementsVersionRecorded, &paymentKernelVersionRecorded, &pointAdjustmentsVersionRecorded, &merchantOrderPrefixVersionRecorded, &serviceNotificationsVersionRecorded); err != nil {
 		t.Fatal(err)
 	}
-	if !accountTable || !commandsTable || !membershipEventsTable || !paymentIntentsTable || !paymentFactsTable || !pointAdjustmentAuditsTable || !merchantOrderText || !merchantOrderFormat || !initialVersionRecorded || !supportCommandsVersionRecorded || !membershipEntitlementsVersionRecorded || !paymentKernelVersionRecorded || !pointAdjustmentsVersionRecorded || !merchantOrderPrefixVersionRecorded {
-		t.Fatalf("reconciled schema account_table=%t commands_table=%t membership_events_table=%t payment_intents_table=%t payment_facts_table=%t point_adjustment_audits_table=%t merchant_order_text=%t merchant_order_format=%t initial_version=%t support_commands_version=%t membership_entitlements_version=%t payment_kernel_version=%t point_adjustments_version=%t merchant_order_prefix_version=%t, want all true", accountTable, commandsTable, membershipEventsTable, paymentIntentsTable, paymentFactsTable, pointAdjustmentAuditsTable, merchantOrderText, merchantOrderFormat, initialVersionRecorded, supportCommandsVersionRecorded, membershipEntitlementsVersionRecorded, paymentKernelVersionRecorded, pointAdjustmentsVersionRecorded, merchantOrderPrefixVersionRecorded)
+	if !accountTable || !commandsTable || !membershipEventsTable || !paymentIntentsTable || !paymentFactsTable || !pointAdjustmentAuditsTable || !merchantOrderText || !merchantOrderFormat || !initialVersionRecorded || !supportCommandsVersionRecorded || !membershipEntitlementsVersionRecorded || !paymentKernelVersionRecorded || !pointAdjustmentsVersionRecorded || !merchantOrderPrefixVersionRecorded || !serviceNotificationsVersionRecorded {
+		t.Fatalf("reconciled schema account_table=%t commands_table=%t membership_events_table=%t payment_intents_table=%t payment_facts_table=%t point_adjustment_audits_table=%t merchant_order_text=%t merchant_order_format=%t initial_version=%t support_commands_version=%t membership_entitlements_version=%t payment_kernel_version=%t point_adjustments_version=%t merchant_order_prefix_version=%t service_notifications_version=%t, want all true", accountTable, commandsTable, membershipEventsTable, paymentIntentsTable, paymentFactsTable, pointAdjustmentAuditsTable, merchantOrderText, merchantOrderFormat, initialVersionRecorded, supportCommandsVersionRecorded, membershipEntitlementsVersionRecorded, paymentKernelVersionRecorded, pointAdjustmentsVersionRecorded, merchantOrderPrefixVersionRecorded, serviceNotificationsVersionRecorded)
 	}
 }
 

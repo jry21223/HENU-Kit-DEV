@@ -206,7 +206,11 @@ export type ExtensionReadResult<T> =
 
 export type ExtensionWriteResult<T = Record<string, unknown>> =
   | { state: "succeeded"; data: T }
-  | { state: "signed_out" | "denied" | "conflict" | "invalid" | "not_found" | "unavailable"; message?: string };
+  | {
+      state: "signed_out" | "denied" | "conflict" | "invalid" | "not_found" | "unavailable";
+      code?: string;
+      message?: string;
+    };
 
 async function safeJson(response: Response): Promise<unknown> {
   try {
@@ -229,6 +233,14 @@ function extractMessage(payload: unknown): string | undefined {
   const obj = payload as { error?: { message?: unknown }; message?: unknown };
   if (typeof obj.error?.message === "string" && obj.error.message.trim()) return obj.error.message.trim();
   if (typeof obj.message === "string" && obj.message.trim()) return obj.message.trim();
+  return undefined;
+}
+
+function extractErrorCode(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const obj = payload as { error?: { code?: unknown }; code?: unknown };
+  if (typeof obj.error?.code === "string" && obj.error.code.trim()) return obj.error.code.trim();
+  if (typeof obj.code === "string" && obj.code.trim()) return obj.code.trim();
   return undefined;
 }
 
@@ -476,4 +488,337 @@ export async function fetchAccountMembershipOrderRefund(
   } catch {
     return { state: "unavailable" };
   }
+}
+
+export type LibrarySubmissionStatus =
+  | "uploading"
+  | "pending_review"
+  | "pr_creating"
+  | "pr_open"
+  | "published"
+  | "rejected"
+  | "withdrawn"
+  | "pr_failed";
+
+export type LibraryMaterialType =
+  | "handout"
+  | "exam"
+  | "slides"
+  | "exercise"
+  | "answer"
+  | "note"
+  | "textbook";
+
+export type LibrarySubmissionSourceType =
+  | "teacher-courseware"
+  | "teacher-handout"
+  | "course-group"
+  | "student-recall"
+  | "community-note"
+  | "personal-note"
+  | "doc-converted"
+  | "other";
+
+export type LibrarySubmissionLicenseStatus =
+  | "learning-reference"
+  | "public-review-only"
+  | "authorized-redistribution";
+
+export type LibrarySubmissionReviewStatus = "basic-reviewed" | "verified";
+
+export interface ConsoleLibrarySubmission {
+  id: string;
+  submitter_user_id: string;
+  status: LibrarySubmissionStatus;
+  subject: string;
+  material_type: LibraryMaterialType;
+  title: string;
+  proposed_filename: string;
+  original_filename: string;
+  content_type: string;
+  year?: string;
+  college?: string;
+  byte_size: number;
+  sha256: string;
+  oss_object_key: string;
+  attribution_mode: "named" | "anonymous";
+  attribution_role: "collector" | "author";
+  public_display_name: string;
+  source_type: LibrarySubmissionSourceType;
+  source_note: string;
+  license_status: LibrarySubmissionLicenseStatus;
+  review_status?: LibrarySubmissionReviewStatus | null;
+  no_pii_confirmed: boolean;
+  copyright_confirmed: boolean;
+  reviewer_user_id?: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+  github_pr_number?: number | null;
+  github_pr_url?: string | null;
+  github_branch?: string | null;
+  pr_error?: string | null;
+  published_release_id?: string | null;
+  published_material_id?: string | null;
+  published_at?: string | null;
+  season_id?: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LibrarySubmissionDownloadGrant {
+  method: string;
+  location?: string;
+  download_url?: string;
+  expires_at: string;
+}
+
+export interface ApproveLibrarySubmissionInput {
+  version: number;
+  subject?: string;
+  material_type?: LibraryMaterialType;
+  title?: string;
+  proposed_filename?: string;
+  year?: string;
+  college?: string;
+  source_type?: LibrarySubmissionSourceType;
+  source_note?: string;
+  license_status?: LibrarySubmissionLicenseStatus;
+  review_status?: LibrarySubmissionReviewStatus;
+  review_note?: string;
+}
+
+export type LibraryContributionSeasonStatus = "draft" | "active" | "ended";
+
+export interface LibraryContributionSeason {
+  id: string;
+  slug: string;
+  name: string;
+  starts_at: string;
+  ends_at: string;
+  prize_summary: string;
+  claim_guidance: string;
+  status: LibraryContributionSeasonStatus;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateLibraryContributionSeasonInput {
+  slug: string;
+  name: string;
+  starts_at: string;
+  ends_at: string;
+  prize_summary?: string;
+  claim_guidance?: string;
+  status: LibraryContributionSeasonStatus;
+}
+
+export interface UpdateLibraryContributionSeasonInput {
+  version: number;
+  name?: string;
+  starts_at?: string;
+  ends_at?: string;
+  prize_summary?: string;
+  claim_guidance?: string;
+  status?: LibraryContributionSeasonStatus;
+}
+
+async function requestExtensionWrite<T>(
+  path: string,
+  options: {
+    method: "POST" | "PATCH";
+    body?: object;
+    idempotencyKey?: string;
+    validate?: (data: T | undefined) => boolean;
+  },
+): Promise<ExtensionWriteResult<T>> {
+  try {
+    const headers = new Headers({ Accept: "application/json" });
+    if (options.body !== undefined) headers.set("Content-Type", "application/json");
+    if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
+    const response = await consoleRequest(path, {
+      method: options.method,
+      credentials: "same-origin",
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+    const payload = await safeJson(response);
+    const code = extractErrorCode(payload);
+    const message = extractMessage(payload);
+    if (response.status === 401) return { state: "signed_out", code, message };
+    if (response.status === 403) return { state: "denied", code, message };
+    if (response.status === 404) return { state: "not_found", code, message };
+    if (response.status === 409) return { state: "conflict", code, message };
+    if (response.status === 400) return { state: "invalid", code, message };
+    if (!response.ok) return { state: "unavailable", code, message };
+    const data = unwrapData<T>(payload);
+    const valid = options.validate ? options.validate(data) : Boolean(data);
+    return valid && data ? { state: "succeeded", data } : { state: "unavailable" };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+export async function fetchLibrarySubmissions(
+  params: { status?: LibrarySubmissionStatus | "all"; limit?: number; signal?: AbortSignal } = {},
+): Promise<ExtensionReadResult<ConsoleLibrarySubmission[]>> {
+  try {
+    const query = new URLSearchParams();
+    if (params.status && params.status !== "all") query.set("status", params.status);
+    if (params.limit) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    const response = await consoleRequest(`/api/v1/library/submissions${qs ? `?${qs}` : ""}`, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: params.signal,
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const data = unwrapData<{ submissions?: ConsoleLibrarySubmission[] }>(await safeJson(response));
+    if (!data || !Array.isArray(data.submissions)) return { state: "unavailable" };
+    return { state: "authenticated", data: data.submissions };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+export async function fetchLibrarySubmissionDetail(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<ExtensionReadResult<ConsoleLibrarySubmission>> {
+  try {
+    const response = await consoleRequest(
+      `/api/v1/library/submissions/${encodeURIComponent(submissionId)}`,
+      {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal,
+      },
+    );
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const data = unwrapData<ConsoleLibrarySubmission>(await safeJson(response));
+    if (!data || typeof data.id !== "string") return { state: "unavailable" };
+    return { state: "authenticated", data };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+export function createLibrarySubmissionDownloadGrant(
+  submissionId: string,
+): Promise<ExtensionWriteResult<LibrarySubmissionDownloadGrant>> {
+  return requestExtensionWrite<LibrarySubmissionDownloadGrant>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionId)}/download-grant`,
+    {
+      method: "POST",
+      validate: (data) =>
+        Boolean(data && (typeof data.location === "string" || typeof data.download_url === "string")),
+    },
+  );
+}
+
+export function approveLibrarySubmission(
+  submissionId: string,
+  input: ApproveLibrarySubmissionInput,
+  idempotencyKey: string,
+): Promise<ExtensionWriteResult<ConsoleLibrarySubmission>> {
+  return requestExtensionWrite<ConsoleLibrarySubmission>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionId)}/approve`,
+    {
+      method: "POST",
+      body: input,
+      idempotencyKey,
+      validate: (data) => Boolean(data && typeof data.id === "string"),
+    },
+  );
+}
+
+export function rejectLibrarySubmission(
+  submissionId: string,
+  input: { version: number; review_note: string },
+  idempotencyKey: string,
+): Promise<ExtensionWriteResult<ConsoleLibrarySubmission>> {
+  return requestExtensionWrite<ConsoleLibrarySubmission>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionId)}/reject`,
+    {
+      method: "POST",
+      body: input,
+      idempotencyKey,
+      validate: (data) => Boolean(data && typeof data.id === "string"),
+    },
+  );
+}
+
+export function retryLibrarySubmissionPR(
+  submissionId: string,
+  input: { version: number },
+  idempotencyKey: string,
+): Promise<ExtensionWriteResult<ConsoleLibrarySubmission>> {
+  return requestExtensionWrite<ConsoleLibrarySubmission>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionId)}/retry-pr`,
+    {
+      method: "POST",
+      body: input,
+      idempotencyKey,
+      validate: (data) => Boolean(data && typeof data.id === "string"),
+    },
+  );
+}
+
+export async function fetchLibraryContributionSeasons(
+  signal?: AbortSignal,
+): Promise<ExtensionReadResult<LibraryContributionSeason[]>> {
+  try {
+    const response = await consoleRequest("/api/v1/library/contribution-seasons", {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal,
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const data = unwrapData<{ seasons?: LibraryContributionSeason[] }>(await safeJson(response));
+    if (!data || !Array.isArray(data.seasons)) return { state: "unavailable" };
+    return { state: "authenticated", data: data.seasons };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+export function createLibraryContributionSeason(
+  input: CreateLibraryContributionSeasonInput,
+  idempotencyKey: string,
+): Promise<ExtensionWriteResult<LibraryContributionSeason>> {
+  return requestExtensionWrite<LibraryContributionSeason>("/api/v1/library/contribution-seasons", {
+    method: "POST",
+    body: input,
+    idempotencyKey,
+    validate: (data) => Boolean(data && typeof data.id === "string"),
+  });
+}
+
+export function updateLibraryContributionSeason(
+  seasonId: string,
+  input: UpdateLibraryContributionSeasonInput,
+  idempotencyKey: string,
+): Promise<ExtensionWriteResult<LibraryContributionSeason>> {
+  return requestExtensionWrite<LibraryContributionSeason>(
+    `/api/v1/library/contribution-seasons/${encodeURIComponent(seasonId)}`,
+    {
+      method: "PATCH",
+      body: input,
+      idempotencyKey,
+      validate: (data) => Boolean(data && typeof data.id === "string"),
+    },
+  );
 }

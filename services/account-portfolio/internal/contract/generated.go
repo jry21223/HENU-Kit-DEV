@@ -1,4 +1,4 @@
-// Code generated from account-portfolio.yaml (SHA256 9ddb5a8d56c09a6f370b8b79e5bdf18761076d6ff71903275efc9f3a507e7524); DO NOT EDIT.
+// Code generated from account-portfolio.yaml (SHA256 a3c60bdd9ac0c03c787c87d39f25edbd62a28589cb1346f306997d6cebdae300); DO NOT EDIT.
 package contract
 
 const (
@@ -28,4 +28,5 @@ const (
 	ConsoleMembershipOrderClosuresRoute = "/api/v1/console/membership-orders/{order_id}/closures"
 	ConsoleMembershipOrderRefundsRoute  = "/api/v1/console/membership-orders/{order_id}/refunds"
 	ConsoleMembershipOrderRefundRoute   = "/api/v1/console/membership-orders/{order_id}/refunds/{refund_id}"
+	InternalNotificationsRoute          = "/api/v1/internal/notifications"
 )

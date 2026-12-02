@@ -14,6 +14,15 @@ let cachedMaterials: Material[] | null = null;
 let inflight: Promise<Material[]> | null = null;
 
 export function toMaterial(m: ApiMaterial): Material {
+  const authors = m.attribution?.authors?.filter((item) => item.trim().length > 0);
+  const collectors = m.attribution?.collectors?.filter((item) => item.trim().length > 0);
+  const attribution =
+    (authors && authors.length > 0) || (collectors && collectors.length > 0)
+      ? {
+          ...(authors && authors.length > 0 ? { authors } : {}),
+          ...(collectors && collectors.length > 0 ? { collectors } : {}),
+        }
+      : undefined;
   return {
     id: m.id,
     type: m.type,
@@ -30,6 +39,7 @@ export function toMaterial(m: ApiMaterial): Material {
     favs: m.favs,
     downloadAvailable: m.downloadAvailable,
     fileSize: m.fileSize,
+    attribution,
     slides: [],
   };
 }

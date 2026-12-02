@@ -27,18 +27,13 @@ func main() {
 	consoleClientID := os.Getenv("ACCOUNT_PORTFOLIO_CONSOLE_CLIENT_ID")
 	consoleKeyID := os.Getenv("ACCOUNT_PORTFOLIO_CONSOLE_KEY_ID")
 	consoleSecret := os.Getenv("ACCOUNT_PORTFOLIO_CONSOLE_SECRET")
-	botClientID := os.Getenv("ACCOUNT_PORTFOLIO_BOT_CLIENT_ID")
-	botKeyID := os.Getenv("ACCOUNT_PORTFOLIO_BOT_KEY_ID")
-	botSecret := os.Getenv("ACCOUNT_PORTFOLIO_BOT_SECRET")
-	var botKeys map[string]string
-	if botClientID != "" || botKeyID != "" || botSecret != "" {
-		if botClientID == "" || botKeyID == "" || botSecret == "" {
-			log.Fatal("Account Portfolio Bot reader configuration is incomplete")
-		}
-		if os.Getenv("ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET") == "1" && isPlaceholderSecret(botSecret) {
-			log.Fatal("Account Portfolio Bot reader secret is a deployment placeholder")
-		}
-		botKeys = map[string]string{botKeyID: botSecret}
+	botClientID, botKeys, err := optionalClientFromEnv("ACCOUNT_PORTFOLIO_BOT", "Bot reader")
+	if err != nil {
+		log.Fatal(err)
+	}
+	internalNotifyClientID, internalNotifyKeys, err := optionalClientFromEnv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY", "internal notification")
+	if err != nil {
+		log.Fatal(err)
 	}
 	pointCursorKey, err := pointCursorKeyFromEnv()
 	if err != nil {
@@ -75,15 +70,17 @@ func main() {
 		log.Fatal(err)
 	}
 	handler, err := accountportfolio.New(accountportfolio.Config{
-		Database:        pool,
-		ClientID:        clientID,
-		Keys:            map[string]string{keyID: secret},
-		ConsoleClientID: consoleClientID,
-		ConsoleKeys:     consoleKeys,
-		BotClientID:     botClientID,
-		BotKeys:         botKeys,
-		PointCursorKey:  pointCursorKey,
-		PaymentProvider: paymentProvider,
+		Database:               pool,
+		ClientID:               clientID,
+		Keys:                   map[string]string{keyID: secret},
+		ConsoleClientID:        consoleClientID,
+		ConsoleKeys:            consoleKeys,
+		BotClientID:            botClientID,
+		BotKeys:                botKeys,
+		InternalNotifyClientID: internalNotifyClientID,
+		InternalNotifyKeys:     internalNotifyKeys,
+		PointCursorKey:         pointCursorKey,
+		PaymentProvider:        paymentProvider,
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -159,6 +156,22 @@ func pointCursorKeyFromEnv() ([]byte, error) {
 		return nil, errors.New("ACCOUNT_PORTFOLIO_POINT_CURSOR_KEY is a deployment placeholder")
 	}
 	return key, nil
+}
+
+func optionalClientFromEnv(envPrefix, label string) (string, map[string]string, error) {
+	clientID := os.Getenv(envPrefix + "_CLIENT_ID")
+	keyID := os.Getenv(envPrefix + "_KEY_ID")
+	secret := os.Getenv(envPrefix + "_SECRET")
+	if clientID == "" && keyID == "" && secret == "" {
+		return "", nil, nil
+	}
+	if clientID == "" || keyID == "" || secret == "" {
+		return "", nil, errors.New("Account Portfolio " + label + " configuration is incomplete")
+	}
+	if os.Getenv("ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET") == "1" && isPlaceholderSecret(secret) {
+		return "", nil, errors.New("Account Portfolio " + label + " secret is a deployment placeholder")
+	}
+	return clientID, map[string]string{keyID: secret}, nil
 }
 
 func isPlaceholderSecret(secret string) bool {

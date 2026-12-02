@@ -45,7 +45,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "ec65c798a992c912022e3545d97cc2bff48aa548c13b9319061746f0ccfc8ad4"
+	SourceSHA256                        = "adab2aa67138abafd185c4f032636e915c91f5336248fb9d7811fdcaec851acc"
 )
 
 type ConsoleAccessContext struct {
@@ -138,6 +138,100 @@ type ConsoleAccountTicketMessage struct {
 
 type ConsoleAccountTicketQueue struct {
 	Tickets []ConsoleAccountTicket `json:"tickets"`
+}
+
+type ConsoleLibraryContributionSeason struct {
+	ClaimGuidance string                                 `json:"claim_guidance"`
+	CreatedAt     time.Time                              `json:"created_at"`
+	EndsAt        time.Time                              `json:"ends_at"`
+	ID            string                                 `json:"id"`
+	Name          string                                 `json:"name"`
+	PrizeSummary  string                                 `json:"prize_summary"`
+	Slug          string                                 `json:"slug"`
+	StartsAt      time.Time                              `json:"starts_at"`
+	Status        ConsoleLibraryContributionSeasonStatus `json:"status"`
+	UpdatedAt     time.Time                              `json:"updated_at"`
+	Version       int64                                  `json:"version"`
+}
+
+type ConsoleLibraryContributionSeasonList struct {
+	Seasons []ConsoleLibraryContributionSeason `json:"seasons"`
+}
+
+type ConsoleLibraryContributionSeasonStatus string
+
+type ConsoleLibrarySubmission struct {
+	AttributionMode     LibrarySubmissionAttributionMode `json:"attribution_mode"`
+	AttributionRole     LibrarySubmissionAttributionRole `json:"attribution_role"`
+	ByteSize            int64                            `json:"byte_size"`
+	College             *string                          `json:"college,omitempty"`
+	ContentType         string                           `json:"content_type"`
+	CopyrightConfirmed  bool                             `json:"copyright_confirmed"`
+	CreatedAt           time.Time                        `json:"created_at"`
+	GithubBranch        *any                             `json:"github_branch,omitempty"`
+	GithubPrNumber      *any                             `json:"github_pr_number,omitempty"`
+	GithubPrUrl         *any                             `json:"github_pr_url,omitempty"`
+	ID                  string                           `json:"id"`
+	LicenseStatus       LibrarySubmissionLicenseStatus   `json:"license_status"`
+	MaterialType        LibraryCanonicalMaterialType     `json:"material_type"`
+	NoPiiConfirmed      bool                             `json:"no_pii_confirmed"`
+	OriginalFilename    string                           `json:"original_filename"`
+	OssObjectKey        string                           `json:"oss_object_key"`
+	PrError             *any                             `json:"pr_error,omitempty"`
+	ProposedFilename    string                           `json:"proposed_filename"`
+	PublicDisplayName   string                           `json:"public_display_name"`
+	PublishedAt         *any                             `json:"published_at,omitempty"`
+	PublishedMaterialID *any                             `json:"published_material_id,omitempty"`
+	PublishedReleaseID  *any                             `json:"published_release_id,omitempty"`
+	ReviewNote          *any                             `json:"review_note,omitempty"`
+	ReviewStatus        *any                             `json:"review_status,omitempty"`
+	ReviewedAt          *any                             `json:"reviewed_at,omitempty"`
+	ReviewerUserID      *any                             `json:"reviewer_user_id,omitempty"`
+	SeasonID            *any                             `json:"season_id,omitempty"`
+	Sha256              string                           `json:"sha256"`
+	SourceNote          string                           `json:"source_note"`
+	SourceType          LibrarySubmissionSourceType      `json:"source_type"`
+	Status              LibrarySubmissionStatus          `json:"status"`
+	Subject             string                           `json:"subject"`
+	SubmitterUserID     string                           `json:"submitter_user_id"`
+	Title               string                           `json:"title"`
+	UpdatedAt           time.Time                        `json:"updated_at"`
+	Version             int64                            `json:"version"`
+	Year                *string                          `json:"year,omitempty"`
+}
+
+type ConsoleLibrarySubmissionApproveRequest struct {
+	College          *string                         `json:"college,omitempty"`
+	LicenseStatus    *LibrarySubmissionLicenseStatus `json:"license_status,omitempty"`
+	MaterialType     *LibraryCanonicalMaterialType   `json:"material_type,omitempty"`
+	ProposedFilename *string                         `json:"proposed_filename,omitempty"`
+	ReviewNote       *string                         `json:"review_note,omitempty"`
+	ReviewStatus     *LibrarySubmissionReviewStatus  `json:"review_status,omitempty"`
+	SourceNote       *string                         `json:"source_note,omitempty"`
+	SourceType       *LibrarySubmissionSourceType    `json:"source_type,omitempty"`
+	Subject          *string                         `json:"subject,omitempty"`
+	Title            *string                         `json:"title,omitempty"`
+	Version          int64                           `json:"version"`
+	Year             *string                         `json:"year,omitempty"`
+}
+
+type ConsoleLibrarySubmissionDownloadGrant struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Location  string    `json:"location"`
+	Method    string    `json:"method"`
+}
+
+type ConsoleLibrarySubmissionList struct {
+	Submissions []ConsoleLibrarySubmission `json:"submissions"`
+}
+
+type ConsoleLibrarySubmissionRejectRequest struct {
+	ReviewNote string `json:"review_note"`
+	Version    int64  `json:"version"`
+}
+
+type ConsoleLibrarySubmissionRetryPRRequest struct {
+	Version int64 `json:"version"`
 }
 
 type ConsoleLookedUpAccount struct {
@@ -330,6 +424,16 @@ type CourseUpdateCommand struct {
 	ResourceID      string                `json:"resource_id"`
 }
 
+type CreateConsoleLibraryContributionSeasonRequest struct {
+	ClaimGuidance *string                                `json:"claim_guidance,omitempty"`
+	EndsAt        time.Time                              `json:"ends_at"`
+	Name          string                                 `json:"name"`
+	PrizeSummary  *string                                `json:"prize_summary,omitempty"`
+	Slug          string                                 `json:"slug"`
+	StartsAt      time.Time                              `json:"starts_at"`
+	Status        ConsoleLibraryContributionSeasonStatus `json:"status"`
+}
+
 type CreateNoticeSourceRequest struct {
 	CanonicalUrl string `json:"canonical_url"`
 	Code         string `json:"code"`
@@ -491,6 +595,8 @@ type FoodWorkspace struct {
 	TierAdjustments []FoodTierAdjustment `json:"tier_adjustments"`
 }
 
+type LibraryCanonicalMaterialType string
+
 type LibraryCommand any
 
 type LibraryCommandKind string
@@ -550,6 +656,18 @@ type LibraryReadiness struct {
 	Management string    `json:"management"`
 	Reason     string    `json:"reason"`
 }
+
+type LibrarySubmissionAttributionMode string
+
+type LibrarySubmissionAttributionRole string
+
+type LibrarySubmissionLicenseStatus string
+
+type LibrarySubmissionReviewStatus string
+
+type LibrarySubmissionSourceType string
+
+type LibrarySubmissionStatus string
 
 type LibraryWorkspace struct {
 	Corrections   []LibraryCorrection `json:"corrections"`
@@ -792,6 +910,16 @@ type SubmissionReviewCommand struct {
 type SuccessEnvelope struct {
 	Data      any    `json:"data"`
 	RequestID string `json:"request_id"`
+}
+
+type UpdateConsoleLibraryContributionSeasonRequest struct {
+	ClaimGuidance *string                                 `json:"claim_guidance,omitempty"`
+	EndsAt        *time.Time                              `json:"ends_at,omitempty"`
+	Name          *string                                 `json:"name,omitempty"`
+	PrizeSummary  *string                                 `json:"prize_summary,omitempty"`
+	StartsAt      *time.Time                              `json:"starts_at,omitempty"`
+	Status        *ConsoleLibraryContributionSeasonStatus `json:"status,omitempty"`
+	Version       int64                                   `json:"version"`
 }
 
 type UpdatePlatformAccessRequest struct {

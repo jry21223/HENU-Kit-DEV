@@ -1,6 +1,7 @@
 package library
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -9,15 +10,16 @@ import (
 )
 
 type publicCatalogMaterial struct {
-	ID                string `json:"id"`
-	Type              string `json:"type"`
-	Subject           string `json:"subject"`
-	Title             string `json:"title"`
-	Role              string `json:"role"`
-	FileName          string `json:"file_name"`
-	FileSize          int64  `json:"file_size"`
-	Downloads         int64  `json:"downloads"`
-	DownloadAvailable bool   `json:"download_available"`
+	ID                string               `json:"id"`
+	Type              string               `json:"type"`
+	Subject           string               `json:"subject"`
+	Title             string               `json:"title"`
+	Role              string               `json:"role"`
+	FileName          string               `json:"file_name"`
+	FileSize          int64                `json:"file_size"`
+	Downloads         int64                `json:"downloads"`
+	DownloadAvailable bool                 `json:"download_available"`
+	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 
 // publicCatalogRows picks the active release's rows the public catalog lists.
@@ -43,7 +45,7 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 	materials := make([]publicCatalogMaterial, 0)
 	if releaseID != "" {
 		rows, queryErr := tx.Query(r.Context(), `
-			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,
+			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,m.attribution,
 				(SELECT count(*) FROM library_download_start_events e JOIN library_public_releases er ON er.release_id=e.release_id WHERE e.material_id=m.material_id AND er.activation_digest IS NOT NULL)
 			FROM library_public_material_snapshots m
 			WHERE `+publicCatalogRows+`
@@ -54,10 +56,17 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 		}
 		for rows.Next() {
 			var material publicCatalogMaterial
-			if err := rows.Scan(&material.ID, &material.Type, &material.Subject, &material.Title, &material.Role, &material.FileName, &material.FileSize, &material.Downloads); err != nil {
+			var attrRaw []byte
+			if err := rows.Scan(&material.ID, &material.Type, &material.Subject, &material.Title, &material.Role, &material.FileName, &material.FileSize, &attrRaw, &material.Downloads); err != nil {
 				rows.Close()
 				writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "public material catalog is temporarily unavailable")
 				return
+			}
+			if h.exposeCatalogAttribution && len(attrRaw) > 0 {
+				var attr MaterialAttribution
+				if json.Unmarshal(attrRaw, &attr) == nil && !attr.Empty() {
+					material.Attribution = &attr
+				}
 			}
 			material.DownloadAvailable = true
 			materials = append(materials, material)
