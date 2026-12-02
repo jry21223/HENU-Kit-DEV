@@ -20,6 +20,8 @@ func TestConsoleLibrarySubmissionsAndSeasonsRoutes(t *testing.T) {
 	const token = "exchange_token_with_at_least_32_characters"
 	const subID = "22222222-2222-4222-8222-222222222222"
 	const seasonID = "33333333-3333-4333-8333-333333333333"
+	const rejectBody = `{"version":3,"review_note":"请核对公开授权"}`
+	const rejectKey = "idem-reject-1234"
 
 	var mode string
 	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,10 +90,14 @@ func TestConsoleLibrarySubmissionsAndSeasonsRoutes(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"id": subID, "status": status}, "request_id": "req_owner"})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/console/submissions/"+subID+"/reject":
-			if r.Header.Get("X-Permission-Code") != "library.review" || r.Header.Get("Idempotency-Key") == "" {
+			if r.Header.Get("X-Permission-Code") != "library.review" || r.Header.Get("Idempotency-Key") != rejectKey {
 				t.Errorf("reject headers = %v", r.Header)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"id": subID, "status": "rejected"}, "request_id": "req_owner"})
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != rejectBody {
+				t.Errorf("reject body = %q, error = %v", body, err)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"id": subID, "status": "rejected", "version": 4}, "request_id": "req_owner"})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/console/submissions/"+subID+"/retry-pr":
 			if r.Header.Get("X-Permission-Code") != "library.review" || r.Header.Get("Idempotency-Key") == "" {
 				t.Errorf("retry-pr headers = %v", r.Header)
@@ -174,9 +180,9 @@ func TestConsoleLibrarySubmissionsAndSeasonsRoutes(t *testing.T) {
 		t.Fatalf("approve pr_failed = %d body=%s", rec.Code, rec.Body.String())
 	}
 	mode = ""
-	rec = doReq(http.MethodPost, "/api/v1/library/submissions/"+subID+"/reject", `{"version":1,"review_note":"不符合要求"}`, "idem-reject-1234", true)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"rejected"`) {
-		t.Fatalf("reject = %d body=%s", rec.Code, rec.Body.String())
+	rec = doReq(http.MethodPost, "/api/v1/library/submissions/"+subID+"/reject", rejectBody, rejectKey, true)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"rejected"`) || !strings.Contains(rec.Body.String(), `"version":4`) {
+		t.Fatalf("reject pr_failed = %d body=%s", rec.Code, rec.Body.String())
 	}
 	rec = doReq(http.MethodPost, "/api/v1/library/submissions/"+subID+"/retry-pr", `{"version":2}`, "idem-retry-1234", true)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"pr_creating"`) {

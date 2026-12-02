@@ -530,8 +530,8 @@ func (h *service) rejectConsoleSubmission(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusConflict, "SUBMISSION_VERSION_CONFLICT", "submission version conflict")
 		return
 	}
-	if locked.Status != "pending_review" {
-		writeError(w, r, http.StatusConflict, "SUBMISSION_INVALID_STATE", "only pending_review submissions may be rejected")
+	if locked.Status != "pending_review" && locked.Status != "pr_failed" {
+		writeError(w, r, http.StatusConflict, "SUBMISSION_INVALID_STATE", "only pending_review or pr_failed submissions may be rejected")
 		return
 	}
 
@@ -542,6 +542,9 @@ func (h *service) rejectConsoleSubmission(w http.ResponseWriter, r *http.Request
 			reviewer_user_id = $2,
 			review_note = $3,
 			reviewed_at = $4,
+			ingest_token_hash = NULL,
+			ingest_token_expires_at = NULL,
+			ingest_token_consumed_at = NULL,
 			version = version + 1,
 			updated_at = $4
 		WHERE id = $1
@@ -557,8 +560,13 @@ func (h *service) rejectConsoleSubmission(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "invalid submitter user id")
 		return
 	}
+	notifTitle := "资料投稿未通过审核"
 	notifBody := fmt.Sprintf("您投稿的《%s》未通过审核：%s。修改后可在资料库重新投稿。", updated.Title, req.ReviewNote)
-	if err := enqueueNotificationTx(r.Context(), tx, "library:submission:"+updated.ID+":rejected", submitterID, "submission_rejected", "资料投稿未通过审核", notifBody, "/library"); err != nil {
+	if locked.Status == "pr_failed" {
+		notifTitle = "资料投稿已关闭"
+		notifBody = fmt.Sprintf("您投稿的《%s》因入库流程未完成，已由审核员关闭。驳回原因：%s。请参考驳回原因，您可以在资料库重新投稿。", updated.Title, req.ReviewNote)
+	}
+	if err := enqueueNotificationTx(r.Context(), tx, "library:submission:"+updated.ID+":rejected", submitterID, "submission_rejected", notifTitle, notifBody, "/library"); err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "failed to queue rejection notification")
 		return
 	}
