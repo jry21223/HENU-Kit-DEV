@@ -146,7 +146,7 @@ export default function Hero() {
 
       {/* 3D 场景 / 静态替代：常驻 Hero，不做滚动淡出。WebGL 只对桌面端渲染，移动端统一用静态图纸 SVG */}
       <div
-        className="enter-fade pointer-events-none absolute inset-y-0 right-0 w-full md:w-[55%]"
+        className={`enter-fade pointer-events-none absolute inset-y-0 right-0 w-full ${use3D ? "" : "md:w-[55%]"}`}
         style={{ animationDelay: "1.14s" }}
       >
         {!use3D ? (
