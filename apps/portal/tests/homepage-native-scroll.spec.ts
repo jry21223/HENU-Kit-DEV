@@ -138,3 +138,30 @@ test.describe("首页触摸与偏好设置下的原生滚动", () => {
     });
   });
 });
+
+test("首页桌面 3D 画布覆盖整个首屏，不在文案旁截断", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 1000 });
+  await page.goto("/");
+  const hero = page.locator("section.snap-screen").first();
+  const canvas = hero.locator("canvas");
+  await expect(canvas).toBeVisible();
+
+  // 包含 resize：浏览器缩放后旧右栏边界也不应再次出现。
+  for (const width of [1024, 1440, 768]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect.poll(() => canvas.evaluate((element) => {
+      const frame = element.getBoundingClientRect();
+      const section = element.closest("section")!.getBoundingClientRect();
+      return [Math.round(frame.left - section.left), Math.round(frame.right - section.right)];
+    })).toEqual([0, 0]);
+  }
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(canvas).toHaveCount(0);
+  await expect(hero.locator("[data-blueprint-orbit]")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(canvas).toHaveCount(0);
+  await expect(hero.locator("[data-blueprint-orbit]")).toBeVisible();
+});
