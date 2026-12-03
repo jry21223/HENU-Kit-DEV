@@ -1795,6 +1795,8 @@ func oauthContinuationProductName(clientID string) (string, bool) {
 		return "HENU Kit", true
 	case "console-gateway":
 		return "HENUKit Console", true
+	case "henubot-admin":
+		return "HenuBot Console", true
 	default:
 		return "", false
 	}
