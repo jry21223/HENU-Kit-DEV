@@ -357,6 +357,7 @@ export function LibrarySubmissionReviewTab({ canReview }: { canReview: boolean }
           />
         </Space>
         <Button
+          aria-label="刷新投稿列表"
           icon={<ReloadOutlined />}
           loading={state === "loading"}
           disabled={batchBusy}
