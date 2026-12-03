@@ -318,6 +318,27 @@ services:
     expose:
       - "8099"
 
+  # Library Read-Only MCP (ADR-0033 / ADR-0031 Download-Only): exposes
+  # read-only public catalog search, material detail, subjects summary, and
+  # contributor leaderboard over Streamable HTTP. Reuses the Library download
+  # service ring; fails closed without LIBRARY_MCP_ACCESS_TOKEN.
+  library-mcp:
+    build:
+      context: ./services/library-mcp
+    environment:
+      LIBRARY_MCP_ADDR: ${LIBRARY_MCP_ADDR:-:8101}
+      LIBRARY_MCP_ACCESS_TOKEN: ${LIBRARY_MCP_ACCESS_TOKEN:-}
+      LIBRARY_URL: ${LIBRARY_URL:-http://library:8095}
+      LIBRARY_PUBLIC_BASE_URL: ${LIBRARY_PUBLIC_BASE_URL:-https://henukit.cn}
+      LIBRARY_DOWNLOAD_CLIENT_ID: ${LIBRARY_DOWNLOAD_CLIENT_ID:-portal-gateway-library-download}
+      LIBRARY_DOWNLOAD_KEY_ID: ${LIBRARY_DOWNLOAD_KEY_ID:-library-download-key-1}
+      LIBRARY_DOWNLOAD_SECRET: ${LIBRARY_DOWNLOAD_SECRET:-${LIBRARY_DOWNLOAD_CLIENT_SECRET:-replace-library-download-client-secret-32bytes!!}}
+    depends_on:
+      library:
+        condition: service_healthy
+    expose:
+      - "8101"
+
   # Authorized upstream getWork MCP: internal job-fact source for the Career
   # worker. It is not published to the host and its mutable/login/mail tools are
   # never exposed through the HENU browser contract.

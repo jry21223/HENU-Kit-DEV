@@ -46,7 +46,7 @@ ssh quizcraft-prod '/usr/local/sbin/henukit-release-images.sh --records | wc -l'
 ### 1.3 生产 env 必填变量
 
 ```bash
-ssh quizcraft-prod "grep -E '^CAREER_DATABASE_URL|^CAREER_CLIENT_SECRET|^FOOD_POST_CREATE_SECRET|^FOOD_POST_READ_SECRET|^FOOD_MCP_ACCESS_TOKEN|^CAREER_MCP_ACCESS_TOKEN|^PORTAL_DEPLOYED_AT|^PORTAL_VERSION' /opt/henukit/.env.henukit | sed 's/=.*/=[set]/'"
+ssh quizcraft-prod "grep -E '^CAREER_DATABASE_URL|^CAREER_CLIENT_SECRET|^FOOD_POST_CREATE_SECRET|^FOOD_POST_READ_SECRET|^FOOD_MCP_ACCESS_TOKEN|^CAREER_MCP_ACCESS_TOKEN|^LIBRARY_MCP_ACCESS_TOKEN|^PORTAL_DEPLOYED_AT|^PORTAL_VERSION' /opt/henukit/.env.henukit | sed 's/=.*/=[set]/'"
 # 全都要有。缺失时见第七节补齐
 ```
 
@@ -293,6 +293,7 @@ FOOD_POST_READ_SECRET=food-post-read-$(openssl rand -hex 16)
 FOOD_POST_READ_KEY_ID=food-post-read-key
 FOOD_MCP_ACCESS_TOKEN=mcp-$(openssl rand -hex 16)
 CAREER_MCP_ACCESS_TOKEN=mcp-$(openssl rand -hex 16)
+LIBRARY_MCP_ACCESS_TOKEN=mcp-$(openssl rand -hex 16)
 GETWORK_MCP_ACCESS_TOKEN=getwork-mcp-$(openssl rand -hex 24)
 CAREER_GETWORK_SINCE_DAYS=7
 PORTAL_DEPLOYED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
