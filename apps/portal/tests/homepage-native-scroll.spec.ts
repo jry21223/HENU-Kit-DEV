@@ -45,6 +45,23 @@ async function swipeFinger(page: Page, from: number, to: number, steps = 16, ste
   await cdp.detach();
 }
 
+test("桌面靠近下一模块后轻吸附，小幅反滚可离开并能快滚跳过模块", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openHomepage(page);
+  const tops = await moduleTops(page);
+  await page.evaluate((top) => scrollTo(0, top - 45), tops[1]);
+  await expect.poll(() => readScrollY(page)).toBe(tops[1] - 45);
+  await page.mouse.move(800, 550);
+  await page.mouse.wheel(0, 30);
+  await expect.poll(() => readScrollY(page)).toBe(tops[1]);
+  await page.mouse.wheel(0, -10);
+  await expect.poll(() => readScrollY(page)).toBe(tops[1] - 10);
+  await page.waitForTimeout(250);
+  expect(await readScrollY(page)).toBe(tops[1] - 10);
+  await page.mouse.wheel(0, 3100);
+  await expect.poll(() => readScrollY(page)).toBeGreaterThan(tops[3]);
+});
+
 test.describe("首页桌面端原生滚动（1440×900）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
