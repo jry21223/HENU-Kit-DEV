@@ -222,8 +222,7 @@ services:
 
   # Notice delivery daemon: claims queued distributions with SKIP LOCKED,
   # retries provider failures up to three times, and records audited outcomes.
-  # Delivery completes only when NOTICE_DELIVERY_URL / NOTICE_DELIVERY_TOKEN
-  # point at a provider webhook; until then distributions stay queued.
+  # QQ can use a dedicated provider webhook. Other channels use the default.
   notice-worker:
     build:
       context: ./services/notice
@@ -232,6 +231,9 @@ services:
       NOTICE_DATABASE_URL: ${NOTICE_DATABASE_URL:-postgres://henukit:henukit_dev_change_me@postgres:5432/notice?sslmode=disable}
       NOTICE_DELIVERY_URL: ${NOTICE_DELIVERY_URL:-}
       NOTICE_DELIVERY_TOKEN: ${NOTICE_DELIVERY_TOKEN:-}
+      NOTICE_QQ_DELIVERY_URL: ${NOTICE_QQ_DELIVERY_URL:-}
+      NOTICE_QQ_DELIVERY_TOKEN: ${NOTICE_QQ_DELIVERY_TOKEN:-}
+      NOTICE_DELIVERY_TIMEOUT_SECONDS: ${NOTICE_DELIVERY_TIMEOUT_SECONDS:-}
     depends_on:
       postgres:
         condition: service_healthy

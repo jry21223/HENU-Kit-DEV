@@ -100,7 +100,7 @@ func (s *lifecycleStore) distribute(ctx context.Context, tx pgx.Tx, value actor,
 	if err := tx.QueryRow(ctx, `SELECT state,revision FROM notice_lifecycles WHERE notice_version_id=$1 FOR UPDATE`, versionID).Scan(&state, &revision); err != nil {
 		return nil, err
 	}
-	if state != "approved" || revision != input.ExpectedRevision {
+	if (state != "approved" && state != "distributed") || revision != input.ExpectedRevision {
 		return nil, errConflict
 	}
 	id := uuid.New()

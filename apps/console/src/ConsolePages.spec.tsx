@@ -1006,4 +1006,47 @@ describe("Console module pages", () => {
     fireEvent.click(screen.getByText(/通知来源管理/));
     expect(await screen.findByText("https://jwc.henu.edu.cn")).toBeTruthy();
   });
+
+  it("queues a QQ group broadcast from an already-distributed notice", async () => {
+    const versionID = "55555555-5555-4555-8555-555555555555";
+    const writes: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/session")) return jsonResponse({ data: fullSession, request_id: "req_session" });
+      if (url.endsWith("/sources")) return jsonResponse({ data: { sources: [] }, request_id: "req_sources" });
+      if (url.endsWith(`/${versionID}/distributions`) && init?.method === "POST") {
+        writes.push(JSON.parse(String(init.body)));
+        return jsonResponse({
+          data: { id: "77777777-7777-4777-8777-777777777777", version_id: versionID, status: "queued", revision: 4 },
+          request_id: "req_distribution",
+        });
+      }
+      return jsonResponse({
+        data: {
+          generated_at: "2026-11-22T04:00:00Z",
+          items: [{
+            id: versionID, source: { id: "66666666-6666-4666-8666-666666666666", code: "henu-jwc", name: "教务处" },
+            version: 1, revision: 3, title: "考试安排", body: "请查看考场安排。",
+            content_hash: "a".repeat(64), source_url: "https://jwc.henu.edu.cn/notice/1",
+            state: "distributed", distribution_count: 1, distribution_status: "delivered",
+            created_at: "2026-11-22T03:00:00Z",
+          }],
+        },
+        request_id: "req_notice",
+      });
+    });
+
+    renderAt(`/notices?state=distributed&selected=${versionID}`);
+    expect(await screen.findByText("已提交 1 次分发")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByLabelText("发送渠道"));
+    fireEvent.click(await screen.findByText("QQ 群广播"));
+    fireEvent.click(screen.getByText("创建分发任务"));
+    const title = await screen.findByText("确认创建通知分发任务");
+    const confirmation = within(title.closest<HTMLElement>('[role="dialog"]')!);
+    expect(confirmation.getByText("QQ 群广播")).toBeTruthy();
+    fireEvent.click(confirmation.getByText("确认分发"));
+    await waitFor(() => expect(writes).toEqual([
+      { channel: "qq_group", audience: { kind: "all_students" }, expected_revision: 3 },
+    ]));
+  });
 });

@@ -1,4 +1,4 @@
-import type { FoodCommandKind } from "./console-gateway";
+import type { FoodCommandKind, NoticeDistributionRequest } from "./console-gateway";
 
 export type PendingPlatformOperation = {
   version: 1;
@@ -15,11 +15,7 @@ export type PendingNoticeOperation = {
   idempotency_key: string;
   resource_id: string;
   target_label: string;
-  distribution?: {
-    channel: "in_app" | "email";
-    audience: { kind: "all_students" | "college" | "role"; value?: string };
-    expected_revision: number;
-  };
+  distribution?: NoticeDistributionRequest;
 };
 
 const platformKey = "henukit.console.pending-platform-operation.v1";
@@ -78,7 +74,15 @@ function validNotice(value: unknown, operatorID: string): value is PendingNotice
   if (!["source_create", "version_create", "review", "distribution"].includes(item.operation)) return false;
   if (item.operation !== "distribution") return item.distribution === undefined;
   const command = item.distribution;
-  return Boolean(command && (command.channel === "in_app" || command.channel === "email") && ["all_students", "college", "role"].includes(command.audience.kind) && (command.audience.value === undefined || typeof command.audience.value === "string") && Number.isSafeInteger(command.expected_revision) && command.expected_revision > 0);
+  return Boolean(
+    command &&
+    ["in_app", "email", "qq_group"].includes(command.channel) &&
+    typeof command.audience?.kind === "string" &&
+    ["all_students", "college", "role"].includes(command.audience.kind) &&
+    (command.audience.value === undefined || typeof command.audience.value === "string") &&
+    Number.isSafeInteger(command.expected_revision) &&
+    command.expected_revision > 0,
+  );
 }
 
 export function readPendingPlatformOperation(operatorID: string) { return read(platformKey, operatorID, validPlatform); }

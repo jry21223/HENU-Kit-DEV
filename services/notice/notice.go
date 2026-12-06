@@ -222,7 +222,7 @@ func (h *service) distribute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if (input.Channel != "in_app" && input.Channel != "email") || (input.Audience.Kind != "all_students" && input.Audience.Kind != "college" && input.Audience.Kind != "role") || (input.Audience.Kind == "all_students" && input.Audience.Value != nil) || (input.Audience.Kind != "all_students" && (input.Audience.Value == nil || *input.Audience.Value == "")) {
+	if (input.Channel != "in_app" && input.Channel != "email" && input.Channel != "qq_group") || (input.Audience.Kind != "all_students" && input.Audience.Kind != "college" && input.Audience.Kind != "role") || (input.Audience.Kind == "all_students" && input.Audience.Value != nil) || (input.Audience.Kind != "all_students" && (input.Audience.Value == nil || *input.Audience.Value == "")) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "distribution fields are invalid")
 		return
 	}

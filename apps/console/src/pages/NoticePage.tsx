@@ -45,6 +45,7 @@ import {
   resolveNoticeOperation,
   reviewNoticeVersion,
   type NoticeAudience,
+  type NoticeDistributionRequest,
   type NoticeSnapshot,
   type NoticeVersion,
   type NoticeWriteResult,
@@ -60,6 +61,7 @@ import {
 const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const VALID_FILTERS = ["pending_review", "approved", "distributed", "rejected", "all"] as const;
 type NoticeFilter = (typeof VALID_FILTERS)[number];
+type NoticeChannel = NoticeDistributionRequest["channel"];
 
 function stateTag(state: NoticeVersion["state"]) {
   switch (state) {
@@ -91,8 +93,15 @@ function distributionStatusText(status?: NoticeVersion["distribution_status"]) {
   }
 }
 
-function channelLabel(value: "in_app" | "email"): string {
-  return value === "in_app" ? "站内消息" : "校园邮件";
+const channelLabels: Record<NoticeChannel, string> = {
+  in_app: "站内消息",
+  email: "校园邮件",
+  qq_group: "QQ 群广播",
+};
+const channelOptions = Object.entries(channelLabels).map(([value, label]) => ({ value, label }));
+
+function channelLabel(value: NoticeChannel): string {
+  return channelLabels[value];
 }
 
 function audienceLabel(value: NoticeAudience): string {
@@ -162,14 +171,14 @@ export function NoticePage() {
 
   // 审核与分发控制
   const [reviewReason, setReviewReason] = useState("");
-  const [channel, setChannel] = useState<"in_app" | "email">("in_app");
+  const [channel, setChannel] = useState<NoticeChannel>("in_app");
   const [audienceKind, setAudienceKind] = useState<"all_students" | "college" | "role">(
     "all_students",
   );
   const [audienceValue, setAudienceValue] = useState("");
   const [confirmDist, setConfirmDist] = useState<{
     item: NoticeVersion;
-    channel: "in_app" | "email";
+    channel: NoticeChannel;
     audience: { kind: "all_students" | "college" | "role"; value?: string };
   } | null>(null);
 
@@ -809,7 +818,7 @@ export function NoticePage() {
               </Card>
             )}
 
-            {state === "ready" && selectedVersion.state === "approved" && canDistribute && (
+            {state === "ready" && (selectedVersion.state === "approved" || selectedVersion.state === "distributed") && canDistribute && (
               <Card size="small" title="定向分发">
                 <Space orientation="vertical" size={12} style={{ width: "100%" }}>
                   <Space wrap style={{ width: "100%" }}>
@@ -817,14 +826,12 @@ export function NoticePage() {
                       <Typography.Text type="secondary" style={{ display: "block", marginBottom: 4, fontSize: 12 }}>
                         发送渠道
                       </Typography.Text>
-                      <Select
+                      <Select<NoticeChannel>
+                        aria-label="发送渠道"
                         style={{ width: 140 }}
                         value={channel}
-                        onChange={(v) => setChannel(v)}
-                        options={[
-                          { label: "站内消息", value: "in_app" },
-                          { label: "校园邮件", value: "email" },
-                        ]}
+                        onChange={setChannel}
+                        options={channelOptions}
                       />
                     </div>
                     <div>
