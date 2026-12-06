@@ -30,6 +30,7 @@ import (
 	"henukit.dev/portal-gateway/internal/config"
 	"henukit.dev/portal-gateway/internal/contract"
 	"henukit.dev/portal-gateway/internal/foodposts"
+	"henukit.dev/portal-gateway/internal/henubotmcp"
 	"henukit.dev/portal-gateway/internal/librarydownload"
 	"henukit.dev/portal-gateway/internal/platformcore"
 	"henukit.dev/portal-gateway/internal/practice"
@@ -46,6 +47,8 @@ type Handler struct {
 	portalAPIURL       string
 	libraryDownloads   *librarydownload.Client
 	accountPortfolio   *accountportfolio.Client
+	mcp                *henubotmcp.Client
+	mcpPublicLinks     mcpPublicLinks
 	foodPosts          *foodposts.Client
 	career             *career.Client
 	campus             *campus.Client
@@ -114,6 +117,13 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		)
 		if err != nil {
 			return nil, fmt.Errorf("librarydownload.NewClient: %w", err)
+		}
+	}
+	var mcp *henubotmcp.Client
+	if strings.TrimSpace(cfg.HenuBotPortalMCPURL) != "" && strings.TrimSpace(cfg.HenuBotPortalMCPSecret) != "" {
+		mcp, err = henubotmcp.NewClient(cfg.HenuBotPortalMCPURL, cfg.HenuBotPortalMCPSecret)
+		if err != nil {
+			return nil, fmt.Errorf("henubotmcp.NewClient: %w", err)
 		}
 	}
 	var foodPosts *foodposts.Client
@@ -201,6 +211,8 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		portalAPIURL:       cfg.PortalAPIURL,
 		libraryDownloads:   libraryDownloads,
 		accountPortfolio:   portfolio,
+		mcp:                mcp,
+		mcpPublicLinks:     mcpPublicLinks{LibraryURL: cfg.LibraryMCPPublicURL, KBURL: cfg.KBMCPPublicURL},
 		foodPosts:          foodPosts,
 		career:             careerClient,
 		campus:             campusClient,
@@ -232,6 +244,11 @@ func (h *Handler) Router() chi.Router {
 	for _, action := range []string{"authorize", "status", "unlink"} {
 		r.Post("/api/v1/account/qq-binding/"+action, h.qqBinding)
 	}
+	r.Get("/api/v1/account/mcp", h.mcpAccess)
+	r.Post("/api/v1/account/mcp/campus-account/bind", h.mcpCommand(henubotmcp.CampusBindPath))
+	r.Post("/api/v1/account/mcp/campus-account/unbind", h.mcpCommand(mcpUnbindPath))
+	r.Post("/api/v1/account/mcp/tokens", h.mcpCommand(mcpTokensPath))
+	r.Post("/api/v1/account/mcp/tokens/{token_id}/revoke", h.mcpCommand(mcpRevokePath))
 	r.Get("/api/v1/account/summary", h.accountSummary)
 	r.Get("/api/v1/account/points", h.accountPoints)
 	r.Get("/api/v1/account/membership", h.accountMembership)

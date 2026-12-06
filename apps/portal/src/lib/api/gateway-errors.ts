@@ -65,6 +65,8 @@ export const GATEWAY_USER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   "LOGIN_REQUIRED",
   "ORIGIN_REJECTED",
   "BINDING_UNAVAILABLE",
+  "MCP_SERVICE_UNAVAILABLE",
+  "MCP_COMMAND_REJECTED",
 ]);
 
 const OAUTH_NAVIGATION = "登录跳转和 OAuth 回调是浏览器整页导航，Portal 不解析这些响应。";

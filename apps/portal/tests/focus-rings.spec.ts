@@ -67,8 +67,8 @@ for (const viewport of [
     const menu = page.locator("aside nav");
     await expect(menu.getByRole("link", { name: /安全设置/ })).toHaveAttribute("aria-current", "page");
     const { stops, clipped } = await tabThroughScroller(page, menu, { maxPresses: 20 });
-    // 八个页面加「退出登录」。
-    expect(stops).toBe(9);
+    // 九个页面加「退出登录」。
+    expect(stops).toBe(10);
     expect(clipped).toEqual([]);
   });
 }

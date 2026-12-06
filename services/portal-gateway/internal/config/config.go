@@ -30,6 +30,11 @@ type Config struct {
 	LibraryDownloadURL  string
 	LibraryDownloadAuth ServiceAuth
 
+	HenuBotPortalMCPURL    string
+	HenuBotPortalMCPSecret string
+	LibraryMCPPublicURL    string
+	KBMCPPublicURL         string
+
 	PracticeURL string
 	// QuizCraftCatalogEnabled controls only the catalog read client's
 	// existence, not the route: /api/v1/practice/catalog is registered
@@ -104,6 +109,12 @@ func FromEnv() (Config, error) {
 		PortalAPIURL:          envOrDefault("PORTAL_API_URL", "http://127.0.0.1:8085"),
 		LibraryDownloadURL:    strings.TrimSpace(os.Getenv("LIBRARY_DOWNLOAD_URL")),
 		PracticeURL:           mustEnv("PRACTICE_SERVICE_URL"),
+
+		HenuBotPortalMCPURL:    strings.TrimSpace(os.Getenv("HENUBOT_PORTAL_MCP_URL")),
+		HenuBotPortalMCPSecret: os.Getenv("HENUBOT_PORTAL_MCP_SECRET"),
+		LibraryMCPPublicURL:    strings.TrimSpace(os.Getenv("PORTAL_LIBRARY_MCP_PUBLIC_URL")),
+		KBMCPPublicURL:         strings.TrimSpace(os.Getenv("PORTAL_KB_MCP_PUBLIC_URL")),
+
 		// This remains dark by default and is aligned with the Portal build's
 		// NEXT_PUBLIC_PORTAL_ENABLE_QUIZCRAFT_CATALOG flag: both default to 0
 		// and both are set to 1 together in the #166 cutover bundle (see

@@ -40,10 +40,11 @@ test("account console keeps browser identity on the real Portal Session boundary
   }
 });
 
-test("account navigation exposes only delivered Account Portfolio capabilities", async () => {
+test("account navigation exposes delivered account capabilities", async () => {
   const layout = await readConsoleSource("layout.tsx");
 
   assert.match(layout, /href: "\/account\/membership"/);
+  assert.match(layout, /href: "\/account\/mcp", index: "A-09", label: "外部接入"/);
   // /account/posts (我的投稿, Food Post owner, ADR-0032) is delivered;
   // /account/deals (campus marketplace) is not.
   assert.doesNotMatch(layout, /href: "\/account\/deals"/);

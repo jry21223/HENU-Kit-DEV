@@ -1,0 +1,99 @@
+// Package henubotmcp signs Portal Gateway requests to HenuBot's internal Portal API.
+package henubotmcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	CampusBindPath   = "/internal/portal/campus-account/bind"
+	maxResponseBytes = 1 << 20
+)
+
+type Actor struct {
+	UserID      string
+	DisplayName string
+}
+
+type Client struct {
+	baseURL string
+	secret  []byte
+	http    *http.Client
+}
+
+func NewClient(baseURL, secret string) (*Client, error) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || (u.Path != "" && u.EscapedPath() != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, errors.New("HENUBOT_PORTAL_MCP_URL must be an HTTP(S) origin")
+	}
+	if strings.TrimSpace(secret) == "" {
+		return nil, errors.New("HENUBOT_PORTAL_MCP_SECRET is empty")
+	}
+	return &Client{
+		baseURL: strings.TrimSuffix(u.String(), "/"),
+		secret:  []byte(secret),
+		http: &http.Client{
+			Timeout: 20 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("HenuBot Portal API redirects are refused")
+			},
+		},
+	}, nil
+}
+
+// Do sends a signed request to an internal route chosen by the Gateway.
+func (c *Client) Do(ctx context.Context, method, path string, actor Actor, body []byte) (int, []byte, error) {
+	if path != CampusBindPath {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, errors.New("could not build HenuBot Portal API request")
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	var randomNonce [24]byte
+	if _, err := rand.Read(randomNonce[:]); err != nil {
+		return 0, nil, errors.New("could not generate HenuBot Portal API nonce")
+	}
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := base64.RawURLEncoding.EncodeToString(randomNonce[:])
+	name := base64.RawURLEncoding.EncodeToString([]byte(actor.DisplayName))
+	digest := sha256.Sum256(body)
+	canonical := strings.Join([]string{req.Method, req.URL.RequestURI(), timestamp, nonce, actor.UserID, name, hex.EncodeToString(digest[:])}, "\n")
+	mac := hmac.New(sha256.New, c.secret)
+	_, _ = io.WriteString(mac, canonical)
+	req.Header.Set("X-Kit-Timestamp", timestamp)
+	req.Header.Set("X-Kit-Nonce", nonce)
+	req.Header.Set("X-Kit-User-Id", actor.UserID)
+	req.Header.Set("X-Kit-Display-Name", name)
+	req.Header.Set("X-Kit-Signature", hex.EncodeToString(mac.Sum(nil)))
+
+	response, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, errors.New("HenuBot Portal API request failed")
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if err != nil || len(raw) > maxResponseBytes {
+		return 0, nil, errors.New("could not read bounded HenuBot Portal API response")
+	}
+	return response.StatusCode, raw, nil
+}
