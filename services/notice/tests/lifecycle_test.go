@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,6 +66,10 @@ func TestNoticeLifecycleIsImmutableScopedIdempotentAndAudited(t *testing.T) {
 	sourceID := dataString(t, source, "id")
 	version := send(t, server.URL, actor, "notice.manage", http.MethodPost, "/api/v1/sources/"+sourceID+"/versions", `{"title":"暑期安排","body":"不可变正文","source_url":"https://example.edu/notices/1"}`, "idem_version_1")
 	versionID := dataString(t, version, "id")
+	distributionPath := "/api/v1/versions/" + versionID + "/distributions"
+	if status := sendStatus(t, server.URL, actor, "notice.distribute", "product", http.MethodPost, distributionPath, `{"channel":"qq_group","audience":{"kind":"all_students"},"expected_revision":1}`, "idem_distribution_pending"); status != http.StatusConflict {
+		t.Fatalf("QQ distribution while pending review = %d, want 409", status)
+	}
 
 	if _, err := pool.Exec(context.Background(), "UPDATE notice_versions SET body = 'mutated' WHERE id = $1", versionID); err == nil {
 		t.Fatal("immutable Notice version accepted UPDATE")
@@ -83,6 +88,10 @@ func TestNoticeLifecycleIsImmutableScopedIdempotentAndAudited(t *testing.T) {
 		legacyResult := send(t, server.URL, actor, "notice.review", http.MethodPost, "/api/v1/versions/"+legacyID+"/reviews", legacyReview, legacyKey)
 		if dataString(t, legacyResult, "state") != "rejected" || dataObject(t, legacyResult)["revision"] != float64(2) {
 			t.Fatalf("legacy optional-note review did not commit its original result: %s", legacyResult)
+		}
+		rejectedPath := "/api/v1/versions/" + legacyID + "/distributions"
+		if status := sendStatus(t, server.URL, actor, "notice.distribute", "product", http.MethodPost, rejectedPath, `{"channel":"qq_group","audience":{"kind":"all_students"},"expected_revision":2}`, "idem_distribution_rejected"); status != http.StatusConflict {
+			t.Fatalf("QQ distribution after rejection = %d, want 409", status)
 		}
 		legacyReplay := send(t, server.URL, actor, "notice.review", http.MethodPost, "/api/v1/versions/"+legacyID+"/reviews", legacyReview, legacyKey)
 		if fmt.Sprint(dataObject(t, legacyReplay)) != fmt.Sprint(dataObject(t, legacyResult)) {
@@ -118,6 +127,54 @@ func TestNoticeLifecycleIsImmutableScopedIdempotentAndAudited(t *testing.T) {
 	}
 	if processed, err := worker.RunOnce(context.Background()); !processed || err != nil {
 		t.Fatalf("second worker attempt = %v, %v; want delivered", processed, err)
+	}
+
+	for _, attempt := range []struct {
+		channel  string
+		revision int
+		status   int
+	}{
+		{"sms", 3, http.StatusBadRequest},
+		{"qq_group", 2, http.StatusConflict},
+	} {
+		body := fmt.Sprintf(`{"channel":%q,"audience":{"kind":"all_students"},"expected_revision":%d}`, attempt.channel, attempt.revision)
+		if status := sendStatus(t, server.URL, actor, "notice.distribute", "product", http.MethodPost, distributionPath, body, "idem_distribution_invalid_"+attempt.channel); status != attempt.status {
+			t.Fatalf("distribution %s at revision %d = %d, want %d", attempt.channel, attempt.revision, status, attempt.status)
+		}
+	}
+	qqBody := `{"channel":"qq_group","audience":{"kind":"all_students"},"expected_revision":3}`
+	qqDistribution := send(t, server.URL, actor, "notice.distribute", http.MethodPost, distributionPath, qqBody, "idem_distribution_qq")
+	qqID := dataString(t, qqDistribution, "id")
+	if result := dataObject(t, qqDistribution); result["status"] != "queued" || result["revision"] != float64(4) || qqID == dataString(t, distribution, "id") {
+		t.Fatalf("second channel must queue a distinct distribution at revision 4: %s", qqDistribution)
+	}
+	replay := send(t, server.URL, actor, "notice.distribute", http.MethodPost, distributionPath, qqBody, "idem_distribution_qq")
+	if dataString(t, replay, "id") != qqID {
+		t.Fatalf("QQ distribution replay changed its result: %s != %s", replay, qqDistribution)
+	}
+	var qqAttempts atomic.Int32
+	qqProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if key := r.Header.Get("Idempotency-Key"); key != qqID {
+			t.Errorf("QQ retry idempotency key = %q, want %q", key, qqID)
+		}
+		if qqAttempts.Add(1) < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer qqProvider.Close()
+	qqWorker, err := notice.NewWorker(pool, notice.ChannelWebhookSender{QQURL: qqProvider.URL, QQToken: "test-qq-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		if processed, err := qqWorker.RunOnce(context.Background()); !processed || err == nil || err.Error() != "delivery webhook returned HTTP 502" {
+			t.Fatalf("QQ attempt %d = %v, %v; want processed HTTP 502", attempt, processed, err)
+		}
+	}
+	if processed, err := qqWorker.RunOnce(context.Background()); !processed || err != nil {
+		t.Fatalf("third QQ attempt = %v, %v; want delivered", processed, err)
 	}
 
 	snapshot := send(t, server.URL, actor, "notice.read", http.MethodGet, "/api/v1/console-notices", "", "")
@@ -201,11 +258,11 @@ func TestNoticeLifecycleIsImmutableScopedIdempotentAndAudited(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT
 		(SELECT count(*) FROM notice_reviews WHERE notice_version_id=$1),
 		(SELECT count(*) FROM notice_distributions WHERE notice_version_id=$1),
-		(SELECT count(*) FROM notice_audit_events WHERE resource_id IN ($1,$2,$3,$4))`, versionID, sourceID, dataString(t, distribution, "id"), failedDistributionID).Scan(&reviews, &distributions, &audits); err != nil {
+		(SELECT count(*) FROM notice_audit_events WHERE resource_id IN ($1,$2,$3,$4,$5))`, versionID, sourceID, dataString(t, distribution, "id"), failedDistributionID, qqID).Scan(&reviews, &distributions, &audits); err != nil {
 		t.Fatal(err)
 	}
-	if reviews != 1 || distributions != 2 || audits != 9 {
-		t.Fatalf("facts reviews/distributions/audits=%d/%d/%d, want 1/2/9", reviews, distributions, audits)
+	if reviews != 1 || distributions != 3 || audits != 13 {
+		t.Fatalf("facts reviews/distributions/audits=%d/%d/%d, want 1/3/13", reviews, distributions, audits)
 	}
 }
 

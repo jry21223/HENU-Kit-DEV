@@ -45,7 +45,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "adab2aa67138abafd185c4f032636e915c91f5336248fb9d7811fdcaec851acc"
+	SourceSHA256                        = "2be12229a7c0b411c9364b1df7b1488cb9cf688b9c68defd13d5db33f2efe0db"
 )
 
 type ConsoleAccessContext struct {

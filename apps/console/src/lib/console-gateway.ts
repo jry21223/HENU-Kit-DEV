@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 adab2aa67138abafd185c4f032636e915c91f5336248fb9d7811fdcaec851acc); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 2be12229a7c0b411c9364b1df7b1488cb9cf688b9c68defd13d5db33f2efe0db); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -683,7 +683,7 @@ export interface NoticeAudience {
 
 export interface NoticeDistributionRequest {
   audience: NoticeAudience;
-  channel: "in_app" | "email";
+  channel: "in_app" | "email" | "qq_group";
   expected_revision: number;
 }
 
@@ -1285,7 +1285,7 @@ function isNoticeAudience(value: unknown): value is NoticeAudience {
 }
 
 function isNoticeDistributionRequest(value: unknown): value is NoticeDistributionRequest {
-  return isRecord(value) && "audience" in value && isNoticeAudience(value["audience"]) && "channel" in value && typeof value["channel"] === "string" && ["in_app","email"].includes(value["channel"]) && "expected_revision" in value && typeof value["expected_revision"] === "number" && Number.isSafeInteger(value["expected_revision"]) && value["expected_revision"] >= 1 && Object.keys(value).every((key) => ["audience","channel","expected_revision"].includes(key));
+  return isRecord(value) && "audience" in value && isNoticeAudience(value["audience"]) && "channel" in value && typeof value["channel"] === "string" && ["in_app","email","qq_group"].includes(value["channel"]) && "expected_revision" in value && typeof value["expected_revision"] === "number" && Number.isSafeInteger(value["expected_revision"]) && value["expected_revision"] >= 1 && Object.keys(value).every((key) => ["audience","channel","expected_revision"].includes(key));
 }
 
 function isNoticeReviewRequest(value: unknown): value is NoticeReviewRequest {

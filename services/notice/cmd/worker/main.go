@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,7 +24,16 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pool.Close()
-	worker, err := notice.NewWorker(pool, notice.WebhookSender{URL: os.Getenv("NOTICE_DELIVERY_URL"), Token: os.Getenv("NOTICE_DELIVERY_TOKEN")})
+	sender := notice.ChannelWebhookSender{
+		WebhookSender: notice.WebhookSender{
+			URL:    os.Getenv("NOTICE_DELIVERY_URL"),
+			Token:  os.Getenv("NOTICE_DELIVERY_TOKEN"),
+			Client: &http.Client{Timeout: deliveryTimeout(os.Getenv("NOTICE_DELIVERY_TIMEOUT_SECONDS"))},
+		},
+		QQURL:   os.Getenv("NOTICE_QQ_DELIVERY_URL"),
+		QQToken: os.Getenv("NOTICE_QQ_DELIVERY_TOKEN"),
+	}
+	worker, err := notice.NewWorker(pool, sender)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -41,4 +53,12 @@ func main() {
 		case <-ticker.C:
 		}
 	}
+}
+
+func deliveryTimeout(value string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return notice.DefaultDeliveryTimeout
+	}
+	return time.Duration(max(5, min(60, seconds))) * time.Second
 }

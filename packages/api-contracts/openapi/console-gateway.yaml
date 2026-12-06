@@ -1151,10 +1151,10 @@ components:
       additionalProperties: false
       required: [channel, audience, expected_revision]
       properties:
-        channel: { type: string, enum: [in_app, email] }
+        channel: { type: string, enum: [in_app, email, qq_group] }
         audience: { $ref: "#/components/schemas/NoticeAudience" }
         expected_revision: { type: integer, minimum: 1 }
-      example: { channel: email, audience: { kind: college, value: software-college }, expected_revision: 2 }
+      example: { channel: qq_group, audience: { kind: all_students }, expected_revision: 3 }
       x-invalid-example: { channel: email, audience: { kind: all_students, value: forbidden }, expected_revision: 2 }
     NoticeSource:
       type: object

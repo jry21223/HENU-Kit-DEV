@@ -1,4 +1,4 @@
-// Code generated from notice.yaml (SHA256 46921eba7809326d04a187ff4dac9c96bed113ec830aa771be19bfc8b4b015e4); DO NOT EDIT.
+// Code generated from notice.yaml (SHA256 002bb50736a21b891b2bd22f009849b4b240b853a1aac353aedbb822238fc96e); DO NOT EDIT.
 
 package contract
 
