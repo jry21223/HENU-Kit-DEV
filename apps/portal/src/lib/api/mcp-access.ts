@@ -61,12 +61,17 @@ export interface CreateMcpTokenInput {
 }
 
 const PATH = "/api/v1/account/mcp";
+// Per WHATWG Fetch ("append a `Origin` header"), mode="same-origin" with
+// referrerPolicy="no-referrer" causes WebKit/Safari and Firefox to send
+// `Origin: null` on POST, which portal-gateway rejects as ORIGIN_REJECTED.
+// `referrerPolicy: "same-origin"` preserves the real same-origin `Origin`
+// while never leaking a Referer cross-origin.
 const privateRequest = {
   credentials: "same-origin",
   mode: "same-origin",
   redirect: "error",
   cache: "no-store",
-  referrerPolicy: "no-referrer",
+  referrerPolicy: "same-origin",
 } as const satisfies RequestInit;
 
 export function getMcpAccess(signal: AbortSignal) {
