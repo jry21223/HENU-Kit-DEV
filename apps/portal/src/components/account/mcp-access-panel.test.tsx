@@ -141,7 +141,10 @@ describe("Account Console MCP access", () => {
     getInput("label").value = token.label;
     await act(async () => getInput("label").form?.requestSubmit());
     expect(fetch).toHaveBeenNthCalledWith(2, `${path}/tokens`, expect.objectContaining({
-      method: "POST", body: JSON.stringify({ label: token.label, scopes: ["campus:read"], ttl_days: 0 }),
+      method: "POST",
+      mode: "same-origin",
+      referrerPolicy: "same-origin",
+      body: JSON.stringify({ label: token.label, scopes: ["campus:read"], ttl_days: 0 }),
     }));
     expect(container.textContent).toContain(plaintext);
     expect(container.textContent).toContain(`Bearer ${plaintext}`);
