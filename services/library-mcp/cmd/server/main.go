@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -15,9 +16,19 @@ import (
 )
 
 func main() {
+	rawPublic := strings.ToLower(strings.TrimSpace(os.Getenv("LIBRARY_MCP_PUBLIC_READONLY")))
+	publicReadOnly := rawPublic == "1" || rawPublic == "true"
 	accessToken := strings.TrimSpace(os.Getenv("LIBRARY_MCP_ACCESS_TOKEN"))
-	if accessToken == "" {
+	if !publicReadOnly && accessToken == "" {
 		log.Fatal("LIBRARY_MCP_ACCESS_TOKEN is required (fail closed)")
+	}
+	rateLimitRPM := 60
+	if rawRPM := strings.TrimSpace(os.Getenv("LIBRARY_MCP_RATE_LIMIT_RPM")); rawRPM != "" {
+		parsed, err := strconv.Atoi(rawRPM)
+		if err != nil || parsed < 1 || parsed > 600 {
+			log.Fatal("LIBRARY_MCP_RATE_LIMIT_RPM must be an integer between 1 and 600")
+		}
+		rateLimitRPM = parsed
 	}
 	libraryURL := strings.TrimSpace(os.Getenv("LIBRARY_URL"))
 	if libraryURL == "" {
@@ -38,7 +49,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	handler, err := mcp.NewHandler(mcp.Options{Client: client, AccessToken: accessToken})
+	handler, err := mcp.NewHandler(mcp.Options{
+		Client:         client,
+		AccessToken:    accessToken,
+		PublicReadOnly: publicReadOnly,
+		RateLimitRPM:   rateLimitRPM,
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
