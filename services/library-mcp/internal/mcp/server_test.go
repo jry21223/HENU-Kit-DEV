@@ -731,3 +731,49 @@ func TestListSubjectsSnapshotConsistency(t *testing.T) {
 		t.Fatalf("unexpected type_counts: %+v", out.TypeCounts)
 	}
 }
+
+func TestPublicReadOnlyAllowsAnonymousAndEnforcesRateLimit(t *testing.T) {
+	upstream := &fakeLibrary{}
+	upstreamSrv := httptest.NewServer(upstream.handler())
+	defer upstreamSrv.Close()
+
+	client, err := libraryclient.NewClient(upstreamSrv.URL, testPublicBase, testClientID, testSecret, testKeyID, 5*time.Second)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	h, err := mcp.NewHandler(mcp.Options{Client: client, PublicReadOnly: true, RateLimitRPM: 2})
+	if err != nil {
+		t.Fatalf("NewHandler public read-only: %v", err)
+	}
+	srv := httptest.NewServer(h.Handler())
+	defer srv.Close()
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`
+	for i := 0; i < 2; i++ {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("X-Real-IP", "198.51.100.10")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("anonymous request %d failed: %v", i, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("anonymous request %d status = %d, want 200", i, resp.StatusCode)
+		}
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("X-Real-IP", "198.51.100.10")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("rate-limited request failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("expected 429 with Retry-After, got status=%d retry-after=%q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+}

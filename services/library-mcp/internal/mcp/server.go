@@ -10,10 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
+	"net"
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
@@ -47,29 +52,97 @@ var seasonStatusLabels = map[string]string{
 
 // Handler is the Library MCP HTTP handler.
 type Handler struct {
-	client      *libraryclient.Client
-	mcpServer   *mcpsdk.Server
-	accessToken string
-	httpHandler http.Handler
+	client         *libraryclient.Client
+	mcpServer      *mcpsdk.Server
+	accessToken    string
+	publicReadOnly bool
+	limiter        *ipRateLimiter
+	httpHandler    http.Handler
 }
 
 // Options configures the Library MCP server handler.
 type Options struct {
-	Client      *libraryclient.Client
-	AccessToken string
+	Client         *libraryclient.Client
+	AccessToken    string
+	PublicReadOnly bool
+	RateLimitRPM   int
+}
+
+type ipRateLimiter struct {
+	mu      sync.Mutex
+	rpm     int
+	windows map[string][]time.Time
+}
+
+func newIPRateLimiter(rpm int) *ipRateLimiter {
+	if rpm <= 0 {
+		rpm = 60
+	}
+	return &ipRateLimiter{rpm: rpm, windows: make(map[string][]time.Time)}
+}
+
+func (l *ipRateLimiter) allow(key string, now time.Time) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-time.Minute)
+	if len(l.windows) >= 10000 {
+		for k, times := range l.windows {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(l.windows, k)
+			}
+		}
+		if _, exists := l.windows[key]; !exists && len(l.windows) >= 10000 {
+			return false, 60
+		}
+	}
+	times := l.windows[key]
+	keep := times[:0]
+	for _, ts := range times {
+		if ts.After(cutoff) {
+			keep = append(keep, ts)
+		}
+	}
+	if len(keep) >= l.rpm {
+		l.windows[key] = keep
+		wait := int(math.Ceil(keep[0].Add(time.Minute).Sub(now).Seconds()))
+		if wait < 1 {
+			wait = 1
+		}
+		return false, wait
+	}
+	l.windows[key] = append(keep, now)
+	return true, 0
+}
+
+func clientRateLimitKey(r *http.Request) string {
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		return realIP
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
 }
 
 // NewHandler constructs the read-only Library MCP server and Streamable HTTP
-// handler. It fails closed when the client or MCP access token is missing.
+// handler. It fails closed when the client is missing, or when PublicReadOnly
+// is false and the MCP access token is missing.
 func NewHandler(options Options) (*Handler, error) {
 	if options.Client == nil {
 		return nil, errors.New("library client is required")
 	}
 	token := strings.TrimSpace(options.AccessToken)
-	if token == "" {
+	if !options.PublicReadOnly && token == "" {
 		return nil, errors.New("LIBRARY_MCP_ACCESS_TOKEN is required (fail closed)")
 	}
-	handler := &Handler{client: options.Client, accessToken: token}
+	handler := &Handler{
+		client:         options.Client,
+		accessToken:    token,
+		publicReadOnly: options.PublicReadOnly,
+	}
+	if options.PublicReadOnly {
+		handler.limiter = newIPRateLimiter(options.RateLimitRPM)
+	}
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "henukit-library", Version: "1.0.0"}, nil)
 	handler.mcpServer = server
 	if err := handler.registerTools(server); err != nil {
@@ -82,7 +155,8 @@ func NewHandler(options Options) (*Handler, error) {
 }
 
 // Handler returns an HTTP handler exposing unauthenticated GET /healthz and
-// constant-time Bearer-authenticated Streamable HTTP /mcp.
+// Streamable HTTP /mcp (Bearer-authenticated by default, or rate-limited
+// anonymous read-only when PublicReadOnly is enabled).
 func (h *Handler) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -95,6 +169,15 @@ func (h *Handler) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
 	})
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.publicReadOnly {
+			if ok, retryAfter := h.limiter.allow(clientRateLimitKey(r), time.Now()); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+				return
+			}
+			h.httpHandler.ServeHTTP(w, r)
+			return
+		}
 		if h.accessToken == "" {
 			http.Error(w, "MCP server is not configured", http.StatusServiceUnavailable)
 			return
