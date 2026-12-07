@@ -121,7 +121,7 @@ describe("Account Console MCP access", () => {
     const plaintext = "hb_pat_once_only";
     const token = {
       token_id: "tok_123", label: "课程查询", token_prefix: "hb_pat_pref", scopes: ["campus:read"],
-      expires_at: "2030-01-01T00:00:00Z", revoked_at: null,
+      expires_at: null, revoked_at: null,
     };
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json(snapshot))
@@ -130,14 +130,22 @@ describe("Account Console MCP access", () => {
     vi.stubGlobal("fetch", fetch);
 
     await open();
-    expect(getInput("ttl_days").value).toBe("30");
+    const ttlTrigger = container.querySelector<HTMLButtonElement>("#mcp-ttl-days");
+    expect(ttlTrigger?.textContent).toContain("7 天");
+    await act(async () => ttlTrigger?.click());
+    const options = Array.from(document.querySelectorAll<HTMLElement>("[role='option']"));
+    expect(options.map((el) => el.textContent?.trim())).toEqual(["1 天", "7 天", "永久"]);
+    const permanent = options.find((el) => el.textContent?.includes("永久"));
+    await act(async () => permanent?.click());
+    expect(ttlTrigger?.textContent).toContain("永久");
     getInput("label").value = token.label;
     await act(async () => getInput("label").form?.requestSubmit());
     expect(fetch).toHaveBeenNthCalledWith(2, `${path}/tokens`, expect.objectContaining({
-      method: "POST", body: JSON.stringify({ label: token.label, scopes: ["campus:read"], ttl_days: 30 }),
+      method: "POST", body: JSON.stringify({ label: token.label, scopes: ["campus:read"], ttl_days: 0 }),
     }));
     expect(container.textContent).toContain(plaintext);
     expect(container.textContent).toContain(`Bearer ${plaintext}`);
+    expect(container.textContent).toContain("永久有效");
     await act(async () => getButton("关闭明文").click());
     expect(container.textContent).not.toContain(plaintext);
     await act(async () => getButton("吊销").click());
