@@ -19,7 +19,7 @@ export interface McpToken {
   token_prefix: string;
   scopes: McpScope[];
   created_at: string;
-  expires_at: string;
+  expires_at: string | null;
   last_used_at: string | null;
   revoked_at: string | null;
 }

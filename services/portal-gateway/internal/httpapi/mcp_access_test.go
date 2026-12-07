@@ -185,6 +185,7 @@ func TestMCPRejectsInvalidCommandsAndHandlesServiceUnavailable(t *testing.T) {
 		{"/campus-account/bind", `{"username":"20261234","password":""}`},
 		{"/campus-account/bind", `{"username":"user","password":"` + strings.Repeat("x", 17<<10) + `"}`},
 		{"/tokens", `{"label":"x","scopes":["admin"],"ttl_days":30}`},
+		{"/tokens", `{"label":"x","scopes":["campus:read"],"ttl_days":-1}`},
 		{"/tokens", `{"label":"x","scopes":["campus:read"],"ttl_days":91}`},
 		{"/tokens", `{"label":"x","scopes":["campus:read"],"ttl_days":30,"user_id":"forged"}`},
 		{"/tokens", `{"label":"x","scopes":["campus:read"],"ttl_days":30} {}`},
@@ -196,5 +197,23 @@ func TestMCPRejectsInvalidCommandsAndHandlesServiceUnavailable(t *testing.T) {
 	w := serveMCP(t, h, mcpRequest(t, h, http.MethodGet, "", "", mcpTestActor), 503)
 	if !strings.Contains(w.Body.String(), `"MCP_SERVICE_UNAVAILABLE"`) {
 		t.Error("expected MCP_SERVICE_UNAVAILABLE")
+	}
+}
+
+func TestMCPAllowsPermanentTokenWithNullExpiry(t *testing.T) {
+	permanentBody := `{"label":"永久 Cursor","scopes":["campus:read"],"ttl_days":0}`
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if r.URL.Path != "/internal/portal/tokens" || string(raw) != permanentBody {
+			t.Errorf("unexpected owner request %s %s", r.URL.Path, string(raw))
+		}
+		w.WriteHeader(201)
+		_, _ = io.WriteString(w, `{"token":{"token_id":"tok_perm","label":"永久 Cursor","token_prefix":"hb_pat_perm","scopes":["campus:read"],"created_at":"2026-12-07T03:00:00Z","expires_at":null,"last_used_at":null,"revoked_at":null},"plaintext_token":"hb_pat_permanent_secret"}`)
+	}))
+	defer owner.Close()
+	h := testMCPHandler(t, owner.URL)
+	w := serveMCP(t, h, mcpRequest(t, h, http.MethodPost, "/tokens", permanentBody, mcpTestActor), 201)
+	if !strings.Contains(w.Body.String(), `"expires_at":null`) || !strings.Contains(w.Body.String(), `"plaintext_token":"hb_pat_permanent_secret"`) {
+		t.Fatalf("unexpected permanent token response: %s", w.Body.String())
 	}
 }

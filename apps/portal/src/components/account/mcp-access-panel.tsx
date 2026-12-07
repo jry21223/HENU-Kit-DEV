@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { useAccountConsoleUnauthorizedHandler } from "@/components/account/account-console-session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatPortalError } from "@/lib/api/client";
 import {
@@ -235,6 +236,12 @@ function OneTimeToken({ plaintext, url, onDismiss }: { plaintext: string; url: s
   );
 }
 
+const ttlOptions = [
+  { value: "1", label: "1 天" },
+  { value: "7", label: "7 天" },
+  { value: "0", label: "永久" },
+] as const;
+
 function TokenManager({ data, busy, feedback, plaintext, onCreate, onRevoke, onDismiss }: {
   data: McpAccessSnapshot;
   busy: boolean;
@@ -245,6 +252,7 @@ function TokenManager({ data, busy, feedback, plaintext, onCreate, onRevoke, onD
   onDismiss: () => void;
 }) {
   const [validation, setValidation] = useState("");
+  const [ttlDays, setTtlDays] = useState("7");
   const [now, setNow] = useState(Date.now);
   const createButton = useRef<HTMLButtonElement>(null);
   const url = endpoint(data.personal_mcp_url);
@@ -269,7 +277,10 @@ function TokenManager({ data, busy, feedback, plaintext, onCreate, onRevoke, onD
       return;
     }
     setValidation("");
-    if (await onCreate({ label, scopes: selected, ttl_days: Number(fields.get("ttl_days")) })) form.reset();
+    if (await onCreate({ label, scopes: selected, ttl_days: Number(ttlDays) })) {
+      form.reset();
+      setTtlDays("7");
+    }
   }
 
   return (
@@ -284,9 +295,21 @@ function TokenManager({ data, busy, feedback, plaintext, onCreate, onRevoke, onD
       )}
       <form aria-labelledby="mcp-tokens-title" className="max-w-xl space-y-3" onSubmit={(event) => void submit(event)}>
         <fieldset disabled={busy || !url} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
             <label className={field}>令牌备注<Input name="label" maxLength={80} required /></label>
-            <label className={field}>有效天数<Input name="ttl_days" type="number" min={1} max={90} step={1} defaultValue={30} required /></label>
+            <div className={field}>
+              <span id="mcp-ttl-label">有效期</span>
+              <Select
+                id="mcp-ttl-days"
+                name="ttl_days"
+                variant="underline"
+                value={ttlDays}
+                onValueChange={setTtlDays}
+                options={ttlOptions}
+                disabled={busy || !url}
+                aria-labelledby="mcp-ttl-label"
+              />
+            </div>
           </div>
           <fieldset className="[&_input]:accent-ink">
             <legend className="font-mono text-xs text-ink/70">权限</legend>
@@ -304,13 +327,15 @@ function TokenManager({ data, busy, feedback, plaintext, onCreate, onRevoke, onD
       {tokens.length === 0 ? <p className={muted}>暂无个人令牌。</p> : (
         <ul className="divide-y divide-line border-y border-line">
           {tokens.map((token) => {
-            const status = token.revoked_at ? "已吊销" : Date.parse(token.expires_at) <= now ? "已过期" : "有效";
+            const status = token.revoked_at ? "已吊销" : (token.expires_at && Date.parse(token.expires_at) <= now) ? "已过期" : "有效";
             return (
               <li key={token.token_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="break-all font-medium">{token.label}</p>
                   <p className={code}>{token.token_prefix} · {status}</p>
-                  <p className={muted}>{(token.scopes ?? []).map((scope) => scopes[scope]).join("、")} · 到期 {displayDate(token.expires_at)}</p>
+                  <p className={muted}>
+                    {(token.scopes ?? []).map((scope) => scopes[scope]).join("、")} · {token.expires_at ? `到期 ${displayDate(token.expires_at)}` : "永久有效"}
+                  </p>
                 </div>
                 {status === "有效" && (
                   <Button type="button" variant="outline" disabled={busy} aria-label={`吊销 ${token.label}`} onClick={() => onRevoke(token.token_id)}>吊销</Button>

@@ -57,7 +57,7 @@ type mcpToken struct {
 	Prefix        string   `json:"token_prefix"`
 	Scopes        []string `json:"scopes"`
 	CreatedAt     string   `json:"created_at"`
-	ExpiresAt     string   `json:"expires_at"`
+	ExpiresAt     *string  `json:"expires_at"`
 	LastUsedAt    *string  `json:"last_used_at"`
 	RevokedAt     *string  `json:"revoked_at"`
 	RevokedReason *string  `json:"revoked_reason"`
@@ -179,7 +179,7 @@ func mcpCommandBody(w http.ResponseWriter, r *http.Request, path string) ([]byte
 		input = bind
 	case mcpTokensPath:
 		var token mcpTokenInput
-		if decoder.Decode(&token) != nil || !mcpTextLength(strings.TrimSpace(token.Label), 80) || token.TTLDays < 1 || token.TTLDays > 90 || !mcpValidScopes(token.Scopes) {
+		if decoder.Decode(&token) != nil || !mcpTextLength(strings.TrimSpace(token.Label), 80) || (token.TTLDays != 0 && (token.TTLDays < 1 || token.TTLDays > 90)) || !mcpValidScopes(token.Scopes) {
 			return nil, false
 		}
 		input = token
