@@ -50,8 +50,10 @@ review evidence and exact OSS object versions to the owner catalog.
   of this implementation.
 - Complete publication, admin resync and the readers of the active snapshot
   share the 1,000-material capacity. Catalog reads still return the complete
-  snapshot in one response. Portal Gateway and Library MCP cap the encoded
-  owner catalog response at 24 MiB, including optional escaped attribution.
+  snapshot in one response. Portal Gateway and Library MCP retain the 4 MiB
+  encoded owner response limit. For more than 500 reviewed materials, the
+  activation bundle builder checks that an upper bound on the response,
+  including optional escaped attribution, fits before maintenance begins.
 
 ## Consequences
 

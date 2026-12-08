@@ -6,9 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -110,36 +108,6 @@ func TestClientCatalogCachingAndHMACVerification(t *testing.T) {
 	}
 	if got := catalogCalls.Load(); got != 2 {
 		t.Fatalf("expected 2 upstream calls after cache expiry, got %d", got)
-	}
-}
-
-func TestClientReadsCompleteCatalogWithEscapedAttribution(t *testing.T) {
-	names := make([]string, 20)
-	for i := range names {
-		names[i] = fmt.Sprintf("%s%02d", strings.Repeat("&", 78), i)
-	}
-	attribution := &MaterialAttribution{Authors: names, Collectors: names}
-	materials := make([]PublicMaterial, 509)
-	for i := range materials {
-		materials[i] = PublicMaterial{
-			ID: fmt.Sprintf("11111111-1111-4111-8111-%012x", i), Type: "note",
-			Subject: "数学", Title: "复习笔记", Role: "笔记总结", FileName: "note.pdf",
-			DownloadAvailable: true, Attribution: attribution,
-		}
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": Catalog{Materials: materials, MaterialCount: 509},
-		})
-	}))
-	defer srv.Close()
-	client, err := NewClient(srv.URL, "", testClientID, testSecret, testKeyID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := client.Catalog(context.Background())
-	if err != nil || catalog.MaterialCount != 509 || len(catalog.Materials) != 509 || catalog.Materials[508].ID != materials[508].ID {
-		t.Fatalf("incomplete catalog: count=%d rows=%d err=%v", catalog.MaterialCount, len(catalog.Materials), err)
 	}
 }
 

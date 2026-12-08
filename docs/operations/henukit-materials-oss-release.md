@@ -26,8 +26,10 @@ repository change does not itself upload or activate a production release.
 2. Inspect the commit: every reviewed non-`待复核` manifest path must have its
    size, SHA-256, derived Object key, and exact OSS VersionId. A complete release
    supports up to 1,000 reviewed materials, subject to the existing metadata,
-   disk and runtime limits. An empty reviewed release is valid and has
-   `asset_count: 0`.
+   disk and runtime limits. Above 500 materials, activation also checks that
+   the complete catalog with escaped attribution fits the 4 MiB encoded
+   response budget before it creates the maintenance fence. An empty reviewed
+   release is valid and has `asset_count: 0`.
 3. Run the root activation wrapper with the same two identity arguments. It
    regenerates and pins the Library bundle, verifies derived slides/index for
    the same release, and keeps the maintenance fence until the Library catalog,

@@ -130,15 +130,11 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 			subject, title, role, fileName := "数学", "资料", "讲义", "material.pdf"
 			var attribution map[string][]string
 			if tc.count == 1000 {
-				subject = strings.Repeat("&", 160)
+				subject = strings.Repeat("&", 120)
 				title = strings.Repeat("&", 200)
-				role = strings.Repeat("&", 160)
+				role = "笔记总结"
 				fileName = strings.Repeat("&", 251) + ".pdf"
-				names := make([]string, 20)
-				for i := range names {
-					names[i] = fmt.Sprintf("%s%02d", strings.Repeat("&", 78), i)
-				}
-				attribution = map[string][]string{"authors": names, "collectors": names}
+				attribution = map[string][]string{"authors": {"资料组 & 同学"}}
 			}
 			for index := range tc.count {
 				materials = append(materials, map[string]any{
@@ -179,6 +175,19 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLibraryCatalogRejectsAnOwnerBodyAboveFourMiB(t *testing.T) {
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, strings.Repeat(" ", 4<<20), `{"data":{"release_id":null,"materials":[],"material_count":0,"download_starts":0,"counting_since":null,"as_of":"2026-08-11T01:00:00Z"},"request_id":"req_owner"}`)
+	}))
+	defer owner.Close()
+	handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
+	response := httptest.NewRecorder()
+	handler.Router().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("oversized owner body status=%d, want 503", response.Code)
 	}
 }
 

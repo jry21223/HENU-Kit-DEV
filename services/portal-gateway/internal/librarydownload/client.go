@@ -23,10 +23,9 @@ import (
 	"henukit.dev/portal-gateway/internal/serviceauth"
 )
 
-// A complete owner snapshot can include 40 attribution names of up to 80
-// runes per row. Budget six JSON bytes per rune for HTML escaping in addition
-// to Library's bounded names, titles and filenames, plus envelope overhead.
-const maxCatalogBodyBytes = 24 << 20
+// Match the encoded owner response budget checked before expanded releases
+// are activated. The catalog is read and decoded in memory.
+const maxCatalogBodyBytes = 4 << 20
 
 // A type-count envelope is a few hundred bytes; anything near this bound is
 // not a counts response.
