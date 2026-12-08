@@ -25,6 +25,8 @@ import (
 
 var publicMaterialNamespace = uuid.MustParse("5a1ed44f-2c16-5fe9-aac5-d52e44c61531")
 
+const maxPublicReleaseMaterials = 1000
+
 var (
 	releaseIDPattern                 = regexp.MustCompile(`^[a-f0-9]{40}-[a-f0-9]{16}$`)
 	digestPattern                    = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -369,6 +371,9 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 	if err := decodeSingleJSON(bundle.ReleaseCommitJSON, &commit); err != nil || commit.Version != 1 || commit.State != "release_committed_not_activated" || commit.ReleaseID != bundle.ReleaseID || commit.ReceiptSHA256 != receiptDigest || commit.ManifestSHA256 != manifestDigest || commit.InventorySHA256 != receipt.InventorySHA256 || commit.TreeSHA256 != receipt.TreeSHA256 || commit.AssetCount < 0 || commit.AssetCount != len(commit.Assets) {
 		return preparedActivation{}, errors.New("OSS release commit does not bind the sealed release")
 	}
+	if commit.AssetCount > maxPublicReleaseMaterials {
+		return preparedActivation{}, errors.New("public release owner catalog exceeds its bounded size")
+	}
 	commitHash := sha256.Sum256(bundle.ReleaseCommitJSON)
 	commitDigest := hex.EncodeToString(commitHash[:])
 	committedObjects := make(map[string]ossReleaseCommitAsset, len(commit.Assets))
@@ -445,9 +450,6 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 	}
 	if len(objects) != 0 || len(committedObjects) != len(materials) || receipt.ReviewedAssets != len(materials) {
 		return preparedActivation{}, errors.New("public release object inventory is not the complete reviewed manifest")
-	}
-	if len(materials) > 500 {
-		return preparedActivation{}, errors.New("public release owner catalog exceeds its bounded size")
 	}
 	sort.Slice(materials, func(i, j int) bool { return materials[i].PublicPath < materials[j].PublicPath })
 	sort.Slice(legacyMaterials, func(i, j int) bool { return legacyMaterials[i].PublicPath < legacyMaterials[j].PublicPath })

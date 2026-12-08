@@ -1641,7 +1641,7 @@ components:
       properties:
         materials:
           type: array
-          maxItems: 500
+          maxItems: 1000
           items: { $ref: "#/components/schemas/PublicLibraryMaterial" }
         statistics: { $ref: "#/components/schemas/PublicLibraryStatistics" }
         request_id: { type: string }
@@ -1670,20 +1670,20 @@ components:
         releaseId:
           type: [string, "null"]
           pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$'
-        materialCount: { type: integer, format: int64, minimum: 0, maximum: 500 }
+        materialCount: { type: integer, format: int64, minimum: 0, maximum: 1000 }
         byType:
           type: object
           additionalProperties: false
           description: Every material type, zero when the active catalog has none of it; the values sum to materialCount.
           required: [handout, exam, slides, exercise, answer, note, textbook]
           properties:
-            handout: { type: integer, format: int64, minimum: 0, maximum: 500 }
-            exam: { type: integer, format: int64, minimum: 0, maximum: 500 }
-            slides: { type: integer, format: int64, minimum: 0, maximum: 500 }
-            exercise: { type: integer, format: int64, minimum: 0, maximum: 500 }
-            answer: { type: integer, format: int64, minimum: 0, maximum: 500 }
-            note: { type: integer, format: int64, minimum: 0, maximum: 500 }
-            textbook: { type: integer, format: int64, minimum: 0, maximum: 500 }
+            handout: { type: integer, format: int64, minimum: 0, maximum: 1000 }
+            exam: { type: integer, format: int64, minimum: 0, maximum: 1000 }
+            slides: { type: integer, format: int64, minimum: 0, maximum: 1000 }
+            exercise: { type: integer, format: int64, minimum: 0, maximum: 1000 }
+            answer: { type: integer, format: int64, minimum: 0, maximum: 1000 }
+            note: { type: integer, format: int64, minimum: 0, maximum: 1000 }
+            textbook: { type: integer, format: int64, minimum: 0, maximum: 1000 }
         asOf: { type: string, format: date-time }
 
     PublicLibraryStatistics:
@@ -1694,7 +1694,7 @@ components:
         releaseId:
           type: [string, "null"]
           pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$'
-        materialCount: { type: integer, format: int64, minimum: 0 }
+        materialCount: { type: integer, format: int64, minimum: 0, maximum: 1000 }
         downloadStarts: { type: integer, format: int64, minimum: 0 }
         countingSince: { type: [string, "null"], format: date-time }
         asOf: { type: string, format: date-time }

@@ -17,6 +17,7 @@ readonly activate_wrapper="/usr/local/libexec/henukit/henukit-materials-activate
 readonly runuser_bin="/usr/sbin/runuser"
 readonly admin_audit_root="/opt/henukit-materials/admin-resync"
 readonly public_root="/opt/henukit-materials/public"
+readonly max_reviewed_materials=1000
 
 fail() {
   echo "henukit-materials-orchestrate: $*" >&2
@@ -183,11 +184,11 @@ if ! publish_output="$("$publish_release_wrapper" --release-id "$release_id" --r
   fail "complete OSS publication failed; keep the materials runner disabled and follow the production runbook before retrying the same sealed release"
 fi
 publish_line="${publish_output##*$'\n'}"
-readonly publish_result_pattern='^\{"version":1,"state":"release_committed_not_activated","release_id":"([a-f0-9]{40}-[a-f0-9]{16})","receipt_sha256":"([a-f0-9]{64})","manifest_sha256":"([a-f0-9]{64})","inventory_sha256":"([a-f0-9]{64})","tree_sha256":"([a-f0-9]{64})","asset_count":(0|[1-9][0-9]{0,2}),"release_commit_sha256":"([a-f0-9]{64})"\}$'
+readonly publish_result_pattern='^\{"version":1,"state":"release_committed_not_activated","release_id":"([a-f0-9]{40}-[a-f0-9]{16})","receipt_sha256":"([a-f0-9]{64})","manifest_sha256":"([a-f0-9]{64})","inventory_sha256":"([a-f0-9]{64})","tree_sha256":"([a-f0-9]{64})","asset_count":(0|[1-9][0-9]{0,3}),"release_commit_sha256":"([a-f0-9]{64})"\}$'
 if [[ ! "$publish_line" =~ $publish_result_pattern ]] ||
    [[ "${BASH_REMATCH[1]:-}" != "$release_id" ]] ||
    [[ "${BASH_REMATCH[2]:-}" != "$receipt_sha256" ]] ||
-   (( 10#${BASH_REMATCH[6]:-501} > 500 )); then
+   (( 10#${BASH_REMATCH[6]} > max_reviewed_materials )); then
   fail "complete OSS publication did not return a valid release commit attestation; keep the materials runner disabled and follow the production runbook before retrying the same sealed release"
 fi
 record_admin_stage publish-commit.json "$publish_line"

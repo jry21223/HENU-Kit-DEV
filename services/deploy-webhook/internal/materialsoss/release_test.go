@@ -180,7 +180,11 @@ func releaseFixtureWithInputs(t *testing.T, inputs []releaseFixtureInput, includ
 }
 
 func TestPublishReleaseCommitsOnlyAfterEveryReviewedAssetAndReplays(t *testing.T) {
-	cfg, req, assets := releaseFixture(t)
+	inputs := make([]releaseFixtureInput, 509)
+	for i := range inputs {
+		inputs[i] = releaseFixtureInput{path: fmt.Sprintf("reviewed/%03d.pdf", i), role: "复习讲义", body: fmt.Sprintf("reviewed material %d", i)}
+	}
+	cfg, req, assets := releaseFixtureWithInputs(t, inputs, true)
 	store := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}}
 	result, err := PublishRelease(context.Background(), cfg, req, store)
 	if err != nil {
@@ -203,6 +207,21 @@ func TestPublishReleaseCommitsOnlyAfterEveryReviewedAssetAndReplays(t *testing.T
 	}
 	if again.ReleaseCommitSHA256 != result.ReleaseCommitSHA256 || store.puts != len(assets) {
 		t.Fatalf("replay drifted: %#v puts=%d", again, store.puts)
+	}
+}
+
+func TestPublishReleaseRejects1001ReviewedMaterialsBeforeOSS(t *testing.T) {
+	inputs := make([]releaseFixtureInput, 1001)
+	for i := range inputs {
+		inputs[i] = releaseFixtureInput{path: fmt.Sprintf("reviewed/%03d.pdf", i), role: "复习讲义", body: "reviewed material"}
+	}
+	cfg, req, _ := releaseFixtureWithInputs(t, inputs, false)
+	store := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}}
+	if _, err := PublishRelease(context.Background(), cfg, req, store); err == nil {
+		t.Fatal("oversized release was published")
+	}
+	if store.bucketCalls != 0 || store.puts != 0 {
+		t.Fatalf("oversized release accessed OSS: bucket=%d puts=%d", store.bucketCalls, store.puts)
 	}
 }
 

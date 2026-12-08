@@ -36,7 +36,7 @@ an owner catalog with mock or stale statistics.
 Issue #555 adds `GET /api/v1/library/material-counts` for the Portal home page:
 the same signed owner credential reads only the active public-free catalog's
 per-type totals, not the catalog. Gateway requires every material type, totals
-that add up and stay within the 500-row catalog bound, and no browser filter;
+that add up and stay within the 1,000-row catalog bound, and no browser filter;
 anything else fails the whole response.
 
 ADR-0019 adds exactly one Account Portfolio membership-order command: an

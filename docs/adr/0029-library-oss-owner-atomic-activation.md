@@ -41,13 +41,19 @@ review evidence and exact OSS object versions to the owner catalog.
   It accepts no search or filter. With no active release it returns an explicit
   empty success and a nullable release identity; a dependency failure fails the
   whole response instead of preserving a partial collection or false zero.
-- The activation executable accepts one strict JSON bundle file (at most 500
+- The activation executable accepts one strict JSON bundle file (at most 1,000
   reviewed materials) and fixed
   database/ECS RAM role configuration. It does not accept Bucket, Endpoint,
   Object key overrides, static AccessKeys, secrets, STS tokens, SQL, or a
   production HTTP activation route. Production publication, authorization,
   canary, and observed rollback remain release gates rather than implications
   of this implementation.
+- Complete publication, admin resync and the readers of the active snapshot
+  share the 1,000-material capacity. Catalog reads still return the complete
+  snapshot in one response. Portal Gateway and Library MCP retain the 4 MiB
+  encoded owner response limit. For more than 500 reviewed materials, the
+  activation bundle builder checks that an upper bound on the response,
+  including optional escaped attribution, fits before maintenance begins.
 
 ## Consequences
 

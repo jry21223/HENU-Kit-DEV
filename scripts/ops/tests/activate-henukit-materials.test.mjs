@@ -34,7 +34,7 @@ function writeExecutable(path, body) {
   chmodSync(path, 0o755);
 }
 
-function createFixture({ psqlExit = 0, libraryExit = 0, sourceCharacter = "a", material = "reviewed material\n", emptyReviewed = false, reviewedCount = 1, activeMarker = true } = {}) {
+function createFixture({ psqlExit = 0, libraryExit = 0, sourceCharacter = "a", material = "reviewed material\n", emptyReviewed = false, reviewedCount = 1, attribution, activeMarker = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "henukit-materials-activate-"));
   const sealedRoot = join(root, "sealed");
   const publicRoot = join(root, "served");
@@ -65,6 +65,7 @@ function createFixture({ psqlExit = 0, libraryExit = 0, sourceCharacter = "a", m
           publicPath: asset.path,
           bytes: asset.bytes.length,
           sha256: asset.sha256,
+          attribution,
         })),
       },
     ],
@@ -277,8 +278,21 @@ test("activates a complete empty reviewed release with a zero-material Library s
   assert.deepEqual(bundle.objects, []);
 });
 
-test("rejects 501 reviewed materials before maintenance, static switching, journaling, or Library activation", () => {
-  const fixture = createFixture({ reviewedCount: 501 });
+test("activates all 509 reviewed materials in a complete OSS release", () => {
+  const fixture = createFixture({ reviewedCount: 509 });
+  execFileSync(process.execPath, activationArgs(fixture), { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) });
+
+  const current = resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current")));
+  assert.equal(readdirSync(join(current, dirname(fixture.publicPath))).length, 509);
+  const bundle = JSON.parse(readFileSync(join(fixture.activationStagingRoot, fixture.releaseID, `${fixture.receiptSha256}.json`), "utf8"));
+  assert.equal(bundle.objects.length, 509);
+  assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+  assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+  assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
+});
+
+test("rejects 1001 reviewed materials before maintenance, static switching, journaling, or Library activation", () => {
+  const fixture = createFixture({ reviewedCount: 1001 });
   const beforeCurrent = readlinkSync(join(fixture.publicRoot, "current"));
 
   assert.throws(
@@ -288,7 +302,7 @@ test("rejects 501 reviewed materials before maintenance, static switching, journ
       env: activationEnvironment(fixture),
       stdio: "pipe",
     }),
-    /at most 500 reviewed materials/,
+    /at most 1000 reviewed materials/,
   );
 
   assert.equal(readlinkSync(join(fixture.publicRoot, "current")), beforeCurrent);
@@ -297,6 +311,24 @@ test("rejects 501 reviewed materials before maintenance, static switching, journ
   assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
   assert.equal(existsSync(fixture.libraryLog), false);
   assert.equal(existsSync(fixture.psqlLog), false);
+});
+
+test("rejects a 509-material catalog above the encoded byte budget before fencing", () => {
+  const names = Array.from({ length: 20 }, (_, index) => `${"&".repeat(78)}${String(index).padStart(2, "0")}`);
+  const fixture = createFixture({ reviewedCount: 509, attribution: { authors: names, collectors: names } });
+  const beforeCurrent = readlinkSync(join(fixture.publicRoot, "current"));
+
+  assert.throws(
+    () => execFileSync(process.execPath, activationArgs(fixture), {
+      cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture), stdio: "pipe",
+    }),
+    /catalog exceeds the 4 MiB encoded response budget/,
+  );
+  assert.equal(readlinkSync(join(fixture.publicRoot, "current")), beforeCurrent);
+  assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.previousReleaseID}\n`);
+  assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+  assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
+  assert.equal(existsSync(fixture.libraryLog), false);
 });
 
 for (const scenario of [
