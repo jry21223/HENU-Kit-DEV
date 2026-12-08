@@ -25,8 +25,15 @@ function command(path, body) {
   chmodSync(path, 0o700);
 }
 
-async function fixture() {
+async function fixture(publicAssets = 1) {
   const template = readFileSync(source, "utf8");
+  const sourceManifest = JSON.parse(manifest);
+  for (let index = 1; index < publicAssets; index++) {
+    sourceManifest.subjects[0].assets.push({ ...sourceManifest.subjects[0].assets[0], publicPath: `Math/outline-${index}.pdf` });
+  }
+  const manifestBytes = Buffer.from(JSON.stringify(sourceManifest));
+  const fixtureManifestSHA = createHash("sha256").update(manifestBytes).digest("hex");
+  const fixtureTargetID = `${sha}-${fixtureManifestSHA.slice(0, 16)}`;
   const root = realpathSync(mkdtempSync(join(tmpdir(), "materials-admin-resync-")));
   const materials = join(root, "materials");
   const state = join(root, "state");
@@ -42,14 +49,14 @@ async function fixture() {
   command(systemctl, `const a=process.argv.join(' '); console.log(a.includes('MainPID')?'0':a.includes('UnitFileState')?'disabled':'inactive');`);
   const calls = join(root, "calls");
   const orchestrate = join(root, "orchestrate");
-  command(orchestrate, `const fs=require('node:fs'),marker=${JSON.stringify(join(materials, "public/ACTIVE_RELEASE"))};fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(process.argv.slice(2))+'\\n');fs.writeFileSync(marker+'.next','${targetID}\\n');fs.renameSync(marker+'.next',marker);`);
+  command(orchestrate, `const fs=require('node:fs'),marker=${JSON.stringify(join(materials, "public/ACTIVE_RELEASE"))};fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(process.argv.slice(2))+'\\n');fs.writeFileSync(marker+'.next','${fixtureTargetID}\\n');fs.renameSync(marker+'.next',marker);`);
   const activator = join(root, "activator");
   command(activator, `const fs=require('node:fs'),marker=${JSON.stringify(join(materials, "public/ACTIVE_RELEASE"))};fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(process.argv.slice(2))+'\\n');fs.writeFileSync(marker+'.next',process.argv[3]+'\\n');fs.renameSync(marker+'.next',marker);`);
   const server = createServer((req, res) => {
     const pinnedRawRequest = req.url === `/repos/jry21223/HENU-Final-Review/contents/manifest.json?ref=${sha}` &&
       req.headers.accept === "application/vnd.github.raw+json" &&
       req.headers["user-agent"] === "HENU-Kit-materials-admin-preflight" && !req.headers.authorization;
-    res.writeHead(pinnedRawRequest ? 200 : 404); res.end(manifest);
+    res.writeHead(pinnedRawRequest ? 200 : 404); res.end(manifestBytes);
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   let code = template;
@@ -64,12 +71,12 @@ async function fixture() {
   // The test's isolated root replaces production's / trust boundary, as does its UID.
   code = code.replace('if (cursor === dirname(cursor)) break;', `if (cursor === ${JSON.stringify(root)} || cursor === dirname(cursor)) break;`);
   const helper = join(root, "resync.mjs"); writeFileSync(helper, code, { mode: 0o600 });
-  return { root, helper, state, materials, git, systemctl, calls, orchestrate, activator,
+  return { root, helper, state, materials, git, systemctl, calls, orchestrate, activator, manifestSHA: fixtureManifestSHA,
     close: async () => { await new Promise(resolve => server.close(resolve)); rmSync(root, { recursive: true, force: true }); } };
 }
 
 async function invoke(f, mode, extra = []) {
-  const args = mode === "resync" ? ["--sha", sha, "--manifest-sha256", manifestSHA] : [];
+  const args = mode === "resync" ? ["--sha", sha, "--manifest-sha256", f.manifestSHA] : [];
   return await new Promise((resolve, reject) => {
     const lock = openSync(join(f.materials, "orchestration.lock"), "a", 0o600);
     const child = spawn(process.execPath, [f.helper, mode, ...args, "--request-id", requestID, "--operator", "test-operator", "--reason", "recover expired delivery", ...extra], { env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "pipe", "ignore", "ignore", "ignore", "ignore", "ignore", "ignore", lock], timeout: 15000 });
@@ -88,6 +95,29 @@ test("admin preflight reports pinned inventory without writing audit or invoking
     const report = JSON.parse(r.stdout);
     assert.equal(report.public_assets, 1); assert.equal(report.review_only_assets, 1);
     assert.equal(report.manifest_sha256, manifestSHA); assert.equal(report.previous_release, oldID);
+    assert.equal(existsSync(join(f.materials, "admin-resync")), false);
+    assert.equal(existsSync(f.calls), false);
+  } finally { await f.close(); }
+});
+
+test("admin preflight counts all 509 reviewed assets and excludes pending review", async () => {
+  const f = await fixture(509);
+  try {
+    const r = await invoke(f, "resync", ["--preflight"]);
+    assert.equal(r.code, 0, r.stderr);
+    const report = JSON.parse(r.stdout);
+    assert.equal(report.public_assets, 509);
+    assert.equal(report.review_only_assets, 1);
+    assert.equal(existsSync(join(f.materials, "admin-resync")), false);
+  } finally { await f.close(); }
+});
+
+test("admin execution rejects 1001 reviewed assets before recording any request", async () => {
+  const f = await fixture(1001);
+  try {
+    const r = await invoke(f, "resync", ["--execute"]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /manifest inventory exceeds supported release boundary/);
     assert.equal(existsSync(join(f.materials, "admin-resync")), false);
     assert.equal(existsSync(f.calls), false);
   } finally { await f.close(); }

@@ -46,7 +46,7 @@ func TestLibraryMaterialCountsReturnsOwnerTypeCountsWithoutTheCatalog(t *testing
 			t.Fatal("owner counts request is missing service authentication")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(ownerTypeCounts(countsReleaseID, 6, allTypes(2, 3, 0, 0, 0, 1, 0)))
+		_ = json.NewEncoder(w).Encode(ownerTypeCounts(countsReleaseID, 509, allTypes(2, 507, 0, 0, 0, 0, 0)))
 	}))
 	defer owner.Close()
 
@@ -69,8 +69,8 @@ func TestLibraryMaterialCountsReturnsOwnerTypeCountsWithoutTheCatalog(t *testing
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int64{"handout": 2, "exam": 3, "slides": 0, "exercise": 0, "answer": 0, "note": 1, "textbook": 0}
-	if body.Counts.ReleaseID == nil || *body.Counts.ReleaseID != countsReleaseID || body.Counts.MaterialCount != 6 || body.Counts.AsOf != "2026-08-11T01:00:00Z" || len(body.Counts.ByType) != len(want) {
+	want := map[string]int64{"handout": 2, "exam": 507, "slides": 0, "exercise": 0, "answer": 0, "note": 0, "textbook": 0}
+	if body.Counts.ReleaseID == nil || *body.Counts.ReleaseID != countsReleaseID || body.Counts.MaterialCount != 509 || body.Counts.AsOf != "2026-08-11T01:00:00Z" || len(body.Counts.ByType) != len(want) {
 		t.Fatalf("browser counts = %#v", body.Counts)
 	}
 	for materialType, count := range want {
@@ -146,7 +146,7 @@ func TestLibraryMaterialCountsRejectsInvalidOwnerFacts(t *testing.T) {
 		{name: "missing total", status: http.StatusOK, raw: strings.Replace(string(zeroJSON), `"material_count":0,`, "", 1)},
 		{name: "negative count", status: http.StatusOK, body: ownerTypeCounts(countsReleaseID, 0, allTypes(1, -1, 0, 0, 0, 0, 0))},
 		{name: "counts do not add up", status: http.StatusOK, body: ownerTypeCounts(countsReleaseID, 5, allTypes(1, 1, 0, 0, 0, 0, 0))},
-		{name: "total beyond the catalog bound", status: http.StatusOK, body: ownerTypeCounts(countsReleaseID, 501, allTypes(300, 201, 0, 0, 0, 0, 0))},
+		{name: "total beyond the catalog bound", status: http.StatusOK, body: ownerTypeCounts(countsReleaseID, 1001, allTypes(500, 501, 0, 0, 0, 0, 0))},
 		{name: "counts that overflow to the total", status: http.StatusOK, body: ownerTypeCounts(countsReleaseID, 0, map[string]any{"handout": quarter, "exam": quarter, "slides": quarter, "exercise": quarter, "answer": 0, "note": 0, "textbook": 0})},
 		{name: "materials without a release", status: http.StatusOK, body: ownerTypeCounts(nil, 1, allTypes(1, 0, 0, 0, 0, 0, 0))},
 		{name: "malformed release", status: http.StatusOK, body: ownerTypeCounts("release-1", 1, allTypes(1, 0, 0, 0, 0, 0, 0))},

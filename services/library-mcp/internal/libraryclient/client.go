@@ -31,7 +31,9 @@ const (
 	publicTypeCountsPath = "/api/v1/public-materials/type-counts"
 	publicLeaderboard    = "/api/v1/public-leaderboard"
 
-	maxCatalogBodyBytes = 4 << 20
+	// Match Portal Gateway's complete owner snapshot byte budget, including
+	// JSON escaping of the optional attribution fields.
+	maxCatalogBodyBytes = 24 << 20
 	maxSmallBodyBytes   = 1 << 20
 )
 

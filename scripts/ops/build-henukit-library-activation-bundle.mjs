@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join, posix, resolve, sep } from "node:path";
 const RELEASE_PATTERN = /^[a-f0-9]{40}-[a-f0-9]{16}$/;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
 const MAX_METADATA_BYTES = 16 * 1024 * 1024;
+const MAX_REVIEWED_MATERIALS = 1000;
 
 function fail(message) {
   throw new Error(message);
@@ -120,12 +121,12 @@ function validateCommit(commit, options, receiptBytes) {
     digest(receiptBytes) !== options.receiptSHA256 ||
     !Number.isSafeInteger(commit.asset_count) ||
     commit.asset_count < 0 ||
-    commit.asset_count > 500 ||
+    commit.asset_count > MAX_REVIEWED_MATERIALS ||
     !Array.isArray(commit.assets) ||
     commit.assets.length !== commit.asset_count
   ) {
-    if (Number.isSafeInteger(commit?.asset_count) && commit.asset_count > 500) {
-      fail("activation bundle supports at most 500 reviewed materials");
+    if (Number.isSafeInteger(commit?.asset_count) && commit.asset_count > MAX_REVIEWED_MATERIALS) {
+      fail(`activation bundle supports at most ${MAX_REVIEWED_MATERIALS} reviewed materials`);
     }
     fail("OSS release commit receipt does not match the approved complete release");
   }

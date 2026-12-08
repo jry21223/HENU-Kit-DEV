@@ -277,8 +277,21 @@ test("activates a complete empty reviewed release with a zero-material Library s
   assert.deepEqual(bundle.objects, []);
 });
 
-test("rejects 501 reviewed materials before maintenance, static switching, journaling, or Library activation", () => {
-  const fixture = createFixture({ reviewedCount: 501 });
+test("activates all 509 reviewed materials in a complete OSS release", () => {
+  const fixture = createFixture({ reviewedCount: 509 });
+  execFileSync(process.execPath, activationArgs(fixture), { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) });
+
+  const current = resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current")));
+  assert.equal(readdirSync(join(current, dirname(fixture.publicPath))).length, 509);
+  const bundle = JSON.parse(readFileSync(join(fixture.activationStagingRoot, fixture.releaseID, `${fixture.receiptSha256}.json`), "utf8"));
+  assert.equal(bundle.objects.length, 509);
+  assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+  assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+  assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
+});
+
+test("rejects 1001 reviewed materials before maintenance, static switching, journaling, or Library activation", () => {
+  const fixture = createFixture({ reviewedCount: 1001 });
   const beforeCurrent = readlinkSync(join(fixture.publicRoot, "current"));
 
   assert.throws(
@@ -288,7 +301,7 @@ test("rejects 501 reviewed materials before maintenance, static switching, journ
       env: activationEnvironment(fixture),
       stdio: "pipe",
     }),
-    /at most 500 reviewed materials/,
+    /at most 1000 reviewed materials/,
   );
 
   assert.equal(readlinkSync(join(fixture.publicRoot, "current")), beforeCurrent);

@@ -6,6 +6,7 @@ import { closeSync, constants, fsyncSync, linkSync, lstatSync, mkdirSync, openSy
 import { dirname, join, resolve } from "node:path";
 
 const ROOT_UID = 0;
+const MAX_REVIEWED_MATERIALS = 1000;
 const CONFIG_ROOT = "/etc/henukit-deploy";
 const MATERIALS_ROOT = "/opt/henukit-materials";
 const GIT = "/usr/bin/git";
@@ -145,7 +146,7 @@ async function sourceInventory(p, o) {
     }
   }
   const required = 2 * allBytes + publicBytes + 4 * 1024 ** 3;
-  if (!Number.isSafeInteger(required) || publicAssets < 1 || publicAssets > 500) fail("manifest inventory exceeds supported release boundary");
+  if (!Number.isSafeInteger(required) || publicAssets < 1 || publicAssets > MAX_REVIEWED_MATERIALS) fail("manifest inventory exceeds supported release boundary");
   const fs = statfsSync(MATERIALS_ROOT, { bigint: true });
   const available = fs.bavail * fs.bsize;
   if (available < BigInt(required)) fail("insufficient free disk for source, mirror, pack estimate and 4 GiB reserve");

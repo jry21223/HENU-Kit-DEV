@@ -124,15 +124,21 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 	for _, tc := range []struct {
 		count      int
 		wantStatus int
-	}{{count: 500, wantStatus: http.StatusOK}, {count: 501, wantStatus: http.StatusServiceUnavailable}} {
+	}{{count: 509, wantStatus: http.StatusOK}, {count: 1000, wantStatus: http.StatusOK}, {count: 1001, wantStatus: http.StatusServiceUnavailable}} {
 		t.Run(fmt.Sprintf("count_%d", tc.count), func(t *testing.T) {
 			materials := make([]map[string]any, 0, tc.count)
 			subject, title, role, fileName := "数学", "资料", "讲义", "material.pdf"
-			if tc.count == 500 {
+			var attribution map[string][]string
+			if tc.count == 1000 {
 				subject = strings.Repeat("&", 160)
 				title = strings.Repeat("&", 200)
 				role = strings.Repeat("&", 160)
 				fileName = strings.Repeat("&", 251) + ".pdf"
+				names := make([]string, 20)
+				for i := range names {
+					names[i] = fmt.Sprintf("%s%02d", strings.Repeat("&", 78), i)
+				}
+				attribution = map[string][]string{"authors": names, "collectors": names}
 			}
 			for index := range tc.count {
 				materials = append(materials, map[string]any{
@@ -140,6 +146,9 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 					"title": title, "role": role, "file_name": fileName,
 					"file_size": 1, "downloads": 0, "download_available": true,
 				})
+				if attribution != nil {
+					materials[index]["attribution"] = attribution
+				}
 			}
 			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -157,7 +166,17 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 			response := httptest.NewRecorder()
 			handler.Router().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
 			if response.Code != tc.wantStatus {
-				t.Fatalf("count=%d status=%d body=%s", tc.count, response.Code, response.Body.String())
+				t.Fatalf("count=%d status=%d want=%d", tc.count, response.Code, tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusOK {
+				var body struct {
+					Materials  []struct{ ID string }
+					Statistics struct{ MaterialCount int }
+				}
+				wantLastID := fmt.Sprintf("11111111-1111-4111-8111-%012x", tc.count-1)
+				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.Statistics.MaterialCount != tc.count || len(body.Materials) != tc.count || body.Materials[tc.count-1].ID != wantLastID {
+					t.Fatalf("catalog did not return all %d materials: count=%d rows=%d err=%v", tc.count, body.Statistics.MaterialCount, len(body.Materials), err)
+				}
 			}
 		})
 	}

@@ -23,17 +23,17 @@ import (
 	"henukit.dev/portal-gateway/internal/serviceauth"
 )
 
-// 500 contract-bounded rows can exceed 1 MiB after encoding because Go escapes
-// HTML-sensitive characters as six-byte JSON sequences. The field maxima total
-// less than 2.5 MiB for 500 rows; 4 MiB leaves bounded envelope overhead.
-const maxCatalogBodyBytes = 4 << 20
+// A complete owner snapshot can include 40 attribution names of up to 80
+// runes per row. Budget six JSON bytes per rune for HTML escaping in addition
+// to Library's bounded names, titles and filenames, plus envelope overhead.
+const maxCatalogBodyBytes = 24 << 20
 
 // A type-count envelope is a few hundred bytes; anything near this bound is
 // not a counts response.
 const maxTypeCountsBodyBytes = 64 << 10
 
-// The catalog is bounded to 500 rows at activation, so no count can exceed it.
-const maxPublicMaterials = 500
+// Match the Library activation limit for the complete catalog and its counts.
+const maxPublicMaterials = 1000
 
 const PublicOSSHost = "henukit.oss-cn-beijing.aliyuncs.com"
 

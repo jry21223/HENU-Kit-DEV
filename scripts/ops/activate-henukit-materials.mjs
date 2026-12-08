@@ -582,7 +582,7 @@ function main() {
     "--installed-release", finalRelease,
     "--output", libraryBundle,
   ], { env: cleanEnvironment }), "activation bundle response");
-  if (bundleEvidence?.release_id !== options.releaseID || !HASH_PATTERN.test(bundleEvidence?.bundle_sha256 || "") || !HASH_PATTERN.test(bundleEvidence?.oss_commit_sha256 || "") || !Number.isSafeInteger(bundleEvidence?.material_count) || bundleEvidence.material_count < 0 || bundleEvidence.material_count > 500) {
+  if (bundleEvidence?.release_id !== options.releaseID || !HASH_PATTERN.test(bundleEvidence?.bundle_sha256 || "") || !HASH_PATTERN.test(bundleEvidence?.oss_commit_sha256 || "") || bundleEvidence.material_count !== sealed.assets.length) {
     fail("activation bundle response is invalid");
   }
 

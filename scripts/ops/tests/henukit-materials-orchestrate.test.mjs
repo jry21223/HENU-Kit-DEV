@@ -267,19 +267,21 @@ test("root materials orchestration rejects malformed complete OSS attestation ou
   }
 });
 
-test("root materials orchestration accepts the maximum Library-sized complete OSS attestation", () => {
-  const fixture = createFixture({ publishedAssetCount: 500 });
-  try {
-    const result = invoke(fixture);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(readFileSync(fixture.calls, "utf8"), /^activate /m);
-  } finally {
-    rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
+for (const count of [509, 1000]) {
+  test(`root materials orchestration accepts a complete OSS attestation for ${count} reviewed materials`, () => {
+    const fixture = createFixture({ publishedAssetCount: count });
+    try {
+      const result = invoke(fixture);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(readFileSync(fixture.calls, "utf8"), /^activate /m);
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("root materials orchestration rejects a complete OSS attestation above the Library cap", () => {
-  const fixture = createFixture({ publishedAssetCount: 501 });
+  const fixture = createFixture({ publishedAssetCount: 1001 });
   try {
     const result = invoke(fixture);
     assert.notEqual(result.status, 0);
