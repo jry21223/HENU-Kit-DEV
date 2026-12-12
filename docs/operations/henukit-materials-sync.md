@@ -96,8 +96,9 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 - `sealed` 与 `public` 必须位于同一个文件系统挂载点。分开挂载时激活在围栏之前失败，不会退回整份复制。
 - 不要直接修改或 chmod `public/releases` 下的文件，这会同时改动 sealed release。
 - 回退到旧版脚本安装的 release（整份副本）时，脚本会逐个换成已校验 sealed 文件的硬链接，不再重读副本。
-- 上次激活在安装途中被杀留下的 `public/releases/.incoming.*`，由下一次激活在持有激活锁且没有 journal
-  时自动清理；存在 journal 时保留。
+- 上次激活在安装途中被杀留下的 stage 目录（`public/releases/` 下名为 `.incoming.` 加 6 位字母或数字的
+  真实目录），由下一次激活在持有激活锁且没有 journal 时自动清理；存在 journal 时保留。其他名称的条目和
+  符号链接一律不动。
 
 在 `ACTIVE_RELEASE` 写入且 `activation-journal.json` 与 `.maintenance` 均已删除后，激活脚本会
 自动执行旧 release 轮转清理（keep-2 保留策略）：

@@ -141,10 +141,16 @@ function childPath(root, segments, label, type) {
 
 // Streams one sealed asset through SHA-256 and keeps the identity of the exact
 // file that was hashed, so an installed hard link needs no second read.
-function hashSealedAsset(path) {
+function hashSealedAsset(path, publicPath, owner) {
+  const before = lstatSync(path, { bigint: true });
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const identity = fstatSync(descriptor, { bigint: true });
+    if (!identity.isFile() || identity.dev !== before.dev || identity.ino !== before.ino) {
+      fail(`sealed asset changed while being opened: ${publicPath}`);
+    }
+    if (identity.uid !== BigInt(owner) && identity.uid !== 0n) fail(`sealed asset has an unexpected owner: ${publicPath}`);
+    if ((identity.mode & 0o022n) !== 0n) fail(`sealed asset must not be writable by group or other: ${publicPath}`);
     const hash = createHash("sha256");
     const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
     let bytes = 0;
@@ -160,7 +166,7 @@ function hashSealedAsset(path) {
   }
 }
 
-function isHashedFile(path, identity) {
+function matchesHashedIdentity(path, identity) {
   const metadata = lstatSync(path, { bigint: true });
   return metadata.dev === identity.dev && metadata.ino === identity.ino &&
     metadata.size === identity.size && metadata.mtimeNs === identity.mtimeNs;
@@ -193,11 +199,7 @@ function verifySealedRelease(options) {
       fail(`sealed inventory asset is invalid: ${asset?.public_path || ""}`);
     }
     const source = childPath(release, ["public", ...segments], `sealed asset ${asset.public_path}`, "file");
-    const metadata = lstatSync(source);
-    if (metadata.isSymbolicLink() || !metadata.isFile()) fail(`sealed asset must be a regular file: ${asset.public_path}`);
-    if (metadata.uid !== options.activationOwner && metadata.uid !== 0) fail(`sealed asset has an unexpected owner: ${asset.public_path}`);
-    if ((metadata.mode & 0o022) !== 0) fail(`sealed asset must not be writable by group or other: ${asset.public_path}`);
-    const { bytes, sha256, identity } = hashSealedAsset(source);
+    const { bytes, sha256, identity } = hashSealedAsset(source, asset.public_path, options.activationOwner);
     if (bytes !== asset.bytes || sha256 !== asset.sha256) {
       fail(`sealed asset does not match inventory: ${asset.public_path}`);
     }
@@ -255,11 +257,12 @@ function normalizeReadOnlyTree(root, label) {
     const path = join(root, name);
     const metadata = lstatSync(path);
     if (metadata.isSymbolicLink()) fail(`${label} must not contain symbolic links`);
+    // Only directories are made read-only here. Files keep the sealed mode
+    // because each one is the sealed release's own inode.
     if (metadata.isDirectory()) {
       normalizeReadOnlyTree(path, label);
       chmodSync(path, 0o555);
     } else if (!metadata.isFile()) {
-      // File modes stay untouched: each file is the sealed release's own inode.
       fail(`${label} contains a non-regular file`);
     }
   }
@@ -272,29 +275,36 @@ function relinkInstalledCopies(releasesRoot, finalRelease, sealed, owner) {
   assertDirectory(finalRelease, "installed release", owner);
   const copies = [];
   for (const asset of sealed.assets) {
-    const installed = childPath(finalRelease, ["public", ...asset.segments], `installed asset ${asset.public_path}`, "file");
-    if (isHashedFile(installed, asset.identity)) continue;
+    const installed = installedAsset(finalRelease, asset);
+    if (matchesHashedIdentity(installed, asset.identity)) continue;
     if (lstatSync(installed).size !== asset.bytes) {
       fail(`installed asset does not match the sealed release: ${asset.public_path}`);
     }
     copies.push({ asset, installed });
   }
-  if (copies.length === 0) return;
   const installedPublic = join(finalRelease, "public");
-  const stage = mkdtempSync(join(releasesRoot, STAGE_PREFIX));
-  try {
-    for (const { asset, installed } of copies) {
-      const link = join(stage, "asset");
-      linkSealedAsset(asset, link);
-      chmodSync(dirname(installed), 0o755);
-      renameSync(link, installed);
+  if (copies.length > 0) {
+    const stage = mkdtempSync(join(releasesRoot, STAGE_PREFIX));
+    try {
+      for (const { asset, installed } of copies) {
+        const link = join(stage, "asset");
+        linkSealedAsset(asset, link);
+        chmodSync(dirname(installed), 0o755);
+        renameSync(link, installed);
+      }
+    } finally {
+      removeStage(stage);
     }
-    normalizeReadOnlyTree(installedPublic, "installed public tree");
-    chmodSync(installedPublic, 0o555);
-    fsyncTree(installedPublic);
-  } finally {
-    removeReleaseTree(stage);
   }
+  // Runs even with nothing to relink: a pass killed after its last rename left
+  // the directories it opened writable.
+  normalizeReadOnlyTree(installedPublic, "installed public tree");
+  chmodSync(installedPublic, 0o555);
+  if (copies.length > 0) fsyncTree(installedPublic);
+}
+
+function installedAsset(finalRelease, asset) {
+  return childPath(finalRelease, ["public", ...asset.segments], `installed asset ${asset.public_path}`, "file");
 }
 
 function collectDerivedAssets(root, owner) {
@@ -343,8 +353,7 @@ function verifyInstalledRelease(finalRelease, sealed, owner, releaseID) {
     }
   }
   for (const asset of sealed.assets) {
-    const installed = childPath(finalRelease, ["public", ...asset.segments], `installed asset ${asset.public_path}`, "file");
-    if (!isHashedFile(installed, asset.identity)) {
+    if (!matchesHashedIdentity(installedAsset(finalRelease, asset), asset.identity)) {
       fail(`installed asset does not match the sealed release: ${asset.public_path}`);
     }
   }
@@ -552,22 +561,27 @@ function removeReleaseTree(path) {
   rmSync(path, { recursive: true });
 }
 
+// The next activation removes a stage left behind, so failing to remove one
+// must not mask the error that ended this activation.
+function removeStage(path) {
+  try {
+    removeReleaseTree(path);
+  } catch (error) {
+    console.error(`activate-henukit-materials: warning: failed to remove stage: path=${path} error=${error?.message || String(error)}`);
+  }
+}
+
 // The wrapper holds the activation lock for this whole process, so a stage found
-// here was left by a killed run. A pending journal keeps it as recovery evidence.
-function removeInterruptedStages(publicRoot, releasesRoot) {
-  if (lstatIfExists(join(publicRoot, "activation-journal.json"))) return;
+// here was left by a killed run. Callers keep stages while a journal is pending.
+function removeInterruptedStages(releasesRoot) {
   for (const name of readdirSync(releasesRoot)) {
     if (!STAGE_PATTERN.test(name)) continue;
     const path = join(releasesRoot, name);
-    try {
-      if (!lstatSync(path).isDirectory()) {
-        console.error(`activate-henukit-materials: warning: skipping non-directory interrupted stage: path=${path}`);
-        continue;
-      }
-      removeReleaseTree(path);
-    } catch (error) {
-      console.error(`activate-henukit-materials: warning: failed to remove interrupted stage: path=${path} error=${error?.message || String(error)}`);
+    if (!lstatSync(path).isDirectory()) {
+      console.error(`activate-henukit-materials: warning: skipping non-directory interrupted stage: path=${path}`);
+      continue;
     }
+    removeStage(path);
   }
 }
 
@@ -631,9 +645,14 @@ function main() {
     if ((metadata.mode & 0o022) !== 0) fail(`${label} must not be writable by group or other`);
   }
   const sealed = verifySealedRelease(options);
+  // Recovery of another release must finish before this one touches any installed tree.
+  const existingJournal = readJournal(options.publicRoot);
+  if (existingJournal && existingJournal.target_release !== options.releaseID) {
+    fail(`activation recovery requires release ${existingJournal.target_release}`);
+  }
   const releasesRoot = join(options.publicRoot, "releases");
   mkdirSync(releasesRoot, { recursive: true, mode: 0o755 });
-  removeInterruptedStages(options.publicRoot, releasesRoot);
+  if (!existingJournal) removeInterruptedStages(releasesRoot);
   const finalRelease = join(releasesRoot, options.releaseID);
   if (lstatIfExists(finalRelease)) {
     relinkInstalledCopies(releasesRoot, finalRelease, sealed, options.activationOwner);
@@ -659,7 +678,7 @@ function main() {
       fsyncDirectory(releasesRoot);
       installed = true;
     } finally {
-      if (!installed && existsSync(stage)) removeReleaseTree(stage);
+      if (!installed && existsSync(stage)) removeStage(stage);
     }
   }
   verifyInstalledRelease(finalRelease, sealed, options.activationOwner, options.releaseID);
@@ -681,10 +700,6 @@ function main() {
     fail("activation bundle response is invalid");
   }
 
-  const existingJournal = readJournal(options.publicRoot);
-  if (existingJournal && existingJournal.target_release !== options.releaseID) {
-    fail(`activation recovery requires release ${existingJournal.target_release}`);
-  }
   const state = existingJournal || {
     version: 1,
     target_release: options.releaseID,
