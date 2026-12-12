@@ -178,6 +178,7 @@ func TestPublicDownloadStartFailuresNeverCreateAFalseCount(t *testing.T) {
 		{name: "sign failure", seed: true, access: "public_free", status: "published", mutate: func(s *fakeDownloadStore) { s.presignErr = errors.New("sign failed") }, wantStatus: http.StatusServiceUnavailable},
 		{name: "unsafe signed host", seed: true, access: "public_free", status: "published", mutate: func(s *fakeDownloadStore) { s.signed.URL = "https://attacker.example/object?signature=x" }, wantStatus: http.StatusServiceUnavailable},
 		{name: "missing temporary token", seed: true, access: "public_free", status: "published", mutate: func(s *fakeDownloadStore) { s.transformSigned = deleteSignedQuery("x-oss-security-token") }, wantStatus: http.StatusServiceUnavailable},
+		{name: "access key grant carrying a temporary token", seed: true, access: "public_free", status: "published", mutate: func(s *fakeDownloadStore) { s.transformSigned = markSignedWithAccessKey }, wantStatus: http.StatusServiceUnavailable},
 		{name: "missing attachment disposition", seed: true, access: "public_free", status: "published", mutate: func(s *fakeDownloadStore) { s.transformSigned = deleteSignedQuery("response-content-disposition") }, wantStatus: http.StatusServiceUnavailable},
 		{name: "long query ttl", seed: true, access: "public_free", status: "published", mutate: func(s *fakeDownloadStore) { s.transformSigned = replaceSignedQuery("x-oss-expires", "3600") }, wantStatus: http.StatusServiceUnavailable},
 		{name: "unexpected query", seed: true, access: "public_free", status: "published", mutate: func(s *fakeDownloadStore) { s.transformSigned = replaceSignedQuery("unexpected", "value") }, wantStatus: http.StatusServiceUnavailable},
@@ -218,6 +219,41 @@ func TestPublicDownloadStartFailuresNeverCreateAFalseCount(t *testing.T) {
 				t.Fatalf("failed request created %d events", got)
 			}
 		})
+	}
+}
+
+func TestPublicDownloadStartAcceptsReadOnlyAccessKeyGrantWithoutTemporaryToken(t *testing.T) {
+	materialID := uuid.New()
+	releaseID := newReleaseID()
+	sha := strings.Repeat("a", 64)
+	versionID := "CAEQARiBgIDaccess-key-version"
+	store := validFakeStore(releaseID, sha, versionID, 2048)
+	store.transformSigned = func(signed library.SignedDownload) library.SignedDownload {
+		return markSignedWithAccessKey(deleteSignedQuery("x-oss-security-token")(signed))
+	}
+	server, pool := newLibraryDownloadServer(t, store)
+	defer server.Close()
+	defer pool.Close()
+	seedActivePublicMaterial(t, pool, releaseID, materialID, sha, versionID, 2048, "复习资料.pdf", "public_free", "published")
+
+	response := sendDownload(t, server.URL, http.MethodPost, "/api/v1/public-materials/"+materialID.String()+"/download-starts", nil)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", response.StatusCode, http.StatusCreated)
+	}
+	var grant struct {
+		Data struct {
+			Location string `json:"location"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&grant); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(grant.Data.Location, "x-oss-security-token") || !strings.HasPrefix(grant.Data.Location, "https://henukit.oss-cn-beijing.aliyuncs.com/") {
+		t.Fatalf("location = %q", grant.Data.Location)
+	}
+	if got := ledgerCount(t, pool, materialID); got != 1 {
+		t.Fatalf("ledger count = %d, want 1", got)
 	}
 }
 
@@ -442,6 +478,11 @@ func signedFixture(key, versionID, disposition string, ttl time.Duration) librar
 	}
 	location := url.URL{Scheme: "https", Host: "henukit.oss-cn-beijing.aliyuncs.com", Path: "/" + key, RawQuery: query.Encode()}
 	return library.SignedDownload{URL: location.String(), ExpiresAt: signedAt.Add(ttl)}
+}
+
+func markSignedWithAccessKey(signed library.SignedDownload) library.SignedDownload {
+	signed.SignedWithAccessKey = true
+	return signed
 }
 
 func deleteSignedQuery(name string) func(library.SignedDownload) library.SignedDownload {

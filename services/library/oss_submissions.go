@@ -54,6 +54,9 @@ func validSubmissionObjectKey(key string) bool {
 }
 
 func (s *AliyunDownloadStore) PresignSubmissionPut(ctx context.Context, key, contentType string, ttl time.Duration) (SignedUpload, error) {
+	if s.readOnlyAccessKey {
+		return SignedUpload{}, ErrSubmissionStagingUnavailable
+	}
 	if !validSubmissionObjectKey(key) || strings.TrimSpace(contentType) == "" || ttl <= 0 || ttl > submissionUploadPresignTTL {
 		return SignedUpload{}, errors.New("submission upload presign parameters are invalid")
 	}
@@ -105,6 +108,9 @@ func (s *AliyunDownloadStore) PresignSubmissionPut(ctx context.Context, key, con
 }
 
 func (s *AliyunDownloadStore) HeadSubmissionObject(ctx context.Context, key, versionID string) (StagedObjectHead, bool, error) {
+	if s.readOnlyAccessKey {
+		return StagedObjectHead{}, false, ErrSubmissionStagingUnavailable
+	}
 	if !validSubmissionObjectKey(key) {
 		return StagedObjectHead{}, false, errors.New("submission object key is invalid")
 	}
@@ -132,6 +138,9 @@ func (s *AliyunDownloadStore) HeadSubmissionObject(ctx context.Context, key, ver
 }
 
 func (s *AliyunDownloadStore) OpenSubmissionObject(ctx context.Context, key string) (io.ReadCloser, string, bool, error) {
+	if s.readOnlyAccessKey {
+		return nil, "", false, ErrSubmissionStagingUnavailable
+	}
 	if !validSubmissionObjectKey(key) {
 		return nil, "", false, errors.New("submission object key is invalid")
 	}
@@ -149,6 +158,9 @@ func (s *AliyunDownloadStore) OpenSubmissionObject(ctx context.Context, key stri
 }
 
 func (s *AliyunDownloadStore) PresignSubmissionGet(ctx context.Context, key, versionID, contentDisposition string, ttl time.Duration) (SignedDownload, error) {
+	if s.readOnlyAccessKey {
+		return SignedDownload{}, ErrSubmissionStagingUnavailable
+	}
 	if !validSubmissionObjectKey(key) || !safeObjectVersionID(versionID) || ttl <= 0 || ttl > submissionIngestGrantTTL {
 		return SignedDownload{}, errors.New("submission download presign parameters are invalid")
 	}

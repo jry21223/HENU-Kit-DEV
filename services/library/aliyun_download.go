@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,23 +30,76 @@ type AliyunDownloadStore struct {
 	publicClient    *oss.Client
 	anonymousClient *http.Client
 	bucket          string
+	// readOnlyAccessKey marks the ADR-0063 exception: requests are signed with
+	// a long-lived, read-only RAM user AccessKey instead of ECS role STS
+	// credentials, and submission staging (which needs write access) is off.
+	readOnlyAccessKey bool
 }
 
+// DownloadOSSConfig selects exactly one credential source: ECSRAMRole (the
+// default, ADR-0027) or AccessKeyFile (the read-only exception, ADR-0063).
+// InternalEndpoint is the endpoint for server-side HEAD/GET requests; outside
+// Alibaba Cloud it may be the public Beijing endpoint.
 type DownloadOSSConfig struct {
 	Bucket           string
 	Region           string
 	InternalEndpoint string
 	PublicEndpoint   string
 	ECSRAMRole       string
+	AccessKeyFile    string
 }
 
+// ErrSubmissionStagingUnavailable is returned by every submission staging
+// operation when Library signs with the read-only AccessKey (ADR-0063).
+var ErrSubmissionStagingUnavailable = errors.New("submission staging is unavailable with the read-only OSS access key")
+
 func NewAliyunDownloadStore(config DownloadOSSConfig) (*AliyunDownloadStore, error) {
-	if config.Bucket != fixedDownloadBucket || config.Region != fixedDownloadRegion || config.InternalEndpoint != fixedDownloadInternalEndpoint || config.PublicEndpoint != fixedDownloadPublicEndpoint || strings.TrimSpace(config.ECSRAMRole) == "" {
+	if config.Bucket != fixedDownloadBucket || config.Region != fixedDownloadRegion || config.PublicEndpoint != fixedDownloadPublicEndpoint {
 		return nil, errors.New("fixed OSS download configuration is invalid")
 	}
+	if config.InternalEndpoint != fixedDownloadInternalEndpoint && config.InternalEndpoint != fixedDownloadPublicEndpoint {
+		return nil, errors.New("fixed OSS download configuration is invalid: LIBRARY_OSS_INTERNAL_ENDPOINT must be " + fixedDownloadInternalEndpoint + " or " + fixedDownloadPublicEndpoint)
+	}
+	useRole, useKeyFile := strings.TrimSpace(config.ECSRAMRole) != "", strings.TrimSpace(config.AccessKeyFile) != ""
+	var provider osscred.CredentialsProvider
+	switch {
+	case useRole && useKeyFile:
+		return nil, errors.New("OSS credential source is ambiguous: configure only one of LIBRARY_OSS_ECS_RAM_ROLE or LIBRARY_OSS_ACCESS_KEY_FILE")
+	case useKeyFile:
+		accessKeyID, accessKeySecret, err := readAccessKeyFile(config.AccessKeyFile)
+		if err != nil {
+			return nil, err
+		}
+		provider = osscred.NewStaticCredentialsProvider(accessKeyID, accessKeySecret)
+	case useRole:
+		provider = ecsRAMRoleCredentials(config.ECSRAMRole)
+	default:
+		return nil, errors.New("OSS credential source is not configured: set LIBRARY_OSS_ECS_RAM_ROLE or LIBRARY_OSS_ACCESS_KEY_FILE")
+	}
+	// The SDK debug log dumps signed request headers and queries, so it stays
+	// off regardless of OSS_SDK_LOG_LEVEL.
+	base := oss.LoadDefaultConfig().WithCredentialsProvider(provider).WithRegion(config.Region).WithSignatureVersion(oss.SignatureVersionV4).WithLogLevel(oss.LogOff)
+	internalConfig := base.Copy()
+	publicConfig := base.Copy()
+	return &AliyunDownloadStore{
+		internalClient:    oss.NewClient(internalConfig.WithEndpoint(config.InternalEndpoint)),
+		publicClient:      oss.NewClient(publicConfig.WithEndpoint(config.PublicEndpoint)),
+		anonymousClient:   &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		bucket:            config.Bucket,
+		readOnlyAccessKey: useKeyFile,
+	}, nil
+}
+
+// SubmissionStagingAvailable reports whether this store may stage student
+// submissions. It is false with the read-only AccessKey (ADR-0063).
+func (s *AliyunDownloadStore) SubmissionStagingAvailable() bool {
+	return !s.readOnlyAccessKey
+}
+
+func ecsRAMRoleCredentials(roleName string) osscred.CredentialsProvider {
 	credential, credentialErr := openapicred.NewCredential(new(openapicred.Config).
-		SetType("ecs_ram_role").SetRoleName(config.ECSRAMRole).SetDisableIMDSv1(true))
-	provider := osscred.CredentialsProviderFunc(func(context.Context) (osscred.Credentials, error) {
+		SetType("ecs_ram_role").SetRoleName(roleName).SetDisableIMDSv1(true))
+	return osscred.CredentialsProviderFunc(func(context.Context) (osscred.Credentials, error) {
 		if credentialErr != nil {
 			return osscred.Credentials{}, errors.New("could not initialize ECS RAM role credentials")
 		}
@@ -56,15 +112,61 @@ func NewAliyunDownloadStore(config DownloadOSSConfig) (*AliyunDownloadStore, err
 		}
 		return osscred.Credentials{AccessKeyID: *value.AccessKeyId, AccessKeySecret: *value.AccessKeySecret, SecurityToken: *value.SecurityToken}, nil
 	})
-	base := oss.LoadDefaultConfig().WithCredentialsProvider(provider).WithRegion(config.Region).WithSignatureVersion(oss.SignatureVersionV4)
-	internalConfig := base.Copy()
-	publicConfig := base.Copy()
-	return &AliyunDownloadStore{
-		internalClient:  oss.NewClient(internalConfig.WithEndpoint(config.InternalEndpoint)),
-		publicClient:    oss.NewClient(publicConfig.WithEndpoint(config.PublicEndpoint)),
-		anonymousClient: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		bucket:          config.Bucket,
-	}, nil
+}
+
+const maxAccessKeyFileBytes = 1024
+
+var (
+	accessKeyIDPattern     = regexp.MustCompile(`^[A-Za-z0-9]{16,128}$`)
+	accessKeySecretPattern = regexp.MustCompile(`^[\x21-\x7e]{16,256}$`)
+)
+
+// readAccessKeyFile reads the read-only RAM user AccessKey once at startup.
+// The file must be an absolute, regular, mode-0400 file containing exactly
+// the lines access_key_id=<id> and access_key_secret=<secret>. Errors name the
+// variable and the broken rule but never echo the path's content.
+func readAccessKeyFile(name string) (string, string, error) {
+	if !filepath.IsAbs(name) {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE must be an absolute path")
+	}
+	metadata, err := os.Lstat(name)
+	if err != nil {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE does not exist or cannot be inspected")
+	}
+	if !metadata.Mode().IsRegular() {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE must be a regular file, not a symlink or directory")
+	}
+	if metadata.Mode().Perm() != 0o400 {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE must have mode 0400 (owner read-only)")
+	}
+	if metadata.Size() <= 0 || metadata.Size() > maxAccessKeyFileBytes {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE size is invalid")
+	}
+	file, err := os.Open(name)
+	if err != nil {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE cannot be read by the Library process")
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(metadata, opened) {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE changed while opening")
+	}
+	content, err := io.ReadAll(io.LimitReader(file, maxAccessKeyFileBytes+1))
+	if err != nil || len(content) > maxAccessKeyFileBytes {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE cannot be read by the Library process")
+	}
+	values := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(string(content), "\n"), "\n") {
+		key, value, found := strings.Cut(strings.TrimSuffix(line, "\r"), "=")
+		if _, duplicate := values[key]; !found || duplicate || (key != "access_key_id" && key != "access_key_secret") {
+			return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE content is invalid: expected exactly one access_key_id= line and one access_key_secret= line")
+		}
+		values[key] = value
+	}
+	if len(values) != 2 || !accessKeyIDPattern.MatchString(values["access_key_id"]) || !accessKeySecretPattern.MatchString(values["access_key_secret"]) {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE content is invalid: expected exactly one access_key_id= line and one access_key_secret= line")
+	}
+	return values["access_key_id"], values["access_key_secret"], nil
 }
 
 func (s *AliyunDownloadStore) AnonymousDenied(ctx context.Context, key, versionID string) error {
@@ -116,7 +218,7 @@ func (s *AliyunDownloadStore) PresignGet(ctx context.Context, key, versionID, co
 	if result.Method != http.MethodGet {
 		return SignedDownload{}, errors.New("OSS presign returned an invalid method")
 	}
-	return SignedDownload{URL: result.URL, ExpiresAt: result.Expiration}, nil
+	return SignedDownload{URL: result.URL, ExpiresAt: result.Expiration, SignedWithAccessKey: s.readOnlyAccessKey}, nil
 }
 
 func isDownloadObjectNotFound(err error) bool {

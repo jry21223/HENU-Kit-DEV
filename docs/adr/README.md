@@ -51,6 +51,7 @@
 
 48. [`0048-materials-admin-resync.md`](./0048-materials-admin-resync.md) — 过期资料投递的 root 管理员恢复、共同锁与持久收敛边界。
 61. [`0061-library-material-submissions-and-contributor-leaderboard.md`](./0061-library-material-submissions-and-contributor-leaderboard.md) — 资料库学生投稿（OSS 暂存 + Git PR 闭环）、赛季制贡献排行榜、激活自动记分/冲销与跨服务独立密钥环通知边界（amends 0029, 0031, 0039）。
+63. [`0063-library-readonly-oss-access-key-exception.md`](./0063-library-readonly-oss-access-key-exception.md) — 离开 ECS 时 Library 可显式改用只读挂载的 RAM 用户 AccessKey 签发资料下载链接；ECS 角色仍为默认，投稿暂存在该模式下关闭（amends 0027, 0028, 0029, 0031, 0061）。
 
 ## 使用规则
 

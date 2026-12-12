@@ -28,18 +28,17 @@ func main() {
 		fail("activation bundle is invalid")
 	}
 	databaseURL := os.Getenv("LIBRARY_DATABASE_URL")
-	role := os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
-	if databaseURL == "" || role == "" {
+	if databaseURL == "" {
 		fail("Library activation configuration is incomplete")
 	}
-	store, err := library.NewAliyunDownloadStore(library.DownloadOSSConfig{
-		Bucket: "henukit", Region: "cn-beijing",
-		InternalEndpoint: "https://oss-cn-beijing-internal.aliyuncs.com",
-		PublicEndpoint:   "https://oss-cn-beijing.aliyuncs.com",
-		ECSRAMRole:       role,
-	})
+	ossConfig, err := activationOSSConfig(os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE"), os.Getenv("LIBRARY_OSS_ACCESS_KEY_FILE"))
 	if err != nil {
-		fail("Library activation OSS configuration is invalid")
+		fail("Library activation configuration is incomplete: " + err.Error())
+	}
+	store, err := library.NewAliyunDownloadStore(ossConfig)
+	if err != nil {
+		// Store errors name the broken rule and never echo key material.
+		fail("Library activation OSS configuration is invalid: " + err.Error())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -55,6 +54,28 @@ func main() {
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		fail("Library activation result could not be encoded")
 	}
+}
+
+// activationOSSConfig keeps Bucket and Endpoints fixed in this executable
+// (ADR-0028). The ECS RAM role keeps the Beijing internal endpoint; the
+// read-only AccessKey file (ADR-0063) is meant for hosts outside Alibaba Cloud
+// and therefore HEADs through the public Beijing endpoint.
+func activationOSSConfig(role, accessKeyFile string) (library.DownloadOSSConfig, error) {
+	config := library.DownloadOSSConfig{
+		Bucket: "henukit", Region: "cn-beijing",
+		InternalEndpoint: "https://oss-cn-beijing-internal.aliyuncs.com",
+		PublicEndpoint:   "https://oss-cn-beijing.aliyuncs.com",
+	}
+	switch {
+	case role != "" && accessKeyFile == "":
+		config.ECSRAMRole = role
+	case role == "" && accessKeyFile != "":
+		config.AccessKeyFile = accessKeyFile
+		config.InternalEndpoint = config.PublicEndpoint
+	default:
+		return library.DownloadOSSConfig{}, errors.New("configure exactly one of LIBRARY_OSS_ECS_RAM_ROLE or LIBRARY_OSS_ACCESS_KEY_FILE")
+	}
+	return config, nil
 }
 
 func unsupportedEnvironment() string {

@@ -212,8 +212,15 @@ func (c *Client) Start(ctx context.Context, materialID, requestID string) (Grant
 		}
 		return returnValue, ok && len(values) == 1 && strings.TrimSpace(returnValue) != ""
 	}
-	for _, name := range []string{"versionId", "x-oss-signature", "x-oss-security-token", "x-oss-credential"} {
+	for _, name := range []string{"versionId", "x-oss-signature", "x-oss-credential"} {
 		if _, ok := requireSingle(name); !ok {
+			return Grant{}, ErrInvalid
+		}
+	}
+	// ECS role (STS) grants carry exactly one security token. Grants signed
+	// with Library's read-only RAM user AccessKey carry none (ADR-0063).
+	if _, present := query["x-oss-security-token"]; present {
+		if _, ok := requireSingle("x-oss-security-token"); !ok {
 			return Grant{}, ErrInvalid
 		}
 	}
