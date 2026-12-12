@@ -27,7 +27,7 @@ const (
 var (
 	canonicalUUIDPattern  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,200}$`)
-	ErrUnconfigured       = errors.New("Library download client is not configured")
+	ErrUnconfigured       = errors.New("library download client is not configured")
 )
 
 // ValidCanonicalUUID reports whether value is a canonical lowercase UUID.
@@ -184,7 +184,7 @@ func (c *Client) doSubmissionJSON(
 				RetryAfter: retryAfter,
 			}
 		default:
-			return nil, fmt.Errorf("Library owner status %d: %w", resp.StatusCode, ErrUnavailable)
+			return nil, fmt.Errorf("library owner status %d: %w", resp.StatusCode, ErrUnavailable)
 		}
 	}
 

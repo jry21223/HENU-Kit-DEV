@@ -48,9 +48,9 @@ var (
 	releaseIDPattern  = regexp.MustCompile(`^[a-f0-9]{40}-[a-f0-9]{16}$`)
 	ownerUUIDPattern  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	ErrBadRequest     = errors.New("invalid Library download request")
-	ErrNotFound       = errors.New("Library material is unavailable")
-	ErrUnavailable    = errors.New("Library download owner is unavailable")
-	ErrInvalid        = errors.New("Library download owner returned an invalid capability")
+	ErrNotFound       = errors.New("library material is unavailable")
+	ErrUnavailable    = errors.New("library download owner is unavailable")
+	ErrInvalid        = errors.New("library download owner returned an invalid capability")
 )
 
 type MaterialAttribution struct {
@@ -153,7 +153,7 @@ func (c *Client) Start(ctx context.Context, materialID, requestID string) (Grant
 		return Grant{}, ErrUnavailable
 	default:
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
-		return Grant{}, fmt.Errorf("Library download owner status %d: %w", response.StatusCode, ErrUnavailable)
+		return Grant{}, fmt.Errorf("library download owner status %d: %w", response.StatusCode, ErrUnavailable)
 	}
 
 	var envelope struct {
