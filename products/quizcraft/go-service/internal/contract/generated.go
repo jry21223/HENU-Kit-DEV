@@ -1,4 +1,4 @@
-// Code generated from quizcraft.yaml (SHA256 2d0539677d1321310ef7ecac2b007fe6ded6bcd95c3857bef7c90085a46e14cd); DO NOT EDIT.
+// Code generated from quizcraft.yaml (SHA256 e1d9f1a919dbf75d0ce66590567e6b8b4eda48f8a4bf0a30ce38a4390d4156cc); DO NOT EDIT.
 package contract
 
 const (
