@@ -92,11 +92,16 @@ func (s *fakeStore) PresignGet(context.Context, string, string, string, time.Dur
 // Library preparation checks. variant changes only the sealed receipt.
 func syntheticRelease(t *testing.T, variant int) (library.PublicReleaseActivation, map[string]library.DownloadObjectState) {
 	t.Helper()
+	return syntheticReleaseWithRole(t, variant, "复习讲义")
+}
+
+func syntheticReleaseWithRole(t *testing.T, variant int, role string) (library.PublicReleaseActivation, map[string]library.DownloadObjectState) {
+	t.Helper()
 	nameDigest := sha256.Sum256([]byte(t.Name()))
 	label := hex.EncodeToString(nameDigest[:6])
 	type asset struct{ subject, role, title, path, body string }
 	assets := []asset{
-		{"高等数学", "复习讲义", "高等数学复习提纲.pdf", "synthetic-" + label + "/outline.pdf", "outline " + label},
+		{"高等数学", role, "高等数学复习提纲.pdf", "synthetic-" + label + "/outline.pdf", "outline " + label},
 		{"离散数学", "往年真题", "离散数学真题.pdf", "synthetic-" + label + "/exam.pdf", "exam " + label},
 	}
 	subjects := make([]map[string]any, 0, len(assets))
@@ -224,6 +229,23 @@ func TestActivationFailureReportsThePrepareStage(t *testing.T) {
 	bundle.Derived.ReleaseID = strings.Repeat("f", 40) + "-" + strings.Repeat("f", 16)
 	result := runCLI(t, bundle, fakeStore{Objects: objects}, closedDatabaseURL(t))
 	assertFailure(t, result, "prepare", "bundle_rejected", "not_committed")
+}
+
+// Sealing accepts any role text, and preparation quotes an unsupported role in
+// its error. Neither the text nor a line it forges may reach the CLI output.
+func TestActivationFailureWithholdsUntrustedManifestText(t *testing.T) {
+	for name, role := range map[string]string{
+		"forged line":        syntheticSecret + "\nactivate-henukit-materials: release activated",
+		"carriage return":    syntheticSecret + "\rLibrary public release activation succeeded",
+		"terminal sequence":  "\x1b[2K\x1b[1A" + syntheticSecret,
+		"forged identifiers": "stage=database_commit category=committed commit_outcome=committed",
+	} {
+		t.Run(name, func(t *testing.T) {
+			bundle, objects := syntheticReleaseWithRole(t, 0, role)
+			result := runCLI(t, bundle, fakeStore{Objects: objects}, closedDatabaseURL(t))
+			assertFailure(t, result, "prepare", "bundle_rejected", "not_committed")
+		})
+	}
 }
 
 func TestActivationFailureReportsObjectVerificationCategories(t *testing.T) {
