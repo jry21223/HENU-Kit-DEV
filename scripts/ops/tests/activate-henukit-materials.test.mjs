@@ -486,6 +486,11 @@ test("an activation killed while linking assets leaves the previous release live
   }
 });
 
+function copySealedReleaseInto(fixture, release) {
+  cpSync(join(release.sealedRoot, release.releaseID), join(fixture.sealedRoot, release.releaseID), { recursive: true });
+  cpSync(join(release.ossAuditRoot, release.releaseID), join(fixture.ossAuditRoot, release.releaseID), { recursive: true });
+}
+
 // Releases installed before hard links hold their own 0444 copy of every asset.
 function makeLegacyCopies(fixture, releaseID) {
   const release = join(fixture.publicRoot, "releases", releaseID);
@@ -505,8 +510,7 @@ test("rolls back to a retained release that was installed as full copies", () =>
     const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
     execFileSync(process.execPath, activationArgs(fixture), options);
     makeLegacyCopies(fixture, fixture.releaseID);
-    cpSync(join(next.sealedRoot, next.releaseID), join(fixture.sealedRoot, next.releaseID), { recursive: true });
-    cpSync(join(next.ossAuditRoot, next.releaseID), join(fixture.ossAuditRoot, next.releaseID), { recursive: true });
+    copySealedReleaseInto(fixture, next);
     execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options);
     assertSharesSealedFiles(fixture, next.releaseID, 509);
 
@@ -525,11 +529,6 @@ test("rolls back to a retained release that was installed as full copies", () =>
   }
 });
 
-function stageRelease(fixture, release) {
-  cpSync(join(release.sealedRoot, release.releaseID), join(fixture.sealedRoot, release.releaseID), { recursive: true });
-  cpSync(join(release.ossAuditRoot, release.releaseID), join(fixture.ossAuditRoot, release.releaseID), { recursive: true });
-}
-
 test("a rollback killed while relinking full copies converges with read-only directories", () => {
   const fixture = createFixture({ reviewedCount: 500 });
   const next = createFixture({ sourceCharacter: "d", reviewedCount: 509 });
@@ -537,7 +536,7 @@ test("a rollback killed while relinking full copies converges with read-only dir
     const options = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
     execFileSync(process.execPath, activationArgs(fixture), options);
     makeLegacyCopies(fixture, fixture.releaseID);
-    stageRelease(fixture, next);
+    copySealedReleaseInto(fixture, next);
     execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options);
     const sealedFiles = publicFiles(join(fixture.sealedRoot, fixture.releaseID));
     const installed = join(fixture.publicRoot, "releases", fixture.releaseID);
@@ -571,7 +570,7 @@ test("a pending journal for another release stops activation before relinking fu
     const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
     execFileSync(process.execPath, activationArgs(fixture), options);
     makeLegacyCopies(fixture, fixture.releaseID);
-    stageRelease(fixture, next);
+    copySealedReleaseInto(fixture, next);
     writeExecutable(fixture.libraryActivator, "#!/bin/sh\nexit 37\n");
     assert.throws(() => execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options));
     assert.equal(JSON.parse(readFileSync(join(fixture.publicRoot, "activation-journal.json"), "utf8")).target_release, next.releaseID);
