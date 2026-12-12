@@ -31,6 +31,10 @@ type DownloadObjectState struct {
 type SignedDownload struct {
 	URL       string
 	ExpiresAt time.Time
+	// SignedWithAccessKey is true when a long-lived read-only RAM user
+	// AccessKey signed the URL (ADR-0063). Such a URL carries no
+	// x-oss-security-token; an ECS role STS grant must carry exactly one.
+	SignedWithAccessKey bool
 }
 
 type DownloadObjectStore interface {
@@ -243,10 +247,14 @@ func validateSignedDownload(signed SignedDownload, issuedAt time.Time, snapshot 
 			return time.Time{}, false
 		}
 	}
-	for _, name := range []string{"x-oss-signature", "x-oss-security-token", "x-oss-credential"} {
+	for _, name := range []string{"x-oss-signature", "x-oss-credential"} {
 		if _, ok := single(name); !ok {
 			return time.Time{}, false
 		}
+	}
+	_, hasToken := query["x-oss-security-token"]
+	if _, singleToken := single("x-oss-security-token"); signed.SignedWithAccessKey && hasToken || !signed.SignedWithAccessKey && !singleToken {
+		return time.Time{}, false
 	}
 	expiresRaw, ok := single("x-oss-expires")
 	if !ok {

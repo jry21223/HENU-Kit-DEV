@@ -74,3 +74,22 @@ func TestUnsupportedEnvironmentRejectsCredentialAuthorityAndProxyOverrides(t *te
 		})
 	}
 }
+
+func TestActivationOSSConfigFixesEndpointsPerCredentialSource(t *testing.T) {
+	role, err := activationOSSConfig("henukit-library-activation", "")
+	if err != nil || role.ECSRAMRole != "henukit-library-activation" || role.AccessKeyFile != "" || role.InternalEndpoint != "https://oss-cn-beijing-internal.aliyuncs.com" || role.PublicEndpoint != "https://oss-cn-beijing.aliyuncs.com" || role.Bucket != "henukit" || role.Region != "cn-beijing" {
+		t.Fatalf("ECS role activation config = %#v, %v", role, err)
+	}
+	key, err := activationOSSConfig("", "/run/secrets/library-oss-access-key")
+	if err != nil || key.AccessKeyFile != "/run/secrets/library-oss-access-key" || key.ECSRAMRole != "" || key.InternalEndpoint != "https://oss-cn-beijing.aliyuncs.com" || key.PublicEndpoint != "https://oss-cn-beijing.aliyuncs.com" {
+		t.Fatalf("access key activation config = %#v, %v", key, err)
+	}
+	if blank, err := activationOSSConfig("henukit-library-activation", " "); err != nil || blank.ECSRAMRole != "henukit-library-activation" || blank.AccessKeyFile != "" {
+		t.Fatalf("a blank key file must count as unset, as in the store: %#v, %v", blank, err)
+	}
+	for _, tc := range []struct{ role, keyFile string }{{"", ""}, {" ", " "}, {"henukit-library-activation", "/run/secrets/library-oss-access-key"}} {
+		if _, err := activationOSSConfig(tc.role, tc.keyFile); err == nil || !strings.Contains(err.Error(), "exactly one of LIBRARY_OSS_ECS_RAM_ROLE or LIBRARY_OSS_ACCESS_KEY_FILE") {
+			t.Fatalf("activationOSSConfig(%q, %q) error = %v", tc.role, tc.keyFile, err)
+		}
+	}
+}

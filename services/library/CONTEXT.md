@@ -39,6 +39,10 @@ _Avoid_: 逐行导入、当前 OSS 目录、部分激活、覆盖回滚
 Library 在一个数据库读快照中返回的完整活动资料集合、稳定逐资料 Download Start 次数与全局累计次数；它不接受或应用浏览器搜索和筛选。
 _Avoid_: 当前筛选结果、Portal 汇总值、硬编码下载量
 
+**OSS Credential Source**:
+Library 访问私有 OSS 时显式选择的唯一凭证来源：默认是 ECS RAM 角色（IMDSv2 临时凭证）；离开 ECS 时可按 ADR-0063 改用只读挂载的 RAM 用户 AccessKey 文件，只能读 `releases/*`，并关闭投稿暂存。两者同时配置或都未配置时 Library 拒绝启动。
+_Avoid_: 环境变量 AccessKey、凭证自动回退、读写共用密钥
+
 **Material Submission**:
 已登录 `@henu.edu.cn` 学生在 Portal `/library` 发起的公开复习资料投稿记录，绑定私密 OSS 暂存对象、资料元数据、署名模式、状态机（`uploading` → `pending_review` → `pr_creating` → `pr_open` → `published`，及 `withdrawn` / `rejected` / `pr_failed`）与乐观锁版本号；经 Console 复核并由上游 `HENU-Final-Review` PR 合并激活后才正式上架。
 _Avoid_: 直接写入公开目录、免审上传、在线预览文件

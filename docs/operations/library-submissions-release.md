@@ -106,6 +106,7 @@
    - 容器保持 `ALIBABA_CLOUD_IMDSV1_DISABLE="true"`，通过 IMDSv2 获取实例 RAM 角色凭据（严禁在环境变量写入长期 AccessKey）。
    - 在既有公开资料只读下载权限之上，仅针对资源前缀 `submissions/pending/*` 授予 `oss:PutObject`、`oss:GetObject` 与 `oss:GetObjectVersion`。
    - 不得授予 `submissions/pending/*` 前缀之外的任何写权限，也不得授予任何 `oss:DeleteObject` 或删除历史版本权限。
+   - 若 Library 按 ADR-0063 改用只读 RAM 用户 AccessKey 文件（离开 ECS 时），投稿暂存会在启动时关闭，上传、提交确认、审核下载和 ingest-payload 均返回 `503`；只读密钥不得为此加上 `submissions/pending/*` 的任何权限。见 [`library-oss-readonly-access-key.md`](./library-oss-readonly-access-key.md)。
 4. **OSS 生命周期自动过期规则与审核 SLA 对齐**
    - 因为 `finalize` 会在数据库记录并锁定精确的 `oss_version_id`，后续 Console 60 秒复核下载（`download-grant`）与 GitHub Actions `ingest-payload` 都严格按该固定 `VersionId` 拉取对象；**一旦暂存对象（或对应版本）在 `pending_review` 或 `pr_failed` 状态期间被 OSS 生命周期过期清理，该投稿将永久无法下载核验或触发/重试 PR（`retry-pr` 亦无法恢复）**。
    - **推荐默认配置**：针对前缀 `submissions/pending/` 设置 **当前版本 30 天过期、非当前版本与过期删除标记 7 天清理**；若团队最长审核与 `pr_failed` 处置 SLA（如寒暑假或长假积压）可能超过 30 天，须同步调大该保留窗口以确保覆盖最长审核 + 重试周期。

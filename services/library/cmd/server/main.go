@@ -22,14 +22,21 @@ func main() {
 	clientID, keyID, secret := os.Getenv("LIBRARY_SERVICE_CLIENT_ID"), os.Getenv("LIBRARY_SERVICE_KEY_ID"), os.Getenv("LIBRARY_SERVICE_SECRET")
 	downloadClientID, downloadKeyID, downloadSecret := os.Getenv("LIBRARY_DOWNLOAD_SERVICE_CLIENT_ID"), os.Getenv("LIBRARY_DOWNLOAD_SERVICE_KEY_ID"), os.Getenv("LIBRARY_DOWNLOAD_SERVICE_SECRET")
 	ossBucket, ossRegion := os.Getenv("LIBRARY_OSS_BUCKET"), os.Getenv("LIBRARY_OSS_REGION")
-	ossInternalEndpoint, ossPublicEndpoint, ossRAMRole := os.Getenv("LIBRARY_OSS_INTERNAL_ENDPOINT"), os.Getenv("LIBRARY_OSS_PUBLIC_ENDPOINT"), os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
+	ossInternalEndpoint, ossPublicEndpoint := os.Getenv("LIBRARY_OSS_INTERNAL_ENDPOINT"), os.Getenv("LIBRARY_OSS_PUBLIC_ENDPOINT")
+	// Exactly one OSS credential source: the ECS RAM role (default) or the
+	// read-only RAM user AccessKey file (ADR-0063). NewAliyunDownloadStore
+	// rejects both or neither.
+	ossRAMRole, ossAccessKeyFile := os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE"), os.Getenv("LIBRARY_OSS_ACCESS_KEY_FILE")
 	// ADR-0037: STUDY_LEGACY_API_URL / STUDY_LEGACY_ADMIN_TOKEN removed with the adapter.
-	if databaseURL == "" || redisURL == "" || clientID == "" || keyID == "" || secret == "" || downloadClientID == "" || downloadKeyID == "" || downloadSecret == "" || ossBucket == "" || ossRegion == "" || ossInternalEndpoint == "" || ossPublicEndpoint == "" || ossRAMRole == "" {
+	if databaseURL == "" || redisURL == "" || clientID == "" || keyID == "" || secret == "" || downloadClientID == "" || downloadKeyID == "" || downloadSecret == "" || ossBucket == "" || ossRegion == "" || ossInternalEndpoint == "" || ossPublicEndpoint == "" {
 		log.Fatal("Library service configuration is incomplete")
 	}
-	downloadStore, err := library.NewAliyunDownloadStore(library.DownloadOSSConfig{Bucket: ossBucket, Region: ossRegion, InternalEndpoint: ossInternalEndpoint, PublicEndpoint: ossPublicEndpoint, ECSRAMRole: ossRAMRole})
+	downloadStore, err := library.NewAliyunDownloadStore(library.DownloadOSSConfig{Bucket: ossBucket, Region: ossRegion, InternalEndpoint: ossInternalEndpoint, PublicEndpoint: ossPublicEndpoint, ECSRAMRole: ossRAMRole, AccessKeyFile: ossAccessKeyFile})
 	if err != nil {
 		log.Fatal(err)
+	}
+	if !downloadStore.SubmissionStagingAvailable() {
+		log.Print("Library OSS credentials: read-only RAM user AccessKey file (ADR-0063); submission staging is disabled, so upload intents, finalize, review download grants and ingest payloads return 503")
 	}
 	pool, err := pgxpool.New(context.Background(), databaseURL)
 	if err != nil {

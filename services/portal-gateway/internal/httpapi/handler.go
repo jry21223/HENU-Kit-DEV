@@ -118,6 +118,9 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		if err != nil {
 			return nil, fmt.Errorf("librarydownload.NewClient: %w", err)
 		}
+		if cfg.LibraryDownloadAccessKeyGrantsEnabled {
+			libraryDownloads.AcceptReadOnlyAccessKeyGrants()
+		}
 	}
 	var mcp *henubotmcp.Client
 	if strings.TrimSpace(cfg.HenuBotPortalMCPURL) != "" && strings.TrimSpace(cfg.HenuBotPortalMCPSecret) != "" {

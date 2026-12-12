@@ -29,6 +29,11 @@ type Config struct {
 	PortalAPIURL        string
 	LibraryDownloadURL  string
 	LibraryDownloadAuth ServiceAuth
+	// LibraryDownloadAccessKeyGrantsEnabled defaults to false. Only a host
+	// whose Library signs with the read-only RAM user AccessKey (ADR-0063)
+	// sets LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED=1, so grants without
+	// x-oss-security-token are accepted.
+	LibraryDownloadAccessKeyGrantsEnabled bool
 
 	HenuBotPortalMCPURL    string
 	HenuBotPortalMCPSecret string
@@ -184,6 +189,7 @@ func FromEnv() (Config, error) {
 		return Config{}, err
 	}
 	cfg.QuizCraftV2ReadsEnabled = quizCraftReadsEnabled
+	cfg.LibraryDownloadAccessKeyGrantsEnabled = os.Getenv("LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED") == "1"
 	cfg.QuizCraftCoreURL = quizCraftCoreURL
 	cfg.QuizCraftCoreAuth = quizCraftCoreAuth
 	if err := validateLocalCookieNames(cfg.LocalOAuthCookieName, cfg.LocalSessionCookieName); err != nil {

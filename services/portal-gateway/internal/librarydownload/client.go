@@ -105,6 +105,16 @@ type Client struct {
 	httpClient *http.Client
 	signer     *serviceauth.Signer
 	now        func() time.Time
+	// acceptAccessKeyGrants allows grants signed with Library's read-only
+	// RAM user AccessKey, which carry no x-oss-security-token (ADR-0063).
+	acceptAccessKeyGrants bool
+}
+
+// AcceptReadOnlyAccessKeyGrants lets Start accept a grant without
+// x-oss-security-token. It is off by default; when on, a token that is
+// present must still be single and non-empty.
+func (c *Client) AcceptReadOnlyAccessKeyGrants() {
+	c.acceptAccessKeyGrants = true
 }
 
 func NewClient(baseURL, clientID, clientSecret, keyID string) (*Client, error) {
@@ -212,8 +222,15 @@ func (c *Client) Start(ctx context.Context, materialID, requestID string) (Grant
 		}
 		return returnValue, ok && len(values) == 1 && strings.TrimSpace(returnValue) != ""
 	}
-	for _, name := range []string{"versionId", "x-oss-signature", "x-oss-security-token", "x-oss-credential"} {
+	for _, name := range []string{"versionId", "x-oss-signature", "x-oss-credential"} {
 		if _, ok := requireSingle(name); !ok {
+			return Grant{}, ErrInvalid
+		}
+	}
+	// ECS role (STS) grants carry exactly one security token. Only an
+	// explicitly enabled gateway accepts AccessKey grants without one.
+	if _, present := query["x-oss-security-token"]; present || !c.acceptAccessKeyGrants {
+		if _, ok := requireSingle("x-oss-security-token"); !ok {
 			return Grant{}, ErrInvalid
 		}
 	}
