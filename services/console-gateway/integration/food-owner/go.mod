@@ -1,6 +1,6 @@
 module henukit.dev/console-gateway/integration/foodowner
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2
