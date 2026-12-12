@@ -66,7 +66,7 @@ func NewAliyunDownloadStore(config DownloadOSSConfig) (*AliyunDownloadStore, err
 	case useRole && useKeyFile:
 		return nil, errors.New("OSS credential source is ambiguous: configure only one of LIBRARY_OSS_ECS_RAM_ROLE or LIBRARY_OSS_ACCESS_KEY_FILE")
 	case useKeyFile:
-		accessKeyID, accessKeySecret, err := readAccessKeyFile(config.AccessKeyFile)
+		accessKeyID, accessKeySecret, err := readAccessKeyFile(strings.TrimSpace(config.AccessKeyFile))
 		if err != nil {
 			return nil, err
 		}

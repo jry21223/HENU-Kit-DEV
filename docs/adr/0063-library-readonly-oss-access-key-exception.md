@@ -71,8 +71,9 @@ the current production configuration.
   default. Deployment wiring is a separate deployment change
   (`docs/development/engineering-release-spec.md` §1). That change mounts the
   file read-only, selects the public endpoint, enables the Portal Gateway flag
-  and carries all of it in the release artifact. The current Compose files,
-  env examples and release path are unchanged.
+  and carries all of it in the release artifact. The Compose files, active
+  environment defaults and release path are unchanged; the Library env
+  example only gains a commented, path-only description of the new variable.
 
 ## Risks and controls
 
@@ -90,7 +91,8 @@ the current production configuration.
   without the key-file settings on a non-ECS host starts normally and then
   fails every download. The deployment change must put the credential source
   into the release artifact so that an automated deploy cannot drop it.
-  Until then, such a host must not run unattended Library deploys.
+  Until then, such a host must not run unattended Library or Portal Gateway
+  deploys.
 
 ## Rotation and revocation
 

@@ -241,3 +241,9 @@ func TestECSRoleStoreKeepsSubmissionStagingAndTemporaryTokenRequirement(t *testi
 		t.Fatal("an access key grant carrying a security token was accepted")
 	}
 }
+
+func TestAccessKeyFilePathIsTrimmedLikeTheActivationCLI(t *testing.T) {
+	if _, err := NewAliyunDownloadStore(accessKeyDownloadConfig("  " + validAccessKeyFile(t) + "\n")); err != nil {
+		t.Fatalf("NewAliyunDownloadStore() with a padded path error = %v", err)
+	}
+}

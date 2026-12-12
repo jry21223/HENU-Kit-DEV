@@ -67,12 +67,12 @@ func activationOSSConfig(role, accessKeyFile string) (library.DownloadOSSConfig,
 		InternalEndpoint: "https://oss-cn-beijing-internal.aliyuncs.com",
 		PublicEndpoint:   "https://oss-cn-beijing.aliyuncs.com",
 	}
-	role, accessKeyFile = strings.TrimSpace(role), strings.TrimSpace(accessKeyFile)
+	useRole, useKeyFile := strings.TrimSpace(role) != "", strings.TrimSpace(accessKeyFile) != ""
 	switch {
-	case role != "" && accessKeyFile == "":
+	case useRole && !useKeyFile:
 		config.ECSRAMRole = role
-	case role == "" && accessKeyFile != "":
-		config.AccessKeyFile = accessKeyFile
+	case !useRole && useKeyFile:
+		config.AccessKeyFile = strings.TrimSpace(accessKeyFile)
 		config.InternalEndpoint = config.PublicEndpoint
 	default:
 		return library.DownloadOSSConfig{}, errors.New("configure exactly one of LIBRARY_OSS_ECS_RAM_ROLE or LIBRARY_OSS_ACCESS_KEY_FILE")
