@@ -17,6 +17,12 @@ server {
   server_name _;
   client_max_body_size 32m;
 
+  location ^~ /.well-known/acme-challenge/ {
+    root /var/www/certbot;
+    default_type text/plain;
+    try_files $uri =404;
+  }
+
   # Portal public site
   location / {
     set $portal_upstream portal:3001;
