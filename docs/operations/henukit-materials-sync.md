@@ -90,14 +90,18 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 围栏并人工核对；历史 `database_committed` 只允许完成 marker。不要手工删除 fence、journal 或修改
 `current`，否则会丢失恢复依据。
 
-Library CLI 失败时只输出一行固定标识：
+激活本身失败时，Library CLI 只输出一行固定标识：
 `Library public release activation failed: stage=<阶段> category=<分类> commit_outcome=<结果>`，
-不输出路径、Object key、VersionId、地址、账号或凭证，无法归类时为 `stage=unknown`。
+不输出路径、Object key、VersionId、地址、账号或凭证；无法归类时为
+`stage=unknown category=unclassified commit_outcome=unknown`。bundle 不可读、配置不完整等激活
+开始前的失败，仍输出各自原有的固定文案。
 - 阶段依次为 `prepare`、`object_verification`、`database_begin`、`database_transaction` 和
-  `database_commit`。
-- `commit_outcome=not_committed` 表示本次没有提交 catalog；`unknown` 表示提交回复丢失，release
-  可能已经生效。两者都不改变上面的恢复规则：保持围栏和 `library_running` journal，只做同版本重放。
-- `database_begin` 类别表示本次没有进入 catalog 事务；重放前先确认激活主机能连到激活配置里的
+  `database_commit`。分类是封闭集合，完整列表见
+  [OSS 发布运行手册](henukit-materials-oss-release.md#failure-evidence)。
+- `commit_outcome=not_committed` 表示本次在发出 COMMIT 之前就失败了；`unknown` 表示提交结果未知，
+  release 可能已经生效。两者都不改变上面的恢复规则：保持围栏和 `library_running` journal，只做
+  同版本重放。
+- `database_begin` 阶段表示本次没有进入 catalog 事务；重放前先确认激活主机能连到激活配置里的
   Library 数据库。
 
 围栏之前的安装步骤不复制资料字节：激活脚本把 sealed 资产流式读取并校验一遍，再硬链接到

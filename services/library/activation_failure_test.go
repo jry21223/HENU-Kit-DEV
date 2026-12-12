@@ -58,3 +58,13 @@ func TestActivationFailureKeepsItsCauseAndReportsAnUnknownCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestActivationFailureFailsClosedForAStageItDoesNotKnow(t *testing.T) {
+	failure := &ActivationFailure{Stage: "future_stage", Category: "category"}
+	if outcome := failure.CommitOutcome(); outcome != "unknown" {
+		t.Fatalf("CommitOutcome() = %q for an unlisted stage, want unknown", outcome)
+	}
+	if message := failure.Error(); message == "" {
+		t.Fatal("Error() on a failure without a cause returned an empty message")
+	}
+}

@@ -90,7 +90,7 @@ bin/
 *.test
 .tools/
 # `go build ./...` inside a cmd package drops the binary beside its source.
-# Named explicitly, like quizcraftcontractgen above: a glob over services/*/cmd
+# Named explicitly, like quizcraftcontractgen below: a glob over services/*/cmd
 # either misses the packages whose binary name has no distinguishing shape or
 # swallows files those packages may add later.
 services/library/cmd/activate-public-release/activate-public-release

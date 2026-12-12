@@ -101,7 +101,7 @@ func readBundle(name string) (library.PublicReleaseActivation, error) {
 	return bundle, nil
 }
 
-var activationToken = regexp.MustCompile(`^[a-z_]{1,64}$`)
+var activationIdentifierPattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
 // activationFailureMessage reports only fixed identifiers. The orchestration
 // wrapper reprints this line, so storage, driver, bundle and configuration text
@@ -109,7 +109,7 @@ var activationToken = regexp.MustCompile(`^[a-z_]{1,64}$`)
 func activationFailureMessage(err error) string {
 	stage, category, outcome := "unknown", "unclassified", "unknown"
 	var failure *library.ActivationFailure
-	if errors.As(err, &failure) && activationToken.MatchString(failure.Stage) && activationToken.MatchString(failure.Category) {
+	if errors.As(err, &failure) && activationIdentifierPattern.MatchString(failure.Stage) && activationIdentifierPattern.MatchString(failure.Category) {
 		stage, category, outcome = failure.Stage, failure.Category, failure.CommitOutcome()
 	}
 	return fmt.Sprintf("Library public release activation failed: stage=%s category=%s commit_outcome=%s", stage, category, outcome)

@@ -377,22 +377,33 @@ type ActivationFailure struct {
 	err      error
 }
 
-func (f *ActivationFailure) Error() string { return f.err.Error() }
+func (f *ActivationFailure) Error() string {
+	if f.err == nil {
+		return "public release activation failed"
+	}
+	return f.err.Error()
+}
 
 func (f *ActivationFailure) Unwrap() error { return f.err }
 
 // CommitOutcome reports whether the catalog transaction can have committed.
-// A failure while committing proves neither outcome: the server may have
-// committed before the client lost its reply.
+// Only the stages that end before COMMIT is sent prove it did not; a failure
+// while committing, or any stage not listed here, cannot.
 func (f *ActivationFailure) CommitOutcome() string {
-	if f.Stage == ActivationStageDatabaseCommit {
+	switch f.Stage {
+	case ActivationStagePrepare, ActivationStageObjectVerification, ActivationStageDatabaseBegin, ActivationStageDatabaseTransaction:
+		return "not_committed"
+	default:
 		return "unknown"
 	}
-	return "not_committed"
 }
 
 func activationFailure(stage, category string, err error) error {
 	return &ActivationFailure{Stage: stage, Category: category, err: err}
+}
+
+func commitFailure(err error) error {
+	return activationFailure(ActivationStageDatabaseCommit, databaseFailureCategory(err, "commit_failed"), err)
 }
 
 // databaseFailureCategory maps a driver error to a fixed category without
@@ -585,7 +596,7 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 			return PublicReleaseActivationResult{}, errors.New("active release identity conflicts with the activation bundle")
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return PublicReleaseActivationResult{}, activationFailure(ActivationStageDatabaseCommit, databaseFailureCategory(err, "commit_failed"), err)
+			return PublicReleaseActivationResult{}, commitFailure(err)
 		}
 		return PublicReleaseActivationResult{ReleaseID: prepared.releaseID, MaterialCount: len(matched.materials), Replayed: true}, nil
 	}
@@ -652,7 +663,7 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 		return PublicReleaseActivationResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return PublicReleaseActivationResult{}, activationFailure(ActivationStageDatabaseCommit, databaseFailureCategory(err, "commit_failed"), err)
+		return PublicReleaseActivationResult{}, commitFailure(err)
 	}
 	return PublicReleaseActivationResult{ReleaseID: prepared.releaseID, PreviousReleaseID: currentRelease, MaterialCount: len(prepared.materials)}, nil
 }
