@@ -76,9 +76,12 @@ func NewAliyunDownloadStore(config DownloadOSSConfig) (*AliyunDownloadStore, err
 	default:
 		return nil, errors.New("OSS credential source is not configured: set LIBRARY_OSS_ECS_RAM_ROLE or LIBRARY_OSS_ACCESS_KEY_FILE")
 	}
-	// The SDK debug log dumps signed request headers and queries, so it stays
-	// off regardless of OSS_SDK_LOG_LEVEL.
-	base := oss.LoadDefaultConfig().WithCredentialsProvider(provider).WithRegion(config.Region).WithSignatureVersion(oss.SignatureVersionV4).WithLogLevel(oss.LogOff)
+	base := oss.LoadDefaultConfig().WithCredentialsProvider(provider).WithRegion(config.Region).WithSignatureVersion(oss.SignatureVersionV4)
+	if useKeyFile {
+		// The SDK debug log dumps signed request headers and queries, so with
+		// the long-lived key it stays off regardless of OSS_SDK_LOG_LEVEL.
+		base = base.WithLogLevel(oss.LogOff)
+	}
 	internalConfig := base.Copy()
 	publicConfig := base.Copy()
 	return &AliyunDownloadStore{
@@ -140,7 +143,7 @@ func readAccessKeyFile(name string) (string, string, error) {
 		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE must have mode 0400 (owner read-only)")
 	}
 	if metadata.Size() <= 0 || metadata.Size() > maxAccessKeyFileBytes {
-		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE size is invalid")
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE must be between 1 and 1024 bytes")
 	}
 	file, err := os.Open(name)
 	if err != nil {
@@ -163,8 +166,14 @@ func readAccessKeyFile(name string) (string, string, error) {
 		}
 		values[key] = value
 	}
-	if len(values) != 2 || !accessKeyIDPattern.MatchString(values["access_key_id"]) || !accessKeySecretPattern.MatchString(values["access_key_secret"]) {
+	if len(values) != 2 {
 		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE content is invalid: expected exactly one access_key_id= line and one access_key_secret= line")
+	}
+	if !accessKeyIDPattern.MatchString(values["access_key_id"]) {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE content is invalid: access_key_id must be 16-128 letters or digits (a long-term RAM user AccessKey ID, not an STS ID)")
+	}
+	if !accessKeySecretPattern.MatchString(values["access_key_secret"]) {
+		return "", "", errors.New("LIBRARY_OSS_ACCESS_KEY_FILE content is invalid: access_key_secret must be 16-256 printable characters without spaces")
 	}
 	return values["access_key_id"], values["access_key_secret"], nil
 }

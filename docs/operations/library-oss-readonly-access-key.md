@@ -14,7 +14,7 @@
 | 用途 | 代码位置 | 实际 OSS 请求 | 最小权限（Bucket `henukit`） | 使用只读密钥时 |
 | --- | --- | --- | --- | --- |
 | 资料下载链接 | `services/library/downloads.go` | 指定 VersionId 的 `HeadObject`；为同一版本预签名 `GetObject`（60 秒内有效）；匿名 `GET` 确认对象是私有的 | `releases/*` 上的 `oss:GetObject`、`oss:GetObjectVersion` | **支持** |
-| 激活时校验对象（Library CLI） | `services/library/cmd/activate-public-release` | 对每份资料做指定 VersionId 的 `HeadObject`，再做匿名 `GET` | `releases/*` 上的 `oss:GetObject` | **Go CLI 支持**（走公网 endpoint）。但 root 包装脚本 `henukit-materials-activate` 和 `scripts/ops/activate-henukit-materials.mjs` 只把 `LIBRARY_OSS_ECS_RAM_ROLE` 传给 CLI，所以离开 ECS 后激活会**明确失败**，要等后续改动 |
+| 激活时校验对象（Library CLI） | `services/library/cmd/activate-public-release` | 对每份资料做指定 VersionId 的 `HeadObject`，再做匿名 `GET` | `releases/*` 上的 `oss:GetObject`、`oss:GetObjectVersion` | **Go CLI 支持**（走公网 endpoint）。但 root 包装脚本 `henukit-materials-activate` 和 `scripts/ops/activate-henukit-materials.mjs` 只把 `LIBRARY_OSS_ECS_RAM_ROLE` 传给 CLI，所以离开 ECS 后激活会**明确失败**，要等后续改动 |
 | 投稿上传（预签名 PUT） | `services/library/oss_submissions.go` `PresignSubmissionPut` | 预签名 `PutObject`（SSE AES256），10 分钟内有效 | `submissions/pending/*` 上的 `oss:PutObject` | **关闭**：返回 `503`，不会写入投稿记录 |
 | 投稿提交确认 | `finalizeSubmission` | 不带版本的 `HeadObject`，再流式 `GetObject` 计算 SHA-256 | `submissions/pending/*` 上的 `oss:GetObject` | **关闭**：返回 `503`，投稿停在 `uploading` |
 | Console 审核下载 | `createConsoleSubmissionDownloadGrant` | 指定 VersionId 的 `HeadObject`；为同一版本预签名 `GetObject`（60 秒内有效） | `submissions/pending/*` 上的 `oss:GetObject`、`oss:GetObjectVersion` | **关闭**：返回 `503` |
@@ -47,7 +47,7 @@
    }
    ```
 
-   - `HeadObject` 用的就是 `oss:GetObject` 权限。按 VersionId 下载需要额外的 `oss:GetObjectVersion`。
+   - 官方文档中 `HeadObject` 的权限表只列了 `oss:GetObject`；按 VersionId 下载需要额外的 `oss:GetObjectVersion`。代码对已发布资料的 HEAD 和下载都指定 VersionId，所以策略同时授予这两项。
    - Bucket 使用 SSE-OSS（AES256），不需要 `kms:Decrypt`。
    - 不要加 `oss:ListObjects`、`oss:PutObject`、`oss:DeleteObject`、ACL、Bucket 配置或 `submissions/pending/*` 相关的任何权限。
    - 可以把 Resource 里的第二个 `*` 换成主账号 ID，范围会更窄。
@@ -80,39 +80,34 @@ access_key_secret=<AccessKey Secret>
 
 ## 4. 启用（只在决定迁移的那台机器上）
 
-自动发布（`deploy-henukit-artifact.sh` 和自动部署调度器）只使用 `docker-compose.henukit.release.yml`，**不会带上本节的 overlay**。一旦自动发布重建了 Library，Library 会退回 ECS 角色，在 ECS 之外所有下载都会失败。所以在发布流程支持这个 overlay 之前，这台机器上不能启用 Library 的无人值守自动发布。
+本仓库目前只提供代码能力，所有新开关默认关闭。部署接线（挂载密钥文件、切换 endpoint、打开 Portal Gateway 开关，并写进发布制品）按 `docs/development/engineering-release-spec.md` §1 走单独的部署 PR。
 
-1. 在 env 文件里保留 `LIBRARY_OSS_ECS_RAM_ROLE`，因为发布用的 Compose 文件要求它非空；overlay 会在容器内把它清空。然后加一行文件路径（这是路径，不是密钥）：
+启用时需要的运行时设置如下：
 
-   ```text
-   LIBRARY_OSS_ACCESS_KEY_HOST_FILE=/etc/henukit/library-oss-access-key
-   ```
-2. 从与当前发布 SHA 相同的源码里取出 `docker-compose.henukit.library-oss-access-key.yml`，放到运行目录旁边，然后只重建 Library：
+| 服务 | 设置 |
+| --- | --- |
+| `library` | 不设置（或设为空）`LIBRARY_OSS_ECS_RAM_ROLE`；`LIBRARY_OSS_ACCESS_KEY_FILE=/run/secrets/library-oss-access-key`；`LIBRARY_OSS_INTERNAL_ENDPOINT=https://oss-cn-beijing.aliyuncs.com`；把第 3 节的宿主机文件只读挂载到 `/run/secrets/library-oss-access-key` |
+| `portal-gateway` | `LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED=1`（不设置时仍要求下载链接带 `x-oss-security-token`，只读密钥签发的链接会被拒绝并返回 503） |
 
-   ```bash
-   docker compose --env-file <env-file> \
-     -f <runtime>/docker-compose.henukit.release.yml \
-     -f <runtime>/docker-compose.henukit.library-oss-access-key.yml \
-     up -d --no-deps library
-   ```
+> [!WARNING]
+> Library 是在第一次用到 ECS 角色凭证时才去取的。所以如果自动发布在 ECS 之外重建了 Library、丢掉了上面的设置，Library 会正常启动，但之后每一次下载都失败。部署 PR 合并、这些设置进入发布制品之前，这台机器上不能启用 Library 和 Portal Gateway 的无人值守自动发布。
 
-   overlay 会把文件只读挂载到 `/run/secrets/library-oss-access-key`，设置 `LIBRARY_OSS_ACCESS_KEY_FILE`，并把服务端请求的 endpoint 改为 `https://oss-cn-beijing.aliyuncs.com`。仍然只用 HTTPS，下载链接的 host 校验不变。
-3. 确认启动日志里有这一行，并且没有其他 OSS 错误：
+启用后，确认 Library 启动日志里有这一行，并且没有其他 OSS 错误：
 
-   ```text
-   Library OSS credentials: read-only RAM user AccessKey file (ADR-0063); submission staging is disabled, ...
-   ```
+```text
+Library OSS credentials: read-only RAM user AccessKey file (ADR-0063); submission staging is disabled, ...
+```
 
 ## 5. 验收
 
-- 用一份已发布资料的 ID，经 Portal 的正式入口请求下载，只记录状态码和跳转的 host，不要把完整的跳转地址贴到任何地方（里面有 AccessKey ID 和签名）：
+- 用一份已发布资料的 ID，经 Portal 的正式入口请求下载，只记录状态码、跳转的 host 和 AccessKey ID。不要把完整的跳转地址贴到任何地方，因为里面有签名：
 
   ```bash
   curl -sS -o /dev/null -D - "https://<站点>/api/v1/library/materials/<material_id>/download" \
-    | awk 'NR==1{print $2} tolower($1)=="location:"{split($2,u,"/"); print u[3]}'
+    | tr -d '\r' | awk 'NR==1{print $2} tolower($1)=="location:"{split($2,u,"/"); print u[3]; if (match($2, /x-oss-credential=[^&%]+/)) print substr($2, RSTART+17, RLENGTH-17)}'
   ```
 
-  期望两行输出：`303` 和 `henukit.oss-cn-beijing.aliyuncs.com`。
+  期望三行输出：`303`、`henukit.oss-cn-beijing.aliyuncs.com`、这把只读密钥的 AccessKey ID。
 - 用浏览器真实下载这份资料，把字节数和 SHA-256 与封存证据比对（ADR-0031）。
 - 确认 Portal 发起资料投稿时得到失败提示，Library 返回 `503`。这是只读模式下的预期行为。
 
@@ -120,8 +115,9 @@ access_key_secret=<AccessKey Secret>
 
 1. 在 RAM 控制台给同一个用户创建第二把 AccessKey。
 2. 在目标机器上按第 3 节写一个新文件，属主和权限同上，然后用 `mv` 原子替换旧文件。
-3. 按第 4 节第 2 步重启 Library，再按第 5 节验收。
-4. 确认新密钥生效后，先禁用旧 AccessKey，观察一段时间，再删除。
+3. **强制重建** Library 容器，例如 `docker compose ... up -d --no-deps --force-recreate library`。Library 只在启动时读取一次密钥；配置没变时，普通的 `up -d` 不会重建容器，Library 会继续使用旧密钥。
+4. 按第 5 节验收，并确认输出的 AccessKey ID 是**新的**那把。
+5. 先禁用旧 AccessKey，观察一段时间，再删除。
 
 ## 7. 撤销
 
@@ -131,11 +127,11 @@ access_key_secret=<AccessKey Secret>
 
 ## 8. 回到 ECS 角色
 
-仍在 ECS 上运行时：不带 overlay，按正常发布流程重建 Library 即可（env 文件里的 `LIBRARY_OSS_ECS_RAM_ROLE` 和内网 endpoint 保持原值）。
+仍在 ECS 上运行时：去掉第 4 节的设置，按正常发布流程重建 Library 和 Portal Gateway（`LIBRARY_OSS_ECS_RAM_ROLE` 和内网 endpoint 保持原值）。
 
 ## 9. 尚不支持、需要后续处理的事项
 
-- 发布制品和自动部署还不包含这个 overlay。
+- 部署接线：挂载密钥文件、切换 endpoint、打开 Portal Gateway 开关，并写进发布制品和自动部署。
 - root 激活包装脚本和 `scripts/ops/activate-henukit-materials.mjs` 只传 ECS 角色，离开 ECS 后无法激活新的资料 release。
 - `materials-oss-release` 和 `materials-oss-canary` 只能在 ECS 上运行，需要写权限。
 - 投稿暂存需要 `submissions/pending/*` 的读写权限，在只读模式下保持关闭。

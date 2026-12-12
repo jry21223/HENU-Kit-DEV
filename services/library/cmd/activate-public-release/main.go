@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -66,6 +67,7 @@ func activationOSSConfig(role, accessKeyFile string) (library.DownloadOSSConfig,
 		InternalEndpoint: "https://oss-cn-beijing-internal.aliyuncs.com",
 		PublicEndpoint:   "https://oss-cn-beijing.aliyuncs.com",
 	}
+	role, accessKeyFile = strings.TrimSpace(role), strings.TrimSpace(accessKeyFile)
 	switch {
 	case role != "" && accessKeyFile == "":
 		config.ECSRAMRole = role

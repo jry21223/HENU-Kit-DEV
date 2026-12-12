@@ -121,13 +121,13 @@ func TestAccessKeyFileMustBeAPrivateWellFormedRegularFile(t *testing.T) {
 		{name: "owner writable", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\naccess_key_secret="+testAccessKeySecret+"\n", 0o600), want: "mode 0400"},
 		{name: "group readable", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\naccess_key_secret="+testAccessKeySecret+"\n", 0o440), want: "mode 0400"},
 		{name: "world readable", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\naccess_key_secret="+testAccessKeySecret+"\n", 0o444), want: "mode 0400"},
-		{name: "empty", path: writeAccessKeyFile(t, "", 0o400), want: "size"},
-		{name: "oversized", path: writeAccessKeyFile(t, strings.Repeat("x", maxAccessKeyFileBytes+1), 0o400), want: "size"},
+		{name: "empty", path: writeAccessKeyFile(t, "", 0o400), want: "between 1 and 1024 bytes"},
+		{name: "oversized", path: writeAccessKeyFile(t, strings.Repeat("x", maxAccessKeyFileBytes+1), 0o400), want: "between 1 and 1024 bytes"},
 		{name: "missing secret", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\n", 0o400), want: "content is invalid"},
 		{name: "duplicate id", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\naccess_key_id="+testAccessKeyID+"\naccess_key_secret="+testAccessKeySecret+"\n", 0o400), want: "content is invalid"},
 		{name: "unknown line", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\naccess_key_secret="+testAccessKeySecret+"\nsecurity_token="+testAccessKeySecret+"\n", 0o400), want: "content is invalid"},
-		{name: "temporary STS id", path: writeAccessKeyFile(t, "access_key_id=STS."+testAccessKeyID+"\naccess_key_secret="+testAccessKeySecret+"\n", 0o400), want: "content is invalid"},
-		{name: "secret with whitespace", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\naccess_key_secret= "+testAccessKeySecret+"\n", 0o400), want: "content is invalid"},
+		{name: "temporary STS id", path: writeAccessKeyFile(t, "access_key_id=STS."+testAccessKeyID+"\naccess_key_secret="+testAccessKeySecret+"\n", 0o400), want: "access_key_id must be 16-128 letters or digits"},
+		{name: "secret with whitespace", path: writeAccessKeyFile(t, "access_key_id="+testAccessKeyID+"\naccess_key_secret= "+testAccessKeySecret+"\n", 0o400), want: "access_key_secret must be 16-256 printable characters without spaces"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, err := NewAliyunDownloadStore(accessKeyDownloadConfig(tc.path))

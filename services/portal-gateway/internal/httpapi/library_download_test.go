@@ -75,6 +75,7 @@ func TestLibraryDownloadRejectsUnsafeOwnerCapabilities(t *testing.T) {
 		{"over 60 seconds", "GET", validOSSLocation(signedAt, 61, nil), signedAt.Add(61 * time.Second).Format(time.RFC3339)},
 		{"missing version", "GET", validOSSLocation(signedAt, 45, func(q url.Values) { q.Del("versionId") }), validExpiry},
 		{"missing signature", "GET", validOSSLocation(signedAt, 45, func(q url.Values) { q.Del("x-oss-signature") }), validExpiry},
+		{"missing security token", "GET", validOSSLocation(signedAt, 45, func(q url.Values) { q.Del("x-oss-security-token") }), validExpiry},
 		{"empty security token", "GET", validOSSLocation(signedAt, 45, func(q url.Values) { q.Set("x-oss-security-token", "") }), validExpiry},
 		{"missing credential", "GET", validOSSLocation(signedAt, 45, func(q url.Values) { q.Del("x-oss-credential") }), validExpiry},
 		{"missing signature version", "GET", validOSSLocation(signedAt, 45, func(q url.Values) { q.Del("x-oss-signature-version") }), validExpiry},
@@ -117,8 +118,9 @@ func TestLibraryDownloadRejectsUnsafeOwnerCapabilities(t *testing.T) {
 }
 
 // ADR-0063: a grant signed with Library's read-only RAM user AccessKey has no
-// x-oss-security-token; every other capability check still applies.
-func TestLibraryDownloadRedirectsReadOnlyAccessKeyGrantWithoutSecurityToken(t *testing.T) {
+// x-oss-security-token. Only an explicitly enabled gateway accepts it; every
+// other capability check still applies.
+func TestLibraryDownloadAccessKeyGrantsRequireExplicitEnablement(t *testing.T) {
 	signedAt := time.Now().UTC().Truncate(time.Second)
 	location := validOSSLocation(signedAt, 45, func(q url.Values) {
 		q.Del("x-oss-security-token")
@@ -139,11 +141,17 @@ func TestLibraryDownloadRedirectsReadOnlyAccessKeyGrantWithoutSecurityToken(t *t
 	}))
 	defer owner.Close()
 
-	handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
-	response := httptest.NewRecorder()
-	handler.Router().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials/mat-01/download", nil))
-	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != location {
-		t.Fatalf("download status = %d Location=%q: %s", response.Code, response.Header().Get("Location"), response.Body.String())
+	strict := httptest.NewRecorder()
+	newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid").Router().ServeHTTP(strict, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials/mat-01/download", nil))
+	if strict.Code != http.StatusServiceUnavailable || strict.Header().Get("Location") != "" {
+		t.Fatalf("default gateway accepted an access key grant: status=%d Location=%q", strict.Code, strict.Header().Get("Location"))
+	}
+
+	enabled := httptest.NewRecorder()
+	newLibraryDownloadHandlerWithConfig(t, owner.URL, "http://portal-api.invalid", func(cfg *config.Config) { cfg.LibraryDownloadAccessKeyGrantsEnabled = true }).
+		Router().ServeHTTP(enabled, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials/mat-01/download", nil))
+	if enabled.Code != http.StatusSeeOther || enabled.Header().Get("Location") != location {
+		t.Fatalf("enabled gateway status = %d Location=%q: %s", enabled.Code, enabled.Header().Get("Location"), enabled.Body.String())
 	}
 }
 
@@ -263,14 +271,23 @@ func TestLibraryDownloadOwnerRedirectIsNotFollowed(t *testing.T) {
 
 func newLibraryDownloadHandler(t *testing.T, ownerURL, portalAPIURL string) *Handler {
 	t.Helper()
-	handler, err := New(config.Config{
+	return newLibraryDownloadHandlerWithConfig(t, ownerURL, portalAPIURL, nil)
+}
+
+func newLibraryDownloadHandlerWithConfig(t *testing.T, ownerURL, portalAPIURL string, mutate func(*config.Config)) *Handler {
+	t.Helper()
+	cfg := config.Config{
 		SessionKey:             []byte("0123456789abcdef0123456789abcdef"),
 		PortalAPIURL:           portalAPIURL,
 		LibraryDownloadURL:     ownerURL,
 		LibraryDownloadAuth:    config.ServiceAuth{ClientID: "portal-gateway-library-download", ClientSecret: libraryDownloadSecret, KeyID: "library-download-key"},
 		LocalOAuthCookieName:   "portal_oauth_local",
 		LocalSessionCookieName: "portal_session_local",
-	}, nil)
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	handler, err := New(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

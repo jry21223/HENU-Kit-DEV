@@ -33,15 +33,17 @@ the current production configuration.
   is malformed. There is no fallback from one source to the other. Error
   messages name the variable and the broken rule and never include key
   material. The key is read once at startup; rotating it means replacing the
-  file and restarting Library.
+  file and recreating the Library container.
 - Key values never go into environment variables, env-file examples, Compose
   files, images, logs or test fixtures. The Library image contains only the
-  two binaries. The OSS SDK log level is forced off so debug logging cannot
-  dump signed requests. `ALIBABA_CLOUD_ACCESS_KEY_*` variables remain
+  two binaries. With the key file, the OSS SDK log level is forced off so
+  debug logging cannot dump signed requests. ECS role mode keeps its existing
+  logging behavior. `ALIBABA_CLOUD_ACCESS_KEY_*` variables remain
   unsupported.
 - `LIBRARY_OSS_INTERNAL_ENDPOINT` is the endpoint for server-side HEAD/GET. It
   accepts only `https://oss-cn-beijing-internal.aliyuncs.com` (default) or
-  `https://oss-cn-beijing.aliyuncs.com` (outside Alibaba Cloud). The grant
+  `https://oss-cn-beijing.aliyuncs.com` (outside Alibaba Cloud), with either
+  credential source. The grant
   endpoint, the Bucket and the only accepted browser grant host
   `henukit.oss-cn-beijing.aliyuncs.com` stay fixed. The Owner Catalog
   Activation CLI still rejects caller-supplied endpoints: with the ECS role it
@@ -50,10 +52,12 @@ the current production configuration.
 - A grant signed with the key carries the RAM user's AccessKey ID in
   `x-oss-credential` and no `x-oss-security-token`. Library accepts that shape
   only for grants its store marks as AccessKey-signed. An ECS role grant still
-  needs exactly one security token. Portal Gateway accepts at most one
-  non-empty token. All other ADR-0027 checks are unchanged: HTTPS, fixed
-  host, exact path and VersionId, `GET`, attachment disposition, `no-store`,
-  60 seconds or less, and no unknown parameters.
+  needs exactly one security token. Portal Gateway keeps requiring exactly one
+  token unless `LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED=1`. With that flag,
+  a token is optional, but if present it must be single and non-empty. All
+  other ADR-0027 checks are unchanged: HTTPS, fixed host, exact path and
+  VersionId, `GET`, attachment disposition, `no-store`, 60 seconds or less,
+  and no unknown parameters.
 - The RAM user gets only `oss:GetObject` and `oss:GetObjectVersion` on
   `henukit/releases/*` over HTTPS. It gets no List, Put, Delete, ACL, policy,
   Bucket-configuration, KMS or STS permission.
@@ -63,10 +67,12 @@ the current production configuration.
   startup. The read-only key is never extended with write access or with
   access to `submissions/pending/`. Whether to support submissions outside ECS
   is a separate owner decision.
-- `docker-compose.henukit.library-oss-access-key.yml` is an opt-in overlay
-  that mounts the file and selects the public endpoint. The generated release
-  Compose file and the automated deploy do not include it, so the current
-  production path does not change.
+- This decision adds only the code capability, with every new switch off by
+  default. Deployment wiring is a separate deployment change
+  (`docs/development/engineering-release-spec.md` §1). That change mounts the
+  file read-only, selects the public endpoint, enables the Portal Gateway flag
+  and carries all of it in the release artifact. The current Compose files,
+  env examples and release path are unchanged.
 
 ## Risks and controls
 
@@ -80,16 +86,18 @@ the current production configuration.
   the Bucket.
 - The AccessKey ID, but never the secret, appears in browser-visible signed
   URLs and OSS access logs. It is an identifier, not a credential.
-- An automated deploy on a host that relies on the overlay would recreate
-  Library without it. Library would then start with the ECS role and every
-  download would fail. Until the release path carries the overlay, such a host
-  must not run unattended Library deploys.
+- Library fetches ECS role credentials lazily, so a Library recreated
+  without the key-file settings on a non-ECS host starts normally and then
+  fails every download. The deployment change must put the credential source
+  into the release artifact so that an automated deploy cannot drop it.
+  Until then, such a host must not run unattended Library deploys.
 
 ## Rotation and revocation
 
 - Rotate: create a second AccessKey for the same RAM user, replace the file
-  atomically with the same owner and mode, restart Library, verify one real
-  download, then disable and delete the old AccessKey.
+  atomically with the same owner and mode, force-recreate the Library
+  container, and confirm that a fresh grant's `x-oss-credential` carries the
+  new AccessKey ID. Then disable and delete the old AccessKey.
 - Revoke: disable the AccessKey in the RAM console first, then delete it,
   remove the file and restart Library with another approved credential or keep
   it stopped. Downloads fail until another approved credential is configured.
@@ -108,7 +116,8 @@ the current production configuration.
   and internal endpoint and fail closed elsewhere. The root activation wrapper
   and `activate-henukit-materials.mjs` still pass only the ECS role to the
   Library CLI, so activation off ECS needs a follow-up change. Submission
-  staging is disabled.
+  staging is disabled. The deployment wiring described above is also a
+  follow-up.
 - A green local test proves configuration and signing behavior, not that a
   production host can download. Production acceptance still requires a real
   Portal download compared byte-for-byte with sealed evidence (ADR-0031).
