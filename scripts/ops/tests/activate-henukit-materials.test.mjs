@@ -707,6 +707,24 @@ for (const scenario of [
   });
 }
 
+test("reprints the Library CLI failure classification and keeps the uncertain activation fenced", () => {
+  const fixture = createFixture();
+  const classified = "Library public release activation failed: stage=database_commit category=database_connection_error commit_outcome=unknown";
+  writeExecutable(fixture.libraryActivator, `#!/bin/sh\nprintf '%s\\n' '${classified}' >&2\nexit 1\n`);
+
+  const result = spawnSync(process.execPath, activationArgs(fixture), {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env: activationEnvironment(fixture),
+  });
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, `activate-henukit-materials: ${fixture.libraryActivator} failed: ${classified}\n`);
+  assert.equal(JSON.parse(readFileSync(join(fixture.publicRoot, "activation-journal.json"), "utf8")).phase, "library_running");
+  assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), true);
+  assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.previousReleaseID}\n`);
+});
+
 test("keeps a historical uncertain Study journal fenced instead of resuming the retired importer", () => {
   const fixture = createFixture({ libraryExit: 37 });
   const args = activationArgs(fixture);

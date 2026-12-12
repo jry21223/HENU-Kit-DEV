@@ -97,3 +97,18 @@ Never delete an Object version to perform rollback.
   bundle, commit receipt, and Library stderr; replay the same release.
 - Failed or invalid Library response: assume the database may already have
   committed. Keep the fence and reconcile by same-release replay.
+- The Library CLI reports a failure as one line of fixed identifiers:
+  `Library public release activation failed: stage=<stage> category=<category> commit_outcome=<outcome>`.
+  It never prints paths, Object keys, VersionIds, addresses, accounts or
+  credentials; anything it cannot classify reads `stage=unknown`.
+  - Stages run in this order: `prepare` (bundle), `object_verification`
+    (exact OSS versions), `database_begin` (opening the catalog transaction),
+    `database_transaction` and `database_commit`.
+  - `commit_outcome=not_committed` means this attempt did not commit the
+    catalog. `unknown` means the commit reply was lost: the release may already
+    be active. Neither value changes recovery. The journal stays at
+    `library_running` behind the fence, and only a same-release replay
+    reconciles it; an already committed release reports itself as replayed.
+  - A `database_begin` category means the attempt never reached the catalog
+    transaction. Before a replay, check that the activation host can reach the
+    Library database named in the activation configuration.

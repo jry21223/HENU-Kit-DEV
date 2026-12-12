@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"path"
 	"regexp"
 	"sort"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -331,18 +333,103 @@ func ActivatePublicRelease(ctx context.Context, database *pgxpool.Pool, store Do
 	}
 	prepared, err := preparePublicReleaseActivation(bundle)
 	if err != nil {
-		return PublicReleaseActivationResult{}, err
+		return PublicReleaseActivationResult{}, activationFailure(ActivationStagePrepare, "bundle_rejected", err)
 	}
 	for _, material := range prepared.materials {
 		state, found, headErr := store.Head(ctx, material.ObjectKey, material.ObjectVersionID)
 		if headErr != nil || !found || state.Bytes != material.ByteSize || state.SHA256 != material.SHA256 || state.Encryption != "AES256" || state.VersionID != material.ObjectVersionID {
-			return PublicReleaseActivationResult{}, fmt.Errorf("public release object verification failed for %s", material.PublicPath)
+			category := "object_metadata_mismatch"
+			if headErr != nil {
+				category = "object_lookup_failed"
+			} else if !found {
+				category = "object_missing"
+			}
+			return PublicReleaseActivationResult{}, activationFailure(ActivationStageObjectVerification, category, fmt.Errorf("public release object verification failed for %s", material.PublicPath))
 		}
 		if err := store.AnonymousDenied(ctx, material.ObjectKey, material.ObjectVersionID); err != nil {
-			return PublicReleaseActivationResult{}, fmt.Errorf("public release object is not private for %s", material.PublicPath)
+			return PublicReleaseActivationResult{}, activationFailure(ActivationStageObjectVerification, "object_privacy_check_failed", fmt.Errorf("public release object is not private for %s", material.PublicPath))
 		}
 	}
-	return commitPublicReleaseActivation(ctx, database, prepared, now().UTC())
+	result, err := commitPublicReleaseActivation(ctx, database, prepared, now().UTC())
+	var failure *ActivationFailure
+	if err != nil && !errors.As(err, &failure) {
+		err = activationFailure(ActivationStageDatabaseTransaction, databaseFailureCategory(err, "transaction_failed"), err)
+	}
+	return result, err
+}
+
+// Fixed public release activation stages. The activation CLI reports these
+// instead of storage, driver or bundle text.
+const (
+	ActivationStagePrepare             = "prepare"
+	ActivationStageObjectVerification  = "object_verification"
+	ActivationStageDatabaseBegin       = "database_begin"
+	ActivationStageDatabaseTransaction = "database_transaction"
+	ActivationStageDatabaseCommit      = "database_commit"
+)
+
+// ActivationFailure classifies a failed public release activation with a
+// fixed stage and category. Error keeps the original message for in-process
+// callers; operators only see Stage, Category and CommitOutcome.
+type ActivationFailure struct {
+	Stage    string
+	Category string
+	err      error
+}
+
+func (f *ActivationFailure) Error() string { return f.err.Error() }
+
+func (f *ActivationFailure) Unwrap() error { return f.err }
+
+// CommitOutcome reports whether the catalog transaction can have committed.
+// A failure while committing proves neither outcome: the server may have
+// committed before the client lost its reply.
+func (f *ActivationFailure) CommitOutcome() string {
+	if f.Stage == ActivationStageDatabaseCommit {
+		return "unknown"
+	}
+	return "not_committed"
+}
+
+func activationFailure(stage, category string, err error) error {
+	return &ActivationFailure{Stage: stage, Category: category, err: err}
+}
+
+// databaseFailureCategory maps a driver error to a fixed category without
+// reading its message. pgconn marks its transport-level errors (lost reads and
+// writes, a closed or busy connection) with SafeToRetry.
+func databaseFailureCategory(err error, fallback string) string {
+	var pgErr *pgconn.PgError
+	var connectErr *pgconn.ConnectError
+	var transportErr interface{ SafeToRetry() bool }
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.As(err, &pgErr):
+		switch {
+		case strings.HasPrefix(pgErr.Code, "28"):
+			return "database_authentication_rejected"
+		case pgErr.Code == "3D000":
+			return "database_not_found"
+		case strings.HasPrefix(pgErr.Code, "42"):
+			return "database_schema_mismatch"
+		case strings.HasPrefix(pgErr.Code, "23"):
+			return "database_constraint_violation"
+		case strings.HasPrefix(pgErr.Code, "40"):
+			return "database_transaction_rollback"
+		default:
+			return "database_server_error"
+		}
+	case errors.As(err, &connectErr):
+		return "database_unreachable"
+	case errors.As(err, &transportErr), errors.As(err, &netErr):
+		return "database_connection_error"
+	default:
+		return fallback
+	}
 }
 
 func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedActivation, error) {
@@ -478,7 +565,7 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, prepared preparedActivation, activatedAt time.Time) (PublicReleaseActivationResult, error) {
 	tx, err := database.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return PublicReleaseActivationResult{}, err
+		return PublicReleaseActivationResult{}, activationFailure(ActivationStageDatabaseBegin, databaseFailureCategory(err, "database_unavailable"), err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(484821409, 334)`); err != nil {
@@ -498,7 +585,7 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 			return PublicReleaseActivationResult{}, errors.New("active release identity conflicts with the activation bundle")
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return PublicReleaseActivationResult{}, err
+			return PublicReleaseActivationResult{}, activationFailure(ActivationStageDatabaseCommit, databaseFailureCategory(err, "commit_failed"), err)
 		}
 		return PublicReleaseActivationResult{ReleaseID: prepared.releaseID, MaterialCount: len(matched.materials), Replayed: true}, nil
 	}
@@ -565,7 +652,7 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 		return PublicReleaseActivationResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return PublicReleaseActivationResult{}, err
+		return PublicReleaseActivationResult{}, activationFailure(ActivationStageDatabaseCommit, databaseFailureCategory(err, "commit_failed"), err)
 	}
 	return PublicReleaseActivationResult{ReleaseID: prepared.releaseID, PreviousReleaseID: currentRelease, MaterialCount: len(prepared.materials)}, nil
 }
