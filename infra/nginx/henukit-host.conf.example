@@ -73,7 +73,7 @@ server {
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
-    location ^~ /.well-known/acme-challenge/ {
+    location ~ ^/\.well-known/acme-challenge/ {
         proxy_pass http://127.0.0.1:8088;
         proxy_set_header Host $host;
     }
@@ -99,7 +99,7 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
-    location ^~ /.well-known/acme-challenge/ {
+    location ~ ^/\.well-known/acme-challenge/ {
         proxy_pass http://127.0.0.1:8088;
         proxy_set_header Host $host;
     }
