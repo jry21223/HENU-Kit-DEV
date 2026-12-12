@@ -75,6 +75,7 @@ const GENERIC_NOT_FOUND = "通用的“不存在”，多用于只说“内容�
 
 /** Gateway 写出、但有意不原样展示的码，以及原因。 */
 export const GATEWAY_WITHHELD_CODES: Readonly<Record<string, string>> = {
+  COMPANION_EXPIRED: "本机投稿页自行处理会话变化，普通 Portal 页面不展示配对提示。",
   "not authenticated": "Gateway 对从没登录过的访客也说“登录已过期”；401 用 Portal 自己的登录提示。",
   "not found": GENERIC_NOT_FOUND,
   NOT_FOUND: GENERIC_NOT_FOUND,

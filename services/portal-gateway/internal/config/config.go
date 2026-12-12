@@ -30,10 +30,11 @@ type Config struct {
 	LibraryDownloadURL  string
 	LibraryDownloadAuth ServiceAuth
 
-	HenuBotPortalMCPURL    string
-	HenuBotPortalMCPSecret string
-	LibraryMCPPublicURL    string
-	KBMCPPublicURL         string
+	HenuBotPortalMCPURL     string
+	HenuBotPortalMCPSecret  string
+	LibraryCompanionEnabled bool
+	LibraryMCPPublicURL     string
+	KBMCPPublicURL          string
 
 	PracticeURL string
 	// QuizCraftCatalogEnabled controls only the catalog read client's
@@ -110,10 +111,11 @@ func FromEnv() (Config, error) {
 		LibraryDownloadURL:    strings.TrimSpace(os.Getenv("LIBRARY_DOWNLOAD_URL")),
 		PracticeURL:           mustEnv("PRACTICE_SERVICE_URL"),
 
-		HenuBotPortalMCPURL:    strings.TrimSpace(os.Getenv("HENUBOT_PORTAL_MCP_URL")),
-		HenuBotPortalMCPSecret: os.Getenv("HENUBOT_PORTAL_MCP_SECRET"),
-		LibraryMCPPublicURL:    strings.TrimSpace(os.Getenv("PORTAL_LIBRARY_MCP_PUBLIC_URL")),
-		KBMCPPublicURL:         strings.TrimSpace(os.Getenv("PORTAL_KB_MCP_PUBLIC_URL")),
+		HenuBotPortalMCPURL:     strings.TrimSpace(os.Getenv("HENUBOT_PORTAL_MCP_URL")),
+		HenuBotPortalMCPSecret:  os.Getenv("HENUBOT_PORTAL_MCP_SECRET"),
+		LibraryCompanionEnabled: os.Getenv("PORTAL_LIBRARY_COMPANION_ENABLED") == "1",
+		LibraryMCPPublicURL:     strings.TrimSpace(os.Getenv("PORTAL_LIBRARY_MCP_PUBLIC_URL")),
+		KBMCPPublicURL:          strings.TrimSpace(os.Getenv("PORTAL_KB_MCP_PUBLIC_URL")),
 
 		// This remains dark by default and is aligned with the Portal build's
 		// NEXT_PUBLIC_PORTAL_ENABLE_QUIZCRAFT_CATALOG flag: both default to 0

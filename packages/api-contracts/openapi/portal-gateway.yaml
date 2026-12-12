@@ -235,6 +235,31 @@ paths:
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
+  /api/v1/library/submissions/companion:
+    get:
+      operationId: librarySubmissionCompanion
+      summary: Opt-in interactive browser for local Library submission MCP
+      description: >
+        Requires a Portal Session. The page binds its upload-intents, finalize and mine
+        requests to the same session using X-Library-Companion. The binding alone
+        grants no access. Disabled by default.
+      security: [{ portalSession: [] }]
+      responses:
+        "200":
+          description: Private browser page
+          headers:
+            X-Library-Companion:
+              schema: { type: string }
+          content:
+            text/html:
+              schema: { type: string }
+        "401":
+          description: Portal login required
+        "404":
+          description: Disabled
+        "503":
+          description: Library unavailable
+
   /api/v1/library/submissions/upload-intents:
     post:
       operationId: createPortalLibrarySubmissionUploadIntent
@@ -247,6 +272,7 @@ paths:
       security:
         - portalSession: []
       parameters:
+        - $ref: "#/components/parameters/LibraryCompanionBinding"
         - name: Idempotency-Key
           in: header
           required: true
@@ -268,6 +294,7 @@ paths:
               schema: { $ref: "#/components/schemas/PortalLibrarySubmissionUploadIntentResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
@@ -288,6 +315,7 @@ paths:
       security:
         - portalSession: []
       parameters:
+        - $ref: "#/components/parameters/LibraryCompanionBinding"
         - name: id
           in: path
           required: true
@@ -313,6 +341,7 @@ paths:
               schema: { $ref: "#/components/schemas/PortalLibrarySubmissionResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -325,6 +354,8 @@ paths:
       summary: List the signed-in student's own Library material submissions
       security:
         - portalSession: []
+      parameters:
+        - $ref: "#/components/parameters/LibraryCompanionBinding"
       responses:
         "200":
           description: Owned submissions
@@ -332,6 +363,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PortalLibrarySubmissionsResponse" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
@@ -367,6 +399,7 @@ paths:
               schema: { $ref: "#/components/schemas/PortalLibrarySubmissionResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: "The local companion cannot withdraw submissions." }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
@@ -1205,6 +1238,12 @@ components:
       name: __Host-henukit_portal_session
 
   parameters:
+    LibraryCompanionBinding:
+      name: X-Library-Companion
+      in: header
+      required: false
+      description: Browser companion only. Reject if disabled, unverified or the Portal Session has changed.
+      schema: { type: string, pattern: '^[a-f0-9]{64}$' }
     QuizCraftRankingPeriod:
       name: period
       in: query
@@ -1876,9 +1915,9 @@ components:
         - no_pii_confirmed
         - copyright_confirmed
       properties:
-        subject: { type: string, minLength: 1, maxLength: 160 }
+        subject: { type: string, minLength: 1, maxLength: 160, description: "Library also enforces at most 160 UTF-8 bytes for the manifest path." }
         material_type: { type: string, enum: [handout, exam, slides, exercise, answer, note, textbook] }
-        title: { type: string, minLength: 1, maxLength: 255 }
+        title: { type: string, minLength: 1, maxLength: 255, description: "Library also enforces at most 255 UTF-8 bytes and at most 200 bytes after removing the extension." }
         original_filename: { type: string, minLength: 1, maxLength: 255, pattern: '\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$' }
         content_type: { type: string, minLength: 1, maxLength: 160 }
         byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }

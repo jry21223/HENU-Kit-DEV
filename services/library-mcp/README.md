@@ -1,5 +1,7 @@
 # Library Read-Only MCP
 
+学生自主运营 · 非河南大学官方项目
+
 Read-only Streamable HTTP MCP server exposing HENU-Kit's public Library catalog,
 subject counts, download links, and contributor leaderboard to AI agents
 (`ADR-0033`, `ADR-0031` Download-Only).
@@ -40,3 +42,9 @@ subject counts, download links, and contributor leaderboard to AI agents
 CGO_ENABLED=1 go test -race -count=1 -timeout=60s ./...
 go vet ./...
 ```
+
+## Optional local submission companion
+
+The HTTP server above remains read-only in both anonymous and Bearer modes.
+See [local submission MCP](./cmd/submissions/README.md) for the separately
+gated macOS stdio command and interactive Portal approval flow.

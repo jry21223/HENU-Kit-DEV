@@ -45,6 +45,7 @@ type Handler struct {
 	quizCraft          *practice.Client
 	portalAPI          *http.Client
 	portalAPIURL       string
+	libraryCompanion   bool
 	libraryDownloads   *librarydownload.Client
 	accountPortfolio   *accountportfolio.Client
 	mcp                *henubotmcp.Client
@@ -209,6 +210,7 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		quizCraft:          quizCraft,
 		portalAPI:          &http.Client{Timeout: 10 * time.Second},
 		portalAPIURL:       cfg.PortalAPIURL,
+		libraryCompanion:   cfg.LibraryCompanionEnabled,
 		libraryDownloads:   libraryDownloads,
 		accountPortfolio:   portfolio,
 		mcp:                mcp,
@@ -300,6 +302,7 @@ func (h *Handler) Router() chi.Router {
 	r.Get("/api/v1/library/materials/{material_id}", h.libraryMaterial)
 	r.Get("/api/v1/library/leaderboard", h.libraryLeaderboard)
 	r.Route("/api/v1/library/submissions", func(sub chi.Router) {
+		sub.Get("/companion", h.libraryCompanionPage)
 		sub.Post("/upload-intents", h.createLibrarySubmissionUploadIntent)
 		sub.Get("/mine", h.listMyLibrarySubmissions)
 		sub.Post("/{id}/finalize", h.finalizeLibrarySubmission)
@@ -675,7 +678,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	encoded, err := h.sessionCodec.Encode(session.Value{
-		UserID: result.UserID, DisplayName: result.DisplayName,
+		ActiveVerified: h.libraryCompanion && result.ActiveVerified,
+		UserID:         result.UserID, DisplayName: result.DisplayName,
 		ExchangeToken: result.SessionExchangeToken, ExpiresAt: result.ExpiresAt,
 	})
 	if err != nil {

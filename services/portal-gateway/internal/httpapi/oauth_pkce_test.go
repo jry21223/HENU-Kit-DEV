@@ -58,7 +58,8 @@ func TestOAuthPKCEChallengeMatchesVerifierAndSetsSession(t *testing.T) {
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(map[string]any{
 			"data": map[string]any{
-				"user": map[string]string{
+				"user": map[string]any{
+					"email_verified": true, "status": "active",
 					"user_id":      "171f1c6f-7b10-4c92-91a2-b39bf5af5302",
 					"display_name": "小河同学",
 				},
@@ -71,14 +72,17 @@ func TestOAuthPKCEChallengeMatchesVerifierAndSetsSession(t *testing.T) {
 	t.Cleanup(platformCore.Close)
 
 	handler, err := New(config.Config{
-		PlatformCoreURL:       platformCore.URL,
-		PlatformCorePublicURL: "https://accounts.example",
-		PlatformClientID:      "portal-gateway",
-		PlatformSecret:        "portal-client-secret-with-enough-entropy",
-		PlatformKeyID:         "active-key",
-		PortalRedirectURI:     "https://portal.example/api/v1/auth/callback",
-		PortalOrigin:          "https://portal.example",
-		SessionKey:            []byte("0123456789abcdef0123456789abcdef"),
+		LibraryCompanionEnabled: true,
+		LibraryDownloadURL:      "http://library.invalid",
+		LibraryDownloadAuth:     config.ServiceAuth{ClientID: "portal-gateway-library-download", ClientSecret: libraryDownloadSecret, KeyID: "library-download-key"},
+		PlatformCoreURL:         platformCore.URL,
+		PlatformCorePublicURL:   "https://accounts.example",
+		PlatformClientID:        "portal-gateway",
+		PlatformSecret:          "portal-client-secret-with-enough-entropy",
+		PlatformKeyID:           "active-key",
+		PortalRedirectURI:       "https://portal.example/api/v1/auth/callback",
+		PortalOrigin:            "https://portal.example",
+		SessionKey:              []byte("0123456789abcdef0123456789abcdef"),
 	}, redisClient)
 	if err != nil {
 		t.Fatal(err)
@@ -159,6 +163,13 @@ func TestOAuthPKCEChallengeMatchesVerifierAndSetsSession(t *testing.T) {
 		t.Fatalf("session display_name = %v, want exchange display name", portalSession.DisplayName)
 	}
 
+	companionRequest := httptest.NewRequest(http.MethodGet, "https://portal.example/api/v1/library/submissions/companion", nil)
+	companionRequest.AddCookie(sessionCookie)
+	companionRecorder := httptest.NewRecorder()
+	handler.Router().ServeHTTP(companionRecorder, companionRequest)
+	if companionRecorder.Code != http.StatusOK {
+		t.Fatalf("verified OAuth session failed companion authorization: %d", companionRecorder.Code)
+	}
 	// Replay the same state/cookie: Redis state was GetDel'd — must fail closed
 	// without a second token call, recovering through a fresh login flow.
 	replay := httptest.NewRequest(http.MethodGet, callbackURL, nil)

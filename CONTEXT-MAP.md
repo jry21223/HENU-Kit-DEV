@@ -11,6 +11,7 @@
 - [Console Gateway](./services/console-gateway/CONTEXT.md) — Console-local authorization callback, Session cookie, and verified access-context boundary.
 - [Library Compatibility](./services/library/CONTEXT.md) — Library Module terms, public download ownership, student material submissions (Git PR loop), seasonal contributor leaderboard, bounded legacy translation, idempotency, and degradation semantics.
 - [Library Read-Only MCP](./services/library-mcp/README.md) — Streamable HTTP read-only MCP boundary for public Library catalog search, download links, subject counts, and contributor leaderboard (ADR-0033 / ADR-0031 Download-Only).
+- [Local Library submission MCP](./services/library-mcp/cmd/submissions/README.md) — opt-in local stdio commands paired with an authenticated Portal browser tab. The browser owns file selection and per-batch consent. Library retains review and publishing ownership under ADR-0061.
 - [Food Operations](./services/food/CONTEXT.md) — Food-owned submissions, anomaly tickets, tier adjustments, idempotency, and stale semantics.
 - [Notice Service](./services/notice/CONTEXT.md) — notice sources, immutable versions, review, audience, and distribution.
 - [QuizCraft](./products/quizcraft/CONTEXT.md) — Practice Core, stable question identity, versioned banks, explicit imports, and workshop boundaries.

@@ -777,3 +777,44 @@ func TestPublicReadOnlyAllowsAnonymousAndEnforcesRateLimit(t *testing.T) {
 		t.Fatalf("expected 429 with Retry-After, got status=%d retry-after=%q", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 }
+
+func TestBothHTTPModesRejectSubmissionTool(t *testing.T) {
+	for _, public := range []bool{true, false} {
+		upstream := &fakeLibrary{}
+		owner := httptest.NewServer(upstream.handler())
+		t.Cleanup(owner.Close)
+		client, err := libraryclient.NewClient(owner.URL, testPublicBase, testClientID, testSecret, testKeyID, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := mcp.Options{Client: client, PublicReadOnly: public}
+		if !public {
+			opts.AccessToken = testAccessToken
+		}
+		h, err := mcp.NewHandler(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(h.Handler())
+		t.Cleanup(srv.Close)
+		var session *mcpsdk.ClientSession
+		if public {
+			anon := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "anon", Version: "1"}, nil)
+			session, err = anon.Connect(t.Context(), &mcpsdk.StreamableClientTransport{Endpoint: srv.URL + "/mcp"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+		} else {
+			session = connectMCPClient(t, srv.URL)
+		}
+		tools, err := session.ListTools(t.Context(), nil)
+		if err != nil || len(tools.Tools) != 4 {
+			t.Fatal("unexpected HTTP tools")
+		}
+		res, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: "submit_library_material", Arguments: map[string]any{"batch": strings.Repeat("a", 64), "index": 1}})
+		if err == nil && !res.IsError || len(upstream.requests) != 0 {
+			t.Fatal("HTTP reader reached a write tool")
+		}
+	}
+}
