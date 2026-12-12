@@ -12,7 +12,14 @@
 - Platform users, Core Sessions, authorization codes, or permission grants (owned by Platform Core).
 - Product data, business logic, or databases (owned by each product service).
 - Console Gateway sessions, permissions, or admin operations.
-- Portal frontend implementation (owned by apps/portal).
+- Portal frontend implementation (owned by apps/portal). The sole exception
+  here is the default-off local Library submission companion at
+  `GET /api/v1/library/submissions/companion`. Gateway serves its no-store
+  consent document alongside the Portal Session binding and nonce CSP.
+  It provides no generic frontend hosting or new submission authority.
+  The page calls the existing ADR-0061 routes. Library still owns validation,
+  rate limits, staged uploads and review. The separate stdio command sees
+  only batch hashes, indices, counts, status and submission IDs.
 
 ## Current boundary
 

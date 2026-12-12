@@ -161,6 +161,10 @@ func (h *Handler) requireLibrarySubmissionActor(w http.ResponseWriter, r *http.R
 		writeError(w, r, http.StatusServiceUnavailable, "LIBRARY_TEMPORARILY_UNAVAILABLE", "资料投稿服务暂时不可用，请稍后重试。")
 		return "", false
 	}
+	if _, present := r.Header[http.CanonicalHeaderKey(companionHeader)]; present && !h.validCompanion(r, value) {
+		writeError(w, r, http.StatusForbidden, "COMPANION_EXPIRED", "账号或投稿授权已变化，请重新打开投稿页并确认。")
+		return "", false
+	}
 	return value.UserID, true
 }
 

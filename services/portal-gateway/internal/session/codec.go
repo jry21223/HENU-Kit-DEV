@@ -14,10 +14,12 @@ const associatedData = "henukit-portal-session-v1"
 
 // Value is the session payload stored in the encrypted cookie.
 type Value struct {
-	UserID        string    `json:"user_id"`
-	DisplayName   string    `json:"display_name,omitempty"`
-	ExchangeToken string    `json:"exchange_token"`
-	ExpiresAt     time.Time `json:"expires_at"`
+	// Only populated for the opt-in companion. Old cookies require a new login.
+	ActiveVerified bool      `json:"active_verified,omitempty"`
+	UserID         string    `json:"user_id"`
+	DisplayName    string    `json:"display_name,omitempty"`
+	ExchangeToken  string    `json:"exchange_token"`
+	ExpiresAt      time.Time `json:"expires_at"`
 }
 
 // Codec encrypts and decrypts session cookie values using AES-256-GCM.
