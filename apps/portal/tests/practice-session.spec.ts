@@ -219,7 +219,8 @@ test("Practice commits all setup modes, ignores stale URL settings, and retries 
   await expect(page.getByTestId("practice-session-start")).toBeDisabled();
   await page.getByLabel("题数 / COUNT").fill("3");
   await expect(page.getByTestId("practice-session-start")).toBeDisabled();
-  await page.getByLabel("选择章节").selectOption("chapter-2");
+  await page.getByLabel("选择章节").click();
+  await page.getByRole("option", { name: "第二章", exact: true }).click();
   await page.getByTestId("practice-session-start").click();
   await expect(page.getByRole("heading", { name: "chapter 模式的服务端题目" })).toBeVisible();
   expect(sessionBodies[3]).toEqual({

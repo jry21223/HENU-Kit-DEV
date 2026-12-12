@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import { mockGuestGateway, mockSignedInGateway, SIGNED_IN_SESSION } from "./support/gateway";
+import type { Locator, Page } from "@playwright/test";
 
 const MODULE_ROUTES = ["/campus", "/career", "/food", "/library", "/practice"] as const;
 const VIEWPORTS = [360, 390, 430, 768] as const;
@@ -11,6 +12,29 @@ async function expectNoPageOverflow(page: Page) {
   }));
   expect(metrics.scrollWidth, `page overflow at ${metrics.clientWidth}px`).toBeLessThanOrEqual(
     metrics.clientWidth + 1,
+  );
+}
+
+const CAMPUS_ITEMS = [
+  {
+    id: "campus-express", type: "help", category: "express", title: "代取快递到南门", desc: "两件小包裹",
+    price: 3, seller: "同学甲", credit: 0, dealsDone: 0, wants: 0, place: "明伦校区", status: "open", time: "2026-09-20",
+  },
+];
+
+async function bottomEdge(locator: Locator) {
+  const box = await locator.boundingBox();
+  return (box?.y ?? Infinity) + (box?.height ?? 0);
+}
+
+/** 首页 hero 之后的整屏模块里，min-height 被撑到一整屏的元素。 */
+async function forcedScreenHeights(page: Page) {
+  return page.locator(".snap-screen").evaluateAll((sections) =>
+    sections.slice(1).flatMap((section) =>
+      [section, ...section.querySelectorAll("*")]
+        .filter((element) => parseFloat(getComputedStyle(element).minHeight) >= window.innerHeight)
+        .map((element) => `${section.tagName.toLowerCase()} ${element.className}`)
+    )
   );
 }
 
@@ -42,6 +66,47 @@ test.describe("Portal mobile layout", () => {
     });
   }
 
+  test("/campus shows search and the first item in the first screen at 390×844 (#542)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/api/v1/campus/items", (route) =>
+      route.fulfill({ json: { items: CAMPUS_ITEMS, request_id: "req_campus_first_screen" } })
+    );
+    await page.route("**/api/v1/campus/categories", (route) =>
+      route.fulfill({ json: { categories: [], request_id: "req_campus_first_screen_categories" } })
+    );
+    await page.goto("/campus", { waitUntil: "domcontentloaded" });
+
+    const search = page.getByLabel("搜索单子");
+    await expect(search).toBeVisible();
+    expect(await bottomEdge(search)).toBeLessThan(844);
+    await expect(page.getByRole("heading", { name: "代取快递到南门", exact: true })).toBeInViewport({ ratio: 1 });
+  });
+
+  // 目录开关关闭时内容区是「暂无题库」；开关开启时的题库卡片由 quizcraft-catalog.spec.ts 检查。
+  test("/practice shows search and the content block in the first screen at 390×844 (#542)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/practice", { waitUntil: "domcontentloaded" });
+
+    const search = page.getByLabel("SEARCH / 搜索科目");
+    await expect(search).toBeVisible();
+    expect(await bottomEdge(search)).toBeLessThan(844);
+    await expect(page.getByText("暂无题库", { exact: true })).toBeInViewport({ ratio: 1 });
+  });
+
+  // 整屏吸附只在 md+ 启用（snap-scroll.tsx）；手机上模块按内容高度排，不留整屏空白。
+  test("homepage modules fill a screen only at md+ (#542)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".snap-screen")).toHaveCount(7);
+    expect(await forcedScreenHeights(page), "module forced to a full screen at 390px").toEqual([]);
+
+    await page.setViewportSize({ width: 1024, height: 800 });
+    const heights = await page.locator(".snap-screen").evaluateAll((sections) =>
+      sections.slice(1).map((section) => section.getBoundingClientRect().height)
+    );
+    for (const height of heights) expect(height).toBeGreaterThanOrEqual(800);
+  });
+
   for (const route of ["/account/login", "/account/recover"] as const) {
     test(`${route} keeps form actions reachable`, async ({ page }) => {
       for (const width of VIEWPORTS) {
@@ -63,5 +128,36 @@ test.describe("Portal mobile layout", () => {
         }
       }
     });
+  }
+});
+
+test.describe("home header on tablets (#557)", () => {
+  for (const signedIn of [false, true]) {
+    for (const width of [768, 820, 900, 1024]) {
+      test(`${width}px keeps each desktop nav label on one line${signedIn ? " when signed in" : ""}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 900 });
+        // 登录后账户入口是头像加最宽 80px 的昵称，比“登录/注册”宽约 60px。
+        await (signedIn
+          ? mockSignedInGateway(page, { ...SIGNED_IN_SESSION, display_name: "河南大学计算机学院同学" })
+          : mockGuestGateway(page));
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await expect(page.locator("html[data-scroll-memory='ready']")).toHaveCount(1, { timeout: 30_000 });
+        if (signedIn) await expect(page.locator('header a[aria-label$="的账户概览"]:visible')).toHaveCount(1);
+
+        for (const href of ["/library", "/practice", "/food", "/campus", "/career"]) {
+          const label = page.locator(`header nav a[href="${href}"] > span`).first();
+          await expect(label).toBeVisible();
+          const box = await label.boundingBox();
+          // 一行是 16px 行高加上下 4px 内边距；折成两行时是 40px。
+          expect(box?.height, `${await label.textContent()} 折行了`).toBeLessThan(32);
+        }
+        const header = await page.locator("header > div").evaluate((row) => ({
+          scroll: row.scrollWidth,
+          client: row.clientWidth,
+        }));
+        expect(header.scroll).toBeLessThanOrEqual(header.client + 1);
+        await expectNoPageOverflow(page);
+      });
+    }
   }
 });

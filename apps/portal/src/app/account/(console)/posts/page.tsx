@@ -9,20 +9,12 @@ import type { FoodPostListResponse } from "@/lib/api/types";
 import { CAMPUSES } from "@/lib/food/campuses";
 import { fetchMyFoodPosts } from "@/lib/food/myposts";
 import { FOOD_TIERS, resolveFoodTier } from "@/lib/food/ranking";
+import { formatTimestamp } from "@/lib/format-date";
 
 type ListState =
   | { kind: "loading" }
   | { kind: "success"; response: FoodPostListResponse }
   | { kind: "error"; message: string };
-
-function formatTimestamp(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("zh-CN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
 
 function tierLabelFor(tags: string[]): string {
   const key = resolveFoodTier({ tags });
@@ -63,14 +55,14 @@ export default function MyFoodPostsPage() {
   return (
     <div>
       <section data-enter className="border-b border-ink pb-5">
-        <p className="font-mono text-xs tracking-[0.3em] text-ink/55">
-          <span className="text-accent">A-07</span>
+        <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
+          <span className="text-accent-text">A-07</span>
           <span className="mx-2">/</span>
           MY FOOD POSTS
         </p>
         <h1 className="mt-3 font-display text-4xl font-bold tracking-tight">我的投稿</h1>
         <p className="mt-3 max-w-2xl text-sm leading-6 text-ink/60">
-          这里是你发布过的全部美食投稿；投稿创建后立即公开，点击任意一条可查看公开详情页。
+          这里是你发布过的全部美食投稿；投稿创建后立即公开，可以查看公开详情，也可以编辑自己的投稿。
         </p>
       </section>
 
@@ -78,15 +70,15 @@ export default function MyFoodPostsPage() {
         <section
           data-account-food-posts-state="loading"
           aria-live="polite"
-          className="mt-6 border border-line px-5 py-8 font-mono text-xs tracking-[0.2em] text-ink/50"
+          className="mt-6 border border-line px-5 py-8 font-mono text-xs text-ink/60"
         >
-          FOOD POSTS LOADING<span className="animate-pulse text-accent">…</span>
+          我的发布加载中<span aria-hidden className="animate-pulse text-accent-text">…</span>
         </section>
       ) : null}
 
       {listState.kind === "error" ? (
         <section data-account-food-posts-state="error" role="alert" className="mt-6 border border-accent px-5 py-6">
-          <p className="font-mono text-xs tracking-[0.14em] text-accent">FOOD POSTS UNAVAILABLE</p>
+          <p className="font-mono text-xs tracking-[0.14em] text-accent-text">FOOD POSTS UNAVAILABLE</p>
           <p className="mt-3 text-sm leading-6 text-ink/65">{listState.message}</p>
           <button
             type="button"
@@ -94,7 +86,7 @@ export default function MyFoodPostsPage() {
               setListState({ kind: "loading" });
               loadPosts();
             }}
-            className="mt-5 inline-flex min-h-11 items-center justify-center border border-ink px-4 py-2 font-mono text-xs tracking-widest transition-colors hover:bg-ink hover:text-paper"
+            className="mt-5 inline-flex min-h-11 items-center justify-center border border-ink px-4 py-2 font-mono text-xs transition-colors hover:bg-ink hover:text-paper"
           >
             重新加载
           </button>
@@ -111,7 +103,7 @@ export default function MyFoodPostsPage() {
               </p>
               <Link
                 href="/food/publish"
-                className="mt-5 inline-flex min-h-11 items-center justify-center border border-ink bg-ink px-4 py-2 font-mono text-xs tracking-widest text-paper transition-colors hover:border-accent hover:bg-accent"
+                className="mt-5 inline-flex min-h-11 items-center justify-center border border-ink bg-ink px-4 py-2 font-mono text-xs text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink"
               >
                 去投稿
               </Link>
@@ -119,23 +111,24 @@ export default function MyFoodPostsPage() {
           ) : (
             <div className="border-t border-ink">
               {posts.map((post) => (
-                <Link
+                <article
                   key={post.id}
-                  href={`/food/post/${post.id}`}
                   className="group block border-b border-line px-1 py-5 transition-colors hover:bg-ink/5"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <p className="min-w-0 truncate font-display text-lg font-bold transition-colors group-hover:text-accent">
-                      {post.title}
+                    <p className="min-w-0 truncate font-display text-lg font-bold transition-colors group-hover:text-accent-text">
+                      <Link href={`/food/post/${post.id}`} className="inline-flex min-h-11 items-center">{post.title}</Link>
                     </p>
-                    <span className="shrink-0 border border-accent px-2 py-1 font-mono text-[10px] tracking-wider text-accent">
+                    <span className="shrink-0 border border-accent px-2 py-1 font-mono text-xs text-accent-text">
                       {tierLabelFor(post.tags)}
                     </span>
                   </div>
-                  <p className="mt-2 font-mono text-[10px] tracking-[0.12em] text-ink/45">
+                  {/* 行悬停时叠 5% 墨色，灰字至少 ink/65。 */}
+                  <p className="mt-2 font-mono text-xs text-ink/65">
                     {CAMPUSES[post.campus].name} · 发布于 {formatTimestamp(post.time)}
                   </p>
-                </Link>
+                  {!post.hidden && <Link href={`/food/post/${post.id}/edit`} aria-label={`编辑投稿：${post.title}`} className="mt-3 inline-flex min-h-11 items-center border border-ink px-4 py-2 font-mono text-xs">编辑</Link>}
+                </article>
               ))}
             </div>
           )}

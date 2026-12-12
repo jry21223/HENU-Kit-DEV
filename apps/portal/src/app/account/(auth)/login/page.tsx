@@ -10,10 +10,12 @@
  */
 
 import Link from "next/link";
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { HenuEmailField } from "@/components/account/henu-email-field";
+import LoginContinuationError from "@/components/account/login-continuation-error";
+import LegalConsent from "@/components/legal-consent";
 import { useReveal } from "@/components/account/use-reveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,6 +43,7 @@ import {
 } from "@/lib/auth/henu-email";
 import { authStore } from "@/lib/auth/store";
 import { cn } from "@/lib/cn";
+import { sameOriginPath } from "@/lib/navigation/same-origin-path";
 
 function Field({
   label,
@@ -51,8 +54,10 @@ function Field({
   error,
   placeholder,
   autoComplete,
+  hint,
 }: {
-  label: string;
+  /** 中英混排的标签只给英文部分加字距，中文不拉开（DESIGN_SYSTEM.md 第 4 节）。 */
+  label: ReactNode;
   id: string;
   type?: string;
   value: string;
@@ -60,7 +65,11 @@ function Field({
   error?: string;
   placeholder?: string;
   autoComplete?: string;
+  /** 收集这一项时需要当场告知的用途说明，与输入框一起读出。 */
+  hint?: string;
 }) {
+  // 错误出现时作为 alert 读出；之后回到这个输入框，错误也跟着用途说明一起读。
+  const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ");
   return (
     <div>
       <Label htmlFor={id}>{label}</Label>
@@ -71,13 +80,40 @@ function Field({
         autoComplete={autoComplete}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-describedby={describedBy || undefined}
+        aria-invalid={error ? true : undefined}
         className={error ? "border-accent focus:border-accent" : undefined}
       />
+      {hint ? (
+        <p id={`${id}-hint`} className="mt-1 text-xs leading-5 text-ink/65">
+          {hint}
+        </p>
+      ) : null}
       {error ? (
-        <p className="mt-1 font-mono text-[10px] text-accent">{error}</p>
+        <p id={`${id}-error`} role="alert" className="mt-1 font-mono text-xs text-accent-text">
+          {error}
+        </p>
       ) : null}
     </div>
   );
+}
+
+type AuthTab = "login" | "register";
+const AUTH_TABS: readonly AuthTab[] = ["login", "register"];
+const AUTH_PANEL_ID = "auth-panel";
+
+function authTabId(tab: AuthTab) {
+  return `auth-tab-${tab}`;
+}
+
+/** 标签页的键盘约定（WAI-ARIA Tabs）：左右方向键循环切换，Home / End 到第一个、最后一个。 */
+function nextAuthTab(current: AuthTab, key: string): AuthTab | null {
+  const index = AUTH_TABS.indexOf(current);
+  if (key === "ArrowRight") return AUTH_TABS[(index + 1) % AUTH_TABS.length];
+  if (key === "ArrowLeft") return AUTH_TABS[(index - 1 + AUTH_TABS.length) % AUTH_TABS.length];
+  if (key === "Home") return AUTH_TABS[0];
+  if (key === "End") return AUTH_TABS[AUTH_TABS.length - 1];
+  return null;
 }
 
 function LoginForm() {
@@ -97,7 +133,7 @@ function LoginForm() {
   );
   useReveal();
 
-  const [tab, setTab] = useState<"login" | "register">("login");
+  const [tab, setTab] = useState<AuthTab>("login");
   const [mode, setMode] = useState<"password" | "code">("code");
   const [name, setName] = useState("");
   const [localPart, setLocalPart] = useState("");
@@ -109,6 +145,16 @@ function LoginForm() {
   const [info, setInfo] = useState("");
   const [cd, setCd] = useState(0);
   const [csrf, setCsrf] = useState("");
+
+  function selectTab(next: AuthTab) {
+    // 再点已选中的标签、或按 Home / End 落回它自己：不算切换，已填的提示和错误都留着。
+    if (next === tab) return;
+    setTab(next);
+    setCsrf("");
+    if (next === "register") setMode("code");
+    setErrors({});
+    setInfo("");
+  }
   const [continuationProduct, setContinuationProduct] = useState("");
   const [continuationAttempt, setContinuationAttempt] = useState(0);
   const [continuationFailure, setContinuationFailure] = useState<{
@@ -133,9 +179,12 @@ function LoginForm() {
     request: ReturnType<typeof bootstrapAccountLogin>;
   } | null>(null);
   const defaultNext = tab === "register" ? "/account/security" : "/account";
-  const nextPath =
-    requestedNext?.startsWith("/") ? requestedNext : defaultNext;
-  const oauthReturnTo = portalOAuthStartUrl(nextPath);
+  // `next` 来自地址栏：只跟随本站路径，否则回到默认页（见 sameOriginPath）。
+  // 要读 window.location，只在 effect 和提交时调用。
+  const resolveNextPath = useCallback(
+    () => sameOriginPath(requestedNext, window.location.origin) ?? defaultNext,
+    [requestedNext, defaultNext]
+  );
 
   const fullEmail = toHenuEmail(localPart);
   const needCode = tab === "register" || mode === "code";
@@ -167,7 +216,7 @@ function LoginForm() {
     // account console when the Gateway still reports this session; otherwise
     // drop the stale cache and stay put (the #412 loop).
     if (!hasGateway) {
-      router.replace(nextPath);
+      router.replace(resolveNextPath());
       return;
     }
     let cancelled = false;
@@ -175,7 +224,7 @@ function LoginForm() {
       (session) => {
         if (cancelled) return;
         if (session) {
-          router.replace(nextPath);
+          router.replace(resolveNextPath());
         } else {
           authStore.clear();
         }
@@ -187,7 +236,7 @@ function LoginForm() {
     return () => {
       cancelled = true;
     };
-  }, [ready, user, nextPath, router, continuationHandle, continuationError]);
+  }, [ready, user, resolveNextPath, router, continuationHandle, continuationError]);
 
   useEffect(() => {
     if (!continuationHandle || continuationError) return;
@@ -272,6 +321,7 @@ function LoginForm() {
     setPending(true);
     try {
       const token = await ensureCsrf();
+      const oauthReturnTo = portalOAuthStartUrl(resolveNextPath());
       const result =
         tab === "register"
           ? await requestRegistrationCode({
@@ -286,7 +336,7 @@ function LoginForm() {
             });
       setCsrf(result.csrfToken);
       setCd(60);
-      setInfo(`验证码已进入发送队列（${fullEmail}），请查收学校邮箱。`);
+      setInfo("验证码已发送，请查收学校邮箱。");
     } catch (e) {
       if (e instanceof AccountCenterError && e.code === "CSRF") {
         setCsrf("");
@@ -328,6 +378,7 @@ function LoginForm() {
 
     try {
       const token = await ensureCsrf();
+      const oauthReturnTo = portalOAuthStartUrl(resolveNextPath());
       if (tab === "register") {
         await registerAccount({
           csrfToken: token,
@@ -391,73 +442,19 @@ function LoginForm() {
   ).match(/^req_[A-Za-z0-9_-]{1,116}$/)?.[0];
 
   if (continuationFailure || continuationError) {
-    const serviceUnavailable = continuationFailure?.kind === "service";
-    const unsupportedApplication = continuationFailure?.kind === "unsupported";
-    const canRetryContinuation = serviceUnavailable && Boolean(continuationHandle);
     return (
-      <main className="bg-blueprint flex min-h-svh items-center justify-center px-4 py-10 sm:px-5 sm:py-16">
-        <div data-enter className="w-full max-w-md border border-ink bg-paper p-5 sm:p-8 md:p-10">
-          <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
-            账号中心
-          </p>
-          <h1 className="mt-4 font-display text-3xl font-bold tracking-tight">
-            {serviceUnavailable
-              ? "登录暂时不可用"
-              : unsupportedApplication
-                ? "此应用暂不支持统一登录"
-                : "登录链接已过期或不可继续"}
-          </h1>
-          <p className="mt-3 text-sm leading-6 text-ink/65">
-            {serviceUnavailable
-              ? canRetryContinuation
-                ? "暂时无法验证这次登录，请稍后重试。"
-                : "这次登录暂时无法继续。请重新开始登录；如仍失败，请稍后再试。"
-              : unsupportedApplication
-                ? "请返回原应用；如需继续使用，请联系该应用的维护者。"
-                : "这次登录无法继续。请重新开始登录，我们会为你创建一条新的安全链接。"}
-          </p>
-          {displayedRequestID ? (
-            <p className="mt-4 font-mono text-[10px] tracking-wider text-ink/45">
-              请求编号：{displayedRequestID}
-            </p>
-          ) : null}
-          {unsupportedApplication ? (
-            <Button
-              type="button"
-              className="mt-7 w-full"
-              onClick={() => {
-                if (window.history.length > 1) window.history.back();
-                else window.location.assign("/");
-              }}
-            >
-              返回上一步
-            </Button>
-          ) : canRetryContinuation ? (
-            <Button
-              type="button"
-              className="mt-7 w-full"
-              onClick={() => {
-                continuationBootstrap.current = null;
-                setContinuationProduct("");
-                setContinuationFailure(null);
-                setContinuationAttempt((attempt) => attempt + 1);
-              }}
-            >
-              重新尝试
-            </Button>
-          ) : (
-            <Button asChild className="mt-7 w-full">
-              <a href="/api/v1/auth/login?return_to=%2Faccount">重新开始登录</a>
-            </Button>
-          )}
-          <Link
-            href="/"
-            className="mt-4 block text-center font-mono text-[10px] tracking-widest text-ink/45 hover:text-accent"
-          >
-            返回 HENU Kit 首页
-          </Link>
-        </div>
-      </main>
+      <LoginContinuationError
+        serviceUnavailable={continuationFailure?.kind === "service"}
+        unsupportedApplication={continuationFailure?.kind === "unsupported"}
+        canRetryContinuation={continuationFailure?.kind === "service" && Boolean(continuationHandle)}
+        displayedRequestID={displayedRequestID}
+        onRetry={() => {
+          continuationBootstrap.current = null;
+          setContinuationProduct("");
+          setContinuationFailure(null);
+          setContinuationAttempt((attempt) => attempt + 1);
+        }}
+      />
     );
   }
 
@@ -465,10 +462,10 @@ function LoginForm() {
     return (
       <main className="bg-blueprint flex min-h-svh items-center justify-center px-4 py-10 sm:px-5 sm:py-16">
         <div data-enter className="w-full max-w-md border border-ink bg-paper p-5 sm:p-8 md:p-10">
-          <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
+          <p className="font-mono text-xs text-ink/60">
             账号中心
           </p>
-          <p className="mt-6 font-mono text-xs tracking-wider text-ink/60" role="status">
+          <p className="mt-6 font-mono text-xs text-ink/60" role="status">
             正在验证登录链接…
           </p>
         </div>
@@ -483,12 +480,13 @@ function LoginForm() {
         className="w-full max-w-md border border-ink bg-paper p-5 sm:p-8 md:p-10"
       >
         <div className="flex items-baseline justify-between">
-          <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
+          <p className="font-mono text-xs text-ink/60">
             账号中心
           </p>
+          {/* 一行小字只有 16px 高：上下各借 14px 撑满 44px 点击区，标题行高度不变。 */}
           <Link
             href="/"
-            className="font-mono text-[10px] tracking-widest text-ink/40 hover:text-accent"
+            className="-my-3.5 inline-flex min-h-11 items-center font-mono text-xs tracking-widest text-ink/60 hover:text-accent-text"
           >
             ← henukit
           </Link>
@@ -496,32 +494,38 @@ function LoginForm() {
         <h1 className="mt-4 font-display text-4xl font-bold tracking-tight">
           {tab === "login" ? "登录" : "注册"}
         </h1>
-        <p className="mt-2 font-mono text-[11px] leading-5 tracking-wider text-ink/50">
+        <p className="mt-2 font-mono text-xs leading-5 text-ink/60">
           首次注册需验证学校邮箱并设置密码；之后可用密码或验证码登录。
         </p>
         {continuationProduct ? (
-          <p className="mt-3 border-l-2 border-accent pl-3 font-mono text-[11px] leading-5 tracking-wider text-ink/65">
+          <p className="mt-3 border-l-2 border-accent pl-3 font-mono text-xs leading-5 text-ink/65">
             登录后继续前往 {continuationProduct}
           </p>
         ) : null}
 
-        {/* 登录 / 注册 */}
-        <div className="mt-6 flex border border-line">
-          {(["login", "register"] as const).map((t) => (
+        {/* 登录 / 注册：一组标签页（#557）。只有选中的标签在 Tab 键顺序里，方向键和 Home / End 切换并选中。 */}
+        <div role="tablist" aria-label="登录或注册" className="mt-6 flex border border-line">
+          {AUTH_TABS.map((t) => (
             <button
               key={t}
+              id={authTabId(t)}
               type="button"
+              role="tab"
+              aria-selected={tab === t}
+              aria-controls={AUTH_PANEL_ID}
+              tabIndex={tab === t ? 0 : -1}
               disabled={pending}
-              onClick={() => {
-                setTab(t);
-                setCsrf("");
-                if (t === "register") setMode("code");
-                setErrors({});
-                setInfo("");
+              onClick={() => selectTab(t)}
+              onKeyDown={(event) => {
+                const next = nextAuthTab(t, event.key);
+                if (!next) return;
+                event.preventDefault();
+                selectTab(next);
+                document.getElementById(authTabId(next))?.focus();
               }}
               className={cn(
-                "flex-1 py-2 font-mono text-xs tracking-widest transition-colors",
-                tab === t ? "bg-ink text-paper" : "text-ink/50 hover:text-ink"
+                "min-h-11 flex-1 font-mono text-xs transition-colors",
+                tab === t ? "bg-ink text-paper" : "text-ink/60 hover:text-ink"
               )}
             >
               {t === "login" ? "登录" : "注册"}
@@ -529,142 +533,153 @@ function LoginForm() {
           ))}
         </div>
 
-        {/* 密码 / 验证码 */}
-        {tab === "login" && (
-          <div className="mt-4 flex gap-2">
-            {(["password", "code"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => {
-                  setMode(m);
-                  setErrors({});
-                  setInfo("");
-                }}
-                className={cn(
-                  "border px-3 py-1.5 font-mono text-[11px] transition-colors",
-                  mode === m
-                    ? "border-ink bg-ink text-paper"
-                    : "border-line text-ink/60 hover:border-ink/40"
-                )}
-              >
-                {m === "password" ? "密码登录" : "验证码登录"}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <form
-          className="mt-6 space-y-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          {tab === "register" && (
-            <Field
-              id="reg-name"
-              label="账号 / NAME"
-              value={name}
-              onChange={setName}
-              error={errors.name}
-              placeholder="展示名（可选，可先填邮箱前缀）"
-              autoComplete="username"
-            />
-          )}
-          <HenuEmailField
-            id="auth-email"
-            value={localPart}
-            onChange={setLocalPart}
-          />
-          {errors.email ? (
-            <p className="-mt-3 font-mono text-[10px] text-accent">
-              {errors.email}
-            </p>
-          ) : null}
-
-          {needCode && (
-            <div>
-              <Label htmlFor="auth-code">邮箱验证码</Label>
-              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end sm:gap-3">
-                <Input
-                  id="auth-code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  placeholder="6 位数字"
-                  value={code}
-                  onChange={(e) =>
-                    setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                  }
-                  className={cn(
-                    "tracking-[0.35em]",
-                    errors.code ? "border-accent focus:border-accent" : undefined
-                  )}
-                />
-                <Button
+        <div role="tabpanel" id={AUTH_PANEL_ID} aria-labelledby={authTabId(tab)}>
+          {/* 密码 / 验证码 */}
+          {tab === "login" && (
+            <div className="mt-4 flex gap-2">
+              {(["password", "code"] as const).map((m) => (
+                <button
+                  key={m}
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pending || cd > 0}
-                  onClick={() => void sendCode()}
-                  className="w-full shrink-0 sm:w-auto"
+                  aria-pressed={mode === m}
+                  onClick={() => {
+                    // 与标签页一样：再点已按下的那一个不算切换，刚出的提示和错误都留着。
+                    if (m === mode) return;
+                    setMode(m);
+                    setErrors({});
+                    setInfo("");
+                  }}
+                  className={cn(
+                    "min-h-11 border px-3 font-mono text-xs transition-colors",
+                    mode === m
+                      ? "border-ink bg-ink text-paper"
+                      : "border-line text-ink/60 hover:border-ink/40"
+                  )}
                 >
-                  {cd > 0 ? `${cd}s` : "发送验证码"}
-                </Button>
-              </div>
-              {errors.code ? (
-                <p className="mt-1 font-mono text-[10px] text-accent">
-                  {errors.code}
-                </p>
-              ) : null}
-              {info ? (
-                <p className="mt-1 font-mono text-[10px] leading-5 text-ink/45">
-                  {info}
-                </p>
-              ) : null}
+                  {m === "password" ? "密码登录" : "验证码登录"}
+                </button>
+              ))}
             </div>
           )}
 
-          {(tab === "register" || mode === "password") && (
-            <Field
-              id="auth-pwd"
-              label="密码 / PASSWORD"
-              type="password"
-              value={pwd}
-              onChange={setPwd}
-              error={errors.pwd}
-              placeholder="至少 10 个字符"
-              autoComplete={
-                tab === "register" ? "new-password" : "current-password"
-              }
-            />
-          )}
-          {tab === "register" && (
-            <Field
-              id="auth-pwd-confirm"
-              label="确认密码 / CONFIRM"
-              type="password"
-              value={pwd2}
-              onChange={setPwd2}
-              error={errors.pwd2}
-              autoComplete="new-password"
-            />
-          )}
-          <Button
-            type="submit"
-            className="mt-8 w-full"
-            disabled={pending}
+          <form
+            className="mt-6 space-y-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
           >
-            {pending ? "处理中…" : tab === "login" ? "登 录" : "注 册"}
-          </Button>
-        </form>
+            {tab === "register" && (
+              <Field
+                id="reg-name"
+                label={<>展示名 / <span className="tracking-[0.25em]">NAME</span></>}
+                value={name}
+                onChange={setName}
+                error={errors.name}
+                placeholder="给自己取一个昵称"
+                hint="展示名会公开显示在刷题排行榜和你发布的美食投稿中，请不要使用真实姓名或学号。"
+                autoComplete="nickname"
+              />
+            )}
+            <HenuEmailField
+              showSendHint={needCode}
+              id="auth-email"
+              value={localPart}
+              onChange={setLocalPart}
+              errorId={errors.email ? "auth-email-error" : undefined}
+            />
+            {errors.email ? (
+              <p id="auth-email-error" role="alert" className="-mt-3 font-mono text-xs text-accent-text">
+                {errors.email}
+              </p>
+            ) : null}
 
-        <div className="mt-4 flex flex-col gap-2 font-mono text-[10px] tracking-wider text-ink/50 sm:flex-row sm:items-center sm:justify-between">
-          <Link href="/account/recover" className="hover:text-accent">
-            忘记密码 / 收不到验证码 →
+            {needCode && (
+              <div>
+                <Label htmlFor="auth-code">邮箱验证码</Label>
+                <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end sm:gap-3">
+                  <Input
+                    id="auth-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    placeholder="6 位数字"
+                    value={code}
+                    onChange={(e) =>
+                      setCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
+                    aria-describedby={errors.code ? "auth-code-error" : undefined}
+                    aria-invalid={errors.code ? true : undefined}
+                    className={cn(
+                      "tracking-[0.35em] placeholder:tracking-normal",
+                      errors.code ? "border-accent focus:border-accent" : undefined
+                    )}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={pending || cd > 0}
+                    onClick={() => void sendCode()}
+                    className="w-full shrink-0 sm:w-auto"
+                  >
+                    {cd > 0 ? `${cd}s` : "发送验证码"}
+                  </Button>
+                </div>
+                {errors.code ? (
+                  <p id="auth-code-error" role="alert" className="mt-1 font-mono text-xs text-accent-text">
+                    {errors.code}
+                  </p>
+                ) : null}
+                {/* 常驻的 status：验证码发出后读屏软件会读出这句。只在有内容时才插入的节点，
+                    有的读屏软件不会读。没有内容时它是空的，不占位置。 */}
+                <p role="status" className="mt-1 font-mono text-xs leading-5 text-ink/60">
+                  {info}
+                </p>
+              </div>
+            )}
+
+            {(tab === "register" || mode === "password") && (
+              <Field
+                id="auth-pwd"
+                label={<>密码 / <span className="tracking-[0.25em]">PASSWORD</span></>}
+                type="password"
+                value={pwd}
+                onChange={setPwd}
+                error={errors.pwd}
+                placeholder="至少 10 个字符"
+                autoComplete={
+                  tab === "register" ? "new-password" : "current-password"
+                }
+              />
+            )}
+            {tab === "register" && (
+              <Field
+                id="auth-pwd-confirm"
+                label={<>确认密码 / <span className="tracking-[0.25em]">CONFIRM</span></>}
+                type="password"
+                value={pwd2}
+                onChange={setPwd2}
+                error={errors.pwd2}
+                autoComplete="new-password"
+              />
+            )}
+            <Button
+              type="submit"
+              className="mt-8 w-full"
+              disabled={pending}
+            >
+              {pending ? "处理中…" : tab === "login" ? "登录" : "注册"}
+            </Button>
+            <LegalConsent data-account-consent action={tab === "login" ? "登录" : "注册"} />
+          </form>
+        </div>
+
+        {/* 邮箱后缀已固定显示在输入框右侧，这里不再重复。 */}
+        <div className="mt-1 font-mono text-xs text-ink/60">
+          <Link href="/account/recover" className="inline-flex min-h-11 items-center hover:text-accent-text">
+            忘记密码？通过邮箱验证码重设 →
           </Link>
-          <span className="text-ink/35">@henu.edu.cn 固定后缀</span>
         </div>
       </div>
     </main>
@@ -676,7 +691,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <main className="bg-blueprint flex min-h-svh items-center justify-center">
-          <p className="font-mono text-xs tracking-widest text-ink/40">
+          <p className="font-mono text-xs text-ink/60">
             加载中…
           </p>
         </main>

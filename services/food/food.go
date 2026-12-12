@@ -81,12 +81,14 @@ func New(config Config) (http.Handler, error) {
 		protected.Use(h.authenticate)
 		protected.Get(contract.SummaryRoute, h.consoleSummary)
 		protected.Get(contract.WorkspaceRoute, h.workspace)
+		protected.Get(contract.FactsRoute, h.facts)
 		protected.Post(contract.CommandRoute, h.command)
 		protected.Get(contract.OperationRoute, h.operationStatus)
 	})
 	router.Group(func(posts chi.Router) {
 		posts.Use(h.postAuthenticate(postRoleCreate))
 		posts.Post(contract.CreatePostRoute, h.createPost)
+		posts.Put(contract.UpdatePostRoute, h.updateAuthorPost)
 	})
 	router.Group(func(posts chi.Router) {
 		posts.Use(h.postAuthenticate(postRoleRead))
@@ -99,6 +101,7 @@ func New(config Config) (http.Handler, error) {
 		posts.Use(h.postAuthenticate(postRoleRead))
 		posts.Use(h.postActorRequired)
 		posts.Get(contract.MyPostsRoute, h.myPosts)
+		posts.Get(contract.AuthorPostRoute, h.getAuthorPost)
 	})
 	return router, nil
 }

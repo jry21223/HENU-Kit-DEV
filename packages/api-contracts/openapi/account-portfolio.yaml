@@ -13,6 +13,61 @@ security:
     serviceSignature: []
     serviceActor: []
 paths:
+  /api/v1/console/operations/{operation}/{idempotency_key}:
+    get:
+      operationId: getConsoleAccountOperation
+      summary: Read a committed Console command result for the signed actor
+      description: >-
+        Console credential only. The client, actor, operation and original key
+        must match the committed idempotency row. Only succeeded is positive
+        evidence. Unknown includes absent, uncommitted and rolled-back commands;
+        it never proves that a command did not execute and does not permit replay.
+        This route does not initialize accounts or write business state.
+      parameters:
+        - $ref: '#/components/parameters/ServiceID'
+        - $ref: '#/components/parameters/KeyID'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Nonce'
+        - $ref: '#/components/parameters/ActorUserID'
+        - { name: operation, in: path, required: true, schema: { type: string, enum: [membership_grant, membership_revoke, point_adjustment, ticket_reply, ticket_transition] } }
+        - { name: idempotency_key, in: path, required: true, schema: { type: string, minLength: 8, maxLength: 200, pattern: '^[A-Za-z0-9._:-]+$' } }
+      responses:
+        '200': { description: Committed result or an explicitly unknown outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ConsoleOperationEnvelope' } } } }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ReplayDetected' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/bot/membership-entitlement:
+    get:
+      operationId: getBotMembershipEntitlement
+      summary: Read one actor entitlement using the isolated Bot reader credential
+      description: Does not initialize account rows; Portal and Console credentials are rejected.
+      parameters:
+        - $ref: '#/components/parameters/ServiceID'
+        - $ref: '#/components/parameters/KeyID'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Nonce'
+        - $ref: '#/components/parameters/ActorUserID'
+      responses:
+        '200':
+          description: Current durable membership entitlement
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [user_id, lifetime]
+                    properties:
+                      user_id: { type: string, format: uuid }
+                      lifetime: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/ReplayDetected' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
   /healthz:
     get:
       operationId: getAccountPortfolioHealth
@@ -445,6 +500,24 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/ReplayDetected' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/console/tickets/facts:
+    get:
+      operationId: getConsoleAccountTicketFacts
+      summary: Read global ticket counts and one matching bounded reference window
+      description: Uses the existing actor-bound Console service identity; Gateway verifies account.tickets.read in Account Portfolio product Scope. Defaults to unresolved (open plus in_progress), unlike the older latest-100 all-status queue. Counts and window share one fresh read-only transaction, not a replayable historical snapshot.
+      parameters:
+        - $ref: '#/components/parameters/ServiceID'
+        - $ref: '#/components/parameters/KeyID'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Nonce'
+        - $ref: '#/components/parameters/ActorUserID'
+        - { name: status, in: query, required: false, schema: { $ref: "#/components/schemas/ConsoleTicketFactsFilter" } }
+      responses:
+        "200": { description: Fresh global ticket facts, content: { application/json: { schema: { type: object, required: [data, request_id], properties: { data: { $ref: "#/components/schemas/ConsoleAccountTicketFacts" }, request_id: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/DependencyUnavailable" }
   /api/v1/console/tickets/{ticket_id}:
     get:
       operationId: getConsoleAccountTicket
@@ -636,6 +709,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/ReplayDetected' }
         '503': { $ref: '#/components/responses/DependencyUnavailable' }
+  /api/v1/internal/notifications:
+    post:
+      operationId: createInternalServiceNotification
+      summary: Create a durable in-app account notification from an authorized peer product service
+      description: >-
+        Authenticated solely by the isolated internal notification keyring
+        (ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID / KEY_ID / SECRET),
+        never sharing Portal Gateway, Console Gateway, or Bot credentials.
+        HTTP Basic username and X-Service-Id must equal
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID; HTTP Basic password must
+        equal the secret selected by X-Key-Id in that keyring. Because this
+        route has no X-Actor-User-Id header (user_id is in the JSON body),
+        X-Signature is base64.RawURLEncoding(HMAC-SHA256(secret, canonical))
+        over the dedicated 5-line canonical message:
+        POST\n/api/v1/internal/notifications\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>.
+        Idempotent on (source_service, source_event_id), returning 201 on first
+        creation and 200 on replay. Invalid credentials or signature return 401
+        with error.code=INTERNAL_NOTIFY_UNAUTHORIZED. Transactionally
+        initializes missing default Account Portfolio rows for the target
+        user_id.
+      security:
+        - internalNotifyBasic: []
+          internalNotifySignature: []
+      parameters:
+        - $ref: '#/components/parameters/ServiceID'
+        - $ref: '#/components/parameters/KeyID'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Nonce'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateInternalNotificationRequest' }
+      responses:
+        '201':
+          description: Notification created durably for the target user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalNotificationEnvelope' }
+        '200':
+          description: Idempotent replay matching an existing (source_service, source_event_id)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalNotificationEnvelope' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/CommandConflict' }
+        '503': { $ref: '#/components/responses/DependencyUnavailable' }
 components:
   securitySchemes:
     serviceBasic:
@@ -654,6 +776,32 @@ components:
         timestamped nonce and a trusted actor header. For Account Portfolio,
         the actor is the sixth and final line of the HMAC canonical request;
         it is not a browser authentication scheme.
+    internalNotifyBasic:
+      type: http
+      scheme: basic
+      description: >-
+        Dedicated peer-service Basic credential for the isolated
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_* keyring: Basic username must equal
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID and match X-Service-Id;
+        Basic password must equal the secret selected by X-Key-Id in that
+        keyring. Portal Gateway, Console Gateway, and Bot credentials are
+        rejected.
+    internalNotifySignature:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: >-
+        Replay-protected HMAC-SHA256 signature verified against the secret
+        selected by X-Service-Id and X-Key-Id in the isolated
+        ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_* keyring. Encoded with
+        base64.RawURLEncoding over the dedicated 5-line actorless canonical
+        message (no X-Actor-User-Id line):
+        <METHOD>\n<REQUEST_URI>\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>,
+        where METHOD is POST, REQUEST_URI is /api/v1/internal/notifications
+        (no query string), X-Timestamp is Unix seconds within the 5-minute
+        replay window, X-Nonce is unpadded base64url of 24 random bytes
+        (deduplicated per client_id), and SHA256_HEX(RAW_BODY) is lowercase hex
+        SHA-256 of the raw request body bytes.
   parameters:
     ServiceID:
       name: X-Service-Id
@@ -771,6 +919,24 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorEnvelope' }
   schemas:
+    ConsoleOperationEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [operation, status]
+          properties:
+            operation: { type: string, enum: [membership_grant, membership_revoke, point_adjustment, ticket_reply, ticket_transition] }
+            status: { type: string, enum: [succeeded, unknown] }
+            result:
+              type: object
+              description: Original committed command result; present only for succeeded. Shape follows the operation's original response data.
+          oneOf:
+            - { properties: { status: { const: succeeded } }, required: [result] }
+            - { properties: { status: { const: unknown } }, not: { required: [result] } }
+        request_id: { type: string }
     DataEnvelope:
       type: object
       required: [data, request_id]
@@ -925,6 +1091,7 @@ components:
         kind: { type: string }
         ticket_id: { type: string, format: uuid }
         ticket_reference: { type: string, pattern: '^HKT-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' }
+        action_href: { type: string, maxLength: 512, pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed." }
         read_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
     NotificationEnvelope:
@@ -936,6 +1103,30 @@ components:
           required: [notification]
           properties:
             notification: { $ref: '#/components/schemas/Notification' }
+        request_id: { type: string }
+    CreateInternalNotificationRequest:
+      type: object
+      additionalProperties: false
+      required: [user_id, source_service, source_event_id, kind, title, body]
+      properties:
+        user_id: { type: string, format: uuid }
+        source_service: { type: string, minLength: 2, maxLength: 64, pattern: '^[a-z][a-z0-9_-]{1,63}$' }
+        source_event_id: { type: string, minLength: 1, maxLength: 200 }
+        kind: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z][a-z0-9_.-]{0,79}$' }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        body: { type: string, minLength: 1, maxLength: 2000 }
+        action_href: { type: string, minLength: 1, maxLength: 512, pattern: '^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$', description: "Same-origin relative Portal path; protocol-relative URLs (//), backslashes, and ASCII control characters (0x00-0x1F, 0x7F) are disallowed." }
+    InternalNotificationEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [notification, replayed]
+          properties:
+            notification: { $ref: '#/components/schemas/Notification' }
+            replayed: { type: boolean }
         request_id: { type: string }
     TicketsEnvelope:
       type: object
@@ -973,6 +1164,49 @@ components:
         status: { type: string, enum: [open, in_progress, resolved] }
         version: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ConsoleTicketFactsFilter:
+      type: string
+      enum: [unresolved, all, open, in_progress, resolved]
+    ConsoleAccountTicketFacts:
+      type: object
+      additionalProperties: false
+      required: [scope, as_of, stale, counts, window]
+      properties:
+        scope: { type: string, const: global }
+        as_of: { type: string, format: date-time }
+        stale: { type: boolean, const: false }
+        counts:
+          type: object
+          additionalProperties: false
+          required: [open, in_progress, resolved, unresolved]
+          properties:
+            open: { type: integer, minimum: 0, maximum: 9007199254740991 }
+            in_progress: { type: integer, minimum: 0, maximum: 9007199254740991 }
+            resolved: { type: integer, minimum: 0, maximum: 9007199254740991 }
+            unresolved: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        window: { $ref: "#/components/schemas/ConsoleTicketFactWindow" }
+    ConsoleTicketFactWindow:
+      type: object
+      additionalProperties: false
+      required: [filter, matched_total, limit, returned, has_more, items]
+      properties:
+        filter: { $ref: "#/components/schemas/ConsoleTicketFactsFilter" }
+        matched_total: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        limit: { type: integer, const: 100 }
+        returned: { type: integer, minimum: 0, maximum: 100 }
+        has_more: { type: boolean }
+        items: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/ConsoleTicketFactReference" } }
+    ConsoleTicketFactReference:
+      type: object
+      additionalProperties: false
+      required: [id, reference, title, status, version, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        reference: { type: string, pattern: "^HKT-[0-9a-f-]{36}$" }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        status: { type: string, enum: [open, in_progress, resolved] }
+        version: { type: integer, minimum: 1 }
         updated_at: { type: string, format: date-time }
     ConsoleTicketsEnvelope:
       type: object

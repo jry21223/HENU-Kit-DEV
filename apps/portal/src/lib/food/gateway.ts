@@ -6,16 +6,16 @@
 
 import {
   fetchFoodPosts,
-  fetchFoodVenues,
   formatPortalError,
   hasGateway,
   mockAllowed,
   PortalConfigError,
+  portalErrorRequestId,
 } from "@/lib/api/client";
-import type { FoodPost, VenueSummary } from "@/lib/api/types";
+import type { FoodPost } from "@/lib/api/types";
 import { foodStore } from "@/lib/food/mock";
 
-const gatewayVenues = new Map<string, VenueSummary[]>();
+const pendingUpdatedPosts = new Map<string, FoodPost>();
 const pendingCreatedPosts = new Map<string, FoodPost>();
 let gatewayPosts: FoodPost[] | null = null;
 let lastError: unknown = null;
@@ -38,17 +38,9 @@ export async function initFoodGateway(): Promise<void> {
     const postsResp = await fetchFoodPosts();
     gatewayPosts = [
       ...pendingCreatedPosts.values(),
-      ...postsResp.posts.filter((post) => !pendingCreatedPosts.has(post.id)),
+      ...postsResp.posts.filter((post) => !pendingCreatedPosts.has(post.id)).map((post) => pendingUpdatedPosts.get(post.id) ?? post),
     ];
-
-    for (const campus of ["minglun", "jinming", "longzihu"]) {
-      try {
-        const resp = await fetchFoodVenues(campus);
-        if (resp) gatewayVenues.set(campus, resp.venues);
-      } catch {
-        // venues optional relative to posts
-      }
-    }
+    // 场馆（food/venues）目前没有页面展示，不在这里顺带请求；榜单只等投稿列表（#546）。
     loaded = true;
     lastError = null;
   } catch (e) {
@@ -60,10 +52,6 @@ export async function initFoodGateway(): Promise<void> {
       loaded = true;
     }
   }
-}
-
-export function getVenues(campus: string): VenueSummary[] | null {
-  return gatewayVenues.get(campus) ?? null;
 }
 
 export function getGatewayPosts(): FoodPost[] | null {
@@ -81,13 +69,23 @@ export function rememberCreatedFoodPost(post: FoodPost): void {
   gatewayPosts = [post, ...gatewayPosts.filter((item) => item.id !== post.id)];
 }
 
-export function isFoodReady(): boolean {
-  return loaded || mockAllowed;
+/** Editing preserves the owner's created_at ordering; it never promotes a post. */
+export function rememberUpdatedFoodPost(post: FoodPost): void {
+  if (pendingCreatedPosts.has(post.id)) pendingCreatedPosts.set(post.id, post);
+  else pendingUpdatedPosts.set(post.id, post);
+  if (gatewayPosts === null || !gatewayPosts.some((item) => item.id === post.id)) {
+    loaded = false;
+    lastError = null;
+    return;
+  }
+  gatewayPosts = gatewayPosts.map((item) => item.id === post.id ? post : item);
 }
 
 export interface FoodPostsResult {
   posts: FoodPost[];
   error: string | null;
+  /** 错误编号（#554）：失败且响应带请求编号时才有。 */
+  requestId: string | null;
 }
 
 /**
@@ -100,14 +98,15 @@ export async function loadFoodPosts(): Promise<FoodPostsResult> {
   await initFoodGateway();
 
   const cached = getGatewayPosts();
-  if (cached) return { posts: cached, error: null };
+  if (cached) return { posts: cached, error: null, requestId: null };
 
-  if (mockAllowed) return { posts: foodStore.get().posts, error: null };
+  if (mockAllowed) return { posts: foodStore.get().posts, error: null, requestId: null };
 
   // 走到这里时 initFoodGateway 必然已记录错误（无 gateway 或拉取失败），
   // ?? 仅为类型兜底；错误表示统一为 error object。
   return {
     posts: [],
     error: formatPortalError(lastError ?? new Error("加载美食数据失败")),
+    requestId: portalErrorRequestId(lastError),
   };
 }

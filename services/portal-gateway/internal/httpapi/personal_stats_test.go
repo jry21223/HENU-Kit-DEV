@@ -30,14 +30,9 @@ func TestPersonalPracticeStatsUsesSignedInUserAcrossFreshPortalSessionsAndNeverF
 			t.Fatalf("Platform Core path = %q", request.URL.Path)
 		}
 		platformCalls.Add(1)
-		var payload map[string]string
-		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
-			t.Fatal(err)
-		}
-		if payload["permission_code"] != practice.CatalogReadPermission || payload["session_exchange_token"] != strings.Repeat("x", 32) {
-			t.Fatalf("Platform authorization payload = %#v", payload)
-		}
-		writer.WriteHeader(http.StatusOK)
+		// Platform authorization is an operator RBAC boundary, not a
+		// prerequisite for reading this Portal Session user's own learning data.
+		writer.WriteHeader(http.StatusBadRequest)
 	}))
 	defer platform.Close()
 
@@ -86,7 +81,7 @@ func TestPersonalPracticeStatsUsesSignedInUserAcrossFreshPortalSessionsAndNeverF
 	if !reflect.DeepEqual(devices[0], devices[1]) {
 		t.Fatalf("fresh Portal sessions received different Hero-facing stats: first=%+v second=%+v", devices[0], devices[1])
 	}
-	if platformCalls.Load() != 2 || coreCalls.Load() != 2 || portalAPICalls.Load() != 0 {
+	if platformCalls.Load() != 0 || coreCalls.Load() != 2 || portalAPICalls.Load() != 0 {
 		t.Fatalf("stats chain calls = platform:%d core:%d portal-api:%d", platformCalls.Load(), coreCalls.Load(), portalAPICalls.Load())
 	}
 }

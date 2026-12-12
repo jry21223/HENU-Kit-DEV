@@ -29,6 +29,7 @@ func main() {
 		overviewCredentials[id] = overview.Credentials{ClientID: credential.ClientID, ClientSecret: credential.ClientSecret, KeyID: credential.KeyID}
 	}
 	handler, err := consolegateway.New(consolegateway.Config{
+		QuizcraftManagementEnabled: config.QuizcraftManagementEnabled, QuizcraftAPIURL: config.QuizcraftAPIURL, QuizcraftCredentials: overview.Credentials{ClientID: config.QuizcraftCredentials.ClientID, ClientSecret: config.QuizcraftCredentials.ClientSecret, KeyID: config.QuizcraftCredentials.KeyID},
 		PlatformCoreURL: config.PlatformCoreURL, PlatformAccountOrigin: config.PlatformAuthorize,
 		ClientID: config.ClientID, ClientSecret: config.ClientSecret, KeyID: config.KeyID, RedirectURI: config.RedirectURI,
 		SessionKey: config.SessionKey, Redis: redisClient, Logger: logger,
@@ -37,6 +38,8 @@ func main() {
 		LibraryAPIURL: config.LibraryAPIURL, LibraryCredentials: overview.Credentials{ClientID: config.LibraryCredentials.ClientID, ClientSecret: config.LibraryCredentials.ClientSecret, KeyID: config.LibraryCredentials.KeyID},
 		FoodAPIURL: config.FoodAPIURL, FoodCredentials: overview.Credentials{ClientID: config.FoodCredentials.ClientID, ClientSecret: config.FoodCredentials.ClientSecret, KeyID: config.FoodCredentials.KeyID},
 		AccountPortfolioAPIURL: config.AccountPortfolioAPIURL, AccountPortfolioCredentials: overview.Credentials{ClientID: config.AccountPortfolioCredentials.ClientID, ClientSecret: config.AccountPortfolioCredentials.ClientSecret, KeyID: config.AccountPortfolioCredentials.KeyID},
+		CareerAPIURL: config.CareerAPIURL, CareerCredentials: overview.Credentials{ClientID: config.CareerCredentials.ClientID, ClientSecret: config.CareerCredentials.ClientSecret, KeyID: config.CareerCredentials.KeyID},
+		CampusAPIURL: config.CampusAPIURL, CampusCredentials: overview.Credentials{ClientID: config.CampusCredentials.ClientID, ClientSecret: config.CampusCredentials.ClientSecret, KeyID: config.CampusCredentials.KeyID},
 	})
 	if err != nil {
 		logger.Error("create_gateway", "error", err)

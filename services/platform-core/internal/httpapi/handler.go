@@ -81,6 +81,9 @@ func New(flow *identity.Service, verificationFlow *verification.Service, continu
 	handler := &Handler{flow: flow, verification: verificationFlow, continuations: continuations, inbox: inbox, platformOps: platformOps, queries: queries, database: database, redis: redisClient, cookieName: cookieName, localCookieName: localCookieName, deliveryKeys: deliveryKeys, deviceKey: deviceKey, trustedProxies: trustedProxies, digestMail: digestMail, careerDigestClientID: careerDigestClientID, careerDigestKeys: careerDigestKeys, logger: logger}
 	router := chi.NewRouter()
 	router.Use(handler.requestAudit)
+	for _, action := range []string{"start", "authorize", "pending", "confirm", "status", "resolve", "unlink"} {
+		router.Post("/api/v1/qq-bindings/"+action, handler.qqBinding)
+	}
 	router.Get("/api/v1/healthz", handler.health)
 	router.Get("/api/v1/readyz", handler.ready)
 	router.Get("/login", handler.loginPage)
@@ -112,11 +115,14 @@ func New(flow *identity.Service, verificationFlow *verification.Service, continu
 	router.Get(contract.OperationsInboxOperationStatusRoute, handler.getOperationsInboxOperationStatus)
 	router.Get(contract.PlatformOperationsRoute, handler.getPlatformOperations)
 	router.Post(contract.PlatformOperationsAccountLookupRoute, handler.lookupPlatformOperationAccount)
+	router.Post(contract.PlatformOperationsAccountSearchRoute, handler.searchPlatformOperationAccounts)
 	router.Post(contract.ConsoleUserIdentityResolutionRoute, handler.resolveConsoleUserIdentities)
 	router.Post(contract.DisplayNamesRoute, handler.resolveUserDisplayNames)
 	router.Post(contract.PlatformOperationsMembershipAccountsRoute, handler.listPlatformOperationMembershipAccounts)
 	router.Post(contract.RevokePlatformOperationSessionRoute, handler.revokePlatformOperationSession)
 	router.Post(contract.UpdatePlatformOperationAccessRoute, handler.updatePlatformOperationAccess)
+	router.Get(contract.PlatformOperationsRoute+"/roles", handler.listPlatformOperationRoles)
+	router.Post(contract.PlatformOperationsRoute+"/inbox/{item_id}/updates", handler.updatePlatformInboxItem)
 	router.Get(contract.PlatformOperationStatusRoute, handler.getPlatformOperationStatus)
 	router.Post(contract.CareerDigestMailEnqueueRoute, handler.enqueueCareerDigestMail)
 	return router
@@ -181,19 +187,70 @@ func (h *Handler) revokeCurrentSession(writer http.ResponseWriter, request *http
 }
 
 func (h *Handler) getPlatformOperations(writer http.ResponseWriter, request *http.Request) {
+	pages, ok := platformOperationsPages(request)
+	if !ok {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "Platform Operation paging request is invalid")
+		return
+	}
 	decision, err := h.authorizeInbox(request, nil, "platform.operations.read", "platform", "", "", "")
 	if err != nil {
 		h.writeFlowError(writer, request, err)
 		return
 	}
-	snapshot, err := h.platformOps.Snapshot(request.Context())
+	snapshot, err := h.platformOps.Snapshot(request.Context(), request.Header.Get(contract.ServiceIDHeader), decision.ActorUserID, pages)
 	if err != nil {
-		h.logger.Error("platform_operations_snapshot_error", "request_id", requestIDFrom(request.Context()), "error", err)
-		writeError(writer, request, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "service dependency is unavailable")
+		h.writePlatformOperationError(writer, request, err)
 		return
 	}
 	auditFrom(request.Context()).subjectUserID = maskSubject(decision.ActorUserID)
 	writeSuccess(writer, request, http.StatusOK, snapshot)
+}
+
+func platformOperationsPages(request *http.Request) (platformoperations.PageRequest, bool) {
+	pages := platformoperations.DefaultPageRequest()
+	values := request.URL.Query()
+	allowed := map[string]*int{
+		"accounts_page": &pages.Accounts,
+		"sessions_page": &pages.Sessions,
+		"inbox_page":    &pages.InboxItems,
+		"audit_page":    &pages.Audit,
+	}
+	cursors := map[string]*string{
+		"accounts_cursor": &pages.AccountsCursor,
+		"sessions_cursor": &pages.SessionsCursor,
+		"inbox_cursor":    &pages.InboxItemsCursor,
+		"audit_cursor":    &pages.AuditCursor,
+	}
+	for name, entries := range values {
+		if name == "snapshot_at" {
+			if len(entries) != 1 {
+				return platformoperations.PageRequest{}, false
+			}
+			parsed, err := time.Parse(time.RFC3339Nano, entries[0])
+			if err != nil {
+				return platformoperations.PageRequest{}, false
+			}
+			pages.SnapshotAt = parsed
+			continue
+		}
+		if target, exists := cursors[name]; exists {
+			if len(entries) != 1 || entries[0] == "" || len(entries[0]) > 512 {
+				return platformoperations.PageRequest{}, false
+			}
+			*target = entries[0]
+			continue
+		}
+		target, exists := allowed[name]
+		if !exists || len(entries) != 1 {
+			return platformoperations.PageRequest{}, false
+		}
+		parsed, err := strconv.Atoi(entries[0])
+		if err != nil {
+			return platformoperations.PageRequest{}, false
+		}
+		*target = parsed
+	}
+	return pages, pages.Valid()
 }
 
 func (h *Handler) lookupPlatformOperationAccount(writer http.ResponseWriter, request *http.Request) {
@@ -216,12 +273,37 @@ func (h *Handler) lookupPlatformOperationAccount(writer http.ResponseWriter, req
 	writeSuccess(writer, request, http.StatusOK, result)
 }
 
+func (h *Handler) searchPlatformOperationAccounts(writer http.ResponseWriter, request *http.Request) {
+	rawBody, body, ok := decodeInboxBody[struct {
+		Query      string    `json:"query"`
+		Page       int       `json:"page"`
+		SnapshotAt time.Time `json:"snapshot_at"`
+		Cursor     string    `json:"cursor"`
+	}](writer, request)
+	if !ok || len([]rune(strings.TrimSpace(body.Query))) < 2 || len([]rune(body.Query)) > 100 || body.Page < 1 || body.SnapshotAt.IsZero() || len(body.Cursor) > 512 || (body.Page > 1) != (body.Cursor != "") {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "Platform Operation account search is invalid")
+		return
+	}
+	decision, err := h.authorizeInbox(request, rawBody, "platform.operations.read", "platform", "", "", "")
+	if err != nil {
+		h.writeFlowError(writer, request, err)
+		return
+	}
+	result, err := h.platformOps.SearchAccounts(request.Context(), request.Header.Get(contract.ServiceIDHeader), decision.ActorUserID, body.Query, body.Page, body.SnapshotAt, body.Cursor)
+	if err != nil {
+		h.writePlatformOperationError(writer, request, err)
+		return
+	}
+	auditFrom(request.Context()).subjectUserID = maskSubject(decision.ActorUserID)
+	writeSuccess(writer, request, http.StatusOK, result)
+}
+
 func (h *Handler) resolveConsoleUserIdentities(writer http.ResponseWriter, request *http.Request) {
 	rawBody, body, ok := decodeInboxBody[struct {
 		UserIDs        []string `json:"user_ids"`
 		PermissionCode string   `json:"permission_code"`
 	}](writer, request)
-	if !ok || len(body.UserIDs) == 0 || len(body.UserIDs) > 100 || !consoleTicketIdentityPermission(body.PermissionCode) {
+	if !ok || len(body.UserIDs) == 0 || len(body.UserIDs) > 100 || !consoleAccountIdentityPermission(body.PermissionCode) {
 		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "Console identity request is invalid")
 		return
 	}
@@ -239,8 +321,8 @@ func (h *Handler) resolveConsoleUserIdentities(writer http.ResponseWriter, reque
 	writeSuccess(writer, request, http.StatusOK, identities)
 }
 
-func consoleTicketIdentityPermission(permission string) bool {
-	return permission == "account.tickets.read" || permission == "account.tickets.reply" || permission == "account.tickets.transition"
+func consoleAccountIdentityPermission(permission string) bool {
+	return permission == "account.tickets.read" || permission == "account.tickets.reply" || permission == "account.tickets.transition" || permission == "account.orders.read" || permission == "account.membership.write"
 }
 
 // resolveUserDisplayNames is the ADR-0038 read-only boundary that resolves a
@@ -1713,6 +1795,8 @@ func oauthContinuationProductName(clientID string) (string, bool) {
 		return "HENU Kit", true
 	case "console-gateway":
 		return "HENUKit Console", true
+	case "henubot-admin":
+		return "HenuBot Console", true
 	default:
 		return "", false
 	}
@@ -1865,6 +1949,10 @@ func (h *Handler) writeFlowError(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, request, http.StatusTooManyRequests, "RATE_LIMITED", "操作太频繁，请稍后再试")
 	case errors.Is(err, verification.ErrInvalid):
 		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "verification request is invalid")
+	case errors.Is(err, identity.ErrServiceAuthentication):
+		writeError(writer, request, http.StatusUnauthorized, "CLIENT_AUTH_FAILED", "service authentication failed")
+	case errors.Is(err, identity.ErrSessionInvalid):
+		writeError(writer, request, http.StatusUnauthorized, "SESSION_INVALID", "Session is invalid or no longer active")
 	case errors.Is(err, identity.ErrUnauthorized):
 		writeError(writer, request, http.StatusUnauthorized, "AUTHENTICATION_FAILED", "authentication failed")
 	case errors.Is(err, identity.ErrForbidden):

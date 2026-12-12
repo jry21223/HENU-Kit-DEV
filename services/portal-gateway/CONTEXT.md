@@ -5,14 +5,21 @@
 - Portal-specific OAuth callback, PKCE flow, and one-time state (Redis + browser-binding nonce).
 - Portal Session cookie (`__Host-henukit_portal_session`) with AES-256-GCM encryption.
 - Server-to-server signed forwarding to product services (Library, Food, Practice, Notice, Account Portfolio).
-- Portal-specific permission verification via Platform Core (`portal.practice.read`; generic `portal.library.read`/`portal.food.read` owner clients remain removed by #261). ADR-0027 adds only one anonymous, exact Library download-grant client.
+- Portal-specific permission verification via Platform Core where a registered user capability is required. ADR-0052 authenticates only self-service statistics/favorites reads with the verified Portal Session; `portal.practice.read` remains their Gateway-to-QuizCraft service read permission, not a learner role grant. Generic `portal.library.read`/`portal.food.read` owner clients remain removed by #261. ADR-0027 adds only one anonymous, exact Library download-grant client.
 
 ## Does not own
 
 - Platform users, Core Sessions, authorization codes, or permission grants (owned by Platform Core).
 - Product data, business logic, or databases (owned by each product service).
 - Console Gateway sessions, permissions, or admin operations.
-- Portal frontend implementation (owned by apps/portal).
+- Portal frontend implementation (owned by apps/portal). The sole exception
+  here is the default-off local Library submission companion at
+  `GET /api/v1/library/submissions/companion`. Gateway serves its no-store
+  consent document alongside the Portal Session binding and nonce CSP.
+  It provides no generic frontend hosting or new submission authority.
+  The page calls the existing ADR-0061 routes. Library still owns validation,
+  rate limits, staged uploads and review. The separate stdio command sees
+  only batch hashes, indices, counts, status and submission IDs.
 
 ## Current boundary
 
@@ -32,6 +39,12 @@ browser-safe active public-free fields plus the owner material/global Download
 Start aggregates. It accepts no browser catalog filters, never sums advisory
 card fields into a global fact, and fails the whole response rather than mixing
 an owner catalog with mock or stale statistics.
+
+Issue #555 adds `GET /api/v1/library/material-counts` for the Portal home page:
+the same signed owner credential reads only the active public-free catalog's
+per-type totals, not the catalog. Gateway requires every material type, totals
+that add up and stay within the 1,000-row catalog bound, and no browser filter;
+anything else fails the whole response.
 
 ADR-0019 adds exactly one Account Portfolio membership-order command: an
 authenticated Portal Session user may create their own order with an empty
@@ -87,7 +100,24 @@ and never falls back to Portal API or mock data.
 - **Portal Gateway → Product services**: Signed read-only proxying normally carries `X-Actor-User-Id` and `X-Request-Id`; ADR-0027's exact anonymous Library download command deliberately carries no invented actor.
 - **Portal Gateway → Account Portfolio**: Signed authenticated account reads, the ADR-0017 self-service ticket/notification commands, and ADR-0019's self-order creation command only; the Gateway owns neither account balances nor a fallback response.
 - **Portal Gateway → QuizCraft Practice Core**: ADR-0018's two default-off commands only, using a credential distinct from catalog reads; QuizCraft remains the owner of session selection, scoring, attempts, and the anonymous identity cookie.
-- **Portal Gateway → Library**: ADR-0027's dedicated signed download-start command only; Library owns active eligibility, signing, ledger persistence, and aggregates.
+- **Portal Gateway → Library**: ADR-0027's dedicated signed download-start command, plus the anonymous signed catalog (#334) and type-count (#555) reads; Library owns active eligibility, signing, ledger persistence, and aggregates.
 - **Portal Gateway → Food**: The Food Post boundary only: public post/image/venue reads with the read credential, the signed-in actor's create command with the create credential. Food owns post data, the daily cap, idempotency replay, and image bytes; the Gateway owns neither food facts nor a fallback response.
 - **Portal Gateway → Career**: Signed Career Profile reads/writes plus ADR-0040's exact transient Suification command. Career owns the profile, provider call, rate limit, and replay state; Gateway only binds the verified actor and forwards the required idempotency key.
 - **Portal frontend → Portal Gateway**: Same-origin API calls with session cookie (`credentials: "same-origin"`).
+
+Issue #589 extends only the Food Post boundary with authenticated
+`GET /api/v1/food/posts/{post_id}/edit` and `PUT /api/v1/food/posts/{post_id}`.
+Gateway selects the actor from the Portal Session, forwards the opaque version
+and image selection, and signs with the existing read/write credential rings.
+Food owns the author check, moderation exclusion, versions and replay ledger.
+Image reads retain their digest query in the signed RequestURI.
+
+ADR-0052 corrects only the statistics and favorites read boundary. A valid,
+unexpired encrypted Portal Session supplies an unpadded, non-nil UUID actor;
+Gateway signs that actor with the existing independent read credential and
+QuizCraft restricts the query to the signed actor. These self-service reads
+do not call Platform Core operator RBAC or require an invented learner grant.
+Their read gate, private headers, owner service authentication and honest failure
+behavior remain mandatory. Feedback-status and generic permission checks remain
+unchanged. This uses the existing Portal Session lifetime and does not claim
+live Core Session introspection or an additional revocation guarantee.

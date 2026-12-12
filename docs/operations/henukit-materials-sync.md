@@ -3,7 +3,7 @@
 仓库能力不等于生产已启用。以下是 #306 唯一受支持的生产路径；启用 watcher 前仍须完成
 主机配置、Nginx 检查、数据库 schema 预检和受控 smoke。
 
-## 唯一入口与信任边界
+## 正常入口与信任边界
 
 | 边界 | 固定值 |
 | --- | --- |
@@ -12,6 +12,7 @@
 | Secret | systemd credential `/etc/henukit-deploy/materials-webhook-secret` |
 | Queue | `/var/lib/henukit-materials-webhook` latest-arrival：最多一个 running、一个 waiting |
 | Runner | `henukit-materials-runner.service`（root、固定 orchestrator） |
+| Runner control | `/usr/local/libexec/henukit/henukit-materials-control run`（领取队列前取得共同锁） |
 | Public root | `/opt/henukit-materials/public` |
 | Sealed root | `/opt/henukit-materials/sealed` |
 
@@ -89,6 +90,36 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 围栏并人工核对；历史 `database_committed` 只允许完成 marker。不要手工删除 fence、journal 或修改
 `current`，否则会丢失恢复依据。
 
+围栏之前的安装步骤不复制资料字节：激活脚本把 sealed 资产流式读取并校验一遍，再硬链接到
+`public/releases/<release-id>`，安装树与 sealed release 共用同一份文件。因此：
+
+- `sealed` 与 `public` 必须位于同一个文件系统挂载点。分开挂载时激活在围栏之前失败，不会退回整份复制。
+- 不要直接修改或 chmod `public/releases` 下的文件，这会同时改动 sealed release。
+- 回退到旧版脚本安装的 release（整份副本）时，脚本会逐个换成已校验 sealed 文件的硬链接，不再重读副本。
+- 上次激活在安装途中被杀留下的 stage 目录（`public/releases/` 下名为 `.incoming.` 加 6 位字母或数字的
+  真实目录），由下一次激活在持有激活锁且没有 journal 时自动清理；存在 journal 时保留。其他名称的条目和
+  符号链接一律不动。
+
+在 `ACTIVE_RELEASE` 写入且 `activation-journal.json` 与 `.maintenance` 均已删除后，激活脚本会
+自动执行旧 release 轮转清理（keep-2 保留策略）：
+
+- **清理范围**：在 `/opt/henukit-materials/sealed` 与 `/opt/henukit-materials/public/releases`
+  中，删除保留集合之外**所有**匹配 `^[a-f0-9]{40}-[a-f0-9]{16}$` 的目录——这**包括已封存但尚未激活的
+  sealed release**（例如 `henukit-materials-publish-oss` 产出的 canary release，或因 OSS publish
+  失败等待重试的 release）。
+- **保留集合与同版本重放**：保留集合仅包含**本次激活的 release ID** 与**激活前 `ACTIVE_RELEASE`
+  记录的 release（恢复 journal 时取其中记录的 `previous_release`）**（仅当非空且符合 release
+  格式时加入），绝不按文件系统 `mtime` 判断。若两者相同（同版本重放，无论是否经由 journal 恢复），
+  本次激活不删除任何 release，以确保既有的上一个可回退版本不被误删。
+- **单步回退约束与排障前置动作**：系统最多只保留一个可回退版本；更早的 release 一旦被删除即无法再次
+  激活，且 `admin resync` 只接受当前上游 `main` 的最新 SHA。因此，在触发任何其他激活之前，必须先
+  保存待重试发布或 canary sealed release 的诊断证据。
+- **权限与安全边界**：删除只读安装树前只递归恢复真实目录的属主写/执行权限，不改文件权限（安装树与
+  sealed release 共用文件），也不跟随符号链接。绝不触碰或删除 `.audit`、`ACTIVE_RELEASE`、`current`、`retired/`、
+  任何非 release 命名条目或符号链接（遇到匹配命名的符号链接会向 `stderr` 输出警告并跳过）。
+- **失败行为**：清理属于 best-effort；任何权限或 I/O 失败只向 `stderr` 输出结构化警告并保持退出码
+  `0`，不会回滚已提交的激活、不会重新创建 `.maintenance` 围栏，也不会导致上线失败。
+
 若 runner 在 prepare 开始前因 unit/sandbox 故障退出，latest-arrival Store 会把原事件及错误
 保留到 `failed/`，不会把它伪装成成功。修复并部署 unit 后，保持 path 停用，确认
 queue/running 为空、HENU-Final `main` 仍是该 exact SHA，随后只在 GitHub 仓库 Webhooks 的
@@ -99,6 +130,58 @@ queue/running 为空、HENU-Final `main` 仍是该 exact SHA，随后只在 GitH
 `queued=true`、`duplicate=false`，queue latest 仍是该 exact delivery GUID 与 SHA，并再次确认
 HENU-Final `main` 仍是同一 SHA；任一项不一致都保持 path 停用并人工核对。启用后继续核对
 runner 日志中的 delivery 与 SHA。
+
+### 原投递超过 GitHub 重投窗口
+
+ADR-0048 提供独立的 root 管理员恢复边界；它不是 GitHub delivery，也不向 webhook
+queue 写入任何内容。只能在该变更完成评审、合并 current main、构建签名 runtime 并按正式
+发布流程安装后使用。不要在生产复制未合并的脚本作为临时入口。
+
+1. 记录 current/previous release、receipt、服务健康和可回退版本；使用已有发布流程获取
+   新的 Library 数据库备份并验证归档可读。需要磁盘操作时另保留可恢复的系统盘备份。
+2. 确认 runner MainPID 为 0，才停用 `henukit-materials-webhook.path`，不得停止正在发布的
+   runner。确认 running、waiting、candidate、fence 和 journal 为空。保留 receiver 和失败审计。
+3. 从真实上游核对完整 source SHA 和 manifest SHA256，审核公开/待复核边界。生成一个新的
+   请求 UUID。operator 是说明性标签；请求另记录实际 OS UID，标签不是认证依据。
+4. 运行只读预检，核对 public/review 数量、manifest、磁盘峰值与 previous receipt：
+
+   ```bash
+   sudo /usr/local/libexec/henukit/henukit-materials-control resync \
+     --sha <approved-current-materials-main-sha> \
+     --manifest-sha256 <approved-full-manifest-sha256> \
+     --request-id <new-lowercase-v4-uuid> \
+     --operator <operator-label> --reason 'recover expired materials delivery' \
+     --preflight
+   ```
+
+   用相同参数把 `--preflight` 改为 `--execute` 才执行已批准的同步。入口重做预检，固定
+   prepare → seal → complete OSS publish → activate 顺序，并在首次 Put 前核对完整 manifest
+   摘要。请求及阶段凭据位于 `/opt/henukit-materials/admin-resync/<uuid>`，不覆盖旧请求。
+   成功后仍须完成本 runbook 的生产下载、两侧 API、数量和 audit 验收。
+5. 控制命令与正常 runner 共同持有 `/opt/henukit-materials/orchestration.lock`。失败或崩溃
+   保留 `admin-resync/active`；正常 runner 在领取真实事件前拒绝运行。不得删 active 文件
+   或换 UUID 绕过未决请求。
+6. 核对已封存 receipt、完整 OSS commit、数据库、marker、fence/journal 后，使用正式收敛：
+
+   ```bash
+   sudo /usr/local/libexec/henukit/henukit-materials-control reconcile \
+     --request-id <pending-uuid> --outcome finish \
+     --operator <operator-label> --reason 'complete the approved sealed release' \
+     --preflight
+   ```
+
+   相同参数改为 `--execute`；`finish` 只重新激活该请求已封存的精确 release/receipt。
+   `--outcome rollback` 则通过同一完整 activator 恢复请求中捕获的 previous release/receipt。
+   Library 结果未知时仍遵循同 release/digest journal 门禁，不能以 rollback 强行覆盖。
+   请求会写不可覆盖的 resolution 后才解除 active；若只在解除前崩溃，重跑同一收敛仅验证
+   并完成解除，不再次激活。收敛允许新的真实 waiting 事件保留在队列，绝不编辑或领取它。
+7. 核对真实 waiting 事件及当前上游版本，再恢复此前批准的 watcher 状态。
+
+恢复机制不新增 HTTP 入口、账号、凭据、RAM/IAM 权限、ACL、自动快照或购买项。runtime
+回滚按 artifact runbook 恢复旧 unit/脚本；若旧 runtime 没有新 control/helper，另按其
+“candidate 新建文件”规则核对这两个目标。保留 admin 审计和稳定 lock inode，不用删除它们
+掩盖失败。GitHub 超期规则见
+<https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks>。
 
 激活前必须验证 sealed receipt 的 `slides.status` 为 `disabled`，派生目录为空且 canonical
 digest 等于空列表；任一派生预览资产、converter 参数或旧 `--slides-dir` 参数都必须失败关闭。
@@ -117,7 +200,9 @@ root-owned activation 配置传给固定 Library activator；不得出现在调�
 
 ## 显式 rollback
 
-Rollback 是把上一个仍保留的 sealed release 再做一次完整激活，而不是单独回退文件：
+Rollback 是把上一个仍保留的 sealed release 再做一次完整激活，而不是单独回退文件（自动 keep-2
+保留策略仅保留当前激活版本与上一个可回退版本，供本流程使用；非同版本重放的激活成功后会清理保留集合
+之外所有匹配 release 命名的目录，包括未激活的 sealed release）：
 
 ```bash
 sudo /usr/local/libexec/henukit/henukit-materials-activate \
@@ -125,9 +210,12 @@ sudo /usr/local/libexec/henukit/henukit-materials-activate \
   --receipt-sha256 <previous-sealed-receipt-sha256>
 ```
 
-该命令使用相同 lock、fence、journal、catalog 事务和恢复规则。执行前核对 previous release、
-receipt、数据库备份及当前 `ACTIVE_RELEASE`；完成后同时验证资料 URL、Library API catalog 和
-`ACTIVE_RELEASE`。禁止只改 symlink、只跑 SQL 或恢复旧同步脚本。
+该命令使用相同 lock、fence、journal、catalog 事务和恢复规则。执行前必须先确认
+`henukit-materials-runner.service` 的 `MainPID` 为 `0` 且 `henukit-materials-webhook.path`
+已停用（避免自动 keep-2 清理与正在执行中的新 release 发布竞争 `sealed/<id>`），再核对 previous
+release、receipt、数据库备份及当前 `ACTIVE_RELEASE`；完成后同时验证资料 URL、Library API
+catalog 和 `ACTIVE_RELEASE`，再恢复 `henukit-materials-webhook.path`。禁止只改 symlink、只跑
+SQL 或恢复旧同步脚本。
 
 ## 验证
 

@@ -9,6 +9,7 @@ mode=""
 usage() {
   cat >&2 <<'EOF'
 usage: watch-henukit-actions.sh --once|--watch
+       watch-henukit-actions.sh --notice-url <apply|reconcile|restore|accept> --sha <active-sha> --plan <private-plan> [--evidence <private-evidence>]
        watch-henukit-actions.sh --once \
          --recover-degraded-baseline <full-current-sha>
        watch-henukit-actions.sh --local-artifacts <artifact-dir> --sha <full-main-sha>
@@ -27,6 +28,12 @@ Optional configuration:
   HENUKIT_RELEASE_ROOT   Extracted releases (default: /opt/henukit-releases)
   HENUKIT_BACKUP_ROOT    Platform and Account Portfolio backups (default: /opt/henukit-backups)
   HENUKIT_STATE_ROOT     Watcher state and lock (default: /var/lib/henukit-actions-watch)
+  HENUKIT_MATERIALS_ROOT Materials state, including the runtime records the
+                         release helper writes (default: /opt/henukit-materials).
+                         Any other value is a test override and is refused
+                         alongside the production state or release roots
+  HENUKIT_MATERIALS_RUNTIME_PREFIX Prefix for the runtime paths a rollback
+                         restores (tests only; refused the same way)
   HENUKIT_POLL_SECONDS   Watch interval (default: 60)
   HENUKIT_ACTIVE_RELEASE_ATTEMPTS Readiness attempts per activation (default: 30)
   HENUKIT_MIN_ACTIVATION_FREE_MIB Minimum free space before approval consumption (default: 4096)
@@ -37,6 +44,14 @@ Optional configuration:
   HENUKIT_IMAGE_INVENTORY Trusted canonical image inventory beside this script
   HENUKIT_LOCAL_ARTIFACT_VERIFIER Trusted signed-artifact verifier beside this script
   HENUKIT_RELEASE_SIGNERS_FILE Root-managed allowed-signers file for local artifacts
+  HENUKIT_CURRENT_LINK    Fixed outer alias (default: /opt/henukit-current)
+  HENUKIT_COMPAT_CURRENT_LINK Mutable inner alias (default: /opt/henukit/current)
+  HENUKIT_SOURCE_DEPLOY_LOCK Original source protocol lock (default: /run/lock/henukit-deploy.lock)
+  HENUKIT_SOURCE_DEPLOY_CONFIG Original private source config (default: /etc/henukit-deploy/deploy.env)
+                         Overrides require a completely isolated private root;
+                         production paths cannot be mixed with test overrides.
+                         An operator-installed active-alias-forwarder-v1
+                         contract is mandatory; this command never migrates links
 EOF
 }
 
@@ -52,8 +67,24 @@ die() {
 local_artifact_dir=""
 local_release_sha=""
 recovery_baseline_sha=""
+notice_url_action=""
+notice_url_sha=""
+notice_url_plan="${HENUKIT_NOTICE_URL_PLAN:-}"
+notice_url_evidence=""
 if [[ $# -eq 1 && ( "$1" == "--once" || "$1" == "--watch" ) ]]; then
   mode="$1"
+elif [[ ( $# -eq 6 || $# -eq 8 ) && "$1" == "--notice-url" && "$3" == "--sha" && "$5" == "--plan" ]]; then
+  mode="--notice-url"
+  notice_url_action="$2"; notice_url_sha="$4"; notice_url_plan="$6"
+  [[ "$notice_url_sha" =~ ^[0-9a-f]{40}$ && ( "$notice_url_action" == "apply" ||
+      "$notice_url_action" == "reconcile" || "$notice_url_action" == "restore" || "$notice_url_action" == "accept" ) ]] ||
+    die "invalid Notice URL mode or SHA"
+  if [[ $# -eq 8 ]]; then
+    [[ "$notice_url_action" == "accept" && "$7" == "--evidence" ]] || { usage; exit 64; }
+    notice_url_evidence="$8"
+  else
+    [[ "$notice_url_action" != "accept" ]] || { usage; exit 64; }
+  fi
 elif [[ $# -eq 3 && "$1" == "--once" &&
         "$2" == "--recover-degraded-baseline" ]]; then
   mode="--once"
@@ -83,10 +114,13 @@ staging_root="${HENUKIT_STAGING_ROOT:-/opt/henukit-staging}"
 release_root="${HENUKIT_RELEASE_ROOT:-/opt/henukit-releases}"
 backup_root="${HENUKIT_BACKUP_ROOT:-/opt/henukit-backups}"
 state_root="${HENUKIT_STATE_ROOT:-/var/lib/henukit-actions-watch}"
+materials_root="${HENUKIT_MATERIALS_ROOT:-/opt/henukit-materials}"
+# Empty in production, so a rollback writes to the real install destinations.
+materials_runtime_prefix="${HENUKIT_MATERIALS_RUNTIME_PREFIX:-}"
 poll_seconds="${HENUKIT_POLL_SECONDS:-60}"
 active_release_attempts="${HENUKIT_ACTIVE_RELEASE_ATTEMPTS:-30}"
 minimum_activation_free_mib="${HENUKIT_MIN_ACTIVATION_FREE_MIB:-4096}"
-public_base_url="${HENUKIT_PUBLIC_BASE_URL:-https://superhuazai.me}"
+public_base_url="${HENUKIT_PUBLIC_BASE_URL:-https://henukit.cn}"
 account_public_origin="https://henukit.cn"
 postgres_container="${HENUKIT_POSTGRES_CONTAINER:-henukit-postgres-1}"
 account_portfolio_container="${HENUKIT_ACCOUNT_PORTFOLIO_CONTAINER:-henukit-account-portfolio-1}"
@@ -116,6 +150,13 @@ image_inventory="${HENUKIT_IMAGE_INVENTORY:-$script_dir/henukit-release-images.s
 local_artifact_verifier="${HENUKIT_LOCAL_ARTIFACT_VERIFIER:-$script_dir/verify-henukit-local-release.sh}"
 release_signers_file="${HENUKIT_RELEASE_SIGNERS_FILE:-/etc/henukit/release-signers}"
 current_release_link="${HENUKIT_CURRENT_LINK:-/opt/henukit-current}"
+compatibility_release_link="${HENUKIT_COMPAT_CURRENT_LINK:-/opt/henukit/current}"
+source_deploy_lock="${HENUKIT_SOURCE_DEPLOY_LOCK:-/run/lock/henukit-deploy.lock}"
+source_deploy_config="${HENUKIT_SOURCE_DEPLOY_CONFIG:-/etc/henukit-deploy/deploy.env}"
+source_deploy_identity=""
+notice_url_helper="${HENUKIT_NOTICE_URL_HELPER:-$script_dir/henukit-notice-url-transaction.py}"
+[[ -z "$notice_url_plan" || -z "$recovery_baseline_sha" ]] ||
+  die "Notice URL change cannot be combined with degraded-baseline recovery"
 
 images=()
 load_images=()
@@ -134,6 +175,25 @@ conditional_images=()
   die "HENUKIT_MIN_ACTIVATION_FREE_MIB must be a positive integer"
 ((minimum_activation_free_mib >= 4096)) ||
   die "HENUKIT_MIN_ACTIVATION_FREE_MIB cannot lower the 4096 MiB production floor"
+# A wrong materials root does not fail loudly -- it makes the rollback restore
+# find no record and quietly do nothing -- so it is refused alongside the
+# production roots exactly like the runtime prefix it is paired with.
+for materials_knob in HENUKIT_MATERIALS_ROOT:"${HENUKIT_MATERIALS_ROOT:-}" \
+                      HENUKIT_MATERIALS_RUNTIME_PREFIX:"$materials_runtime_prefix"; do
+  materials_knob_name="${materials_knob%%:*}"
+  materials_knob_value="${materials_knob#*:}"
+  [[ -n "$materials_knob_value" ]] || continue
+  # Spelling out the production default is documentation, not a test setup. Only
+  # the root has a production default to spell out; a prefix pointed there is a
+  # test override aimed at production, which is the thing this loop refuses.
+  [[ "$materials_knob_name" != "HENUKIT_MATERIALS_ROOT" ||
+     "$materials_knob_value" != "/opt/henukit-materials" ]] || continue
+  [[ "$materials_knob_value" == /* ]] ||
+    die "$materials_knob_name must use an absolute path: $materials_knob_value"
+  [[ "$state_root" != "/var/lib/henukit-actions-watch" &&
+     "$release_root" != "/opt/henukit-releases" ]] ||
+    die "$materials_knob_name cannot be combined with the production roots"
+done
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "HENUKIT_REPO must be an owner/name pair"
 [[ "$branch" =~ ^[A-Za-z0-9_.-]+$ ]] || die "HENUKIT_BRANCH contains unsupported characters"
 [[ "$account_operator_role" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] ||
@@ -147,6 +207,7 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required"
 command -v systemctl >/dev/null 2>&1 || die "systemctl is required"
 command -v tar >/dev/null 2>&1 || die "tar is required"
+command -v python3 >/dev/null 2>&1 || die "python3 is required for durable active-alias transactions"
 
 file_mode() {
   stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
@@ -263,7 +324,7 @@ verify_production_data_boundary() {
   local easypay_base_url easypay_notify_url easypay_return_url
   local career_ai_base career_ai_key career_ai_model career_ai_insecure career_suify_ai_insecure career_digest_secret
   local career_digest_client career_digest_key normalized_secret normalized_ai
-  local getwork_token normalized_getwork_token
+  local getwork_token normalized_getwork_token getwork_enabled
   portal_api_mode="$(environment_value PORTAL_API_MODE)"
   portal_allow_mock="$(environment_value NEXT_PUBLIC_PORTAL_ALLOW_MOCK)"
   [[ "$portal_api_mode" == "live" ]] ||
@@ -292,6 +353,9 @@ verify_production_data_boundary() {
   career_digest_key="$(environment_value PLATFORM_CORE_CAREER_DIGEST_KEY_ID)"
   career_digest_secret="$(environment_value PLATFORM_CORE_CAREER_DIGEST_SECRET)"
   getwork_token="$(environment_value GETWORK_MCP_ACCESS_TOKEN)"
+  getwork_enabled="$(environment_value CAREER_GETWORK_ENABLED)"
+  [[ "$getwork_enabled" == 0 || "$getwork_enabled" == 1 ]] ||
+    die "CAREER_GETWORK_ENABLED must explicitly be 0 (disabled) or 1 (enabled)"
   if [[ "$career_ai_base" == "http://125.46.96.207:30000/v1" ]]; then
     [[ "$career_ai_insecure" == "1" ]] || die "the approved plaintext Career LLM requires CAREER_ALLOW_INSECURE_AI_HTTP=1"
     [[ -z "$career_suify_ai_insecure" || "$career_suify_ai_insecure" == "0" || "$career_suify_ai_insecure" == "1" ]] ||
@@ -316,6 +380,7 @@ verify_production_data_boundary() {
     die "Career digest secret contains a deployment placeholder"
   [[ ! "$normalized_secret" =~ (replace|example|change-me|changeme|test-secret|for-test|test-only) ]] ||
     die "Career digest secret contains a deployment placeholder"
+  [[ "$getwork_enabled" != 0 ]] || return 0
   [[ ${#getwork_token} -ge 32 && "$getwork_token" != *[[:space:]]* ]] ||
     die "getWork MCP access token is missing or invalid"
   normalized_getwork_token="$(printf '%s' "$getwork_token" | tr '[:upper:]' '[:lower:]')"
@@ -621,6 +686,11 @@ degraded_baseline_matches() {
   expected_target="$(cd "$release_root/$release_sha" 2>/dev/null && pwd -P)" || return 1
   actual_target="$(readlink -f "$current_release_link" 2>/dev/null)" || return 1
   [[ "$actual_target" == "$expected_target" ]] || return 1
+  degraded_baseline_images_match "$release_sha"
+}
+
+degraded_baseline_images_match() {
+  local release_sha="$1" image index service container actual_image
   for image in "${base_images[@]}"; do
     if [[ "$image" == "henukit-portal-summary" ]]; then
       if release_has_service "$release_sha" "portal-summary"; then
@@ -992,12 +1062,331 @@ grant_account_operator_permissions() {
   log "Platform Core audited the Account Console permission grant for role $account_operator_role"
 }
 
+active_alias_transaction() {
+  python3 -I - "$1" "${2:-}" "${3:-}" "$state_root" "$release_root" \
+    "$compatibility_release_link" "$current_release_link" "$source_deploy_lock" \
+    "$source_deploy_config" "$source_deploy_identity" "${BASH_SOURCE[0]}" <<'ACTIVE_ALIAS_TRANSACTION'
+import fcntl, hashlib, json, os, pathlib, pwd, re, secrets, shlex, stat, sys
+
+mode, candidate, previous, state, releases, primary, secondary, source, config, source_identity, program = sys.argv[1:]
+state, releases, source, config = map(pathlib.Path, (state, releases, source, config))
+inner, outer = map(pathlib.Path, (primary, secondary))
+aliases = (inner,)
+uid = os.geteuid()
+anchor = pathlib.Path(os.path.commonpath([str(state), str(releases), str(inner.parent), str(outer.parent)]))
+
+def require(value, message):
+    if not value: raise RuntimeError(message)
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+def metadata(info):
+    return {"dev": info.st_dev, "ino": info.st_ino, "uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode)}
+def sync(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+def sync_file(path):
+    expected = metadata(trusted(path))
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        require(metadata(os.fstat(fd)) == expected, "durable authority file changed before sync")
+        os.fsync(fd)
+        require(metadata(path.lstat()) == expected, "durable authority file changed during sync")
+    finally: os.close(fd)
+paths = (state, releases, inner, outer, source, config)
+require(all(path.is_absolute() and ".." not in path.parts for path in paths) and inner != outer, "alias roots must be absolute and distinct")
+production = tuple(map(pathlib.Path, ("/var/lib/henukit-actions-watch", "/opt/henukit-releases", "/opt/henukit/current",
+    "/opt/henukit-current", "/run/lock/henukit-deploy.lock", "/etc/henukit-deploy/deploy.env")))
+if any(path == expected for path, expected in zip(paths, production)):
+    require(paths == production and uid == 0, "production aliases cannot be mixed with isolated overrides")
+else:
+    require(anchor != pathlib.Path("/") and anchor.lstat().st_uid == uid and stat.S_IMODE(anchor.lstat().st_mode) == 0o700,
+            "isolated alias roots require a private deployment root")
+def trusted(path, directory=False):
+    info = path.lstat()
+    require(info.st_uid == uid and not info.st_mode & 0o022 and
+            (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)), "untrusted alias authority path")
+    if path == anchor: return info
+    for parent in path.parents:
+        if parent == anchor: break
+        require(parent.is_relative_to(anchor), "alias authority escaped its root")
+        entry = parent.lstat()
+        require(stat.S_ISDIR(entry.st_mode) and entry.st_uid == uid and not entry.st_mode & 0o022, "untrusted alias parent")
+    return info
+def hashed(path):
+    trusted(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        result = hashlib.sha256(stream.read()).hexdigest()
+        after = os.fstat(stream.fileno())
+        require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) ==
+                (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns), "alias authority changed while reading")
+    return result
+def snapshot(path):
+    trusted(path.parent, True)
+    info = path.lstat()
+    require(stat.S_ISLNK(info.st_mode) and info.st_uid == uid, "active alias must be an owned symlink")
+    return {**metadata(info), "text": os.readlink(path), "mtime_ns": info.st_mtime_ns}
+def alias_contract():
+    path = state / "active-alias-contract.json"
+    info = trusted(path)
+    require(stat.S_IMODE(info.st_mode) == 0o400, "active alias contract must be immutable")
+    value = json.loads(path.read_bytes())
+    require(set(value) == {"format", "release_root", "inner", "outer", "outer_snapshot", "parents"} and
+            value["format"] == "henukit-active-alias-forwarder-v1" and value["release_root"] == str(releases) and
+            value["inner"] == str(inner) and value["outer"] == str(outer), "active alias topology requires an explicit versioned bootstrap")
+    require(value["outer_snapshot"] == {**metadata(outer.lstat()), "text": os.readlink(outer)} and
+            snapshot(outer)["text"] == str(inner), "fixed outer alias identity changed")
+    require(set(value["parents"]) == {str(inner.parent), str(outer.parent)} and
+            all(metadata(trusted(pathlib.Path(parent), True)) == expected for parent, expected in value["parents"].items()),
+            "active alias topology parent changed")
+    return {"identity": metadata(info), "sha256": hashed(path)}
+def source_proof():
+    require(config.is_relative_to(anchor) and source.is_relative_to(anchor), "source coordination escaped its root")
+    info = trusted(config)
+    config_group = pwd.getpwnam("henukit-deploy").pw_gid if anchor == pathlib.Path("/") else os.getegid()
+    require(stat.S_IMODE(info.st_mode) in (0o400, 0o600) or
+            (stat.S_IMODE(info.st_mode) == 0o640 and info.st_gid == config_group),
+            "source deploy config differs from its protected authority profile")
+    configured = "/run/lock/henukit-deploy.lock"
+    for line in config.read_text().splitlines():
+        match = re.match(r"\s*(?:export\s+)?HENUKIT_DEPLOY_LOCK_FILE\s*=(.*)$", line)
+        if match:
+            values = shlex.split(match.group(1), comments=True)
+            require(len(values) == 1, "source lock configuration is not literal")
+            configured = values[0]
+    require(configured == str(source), "source protocol lock differs from its original config")
+    parent = source.parent.lstat()
+    if anchor == pathlib.Path("/"):
+        account = pwd.getpwnam("henukit-deploy")
+        owner, group = account.pw_uid, account.pw_gid
+        require(source == pathlib.Path("/run/lock/henukit-deploy.lock") and stat.S_ISDIR(parent.st_mode)
+                and parent.st_uid == 0 and stat.S_IMODE(parent.st_mode) == 0o1777, "original source lock parent changed")
+    else:
+        trusted(source.parent, True)
+        owner, group = uid, os.getegid()
+    info = source.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == owner and info.st_gid == group
+            and stat.S_IMODE(info.st_mode) == 0o640 and info.st_size == 0, "original source protocol lock is unavailable")
+    return {"file": metadata(info), "parent": metadata(parent), "config_metadata": metadata(config.lstat()), "config_sha256": hashed(config),
+            "alias_contract": alias_contract()}
+
+trusted(state, True)
+trusted(releases, True)
+if mode == "source":
+    print(json.dumps(source_proof(), sort_keys=True)); sys.exit(0)
+frozen_source = json.loads(source_identity)
+def locks():
+    require(source_proof() == frozen_source, "source coordination identity changed")
+    for fd, path in ((9, state / "watcher.lock"), (6, state), (7, source)):
+        held, current = os.fstat(fd), path.lstat()
+        require(metadata(held) == metadata(current), "inherited deployment lock inode changed")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+locks()
+if mode == "locks": sys.exit(0)
+if mode == "sync":
+    for path in (state, state / "rollback-contracts/pending", state / "rollback-contracts/completed"):
+        trusted(path, True); sync(path)
+    sys.exit(0)
+require(re.fullmatch(r"[0-9a-f]{40}", candidate), "invalid active-alias release SHA")
+target = releases / candidate
+def release_proof(sha):
+    directory = releases / sha
+    trusted(directory, True)
+    marker, compose = directory / "RELEASE_SHA", directory / "docker-compose.henukit.release.yml"
+    result = {"directory": metadata(directory.lstat()), "marker_sha256": hashed(marker), "compose_sha256": hashed(compose)}
+    require(marker.read_text().strip() == sha, "active-alias target RELEASE_SHA differs")
+    return result
+release_proof(candidate)
+if mode == "check":
+    for path in aliases: require(snapshot(path)["text"] == str(target), "active aliases disagree with the accepted runtime")
+    sys.exit(0)
+base_namespace = state / "active-aliases" / candidate
+pending_contract = state / "rollback-contracts/pending" / candidate
+if mode == "sync-contract":
+    require(stat.S_IMODE(trusted(pending_contract).st_mode) == 0o400, "rollback contract must remain immutable")
+    require(f"candidate_sha={candidate}" in pending_contract.read_text().splitlines(), "durable rollback contract differs")
+    sync_file(pending_contract)
+    sync(pending_contract.parent)
+    sync(pending_contract.parent.parent)
+    sync(state)
+    sys.exit(0)
+if pending_contract.exists() or pending_contract.is_symlink():
+    contract_identity = metadata(trusted(pending_contract))
+    namespace = base_namespace / digest({"identity": contract_identity, "sha256": hashed(pending_contract)})
+else:
+    require(base_namespace.exists(), "active alias attempt evidence is missing")
+    trusted(base_namespace, True)
+    attempts = []
+    for path in base_namespace.iterdir():
+        trusted(path, True)
+        if not (path / "rolled-back.json").exists(): attempts.append(path)
+    require(len(attempts) == 1, "active alias attempt is ambiguous or already rolled back")
+    namespace = attempts[0]
+def read(name):
+    path = namespace / name
+    if not path.exists():
+        require(not path.is_symlink(), "alias audit is a dangling symlink"); return None
+    info = trusted(path)
+    require(stat.S_IMODE(info.st_mode) == 0o400, "alias audit lost its immutable mode")
+    return json.loads(path.read_bytes())
+def publish(name, value):
+    require(not (namespace / name).exists() and not (namespace / name).is_symlink(), "alias audit already exists")
+    temporary = namespace / (".audit-" + secrets.token_hex(12))
+    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o400)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write((json.dumps(value, sort_keys=True, indent=2) + "\n").encode()); stream.flush(); os.fsync(stream.fileno())
+    os.link(temporary, namespace / name, follow_symlinks=False); sync(namespace)
+    temporary.unlink(); sync(namespace)
+def approval_proof(path):
+    info = trusted(path)
+    require(stat.S_IMODE(info.st_mode) in (0o400, 0o600) and path.read_text().strip() == candidate,
+            "alias attempt has no exact private approval")
+    return {**metadata(info), "sha256": hashed(path)}
+
+intent = read("intent.json") if namespace.exists() else None
+if intent is None:
+    require(mode in ("prepare", "links") and re.fullmatch(r"[0-9a-f]{40}", previous or ""), "active alias publication has no persisted baseline")
+    before = {str(path): snapshot(path) for path in aliases}
+    require(all(value["text"] == str(releases / previous) for value in before.values()), "active aliases do not own the declared previous release")
+    contract = pending_contract
+    contract_sha = hashed(contract)
+    require(f"candidate_sha={candidate}" in contract.read_text().splitlines() and
+            f"previous_sha={previous}" in contract.read_text().splitlines(), "alias baseline differs from rollback contract")
+    for path in (namespace.parent.parent, namespace.parent, namespace):
+        if not path.exists(): path.mkdir(mode=0o700); sync(path.parent)
+        require(stat.S_IMODE(trusted(path, True).st_mode) == 0o700, "alias audit directory is not private")
+    intent = {"format": "henukit-active-alias-v2", "candidate": candidate, "previous": previous,
+        "writer_sha256": hashlib.sha256(pathlib.Path(program).read_bytes()).hexdigest(), "source": frozen_source,
+        "rollback_contract_sha256": contract_sha, "rollback_contract_identity": metadata(contract.lstat()), "before": before,
+        "approval": approval_proof(state / "approvals" / candidate),
+        "parents": {str(path.parent): metadata(path.parent.lstat()) for path in aliases},
+        "candidate_proof": release_proof(candidate), "previous_proof": release_proof(previous)}
+    publish("intent.json", intent)
+def verify():
+    locks()
+    require(intent.get("format") == "henukit-active-alias-v2" and re.fullmatch(r"[0-9a-f]{40}", intent.get("previous", ""))
+            and set(intent.get("before", {})) == {str(path) for path in aliases}, "unsupported active alias journal")
+    require(all(value["text"] == str(releases / intent["previous"]) for value in intent["before"].values()), "journal previous target escaped its release authority")
+    require(intent["candidate"] == candidate and intent["source"] == frozen_source and
+            intent["writer_sha256"] == hashlib.sha256(pathlib.Path(program).read_bytes()).hexdigest(), "active alias transaction identity changed")
+    require(not previous or previous == intent["previous"], "active alias baseline changed")
+    contracts = [pending_contract] if pending_contract.exists() or pending_contract.is_symlink() else list((state / "rollback-contracts/completed").glob(candidate + ".*"))
+    matches = [path for path in contracts if metadata(trusted(path)) == intent["rollback_contract_identity"]
+               and hashed(path) == intent["rollback_contract_sha256"]]
+    require(len(matches) == 1, "active alias attempt lost its exact rollback contract")
+    for parent, value in intent["parents"].items(): require(metadata(trusted(pathlib.Path(parent), True)) == value, "active alias parent changed")
+    require(release_proof(candidate) == intent["candidate_proof"] and release_proof(intent["previous"]) == intent["previous_proof"], "active alias release authority changed")
+def known(index, current):
+    candidates = [intent["before"][str(aliases[index])]]
+    for prefix in ("prepared", "restore-prepared"):
+        record = read(f"{prefix}-{index}.json")
+        if record: candidates.append(record["link"])
+    return current in candidates
+def change(index, destination, restoring=False):
+    path = aliases[index]
+    before = snapshot(path)
+    require(known(index, before), "foreign active alias inode; refusing replacement")
+    prefix = "restore-prepared" if restoring else "prepared"
+    record = read(f"{prefix}-{index}.json")
+    if record is None:
+        temporary = path.parent / (".henukit-active-" + secrets.token_hex(12))
+        temporary.symlink_to(destination)
+        original = intent["before"][str(path)]
+        if temporary.lstat().st_gid != original["gid"]: os.lchown(temporary, uid, original["gid"])
+        sync(path.parent)
+        record = {"path": str(temporary), "link": snapshot(temporary)}
+        publish(f"{prefix}-{index}.json", record)
+    temporary = pathlib.Path(record["path"])
+    require(temporary.parent == path.parent and temporary.name.startswith(".henukit-active-") and record["link"]["text"] == destination, "prepared active alias identity differs")
+    if before != record["link"]:
+        require(temporary.is_symlink() and snapshot(temporary) == record["link"], "prepared active alias inode unavailable")
+        verify(); require(snapshot(path) == before, "active alias changed before replacement")
+        os.replace(temporary, path)
+    sync(path.parent)
+    require(snapshot(path) == record["link"], "active alias replacement ownership unproved")
+    name = f"{'restored' if restoring else 'applied'}-{index}.json"
+    if read(name) is None: publish(name, {"link": snapshot(path)})
+verify()
+if mode == "unconsumed":
+    require(read("activation-started.json") is None and
+            approval_proof(state / "approvals" / candidate) == intent["approval"],
+            "pending approval is not the original unconsumed approval")
+    sys.exit(0)
+if mode == "consumed":
+    require(read("activation-started.json") is None, "consumed activation attempt cannot be replayed")
+    expected = {key: value for key, value in intent["approval"].items() if key != "mode"}
+    consumed = []
+    for path in (state / "approvals/consumed").glob(candidate + ".*"):
+        proof = approval_proof(path)
+        if {key: value for key, value in proof.items() if key != "mode"} == expected:
+            require(proof["mode"] == 0o400, "consumed approval lost its immutable mode")
+            consumed.append((path, proof))
+    require(len(consumed) == 1, "activation lost its exact original consumed approval")
+    path, proof = consumed[0]
+    sync_file(path)
+    sync(path.parent)
+    sync(path.parent.parent)
+    sync(state)
+    publish("activation-started.json", {"intent_sha256": digest(intent), "approval_path": str(path), "approval": proof})
+    sys.exit(0)
+if mode == "prepare":
+    require(not any(read(name) is not None for name in ("completed.json", "rolled-back.json", "prepared-0.json", "prepared-1.json",
+                "restore-prepared-0.json", "restore-prepared-1.json")), "published active alias attempt requires reconciliation before any new activation")
+    require(read("activation-started.json") is None and approval_proof(state / "approvals" / candidate) == intent["approval"],
+            "activation requires its original unconsumed approval")
+    require(all(snapshot(path) == intent["before"][str(path)] for path in aliases), "alias baseline changed before activation")
+    sys.exit(0)
+if read("rolled-back.json"):
+    require(mode in ("restore", "restore-aliases"), "rolled-back active alias attempt cannot be replayed")
+if mode in ("links", "marker"):
+    require(not read("rolled-back.json"), "rolled-back alias transaction cannot activate")
+    if mode == "links":
+        for index, path in enumerate(aliases): change(index, str(target))
+    for index, path in enumerate(aliases):
+        require(snapshot(path)["text"] == str(target) and known(index, snapshot(path)), "active alias pair is incomplete or foreign")
+elif mode in ("restore", "restore-aliases"):
+    require(all(known(index, snapshot(path)) for index, path in enumerate(aliases)), "foreign alias prevents all rollback writes")
+    for index in reversed(range(len(aliases))):
+        path = aliases[index]
+        if snapshot(path)["text"] != intent["before"][str(path)]["text"]:
+            change(index, intent["before"][str(path)]["text"], True)
+    target = releases / intent["previous"]
+    require(all(snapshot(path)["text"] == str(target) and known(index, snapshot(path)) for index, path in enumerate(aliases)), "rollback alias pair did not converge")
+else: require(mode == "prepare", "unknown active alias transaction action")
+if mode in ("marker", "restore", "restore-aliases"):
+    verify()
+    marker = state / "last-activated-sha"
+    if mode != "restore-aliases" and (not marker.exists() or marker.read_text().strip() != target.name):
+        temporary = state / (".active-marker-" + secrets.token_hex(12))
+        fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((target.name + "\n").encode()); stream.flush(); os.fsync(stream.fileno())
+        os.replace(temporary, marker)
+    sync(state)
+    name = "completed.json" if mode == "marker" else "rolled-back.json"
+    if read(name) is None: publish(name, {"intent_sha256": digest(intent), "active": target.name,
+        "full_marker_preserved": mode == "restore-aliases", "after": {str(path): snapshot(path) for path in aliases}})
+ACTIVE_ALIAS_TRANSACTION
+}
+
 record_activation() {
   local release_sha="$1"
-  local temporary="$state_root/.last-activated-sha.$$"
-  printf '%s\n' "$release_sha" > "$temporary"
-  chmod 0600 "$temporary"
-  mv "$temporary" "$state_root/last-activated-sha"
+  verify_active_release "$release_sha" || die "active-alias publication requires a verified running release"
+  if [[ ! -e "$state_root/active-aliases/$release_sha" &&
+        ! -e "$state_root/rollback-contracts/pending/$release_sha" &&
+        -f "$state_root/last-activated-sha" &&
+        "$(tr -d '\r\n' < "$state_root/last-activated-sha")" == "$release_sha" ]]; then
+    trusted_root_file "$state_root/last-activated-sha" "activation marker"
+    [[ "$(file_mode "$state_root/last-activated-sha")" == 600 || "$(file_mode "$state_root/last-activated-sha")" == 400 ]] ||
+      die "activation marker must remain private"
+    active_alias_transaction check "$release_sha" || die "recorded active aliases require reconciliation"
+    return 0
+  fi
+  active_alias_transaction links "$release_sha" "${rollback_contract_previous_sha:-}" || die "active-alias publication requires reconciliation"
+  verify_active_release "$release_sha" || die "runtime changed before the durable activation marker"
+  active_alias_transaction marker "$release_sha" "${rollback_contract_previous_sha:-}" || die "durable active-alias marker did not converge"
   complete_rollback_state_contract "$release_sha" ||
     die "could not complete rollback state contract for activated release $release_sha"
 }
@@ -1207,6 +1596,8 @@ consume_approval() {
   release_is_approved "$release_sha" || die "exact-SHA approval disappeared before activation"
   mv "$approval" "$consumed"
   chmod 0400 "$consumed"
+  active_alias_transaction consumed "$release_sha" ||
+    die "original approval consumption requires reconciliation before activation"
 }
 
 require_activation_disk_headroom() {
@@ -1273,7 +1664,8 @@ persist_rollback_state_contract() {
   if [[ -e "$target" ]]; then
     rollback_state_contract_matches \
       "$target" "$candidate_sha" "$previous_sha" "$path_state" "$deploy_state" \
-      "$contract_mode" "$compose_sha" "$env_sha" "$materials_sha"
+      "$contract_mode" "$compose_sha" "$env_sha" "$materials_sha" || return 1
+    active_alias_transaction sync-contract "$candidate_sha"
     return
   fi
   umask 077
@@ -1289,6 +1681,7 @@ persist_rollback_state_contract() {
   } > "$incoming"
   chmod 0400 "$incoming"
   mv "$incoming" "$target"
+  active_alias_transaction sync-contract "$candidate_sha"
 }
 
 load_rollback_state_contract() {
@@ -1334,6 +1727,7 @@ complete_rollback_state_contract() {
     sequence=$((sequence + 1))
   done
   mv "$pending" "$completed" || return 1
+  active_alias_transaction sync || return 1
   if [[ "$pending_approved_release_sha" == "$candidate_sha" ]]; then
     pending_approved_release_sha=""
   fi
@@ -1437,6 +1831,174 @@ capture_materials_operational_state() {
   rollback_contract_deploy_webhook_state="$deploy_state"
 }
 
+# The materials runtime is installed into fixed system paths, outside any release
+# directory, so rolling the containers back does not undo it. materials-runtime/
+# install.sh copies each target it is about to overwrite into this root first,
+# and refuses to continue unless the copy is root-owned, so the root holds
+# exactly the files the candidate replaced -- including when the install died
+# partway through its target list. An empty root means it replaced nothing; a
+# root that is not there at all means something removed it, because the watcher
+# creates it before the helper runs.
+#
+# Reading that record rather than snapshotting the paths ourselves keeps the two
+# in step: the record is written from install.sh's own target list, at the moment
+# each target is replaced, so it describes what was actually replaced rather than
+# what a second copy of that list here would guess. install.sh keeps a target's
+# first backup and skips it afterwards, so a record left by an earlier activation
+# of the same SHA would describe a different previous release; the record is
+# cleared before the helper runs for exactly that reason.
+#
+# This does trust the candidate's own helper to have written the record. That
+# widens nothing: the watcher already runs that helper, and that install.sh, as
+# root. Reading data written by code it has already executed adds no new trust.
+materials_runtime_backup_root() {
+  printf '%s/runtime-backups/%s\n' "$materials_root" "$1"
+}
+
+# The three trees install.sh installs into. It writes two others: the record
+# root itself, which is not an install target, and /etc/henukit-deploy, which
+# this unit's ReadWritePaths deliberately withhold. A record naming anything
+# else is one this watcher cannot replay, so it fails the rollback rather than
+# being quietly skipped.
+materials_runtime_target_is_restorable() {
+  local target="$1"
+  # A record is built from install.sh's own target paths, so a traversal
+  # component can only mean the record was tampered with.
+  case "$target" in
+    */../* | */..) return 1 ;;
+  esac
+  case "$target" in
+    /usr/local/bin/henukit-* | /usr/local/libexec/henukit/* | /etc/systemd/system/henukit-*) ;;
+    *) return 1 ;;
+  esac
+  [[ ! -d "$materials_runtime_prefix$target" ]]
+}
+
+# Clear whatever an earlier attempt at this SHA left behind and create the root
+# the helper will fill. install.sh keeps a target's first backup and skips it
+# afterwards, so a record carried over from an earlier attempt would describe
+# whatever release preceded that one. Creating it here rather than letting
+# install.sh create it is what makes a missing record meaningful: every
+# persisted normal contract has one, so its absence at rollback time means it
+# was removed, not that the install never got that far.
+reset_materials_runtime_record() {
+  local root
+  root="$(materials_runtime_backup_root "$1")"
+  rm -rf -- "$root" || return 1
+  # -m applies to the leaf only, so the shared parent is created explicitly
+  # rather than being left at whatever the default mode gives it.
+  install -d -m 0700 "$(dirname "$root")" || return 1
+  install -d -m 0700 "$root" || return 1
+  # Checked here rather than at rollback time: trusted_root_parent_chain dies,
+  # and dying partway through a rollback would skip both the staging cleanup and
+  # the caller's report of why the rollback failed. It runs after the directory
+  # exists, because the chain it walks includes the parent just created.
+  trusted_root_parent_chain "$root" "materials runtime record"
+}
+
+# Put back whatever the candidate's runtime install overwrote. An empty record
+# is the normal outcome for a release that overwrote nothing; a record that is
+# missing, untrusted, or cannot be replayed fails the rollback.
+restore_materials_runtime_backup() {
+  local candidate_sha="$1"
+  local root listing mode backup target destination staged
+  local -a backups=() staged_paths=() destinations=()
+  root="$(materials_runtime_backup_root "$candidate_sha")"
+  if [[ ! -e "$root" && ! -L "$root" ]]; then
+    log "materials runtime record $root is missing; it is created before the release helper runs"
+    return 1
+  fi
+  [[ -d "$root" && ! -L "$root" ]] ||
+    { log "materials runtime record $root is not a directory"; return 1; }
+  [[ "$(file_owner "$root")" == "0" ]] ||
+    { log "materials runtime record $root is not owned by root"; return 1; }
+  mode="$(file_mode "$root")"
+  [[ "$mode" =~ ^[0-7]{3,4}$ ]] ||
+    { log "could not determine the mode of materials runtime record $root"; return 1; }
+  (( (8#$mode & 8#022) == 0 )) ||
+    { log "materials runtime record $root is group- or world-writable"; return 1; }
+
+  # Everything the record holds, directories included, so that a subdirectory
+  # anyone could write to is refused rather than trusted implicitly. The listing
+  # goes through a file in the watcher's own state, because a pipeline or process
+  # substitution would hide find's exit status, and because a sibling of the
+  # record root would outlive a kill and litter the directory the runbook sends
+  # operators into. Sorted so the order a partial restore stops at is the same
+  # every time.
+  listing="$state_root/materials-restore-list.$$"
+  rm -f -- "$listing" || return 1
+  if ! find "$root" -mindepth 1 -print0 > "$listing" || ! LC_ALL=C sort -z -o "$listing" "$listing"; then
+    log "materials runtime record $root could not be listed"
+    rm -f -- "$listing"
+    return 1
+  fi
+  while IFS= read -r -d '' backup; do
+    materials_record_entry_is_trusted "$backup" ||
+      { log "materials runtime record entry $backup is not a trusted root-owned path"
+        rm -f -- "$listing"; return 1; }
+    [[ -d "$backup" ]] || backups+=("$backup")
+  done < "$listing"
+  rm -f -- "$listing" || return 1
+
+  # Staged in full before anything is replaced, so a record that cannot be
+  # replayed leaves the host as it was rather than half rolled back.
+  local index=0
+  while ((index < ${#backups[@]})); do
+    backup="${backups[index]}"
+    index=$((index + 1))
+    [[ -f "$backup" && -r "$backup" && ! -L "$backup" ]] ||
+      { log "materials runtime record $backup is not a regular readable file"
+        clear_materials_runtime_staging "${staged_paths[@]+"${staged_paths[@]}"}"; return 1; }
+    target="${backup#"$root"}"
+    materials_runtime_target_is_restorable "$target" ||
+      { log "materials runtime record names $target, which this unit may not write"
+        clear_materials_runtime_staging "${staged_paths[@]+"${staged_paths[@]}"}"; return 1; }
+    destination="$materials_runtime_prefix$target"
+    # A sibling, so the rename below is atomic, and dot-prefixed to stay in the
+    # namespace install.sh uses for its own temporaries and cleans up.
+    staged="$(dirname "$destination")/.henukit-rollback-$(basename "$destination")"
+    if ! { rm -f -- "$staged" && cp -a -- "$backup" "$staged"; }; then
+      log "could not stage $target from the materials runtime record"
+      clear_materials_runtime_staging "${staged_paths[@]+"${staged_paths[@]}"}" "$staged"
+      return 1
+    fi
+    staged_paths+=("$staged")
+    destinations+=("$destination")
+  done
+
+  # Past this point the host is being changed. A rename that fails leaves it
+  # partly restored -- there is nothing better to do than say so loudly -- but
+  # the staging that never landed is still cleaned up.
+  index=0
+  while ((index < ${#staged_paths[@]})); do
+    if ! mv -f -- "${staged_paths[index]}" "${destinations[index]}"; then
+      log "could not put ${destinations[index]} back; the materials runtime is partly restored"
+      clear_materials_runtime_staging "${staged_paths[@]:index}"
+      return 1
+    fi
+    index=$((index + 1))
+  done
+  log "restored ${#destinations[@]} materials runtime file(s) overwritten by release $candidate_sha"
+}
+
+# Owner and mode only. The record root's own parent chain was checked when the
+# record was created, and every entry here is below it.
+materials_record_entry_is_trusted() {
+  local path="$1" mode
+  [[ ! -L "$path" ]] || return 1
+  [[ "$(file_owner "$path")" == "0" ]] || return 1
+  mode="$(file_mode "$path")" || return 1
+  [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+  (( (8#$mode & 8#022) == 0 ))
+}
+
+clear_materials_runtime_staging() {
+  local staged
+  for staged in "$@"; do
+    rm -f -- "$staged" || true
+  done
+}
+
 materials_manifest_is_valid() {
   local materials_dir="$1"
   (
@@ -1461,7 +2023,13 @@ rollback_contract_is_ready() {
   [[ "$(tr -d '[:space:]' < "$previous_dir/RELEASE_SHA")" == "$previous_sha" ]] || return 1
   materials_manifest_is_valid "$previous_dir/materials-runtime" || return 1
   materials_manifest_is_valid "$candidate_dir/materials-runtime" || return 1
-  cmp --silent "$previous_materials" "$candidate_materials" || return 1
+  # A candidate whose materials runtime differs from the previous release used to
+  # be refused here, because rolling the containers back would have stranded its
+  # tooling on the host. rollback_release now puts that tooling back, so the
+  # difference is no longer a reason to refuse. Nothing about the backup can be
+  # checked at this point: the contract is captured before the release is
+  # activated, and the record does not fill up until the install runs.
+  return 0
 }
 
 capture_rollback_contract() {
@@ -1469,6 +2037,7 @@ capture_rollback_contract() {
   local candidate_sha="$2"
   local previous_dir="$release_root/$previous_sha"
   rollback_contract_is_ready "$previous_sha" "$candidate_sha" || return 1
+  reset_materials_runtime_record "$candidate_sha" || return 1
   capture_materials_operational_state || return 1
   rollback_contract_previous_sha="$previous_sha"
   rollback_contract_candidate_sha="$candidate_sha"
@@ -1484,7 +2053,20 @@ capture_rollback_contract() {
     "$rollback_contract_materials_path_state" "$rollback_contract_deploy_webhook_state" \
     normal \
     "$rollback_contract_compose_sha" "$rollback_contract_env_sha" \
-    "$rollback_contract_materials_sha"
+    "$rollback_contract_materials_sha" || return 1
+  active_alias_transaction prepare "$candidate_sha" "$previous_sha"
+}
+
+notice_url_transaction() {
+  local action="$1" sha="$2"
+  trusted_root_file "$notice_url_helper" "Notice URL transaction helper"
+  trusted_root_parent_chain "$notice_url_helper" "Notice URL transaction helper"
+  local args=(--mode "$action" --sha "$sha" --env-file "$env_file" --state-root "$state_root"
+    --release-root "$release_root" --inner "$compatibility_release_link" --outer "$current_release_link"
+    --source-lock "$source_deploy_lock" --plan "$notice_url_plan")
+  [[ "$action" != "stage" ]] || args+=(--baseline-env "$rollback_env_file")
+  [[ -z "$notice_url_evidence" ]] || args+=(--evidence "$notice_url_evidence")
+  python3 -I "$notice_url_helper" "${args[@]}"
 }
 
 degraded_rollback_contract_is_ready() {
@@ -1528,7 +2110,8 @@ capture_degraded_rollback_contract() {
     "$rollback_contract_materials_path_state" "$rollback_contract_deploy_webhook_state" \
     degraded \
     "$rollback_contract_compose_sha" "$rollback_contract_env_sha" \
-    "$rollback_contract_materials_sha"
+    "$rollback_contract_materials_sha" || return 1
+  active_alias_transaction prepare "$candidate_sha" "$previous_sha"
 }
 
 rollback_release() {
@@ -1548,9 +2131,17 @@ rollback_release() {
   [[ "$(sha256sum "$previous_compose" | awk '{print $1}')" == "$rollback_contract_compose_sha" ]] || return 1
   [[ "$(sha256sum "$rollback_env_file" | awk '{print $1}')" == "$rollback_contract_env_sha" ]] || return 1
   [[ "$(sha256sum "$previous_dir/materials-runtime/SHA256SUMS" | awk '{print $1}')" == "$rollback_contract_materials_sha" ]] || return 1
+  # The release helper installs the materials runtime before it swaps the
+  # containers, so a failure that leaves the previous release running still
+  # leaves the candidate's tooling on the host. Both paths below therefore undo
+  # it -- but each one only after its own container work, never in front of it:
+  # a runtime that will not go back is a worse outcome than a stale runtime, and
+  # far worse than images that were never rolled back at all.
   if verify_active_release "$previous_sha"; then
+    restore_materials_runtime_backup "$candidate_sha" || return 1
     restore_materials_control_plane || return 1
-    log "release $previous_sha remained active; rollback needs no runtime replacement"
+    active_alias_transaction restore "$candidate_sha" "$previous_sha" || return 1
+    log "release $previous_sha remained active; rollback needs no container replacement"
     return 0
   fi
   log "rolling back to release $previous_sha"
@@ -1562,8 +2153,10 @@ rollback_release() {
   rollback_compose=(docker compose --env-file "$rollback_env_file" -f "$previous_compose")
   "${rollback_compose[@]}" config --quiet || return 1
   "${rollback_compose[@]}" up -d --remove-orphans || return 1
+  restore_materials_runtime_backup "$candidate_sha" || return 1
   restore_materials_control_plane || return 1
-  wait_for_active_release "$previous_sha"
+  wait_for_active_release "$previous_sha" || return 1
+  active_alias_transaction restore "$candidate_sha" "$previous_sha"
 }
 
 rollback_release_is_ready() {
@@ -1644,6 +2237,8 @@ restore_degraded_baseline() {
   [[ -x "$previous_helper" ]] || return 1
   log "restoring known degraded baseline $previous_sha"
   "$previous_helper" "$previous_dir" "$rollback_env_file" || return 1
+  degraded_baseline_images_match "$previous_sha" || return 1
+  active_alias_transaction restore-aliases "$rollback_contract_candidate_sha" "$previous_sha" || return 1
   degraded_baseline_matches "$previous_sha"
 }
 
@@ -1800,6 +2395,11 @@ deploy_release() {
     previous_sha="$(current_release_sha 2>/dev/null || true)"
     rollback_release_is_ready "$previous_sha" ||
       die "no healthy fixed-SHA rollback release is ready; refusing production activation"
+    # Original activator has already made its private full-env backup. Keep the
+    # single ordinary URL preimage independently before binding normal rollback.
+    if [[ -n "$notice_url_plan" ]]; then
+      notice_url_transaction stage "$release_sha" || die "Notice URL stage requires reconciliation"
+    fi
     capture_rollback_contract "$previous_sha" "$release_sha" ||
       die "candidate and previous releases do not satisfy the exact rollback contract; refusing production activation"
   fi
@@ -1860,6 +2460,13 @@ deploy_release() {
     ensure_degraded_recovery_audit "$release_sha" "$previous_sha" activated activated
   fi
   record_activation "$release_sha"
+  if [[ -n "$notice_url_plan" ]]; then
+    # Activation is already committed. Returning failure here would make the
+    # outer activator restore its temporary whole-env copy underneath the new
+    # healthy containers. Keep this independent receipt pending for reconciliation.
+    notice_url_transaction health "$release_sha" ||
+      log "release active; Notice URL receipt requires explicit reconciliation before business acceptance"
+  fi
   log "release $release_sha activated and deterministic smoke checks passed; manual acceptance remains"
 }
 
@@ -1883,13 +2490,16 @@ reconcile_pending_rollback_contract() {
     activation_record="$(tr -d '[:space:]' < "$state_root/last-activated-sha")"
   fi
   if [[ "$activation_record" == "$candidate_sha" ]]; then
-    complete_rollback_state_contract "$candidate_sha" ||
-      die "activated release has an incomplete rollback contract"
+    load_rollback_state_contract "$candidate_sha" ||
+      die "activated release has an invalid pending rollback contract"
+    record_activation "$candidate_sha"
     rollback_reconciliation_handled="1"
     return 0
   fi
-  if release_is_approved "$candidate_sha"; then
-    # The exact approval still exists, so activation has not consumed it yet.
+  if release_is_approved "$candidate_sha" &&
+     active_alias_transaction unconsumed "$candidate_sha" >/dev/null 2>&1; then
+    # Resume only the exact original approval inode before consumption. A new
+    # same-SHA approval cannot replay an interrupted migration/helper attempt.
     pending_approved_release_sha="$candidate_sha"
     return 0
   fi
@@ -1949,6 +2559,10 @@ reconcile_pending_rollback_contract() {
 
 check_once() {
   local run_row run_id run_attempt release_sha run_status run_conclusion run_url branch_head
+  if [[ -e "$state_root/scoped-food-release" || -L "$state_root/scoped-food-release" ]]; then
+    log "scoped Food release is recorded; full activation is paused until its explicit rollback"
+    return
+  fi
   reconcile_pending_rollback_contract
   [[ "$rollback_reconciliation_handled" == "0" ]] || return 0
   run_row="$(
@@ -1968,6 +2582,10 @@ check_once() {
   IFS=$'\t' read -r run_id run_attempt release_sha run_status run_conclusion run_url <<<"$run_row"
   [[ "$run_id" =~ ^[0-9]+$ ]] || die "GitHub returned an invalid workflow run id"
   [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]] || die "GitHub returned an invalid workflow run attempt"
+  if [[ -n "${HENUKIT_EXPECTED_ACTIONS_IDENTITY:-}" &&
+        "$HENUKIT_EXPECTED_ACTIONS_IDENTITY" != "actions:${run_id}:${run_attempt}" ]]; then
+    die "release Actions identity differs from the automatic authorization"
+  fi
   if [[ "$run_status" != "completed" || "$run_conclusion" != "success" ]]; then
     log "latest $branch workflow run $run_id is not successfully completed; refusing stale artifacts"
     return
@@ -1983,6 +2601,8 @@ check_once() {
 
 check_local_artifacts() {
   local branch_head
+  [[ ! -e "$state_root/scoped-food-release" && ! -L "$state_root/scoped-food-release" ]] ||
+    die "scoped Food release must be rolled back before full activation"
   reconcile_pending_rollback_contract
   [[ "$rollback_reconciliation_handled" == "0" ]] || return 0
   branch_head="$(github_branch_head)"
@@ -2030,6 +2650,26 @@ acknowledge_quiesce() {
   chmod 0600 "$incoming"
   mv "$incoming" "$quiesced_file"
 }
+
+source_deploy_identity="$(active_alias_transaction source)" || die "original source coordination is unavailable"
+exec 6<"$state_root"
+flock -n 6 || die "baseline adoption holds the release state lock"
+exec 7<"$source_deploy_lock"
+flock -n 7 || die "original source deployment holds its protocol lock"
+active_alias_transaction locks || die "inherited release coordination changed"
+
+if [[ "$mode" == "--notice-url" ]]; then
+  # Only the accepted fixed runtime and this one ordinary key are reconciled.
+  # Do not invoke verify_active_release: its legacy full smoke includes POSTs.
+  notice_active_sha="$(tr -d '\r\n' < "$state_root/last-activated-sha")"
+  [[ "$notice_active_sha" =~ ^[0-9a-f]{40}$ ]] || die "Notice URL requires an accepted active release marker"
+  active_alias_transaction check "$notice_active_sha" || die "active aliases need original owner reconciliation"
+  if [[ "$notice_url_action" == "apply" ]]; then
+    [[ "$(github_branch_head)" == "$notice_url_sha" ]] || die "Notice URL target is no longer current main"
+  fi
+  notice_url_transaction "$notice_url_action" "$notice_url_sha"
+  exit 0
+fi
 
 if [[ "$mode" == "--local-artifacts" ]]; then
   check_local_artifacts

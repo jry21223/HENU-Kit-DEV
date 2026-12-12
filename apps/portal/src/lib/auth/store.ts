@@ -11,10 +11,10 @@ import {
   hasGateway,
   logout as apiLogout,
   mockAllowed,
+  onCachedSessionCleared,
   redirectToLogin,
 } from "@/lib/api/client";
 import { requireGateway } from "@/lib/api/env";
-import { initAllGateways } from "@/lib/gateway-init";
 import { publicDisplayName } from "./display-name";
 
 export interface AuthUser {
@@ -44,9 +44,7 @@ function init() {
   if (initialized || typeof window === "undefined") return;
   initialized = true;
 
-  // Always warm product gateways on client boot (independent of login).
-  void initAllGateways();
-
+  // 只恢复会话；各模块数据由对应页面进入时自己加载，这里不预取（#546）。
   if (hasGateway || requireGateway()) {
     // 真实 Gateway 模式：只认 session；失败即未登录
     fetchSession()
@@ -111,11 +109,6 @@ function uidOf(name: string) {
   return String(20260000 + h);
 }
 
-/** Mock 登录是否可用（UI 可据此隐藏演示码 / 本地登录表单） */
-export function isMockAuthEnabled(): boolean {
-  return mockAllowed && !hasGateway && !requireGateway();
-}
-
 export const authStore = {
   subscribe(listener: () => void) {
     listeners.add(listener);
@@ -164,3 +157,7 @@ export const authStore = {
     setUser(null);
   },
 };
+
+onCachedSessionCleared(() => {
+  setUser(null);
+});

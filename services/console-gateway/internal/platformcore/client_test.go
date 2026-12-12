@@ -54,7 +54,7 @@ func TestClientSignsExchangeAndNeverPlacesTokenInURL(t *testing.T) {
 }
 
 func TestAuthorizationStatusMapping(t *testing.T) {
-	for status, want := range map[int]error{http.StatusUnauthorized: ErrUnauthorized, http.StatusForbidden: ErrForbidden, http.StatusConflict: ErrConflict} {
+	for status, want := range map[int]error{http.StatusUnauthorized: ErrAuthorizationUnknown, http.StatusForbidden: ErrForbidden, http.StatusConflict: ErrConflict} {
 		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(status) }))
 		client, err := New(server.URL, "console-gateway", "secret-with-enough-entropy-at-least-32", "active-key", server.Client())
 		if err != nil {
@@ -191,5 +191,72 @@ func TestAccountLookupMapsPlatformCoreErrorsWithoutEchoingTheEmail(t *testing.T)
 	}
 	if _, err := client.AccountLookup(t.Context(), "exchange_token_with_at_least_32_characters", []byte(`{"email":"absent@stu.henu.edu.cn"}`)); err == nil || strings.Contains(err.Error(), "absent@") {
 		t.Fatalf("lookup error=%v, want a non-echoing transport error", err)
+	}
+}
+
+func TestCheckQuizcraftUsesExactPermissionAndBankScope(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body struct {
+			Session    string            `json:"session_exchange_token"`
+			Permission string            `json:"permission_code"`
+			Scope      map[string]string `json:"scope"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Session != "console-session-test-token-at-least-32" || body.Permission != "quizcraft.workshop.write" || body.Scope["product_code"] != "quizcraft" {
+			t.Errorf("incorrect authorization subject")
+		}
+		if calls == 1 && body.Scope["kind"] != "product" {
+			t.Errorf("create not product-scoped")
+		}
+		if calls == 2 && (body.Scope["kind"] != "resource" || body.Scope["resource_type"] != "bank" || body.Scope["resource_id"] != "171f1c6f-7b10-4c92-91a2-b39bf5af5302") {
+			t.Errorf("bank not resource-scoped")
+		}
+		w.WriteHeader(200)
+	}))
+	defer server.Close()
+	client, err := New(server.URL, "console-gateway", "console-platform-secret-at-least-32-bytes", "console-key", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bank := range []string{"", "171f1c6f-7b10-4c92-91a2-b39bf5af5302"} {
+		if err = client.CheckQuizcraft(t.Context(), "console-session-test-token-at-least-32", "quizcraft.workshop.write", bank); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = client.CheckQuizcraft(t.Context(), "console-session-test-token-at-least-32", "quizcraft.workshop.admin", ""); err != ErrInvalid {
+		t.Fatal("unbounded permission accepted")
+	}
+	if calls != 2 {
+		t.Fatal("invalid permission reached Platform")
+	}
+}
+
+func TestUserIdentitiesAllowsMembershipWrite(t *testing.T) {
+	const userID = "171f1c6f-7b10-4c92-91a2-b39bf5af5302"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Permission string   `json:"permission_code"`
+			IDs        []string `json:"user_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.URL.Path != "/api/v1/console-user-identities/resolutions" ||
+			body.Permission != "account.membership.write" || len(body.IDs) != 1 || body.IDs[0] != userID {
+			t.Errorf("unexpected identity request: %s %+v %v", r.URL.Path, body, err)
+		}
+		_, _ = io.WriteString(w, `{"data":{"identities":[]}}`)
+	}))
+	defer server.Close()
+	client, err := New(server.URL, "console-gateway", "test-console-client-secret-with-entropy", "active-key", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.UserIdentities(t.Context(), "exchange_token_with_at_least_32_characters", "account.membership.write", []string{userID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.UserIdentities(t.Context(), "exchange_token_with_at_least_32_characters", "account.points.adjust", []string{userID}); err != ErrInvalid {
+		t.Fatalf("unrelated permission: got %v, want ErrInvalid", err)
 	}
 }

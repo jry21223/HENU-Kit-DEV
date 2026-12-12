@@ -97,17 +97,18 @@ for (const viewport of [
 
     await expect(page.getByRole("heading", { name: "我的投稿" })).toBeVisible();
     await expect(page.getByRole("link", { name: "我的投稿" })).toBeVisible();
-    await expect(page.getByRole("link", { name: /西门鸡腿饭/ })).toBeVisible();
-    await expect(page.getByRole("link", { name: /鼓楼灌汤包/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: "西门鸡腿饭", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "编辑投稿：西门鸡腿饭" })).toHaveAttribute("href", `/food/post/${postID}/edit`);
+    expect((await page.getByRole("link", { name: "西门鸡腿饭", exact: true }).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await expect(page.getByRole("link", { name: "鼓楼灌汤包", exact: true })).toBeVisible();
     await expect(page.getByText("NPC", { exact: true })).toBeVisible();
     await expect(page.getByText("夯", { exact: true })).toBeVisible();
     await expect(page.getByText(/金明校区/)).toBeVisible();
     await expect(page.getByText(/明伦校区/)).toBeVisible();
     await expect(page.getByText(/发布于/).first()).toBeVisible();
     await expect(page.getByText(FOREIGN_POST_TITLE)).toHaveCount(0);
-    // 全局预热（initAllGateways → initFoodGateway）会拉取公共 food 列表，
-    // 这是首屏数据预热的既有设计；本测试只保证公共内容不混入“我的投稿”。
-    expect(publicListRequests).toBeGreaterThanOrEqual(0);
+    // 根布局不再预取各模块数据（#546）：“我的投稿”只读自己的投稿，不请求公共美食列表。
+    expect(publicListRequests).toBe(0);
     await expect(page.getByText(/待审核|审核中|审核队列/)).toHaveCount(0);
   });
 
@@ -140,7 +141,7 @@ for (const viewport of [
 
     await page.goto("/account/posts", { waitUntil: "domcontentloaded" });
 
-    const row = page.getByRole("link", { name: /西门鸡腿饭/ });
+    const row = page.getByRole("link", { name: "西门鸡腿饭", exact: true });
     await expect(row).toHaveAttribute("href", `/food/post/${postID}`);
     await row.click();
     await expect(page).toHaveURL(new RegExp(`/food/post/${postID}$`));

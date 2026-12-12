@@ -25,10 +25,11 @@ const (
 	UpdatePlatformOperationAccessRoute        = "/api/v1/platform-operations/users/{user_id}/access-updates"
 	PlatformOperationStatusRoute              = "/api/v1/platform-operations/operations/{operation}"
 	PlatformOperationsAccountLookupRoute      = "/api/v1/platform-operations/account-lookups"
+	PlatformOperationsAccountSearchRoute      = "/api/v1/platform-operations/accounts/search"
 	ConsoleUserIdentityResolutionRoute        = "/api/v1/console-user-identities/resolutions"
 	PlatformOperationsMembershipAccountsRoute = "/api/v1/platform-operations/membership-accounts/search"
 	DisplayNamesRoute                         = "/api/v1/users/display-names"
-	SourceSHA256                              = "6fb00997dd318fb5445a03af4001c2286d4d23438349f2484095897ff70fa78d"
+	SourceSHA256                              = "8ccd83245dd5647140c261b5e56fb72d304da7b49517b1d5ec4d755455ecd256"
 )
 
 const SessionExchangeTokenHeader = "X-Session-Exchange-Token"

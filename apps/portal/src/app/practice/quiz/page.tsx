@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type TouchEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
   createPracticeFeedback,
@@ -32,36 +33,30 @@ import { useIdempotencyKey } from "@/lib/practice/use-idempotency-key";
 import { usePageEnter } from "@/components/practice/transition/use-page-enter";
 import TransitionLink from "@/components/practice/transition/transition-link";
 import { gsap, REDUCED_MOTION } from "@/lib/gsap";
+import QuestionMarkdown from "@/components/practice/question-markdown";
+import {
+  QuizDesktopAnswerSheet,
+  QuizMobileAnswerSheetDialog,
+} from "@/components/practice/quiz-answer-sheet";
+import { QuizFeedbackPanel } from "@/components/practice/quiz-feedback-panel";
+import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
+import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
+
+// The pager owns Swiper's CSS; catalog prefetch and setup do not need it.
+const QuestionPager = dynamic(() => import("@/components/practice/question-pager"), {
+  ssr: false,
+  loading: () => <LoadingBlock label="加载题目" />,
+});
 
 const OPTION_LABEL = ["A", "B", "C", "D", "E", "F", "G", "H"];
 // Match the canonical UUID text form accepted by Gateway and QuizCraft Core;
 // do not unnecessarily reject a newer UUID version issued by a real bank.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SWIPE_DISTANCE = 56;
-const SWIPE_INTENT_DISTANCE = 12;
-const SWIPE_HORIZONTAL_RATIO = 1.25;
-
-const FEEDBACK_CATEGORIES: Array<{ value: PracticeFeedbackCategory; label: string }> = [
-  { value: "wrong_answer", label: "答案有误" },
-  { value: "ambiguous", label: "表述歧义" },
-  { value: "typo", label: "错别字" },
-  { value: "outdated", label: "内容过时" },
-  { value: "other", label: "其他" },
-];
-
-const FEEDBACK_STATUS_LABEL: Record<PortalPracticeFeedbackStatusResponse["data"]["status"], string> = {
-  pending: "已受理",
-  in_progress: "处理中",
-  blocked: "暂时受阻",
-  resolved: "已解决",
-  archived: "已归档",
-};
 
 type LoadState = "loading" | "setup" | "ready" | "empty" | "missing-selection" | "error" | "finished";
 type AnswerResult = PortalPracticeAnswerResponse["data"];
 type PracticeSetup = { bankID: string; bankVersionID: string };
-type SwipeStart = { x: number; y: number; deltaX: number; horizontal: boolean };
 
 function fmtTime(sec: number) {
   const m = Math.floor(sec / 60);
@@ -138,9 +133,35 @@ function hasAnswer(question: PortalPracticeQuestion, value: unknown) {
   return typeof value === "number";
 }
 
-function optionIsExpected(expected: unknown, option: string, index: number): boolean {
-  if (Array.isArray(expected)) return expected.some((item) => optionIsExpected(item, option, index));
-  return expected === index || expected === option;
+// Post-score look of one option. Colour is never the only signal: every
+// non-neutral state also carries a glyph or text label (see OptionFeedbackMark).
+const OPTION_FEEDBACK_CLASS: Record<OptionFeedbackState, string> = {
+  correct: "border-ink bg-ink text-paper",
+  wrong: "border-accent bg-accent text-ink",
+  // Inset ring doubles the outline without growing the box when the result lands.
+  missed: "border-ink bg-paper text-ink ring-1 ring-inset ring-ink",
+  neutral: "border-line text-ink/60",
+};
+
+function OptionFeedbackMark({ state }: { state: OptionFeedbackState }) {
+  if (state === "correct") {
+    return (
+      <span className="font-mono text-xs">
+        <span aria-hidden="true">✓</span>
+        <span className="sr-only">你的选择，正确</span>
+      </span>
+    );
+  }
+  if (state === "wrong") {
+    return (
+      <span className="font-mono text-xs">
+        <span aria-hidden="true">✗</span>
+        <span className="sr-only">你的选择，错误</span>
+      </span>
+    );
+  }
+  if (state === "missed") return <span className="font-mono text-xs">正确答案</span>;
+  return null;
 }
 
 function expectedAnswerText(expected: unknown, question: PortalPracticeQuestion) {
@@ -153,7 +174,7 @@ function expectedAnswerText(expected: unknown, question: PortalPracticeQuestion)
     try {
       return JSON.stringify(value);
     } catch {
-      return "服务端已返回答案";
+      return "暂时无法显示";
     }
   };
   return Array.isArray(expected) ? expected.map(textFor).join("、") : textFor(expected);
@@ -164,14 +185,14 @@ function questionTypeLabel(type: PortalPracticeQuestion["type"]) {
 }
 
 function isInteractiveTarget(target: EventTarget | null) {
-  return target instanceof Element && target.closest("button, input, textarea, select, a, [contenteditable='true']") !== null;
+  return target instanceof Element && target.closest("button, input, textarea, select, a, [contenteditable='true'], [data-no-question-swipe]") !== null;
 }
 
 export default function QuizPage() {
   const router = useRouter();
   const cardRef = usePageEnter<HTMLDivElement>("question");
   const explainRef = useRef<HTMLDivElement>(null);
-  const swipeStartRef = useRef<SwipeStart | null>(null);
+  const navigationFocusRef = useRef<string | null>(null);
   const idempotencyKeys = useRef<Record<string, string>>({});
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -196,6 +217,7 @@ export default function QuizPage() {
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState("");
   const [feedbackError, setFeedbackError] = useState("");
+  const feedbackRevision = useRef(0);
   const [feedbackID, setFeedbackID] = useState<string | null>(null);
   const [feedbackStatus, setFeedbackStatus] = useState<
     PortalPracticeFeedbackStatusResponse["data"]["status"] | null
@@ -234,7 +256,7 @@ export default function QuizPage() {
       const parsed = practiceSetupFromLocation();
       if (!parsed.setup) {
         if (!cancelled) {
-          setLoadError(parsed.error ?? "未选择真实题库。");
+          setLoadError(parsed.error ?? "请先从题库目录选择一组练习后开始。");
           setLoadState("missing-selection");
         }
         return;
@@ -295,7 +317,6 @@ export default function QuizPage() {
   const result = currentKey ? answers[currentKey] : undefined;
   const answerLocked = currentKey !== "" && Object.hasOwn(lockedDrafts, currentKey);
   const selected = currentKey ? (answerLocked ? lockedDrafts[currentKey] : drafts[currentKey]) : undefined;
-  const answerError = currentKey ? answerErrors[currentKey] ?? null : null;
   const correctCount = Object.values(answers).filter((item) => item.correct).length;
   const answeredCount = Object.keys(answers).length;
 
@@ -309,17 +330,40 @@ export default function QuizPage() {
     }
   };
 
+  const resetFeedback = useCallback(() => {
+    feedbackRevision.current += 1;
+    setFeedbackOpen(false);
+    setFeedbackCategory("other");
+    setFeedbackDetail("");
+    setFeedbackSubmitting(false);
+    setFeedbackMessage("");
+    setFeedbackError("");
+    setFeedbackID(null);
+    setFeedbackStatus(null);
+  }, []);
+
   const goToQuestion = useCallback((nextIndex: number) => {
-    setIdx(nextIndex);
-    if (explainRef.current) gsap.set(explainRef.current, { height: 0 });
-    if (cardRef.current && !window.matchMedia(REDUCED_MOTION).matches) {
-      gsap.fromTo(
-        cardRef.current,
-        { x: 24, autoAlpha: 0 },
-        { x: 0, autoAlpha: 1, duration: 0.35, ease: "power2.out" }
-      );
+    if (submitting || nextIndex === idx || nextIndex < 0 || nextIndex >= questions.length) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && cardRef.current?.contains(focused)) {
+      navigationFocusRef.current = focused.getAttribute("aria-label") ?? "";
     }
-  }, [cardRef]);
+    resetFeedback();
+    setIdx(nextIndex);
+  }, [submitting, idx, questions.length, cardRef, resetFeedback]);
+
+  // A result belongs to its immutable question key. Restore the explanation
+  // after returning to a scored question; never hide a cached server result.
+  useEffect(() => {
+    if (explainRef.current) gsap.set(explainRef.current, { height: result ? "auto" : 0 });
+    const label = navigationFocusRef.current;
+    if (label !== null && cardRef.current) {
+      navigationFocusRef.current = null;
+      const button = label ? cardRef.current.querySelector<HTMLButtonElement>(`button[aria-label="${CSS.escape(label)}"]:not(:disabled)`) : null;
+      const target = button ?? cardRef.current.querySelector<HTMLElement>("[data-question-stem]");
+      target?.focus({ preventScroll: true });
+    }
+  }, [currentKey, result, cardRef]);
 
   useEffect(() => {
     if (loadState !== "ready") return;
@@ -336,43 +380,6 @@ export default function QuizPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [goToQuestion, idx, loadState, questions.length, submitting]);
-
-  const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
-    if (window.innerWidth > 768 || submitting || event.touches.length !== 1 || isInteractiveTarget(event.target)) {
-      swipeStartRef.current = null;
-      return;
-    }
-    const touch = event.touches[0];
-    swipeStartRef.current = { x: touch.clientX, y: touch.clientY, deltaX: 0, horizontal: false };
-  };
-
-  const handleTouchMove = (event: TouchEvent<HTMLDivElement>) => {
-    const start = swipeStartRef.current;
-    if (!start || event.touches.length !== 1) return;
-    const touch = event.touches[0];
-    const deltaX = touch.clientX - start.x;
-    const deltaY = touch.clientY - start.y;
-    const absX = Math.abs(deltaX);
-    const absY = Math.abs(deltaY);
-    if (absY >= SWIPE_INTENT_DISTANCE && absX <= absY * SWIPE_HORIZONTAL_RATIO) {
-      swipeStartRef.current = null;
-      return;
-    }
-    if (!start.horizontal) {
-      if (absX < SWIPE_INTENT_DISTANCE || absX <= absY * SWIPE_HORIZONTAL_RATIO) return;
-      start.horizontal = true;
-    }
-    start.deltaX = deltaX;
-    event.preventDefault();
-  };
-
-  const handleTouchEnd = () => {
-    const start = swipeStartRef.current;
-    swipeStartRef.current = null;
-    if (!start?.horizontal || Math.abs(start.deltaX) < SWIPE_DISTANCE) return;
-    if (start.deltaX < 0 && idx < questions.length - 1) goToQuestion(idx + 1);
-    if (start.deltaX > 0 && idx > 0) goToQuestion(idx - 1);
-  };
 
   const setSelected = (value: unknown) => {
     if (!question || result || answerLocked) return;
@@ -423,27 +430,24 @@ export default function QuizPage() {
   };
 
   const refreshFeedbackStatus = async (id: string) => {
+    const revision = feedbackRevision.current;
     try {
       const response = await fetchPracticeFeedbackStatus(id);
-      setFeedbackStatus(response.data.status);
+      if (revision === feedbackRevision.current) setFeedbackStatus(response.data.status);
     } catch {
       // A later status read can still succeed; never block the accepted write.
     }
   };
 
-  const openFeedback = () => {
-    setFeedbackOpen(true);
-    setFeedbackError("");
-    setFeedbackMessage("");
-  };
-
   const submitFeedback = async () => {
+    if (feedbackSubmitting) return;
     const detail = feedbackDetail.trim();
     if (!detail) {
       setFeedbackError("请简单描述问题，方便题库维护者定位。");
       return;
     }
     if (!question || !session) return;
+    const revision = feedbackRevision.current;
     const currentKeyValue = questionKey(question);
     const idempotencyKey = idempotencyKeyFor(
       `feedback:${currentKeyValue}`,
@@ -462,11 +466,13 @@ export default function QuizPage() {
         detail,
       };
       const response = await createPracticeFeedback(input, idempotencyKey);
+      if (revision !== feedbackRevision.current) return;
       setFeedbackID(response.data.resource_id);
       setFeedbackDetail("");
       setFeedbackMessage("反馈已提交，感谢你的建议！");
       void refreshFeedbackStatus(response.data.resource_id);
     } catch (error) {
+      if (revision !== feedbackRevision.current) return;
       if (error instanceof PortalUnauthorizedError) {
         window.location.assign(
           `/account/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
@@ -475,11 +481,12 @@ export default function QuizPage() {
       }
       setFeedbackError(formatPortalError(error));
     } finally {
-      setFeedbackSubmitting(false);
+      if (revision === feedbackRevision.current) setFeedbackSubmitting(false);
     }
   };
 
   const resetSessionView = () => {
+    resetFeedback();
     setLoadError(null);
     setSession(null);
     setIdx(0);
@@ -503,7 +510,7 @@ export default function QuizPage() {
       return "当前组卷设置无效，请重新选择题数。";
     }
     if (selection.mode === "chapter" && !selection.chapterID) {
-      return "章节练习需要选择一个真实章节。";
+      return "章节练习需要先选择章节。";
     }
     const input: PortalPracticeSessionInput = {
       bank_id: setup.bankID,
@@ -584,58 +591,60 @@ export default function QuizPage() {
   if (loadState === "finished") {
     const accuracy = questions.length ? Math.round((correctCount / questions.length) * 100) : 0;
     return (
-      <main className="mx-auto max-w-3xl px-5 py-16 md:px-8">
-        <p data-enter className="font-mono text-xs tracking-[0.3em] text-ink/60">
-          <span className="text-accent">RESULT</span>
-          <span className="mx-2">/</span>
-          本组结算
-        </p>
-        <div data-enter className="mt-6 border border-ink p-8 md:p-12">
-          <p className="font-display text-7xl font-bold md:text-8xl">
-            {accuracy}
-            <span className="ml-2 font-mono text-base font-normal text-ink/50">%</span>
+      <main className="mx-auto max-w-site px-5 py-16 md:px-8">
+        <div className="max-w-3xl">
+          <p data-enter className="font-mono text-xs text-ink/60">
+            <span className="tracking-[0.3em] text-accent-text">RESULT</span>
+            <span className="mx-2">/</span>
+            本组结算
           </p>
-          <div className="mt-8 grid grid-cols-3 gap-4 border-t border-line pt-6 font-mono text-xs">
-            <div>
-              <p className="text-ink/40">正确率</p>
-              <p className="mt-1 text-xl">{accuracy}%</p>
-            </div>
-            <div>
-              <p className="text-ink/40">用时</p>
-              <p className="mt-1 text-xl">{fmtTime(elapsed)}</p>
-            </div>
-            <div>
-              <p className="text-ink/40">答对</p>
-              <p className="mt-1 text-xl">{correctCount}/{questions.length}</p>
-            </div>
-          </div>
-          <div className="mt-6 border-t border-line pt-6">
-            <p className="font-mono text-[10px] tracking-[0.25em] text-ink/40">薄弱章节</p>
-            {weakChapters.length ? (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {weakChapters.map((chapter) => (
-                  <span key={chapter} className="border border-accent px-2 py-1 font-mono text-xs text-accent">{chapter}</span>
-                ))}
+          <div data-enter className="mt-6 border border-ink p-8 md:p-12">
+            <p className="font-display text-7xl font-bold md:text-8xl">
+              {accuracy}
+              <span className="ml-2 font-mono text-base font-normal text-ink/60">%</span>
+            </p>
+            <div className="mt-8 grid grid-cols-3 gap-4 border-t border-line pt-6 font-mono text-xs">
+              <div>
+                <p className="text-ink/60">正确率</p>
+                <p className="mt-1 text-xl">{accuracy}%</p>
               </div>
-            ) : (
-              <p className="mt-2 font-mono text-xs text-ink/60">当前没有错误题目。</p>
-            )}
+              <div>
+                <p className="text-ink/60">用时</p>
+                <p className="mt-1 text-xl">{fmtTime(elapsed)}</p>
+              </div>
+              <div>
+                <p className="text-ink/60">答对</p>
+                <p className="mt-1 text-xl">{correctCount}/{questions.length}</p>
+              </div>
+            </div>
+            <div className="mt-6 border-t border-line pt-6">
+              <p className="font-mono text-xs text-ink/60">薄弱章节</p>
+              {weakChapters.length ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {weakChapters.map((chapter) => (
+                    <span key={chapter} className="border border-accent px-2 py-1 font-mono text-xs text-accent-text">{chapter}</span>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2 font-mono text-xs text-ink/60">当前没有错误题目。</p>
+              )}
+            </div>
           </div>
-        </div>
-        <div data-enter className="mt-8 flex flex-wrap gap-4">
-          <button
-            type="button"
-            onClick={startAnotherSession}
-            className="border border-ink bg-ink px-7 py-3.5 font-mono text-sm tracking-widest text-paper transition-colors hover:border-accent hover:bg-accent"
-          >
-            再来一组
-          </button>
-          <TransitionLink
-            href="/practice"
-            className="border border-ink/30 px-7 py-3.5 font-mono text-sm tracking-widest text-ink transition-colors hover:border-accent hover:text-accent"
-          >
-            返回题库目录 →
-          </TransitionLink>
+          <div data-enter className="mt-8 flex flex-wrap gap-4">
+            <button
+              type="button"
+              onClick={startAnotherSession}
+              className="border border-ink bg-ink px-7 py-3.5 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink"
+            >
+              再来一组
+            </button>
+            <TransitionLink
+              href="/practice"
+              className="border border-ink/30 px-7 py-3.5 font-mono text-sm text-ink transition-colors hover:border-accent hover:text-accent-text"
+            >
+              返回题库目录 →
+            </TransitionLink>
+          </div>
         </div>
       </main>
     );
@@ -643,20 +652,6 @@ export default function QuizPage() {
 
   const confirmed = result !== undefined;
   const favoriteSeedReady = !user || favoritesSeedSessionID === sessionID;
-  const isFavorited = !!(user && favorites?.has(question.question_id));
-  const favoriteLabel = !authReady
-    ? "收藏"
-    : !user
-      ? "登录后收藏"
-      : !favoriteSeedReady
-        ? "读取收藏中…"
-        : favoriteBusy
-        ? isFavorited
-          ? "取消收藏中…"
-          : "收藏中…"
-        : isFavorited
-          ? "已收藏 ✓"
-          : "收藏 +";
 
   const toggleFavorite = () => {
     if (!question || !session || favoriteBusy || !favoriteSeedReady) return;
@@ -695,36 +690,41 @@ export default function QuizPage() {
       .finally(() => setFavoriteBusy(false));
   };
 
-  const optionIndexes = Array.isArray(selected) ? selected.filter((value): value is number => typeof value === "number") : [];
-  const options = question.options ?? [];
-
-  return (
-    <main className="mx-auto max-w-6xl px-5 py-10 md:px-8">
-      <div data-block data-enter className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-4">
-        <p className="font-mono text-sm">第 <span className="text-accent">{idx + 1}</span> / {questions.length} 题</p>
-        <div className="h-1 min-w-32 flex-1 bg-ink/10">
-          <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${((idx + (confirmed ? 1 : 0)) / questions.length) * 100}%` }} />
-        </div>
-        <p className="font-mono text-xs tracking-widest text-ink/60">TIME {fmtTime(elapsed)}</p>
-        <p className="font-mono text-xs tracking-widest text-ink/60">已答 <span className="text-accent">{answeredCount}</span></p>
-        <p className="font-mono text-xs tracking-widest text-ink/60">连对 <span className={streak >= 3 ? "text-accent" : ""}>{streak}</span></p>
-      </div>
-
-      <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
-        <div data-block className="min-w-0 overflow-x-clip">
+  const renderQuestion = (position: number, active: boolean) => {
+    const question = questions[position];
+    const idx = position;
+    const currentKey = questionKey(question);
+    const result = answers[currentKey];
+    const confirmed = result !== undefined;
+    const answerLocked = Object.hasOwn(lockedDrafts, currentKey);
+    const selected = answerLocked ? lockedDrafts[currentKey] : drafts[currentKey];
+    const answerError = answerErrors[currentKey];
+    const options = question.options ?? [];
+    const optionIndexes = Array.isArray(selected) ? selected.filter((value): value is number => typeof value === "number") : [];
+    const isFavorited = !!(user && favorites?.has(question.question_id));
+    const favoriteLabel = !authReady
+      ? "收藏"
+      : !user
+        ? "登录后收藏"
+        : !favoriteSeedReady
+          ? "读取收藏中…"
+          : favoriteBusy
+          ? isFavorited
+            ? "取消收藏中…"
+            : "收藏中…"
+          : isFavorited
+            ? "已收藏 ✓"
+            : "收藏 +";
+    return (
           <div
-            ref={cardRef}
-            data-testid="practice-question-card"
-            onTouchStart={handleTouchStart}
-            onTouchMove={handleTouchMove}
-            onTouchEnd={handleTouchEnd}
-            onTouchCancel={() => { swipeStartRef.current = null; }}
-            className="touch-pan-y border border-ink bg-paper p-6 md:p-8"
+            ref={active ? cardRef : undefined}
+            data-testid={active ? "practice-question-card" : undefined}
+            className="min-w-0 border border-ink bg-paper p-6 md:p-8"
           >
             <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono text-xs text-accent">Q-{String(idx + 1).padStart(2, "0")}</span>
-              <span className="border border-line px-2 py-0.5 font-mono text-[10px] text-ink/60">{question.chapter}</span>
-              <span className="border border-line px-2 py-0.5 font-mono text-[10px] text-ink/60">{questionTypeLabel(question.type)}</span>
+              <span className="font-mono text-xs text-accent-text">Q-{String(idx + 1).padStart(2, "0")}</span>
+              <span className="border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{question.chapter}</span>
+              <span className="border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{questionTypeLabel(question.type)}</span>
               <span className="ml-auto">
                 <button
                   type="button"
@@ -732,14 +732,14 @@ export default function QuizPage() {
                   disabled={favoriteBusy || !authReady || !favoriteSeedReady}
                   aria-pressed={user ? isFavorited : undefined}
                   className={cn(
-                    "border px-3 py-1.5 font-mono text-xs tracking-widest transition-colors",
+                    "min-h-11 border px-3 py-1.5 font-mono text-xs transition-colors",
                     favoriteBusy || !authReady || !favoriteSeedReady
                       ? "cursor-not-allowed border-line text-ink/30"
                       : !user
                         ? "border-ink/30 text-ink/60 hover:border-ink hover:text-ink"
                         : isFavorited
-                          ? "border-accent bg-accent/5 text-accent hover:border-ink hover:text-ink"
-                          : "border-ink/30 text-ink/60 hover:border-accent hover:text-accent"
+                          ? "border-accent bg-accent/5 text-accent-text hover:border-ink hover:text-ink"
+                          : "border-ink/30 text-ink/60 hover:border-accent hover:text-accent-text"
                   )}
                 >
                   {favoriteLabel}
@@ -747,16 +747,32 @@ export default function QuizPage() {
               </span>
             </div>
             {favoriteError && (
-              <p role="alert" className="mt-3 font-mono text-xs text-accent">
+              <p role="alert" className="mt-3 font-mono text-xs text-accent-text">
                 {favoriteError}
               </p>
             )}
-            <h1 className="mt-5 text-xl font-medium leading-relaxed md:text-2xl">{question.content}</h1>
+            {/* The live region stays mounted so the verdict is announced when it arrives. */}
+            <div role="status" data-testid="practice-verdict" className={result ? "mt-5" : undefined}>
+              {result && (
+                <p
+                  className={cn(
+                    "inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-sm",
+                    result.correct ? OPTION_FEEDBACK_CLASS.correct : OPTION_FEEDBACK_CLASS.wrong
+                  )}
+                >
+                  <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
+                  {result.correct ? "回答正确" : "回答错误"}
+                </p>
+              )}
+            </div>
+            <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-4" : "mt-5")}><QuestionMarkdown content={question.content} /></div>
 
             <div className="mt-8 space-y-3">
               {(question.type === "single" || question.type === "multi") && options.map((option, optionIndex) => {
                 const selectedHere = question.type === "multi" ? optionIndexes.includes(optionIndex) : selected === optionIndex;
-                const expectedHere = confirmed && optionIsExpected(result.expected_answer, option, optionIndex);
+                const feedback = confirmed
+                  ? choiceOptionState({ selected: selectedHere, expectedAnswer: result.expected_answer, option, index: optionIndex })
+                  : null;
                 return (
                   <button
                     key={optionIndex}
@@ -774,15 +790,12 @@ export default function QuizPage() {
                     !confirmed && selectedHere && "border-ink border-l-4 border-l-accent",
                     !confirmed && !selectedHere && !answerLocked && "border-line hover:border-ink/40",
                     !confirmed && !selectedHere && answerLocked && "border-line opacity-50",
-                      confirmed && expectedHere && "border-ink bg-ink text-paper",
-                      confirmed && selectedHere && !expectedHere && "border-accent bg-accent text-paper",
-                      confirmed && !expectedHere && !selectedHere && "border-line opacity-50"
+                      feedback && OPTION_FEEDBACK_CLASS[feedback]
                     )}
                   >
                     <span className="font-mono text-xs">{OPTION_LABEL[optionIndex] ?? optionIndex + 1}</span>
-                    <span className="flex-1 text-sm md:text-base">{option}</span>
-                    {confirmed && expectedHere && <span className="font-mono text-xs">✓</span>}
-                    {confirmed && selectedHere && !expectedHere && <span className="font-mono text-xs">✗</span>}
+                    <QuestionMarkdown option className="flex-1 text-sm md:text-base" content={option} />
+                    {feedback && <OptionFeedbackMark state={feedback} />}
                   </button>
                 );
               })}
@@ -790,7 +803,9 @@ export default function QuizPage() {
                 <div className="grid grid-cols-2 gap-3">
                   {[true, false].map((value) => {
                     const selectedHere = selected === value;
-                    const expectedHere = confirmed && result.expected_answer === value;
+                    const feedback = confirmed
+                      ? judgeOptionState({ selected: selectedHere, expectedAnswer: result.expected_answer, value })
+                      : null;
                     return (
                       <button
                         key={String(value)}
@@ -802,12 +817,13 @@ export default function QuizPage() {
                           !confirmed && selectedHere && "border-ink bg-ink text-paper",
                           !confirmed && !selectedHere && !answerLocked && "border-line hover:border-ink/40",
                           !confirmed && !selectedHere && answerLocked && "border-line opacity-50",
-                          confirmed && expectedHere && "border-ink bg-ink text-paper",
-                          confirmed && selectedHere && !expectedHere && "border-accent bg-accent text-paper",
-                          confirmed && !expectedHere && !selectedHere && "border-line opacity-50"
+                          feedback && OPTION_FEEDBACK_CLASS[feedback]
                         )}
                       >
-                        {value ? "正确" : "错误"}
+                        <span className="inline-flex items-center justify-center gap-3">
+                          <span>{value ? "正确" : "错误"}</span>
+                          {feedback && <OptionFeedbackMark state={feedback} />}
+                        </span>
                       </button>
                     );
                   })}
@@ -820,28 +836,30 @@ export default function QuizPage() {
                   disabled={confirmed || answerLocked}
                   value={typeof selected === "string" ? selected : ""}
                   onChange={(event) => setSelected(event.target.value)}
-                  className="w-full border border-line bg-transparent px-4 py-3 text-sm outline-none transition-colors focus:border-ink disabled:opacity-60"
+                  className="w-full border border-line bg-transparent px-4 py-3 text-sm outline-none transition-colors placeholder:text-ink/60 focus:border-ink disabled:opacity-60"
                   placeholder="输入答案"
                 />
               )}
               {(question.type === "single" || question.type === "multi") && options.length === 0 && (
-                <p className="border border-accent px-4 py-3 text-sm text-accent">这道题的选项不可用，不能以本地题目替代。</p>
+                <p className="border border-accent px-4 py-3 text-sm text-accent-text">这道题的选项暂时显示不出来，可以先做其他题。</p>
               )}
             </div>
 
-            <div ref={explainRef} className="h-0 overflow-hidden">
+            <div ref={active ? explainRef : undefined} className={confirmed ? "overflow-hidden" : "h-0 overflow-hidden"}>
               {confirmed && (
                 <div className="mt-6 border-t border-line pt-5">
-                  <p className="font-mono text-[10px] tracking-[0.25em] text-accent">服务端解析 / EXPLAIN</p>
+                  <p className="font-mono text-xs text-accent-text">
+                    解析 / <span className="tracking-[0.25em]">EXPLAIN</span>
+                  </p>
                   <p className="mt-2 font-mono text-xs text-ink/60">参考答案：{expectedAnswerText(result.expected_answer, question)}</p>
-                  <p className="mt-2 text-sm leading-7 text-ink/80">{result.analysis || "本题暂无补充解析。"}</p>
-                  {result.replayed && <p className="mt-2 font-mono text-xs text-ink/50">已恢复同一提交的服务端结果。</p>}
+                  <QuestionMarkdown className="mt-2 text-sm leading-7 text-ink/80" content={result.analysis || "本题暂无补充解析。"} />
+                  {result.replayed && <p className="mt-2 font-mono text-xs text-ink/60">这次作答之前已提交成功，显示的是当时的判题结果。</p>}
                 </div>
               )}
             </div>
 
             {answerError && (
-              <p role="alert" className="mt-5 border border-accent px-4 py-3 text-sm text-accent">{answerError}</p>
+              <p role="alert" className="mt-5 border border-accent px-4 py-3 text-sm text-accent-text">{answerError}</p>
             )}
             <div className="mt-8 flex flex-wrap gap-4">
               {!confirmed ? (
@@ -850,10 +868,10 @@ export default function QuizPage() {
                   onClick={submit}
                   disabled={submitting || !hasAnswer(question, selected) || ((question.type === "single" || question.type === "multi") && options.length === 0)}
                   className={cn(
-                    "border px-7 py-3 font-mono text-sm tracking-widest transition-colors",
+                    "border px-7 py-3 font-mono text-sm transition-colors",
                     submitting || !hasAnswer(question, selected) || ((question.type === "single" || question.type === "multi") && options.length === 0)
                       ? "cursor-not-allowed border-line text-ink/30"
-                      : "border-ink bg-ink text-paper hover:border-accent hover:bg-accent"
+                      : "border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-ink"
                   )}
                 >
                   {submitting ? "正在提交…" : answerError ? "重试提交" : "确认"}
@@ -865,152 +883,84 @@ export default function QuizPage() {
                     if (idx === questions.length - 1) setLoadState("finished");
                     else goToQuestion(idx + 1);
                   }}
-                  className="border border-ink bg-ink px-7 py-3 font-mono text-sm tracking-widest text-paper transition-colors hover:border-accent hover:bg-accent"
+                  className="border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink"
                 >
                   {idx === questions.length - 1 ? "查看结算 →" : "下一题 →"}
                 </button>
               )}
             </div>
 
-            <div className="mt-4 flex items-center justify-between gap-3 lg:hidden" aria-label="题目导航">
+            <div className="mt-4 flex items-center justify-between gap-2 lg:hidden" role="group" aria-label="题目导航">
               <button
                 type="button"
                 aria-label="上一道题"
                 disabled={idx === 0 || submitting}
                 onClick={() => goToQuestion(idx - 1)}
-                className="min-h-11 border border-ink/30 px-4 font-mono text-xs tracking-widest disabled:cursor-not-allowed disabled:border-line disabled:text-ink/30"
+                className="min-h-11 border border-ink/30 px-4 font-mono text-xs disabled:cursor-not-allowed disabled:border-line disabled:text-ink/30"
               >
                 ← 上一题
               </button>
+              <QuizMobileAnswerSheetDialog
+                questions={questions}
+                currentIndex={idx}
+                answers={answers}
+                disabled={submitting}
+                onSelect={goToQuestion}
+              />
               <button
                 type="button"
                 aria-label="下一道题"
                 disabled={idx === questions.length - 1 || submitting}
                 onClick={() => goToQuestion(idx + 1)}
-                className="min-h-11 border border-ink/30 px-4 font-mono text-xs tracking-widest disabled:cursor-not-allowed disabled:border-line disabled:text-ink/30"
+                className="min-h-11 border border-ink/30 px-4 font-mono text-xs disabled:cursor-not-allowed disabled:border-line disabled:text-ink/30"
               >
                 下一题 →
               </button>
             </div>
 
-            <div data-feedback className="mt-5 border-t border-line pt-4">
-              <button
-                type="button"
-                onClick={openFeedback}
-                aria-expanded={feedbackOpen}
-                className="font-mono text-xs text-ink/50 transition-colors hover:text-accent"
-              >
-                {feedbackOpen ? "收起纠错 −" : "这道题有问题？提交纠错 +"}
-              </button>
-
-              {feedbackOpen && (
-                <div className="mt-4 border border-dashed border-ink/25 p-5">
-                  <p className="font-mono text-[10px] tracking-[0.25em] text-ink/50">
-                    CORRECTION / 题内纠错
-                  </p>
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {FEEDBACK_CATEGORIES.map((item) => (
-                      <button
-                        key={item.value}
-                        type="button"
-                        onClick={() => setFeedbackCategory(item.value)}
-                        aria-pressed={feedbackCategory === item.value}
-                        className={cn(
-                          "border px-3 py-1.5 font-mono text-xs transition-colors",
-                          feedbackCategory === item.value
-                            ? "border-ink bg-ink text-paper"
-                            : "border-line text-ink/60 hover:border-ink/40"
-                        )}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    value={feedbackDetail}
-                    onChange={(event) => setFeedbackDetail(event.target.value)}
-                    rows={3}
-                    maxLength={4000}
-                    placeholder="简单描述问题，例如：第 2 题解析里的公式有笔误。"
-                    className="mt-4 w-full border border-ink/30 bg-transparent p-3 text-sm leading-6 outline-none placeholder:text-ink/30 focus:border-ink"
-                  />
-                  {feedbackMessage && (
-                    <p className="mt-3 text-sm text-ink/70">
-                      {feedbackMessage}
-                      {feedbackStatus && (
-                        <span className="ml-2 border border-accent/60 px-1.5 py-0.5 font-mono text-[10px] text-accent">
-                          {FEEDBACK_STATUS_LABEL[feedbackStatus]}
-                        </span>
-                      )}
-                    </p>
-                  )}
-                  {feedbackError && (
-                    <p role="alert" className="mt-3 text-sm text-accent">
-                      {feedbackError}
-                    </p>
-                  )}
-                  <div className="mt-4 flex gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void submitFeedback()}
-                      disabled={feedbackSubmitting}
-                      className={cn(
-                        "border px-5 py-2 font-mono text-xs tracking-widest transition-colors",
-                        feedbackSubmitting
-                          ? "cursor-not-allowed border-line text-ink/30"
-                          : "border-ink bg-ink text-paper hover:border-accent hover:bg-accent"
-                      )}
-                    >
-                      {feedbackSubmitting ? "提交中…" : "提交纠错"}
-                    </button>
-                    {feedbackID && (
-                      <button
-                        type="button"
-                        onClick={() => void refreshFeedbackStatus(feedbackID)}
-                        className="border border-ink/30 px-4 py-2 font-mono text-xs transition-colors hover:border-ink"
-                      >
-                        刷新状态
-                      </button>
-                    )}
-                  </div>
-                  <p className="mt-3 font-mono text-[10px] leading-5 text-ink/45">
-                    纠错需要登录后提交；内容会连同题目版本引用交给题库维护者处理。
-                  </p>
-                </div>
-              )}
-            </div>
+            <QuizFeedbackPanel
+              open={feedbackOpen}
+              onToggle={() => setFeedbackOpen((open) => !open)}
+              category={feedbackCategory}
+              onCategoryChange={setFeedbackCategory}
+              detail={feedbackDetail}
+              onDetailChange={setFeedbackDetail}
+              submitting={feedbackSubmitting}
+              message={feedbackMessage}
+              status={feedbackStatus}
+              error={feedbackError}
+              feedbackId={feedbackID}
+              onSubmit={() => void submitFeedback()}
+              onRefreshStatus={(id) => void refreshFeedbackStatus(id)}
+            />
           </div>
+    );
+  };
+
+  return (
+    // 内容框与页头同为 max-w-site，左缘与返回链接对齐；答题区仍限在 max-w-6xl，行宽不随宽屏拉长。
+    <main className="mx-auto max-w-site px-5 py-10 md:px-8">
+      <div data-block data-enter className="flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-4">
+        <p className="font-mono text-sm">第 <span className="text-accent-text">{idx + 1}</span> / {questions.length} 题</p>
+        <div className="h-1 min-w-32 flex-1 bg-ink/10">
+          <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${((idx + (confirmed ? 1 : 0)) / questions.length) * 100}%` }} />
+        </div>
+        <p className="font-mono text-xs text-ink/60">用时 {fmtTime(elapsed)}</p>
+        <p className="font-mono text-xs text-ink/60">已答 <span className="text-accent-text">{answeredCount}</span></p>
+        <p className="font-mono text-xs text-ink/60">连对 <span className={streak >= 3 ? "text-accent-text" : ""}>{streak}</span></p>
+      </div>
+
+      <div className="mt-8 grid max-w-6xl gap-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
+        <div data-block className="min-w-0 overflow-x-clip">
+          <QuestionPager count={questions.length} index={idx} disabled={submitting} onChange={goToQuestion} renderQuestion={renderQuestion} />
         </div>
 
-        <aside data-enter className="hidden lg:block">
-          <p className="font-mono text-[10px] tracking-[0.25em] text-ink/40">INDEX / 跳题</p>
-          <div className="mt-3 grid grid-cols-4 gap-1.5">
-            {questions.map((item, itemIndex) => {
-              const itemResult = answers[questionKey(item)];
-              return (
-                <button
-                  key={questionKey(item)}
-                  type="button"
-                  onClick={() => goToQuestion(itemIndex)}
-                  className={cn(
-                    "flex h-9 items-center justify-center border font-mono text-[11px] transition-colors",
-                    itemIndex === idx && "border-accent text-accent",
-                    itemIndex !== idx && !itemResult && "border-line text-ink/50 hover:border-ink/40",
-                    itemIndex !== idx && itemResult?.correct && "border-ink bg-ink text-paper",
-                    itemIndex !== idx && itemResult && !itemResult.correct && "border-accent bg-accent text-paper"
-                  )}
-                >
-                  {String(itemIndex + 1).padStart(2, "0")}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-4 space-y-1.5 font-mono text-[10px] text-ink/50">
-            <p><span className="mr-2 inline-block h-2 w-2 border border-line align-middle" />未答</p>
-            <p><span className="mr-2 inline-block h-2 w-2 bg-ink align-middle" />服务端判对</p>
-            <p><span className="mr-2 inline-block h-2 w-2 bg-accent align-middle" />服务端判错</p>
-          </div>
-        </aside>
+        <QuizDesktopAnswerSheet
+          questions={questions}
+          currentIndex={idx}
+          answers={answers}
+          onSelect={goToQuestion}
+        />
       </div>
     </main>
   );
@@ -1028,20 +978,25 @@ function PracticeState({
   onAction?: () => void;
 }) {
   return (
-    <main className="mx-auto max-w-3xl px-5 py-16 md:px-8">
-      <div data-enter className="border border-ink p-8 md:p-12">
-        <p className="font-mono text-xs tracking-[0.3em] text-accent">PRACTICE / REAL DATA</p>
-        <h1 className="mt-5 text-2xl font-medium md:text-3xl">{title}</h1>
-        <p className="mt-4 max-w-xl text-sm leading-7 text-ink/70">{detail}</p>
-        <div className="mt-8 flex flex-wrap gap-4">
-          {actionLabel && onAction && (
-            <button type="button" onClick={onAction} className="border border-ink bg-ink px-6 py-3 font-mono text-sm tracking-widest text-paper transition-colors hover:border-accent hover:bg-accent">
-              {actionLabel}
-            </button>
-          )}
-          <TransitionLink href="/practice" className="border border-ink/30 px-6 py-3 font-mono text-sm tracking-widest text-ink transition-colors hover:border-accent hover:text-accent">
-            返回题库目录 →
-          </TransitionLink>
+    // 与页头同一个内容框，左缘与返回链接对齐；卡片仍限在 max-w-3xl。
+    <main className="mx-auto max-w-site px-5 py-16 md:px-8">
+      <div className="max-w-3xl">
+        <div data-enter className="border border-ink p-8 md:p-12">
+          <p className="font-mono text-xs text-accent-text">
+            <span className="tracking-[0.3em]">PRACTICE</span> / 刷题
+          </p>
+          <h1 className="mt-5 text-2xl font-medium md:text-3xl">{title}</h1>
+          <p className="mt-4 max-w-xl text-sm leading-7 text-ink/70">{detail}</p>
+          <div className="mt-8 flex flex-wrap gap-4">
+            {actionLabel && onAction && (
+              <button type="button" onClick={onAction} className="border border-ink bg-ink px-6 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink">
+                {actionLabel}
+              </button>
+            )}
+            <TransitionLink href="/practice" className="border border-ink/30 px-6 py-3 font-mono text-sm text-ink transition-colors hover:border-accent hover:text-accent-text">
+              返回题库目录 →
+            </TransitionLink>
+          </div>
         </div>
       </div>
     </main>

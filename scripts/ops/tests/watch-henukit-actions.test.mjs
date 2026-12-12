@@ -3,7 +3,9 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  chownSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -15,10 +17,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { forwarderContract } from "./active-alias-fixture.mjs";
 
 const script = fileURLToPath(
   new URL("../watch-henukit-actions.sh", import.meta.url),
@@ -42,6 +45,7 @@ const releaseImages = [
   "henukit-food",
   "henukit-food-mcp",
   "henukit-library",
+  "henukit-library-mcp",
   "henukit-career-opportunities",
   "henukit-getwork-mcp",
   "henukit-career-mcp",
@@ -146,6 +150,13 @@ function fixture({
   failCandidateDeployBeforeSwitch = false,
   partialCandidateSwitch = false,
   candidateMaterialsDiffer = false,
+  materialsRuntimeBackup = {},
+  materialsRuntimeInstalled = {},
+  materialsRuntimeTargets = [],
+  removeMaterialsRuntimeRecord = false,
+  danglingMaterialsRuntimeRecord = false,
+  unreadableMaterialsRecordDirectory = false,
+  materialsRuntimeDestinationIsDirectory = "",
   mutateRollbackEnvOnFailure = false,
   missingMaterialsRunnerUnit = false,
   failedMaterialsRunnerUnit = false,
@@ -176,6 +187,7 @@ function fixture({
   careerSuifyAllowInsecureAIHTTP = false,
   careerDigestSecret = "fixture-career-digest-random-credential-48bytes",
   getWorkToken = "fixture-getwork-mcp-random-credential-48bytes",
+  careerGetWorkEnabled = "1",
   runConclusion = "success",
   runStatus = "completed",
   runAttempt = 1,
@@ -187,14 +199,26 @@ function fixture({
   // The production trust-root check deliberately rejects symlinked parents, so
   // create the fixture below tmpdir's canonical path instead.
   const root = mkdtempSync(join(realpathSync(tmpdir()), "henukit-actions-watch-"));
+  const writeTree = (base, files) => {
+    for (const [relative, contents] of Object.entries(files)) {
+      const target = join(base, relative);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, contents);
+    }
+  };
   const bin = join(root, "bin");
   const staging = join(root, "staging");
   const releases = join(root, "releases");
   const backups = join(root, "backups");
   const state = join(root, "state");
+  const materialsRoot = join(root, "materials");
+  const materialsRuntimePrefix = join(root, "runtime-prefix");
   const log = join(root, "calls.log");
   const active = join(root, "active-sha");
   const currentLink = join(root, "current");
+  const compatibilityLink = join(root, "henukit", "current");
+  const sourceLock = join(state, "source-deploy.lock");
+  const sourceConfig = join(state, "source-deploy.env");
   const libraryHealthAttempts = join(root, "library-health-attempts");
   const mixedRuntime = join(root, "mixed-runtime");
   const materialsWebhookUnhealthy = join(root, "materials-webhook-unhealthy");
@@ -214,6 +238,9 @@ function fixture({
   }
   mkdirSync(join(state, "approvals"));
   mkdirSync(join(state, "prepared"));
+  mkdirSync(dirname(compatibilityLink), { mode: 0o755 });
+  writeFileSync(sourceLock, "", { mode: 0o640 });
+  writeFileSync(sourceConfig, `HENUKIT_DEPLOY_LOCK_FILE=${sourceLock}\n`, { mode: 0o600 });
   if (approved) {
     writeFileSync(join(state, "approvals", releaseSha), `${releaseSha}\n`, {
       mode: 0o600,
@@ -233,7 +260,7 @@ function fixture({
   chmodSync(token, 0o600);
   writeFileSync(
     envFile,
-    `POSTGRES_USER=test\nPORTAL_API_MODE=${portalApiMode}\nNEXT_PUBLIC_PORTAL_ALLOW_MOCK=${portalAllowMock ? "1" : "0"}\nACCOUNT_PORTFOLIO_EASYPAY_ENABLED=${easypayEnabled ? "1" : "0"}\nACCOUNT_PORTFOLIO_EASYPAY_BASE_URL=https://metaview.top/epay\nACCOUNT_PORTFOLIO_EASYPAY_PID=henukit-production\nACCOUNT_PORTFOLIO_EASYPAY_KEY=henukit-production-secret-32bytes\nACCOUNT_PORTFOLIO_EASYPAY_NOTIFY_URL=https://henukit.cn/api/v1/payment-providers/easypay/notifications\nACCOUNT_PORTFOLIO_EASYPAY_RETURN_URL=https://henukit.cn/account/membership\nGETWORK_MCP_ACCESS_TOKEN=${getWorkToken}\nCAREER_AI_BASE_URL=${careerAIBaseURL}\nCAREER_AI_API_KEY=${careerAIKey}\nCAREER_AI_MODEL=qwen3.6-plus\nCAREER_ALLOW_INSECURE_AI_HTTP=${careerAllowInsecureAIHTTP ? "1" : "0"}\nCAREER_SUIFY_ALLOW_INSECURE_AI_HTTP=${careerSuifyAllowInsecureAIHTTP ? "1" : "0"}\nPLATFORM_CORE_CAREER_DIGEST_CLIENT_ID=career-opportunities\nPLATFORM_CORE_CAREER_DIGEST_KEY_ID=career-digest-key-1\nPLATFORM_CORE_CAREER_DIGEST_SECRET=${careerDigestSecret}\n`,
+    `POSTGRES_USER=test\nPORTAL_API_MODE=${portalApiMode}\nNEXT_PUBLIC_PORTAL_ALLOW_MOCK=${portalAllowMock ? "1" : "0"}\nACCOUNT_PORTFOLIO_EASYPAY_ENABLED=${easypayEnabled ? "1" : "0"}\nACCOUNT_PORTFOLIO_EASYPAY_BASE_URL=https://metaview.top/epay\nACCOUNT_PORTFOLIO_EASYPAY_PID=henukit-production\nACCOUNT_PORTFOLIO_EASYPAY_KEY=henukit-production-secret-32bytes\nACCOUNT_PORTFOLIO_EASYPAY_NOTIFY_URL=https://henukit.cn/api/v1/payment-providers/easypay/notifications\nACCOUNT_PORTFOLIO_EASYPAY_RETURN_URL=https://henukit.cn/account/membership\nGETWORK_MCP_ACCESS_TOKEN=${getWorkToken}\nCAREER_GETWORK_ENABLED=${careerGetWorkEnabled}\nCAREER_AI_BASE_URL=${careerAIBaseURL}\nCAREER_AI_API_KEY=${careerAIKey}\nCAREER_AI_MODEL=qwen3.6-plus\nCAREER_ALLOW_INSECURE_AI_HTTP=${careerAllowInsecureAIHTTP ? "1" : "0"}\nCAREER_SUIFY_ALLOW_INSECURE_AI_HTTP=${careerSuifyAllowInsecureAIHTTP ? "1" : "0"}\nPLATFORM_CORE_CAREER_DIGEST_CLIENT_ID=career-opportunities\nPLATFORM_CORE_CAREER_DIGEST_KEY_ID=career-digest-key-1\nPLATFORM_CORE_CAREER_DIGEST_SECRET=${careerDigestSecret}\n`,
   );
   writeFileSync(rollbackEnvFile, "ACCOUNT_PORTFOLIO_EASYPAY_ENABLED=0\n", { mode: 0o600 });
   writeFileSync(log, "");
@@ -303,13 +330,20 @@ fi
 if [[ "$format" == "%u" ]]; then
   if [[ "$FAKE_NON_ROOT_TRUST_ROOT" == "current-link" && "$path" == "$FAKE_CURRENT_LINK" ]]; then
     printf '1000'
+  elif [[ "$FAKE_NON_ROOT_TRUST_ROOT" == "materials-record-directory" && -d "$path" &&
+          "$path" == "$FAKE_MATERIALS_ROOT/runtime-backups/"*/* ]]; then
+    id -u
   elif [[ -d "$path" ]]; then
     printf '0'
   elif [[ "$FAKE_NON_ROOT_TRUST_ROOT" == "inventory" && "$path" == "$FAKE_TRUSTED_INVENTORY" ]] ||
        [[ "$FAKE_NON_ROOT_TRUST_ROOT" == "verifier" && "$path" == "$FAKE_TRUSTED_VERIFIER" ]] ||
        [[ "$FAKE_NON_ROOT_TRUST_ROOT" == "signers" && "$path" == "$FAKE_TRUSTED_SIGNERS" ]]; then
     id -u
-  elif [[ "$path" == "$FAKE_TRUSTED_INVENTORY" || "$path" == "$FAKE_TRUSTED_VERIFIER" || "$path" == "$FAKE_TRUSTED_SIGNERS" || "$path" == "$FAKE_CURRENT_LINK" || "$path" == "$FAKE_ROLLBACK_ENV_FILE" || "$path" == "$FAKE_RELEASE_ROOT"/* || "$path" == "$FAKE_BACKUP_ROOT"/* || "$path" == "$FAKE_STATE_ROOT/approvals/"* || "$path" == "$FAKE_STATE_ROOT/prepared/"* || "$path" == "$FAKE_STATE_ROOT/practice-smoke-"* ]]; then
+  elif [[ "$FAKE_NON_ROOT_TRUST_ROOT" == "materials-backup" && "$path" == "$FAKE_MATERIALS_ROOT/runtime-backups/"* ]]; then
+    id -u
+  elif [[ "$path" == "$FAKE_MATERIALS_ROOT"/* ]]; then
+    printf '0'
+  elif [[ "$path" == "$FAKE_TRUSTED_INVENTORY" || "$path" == "$FAKE_TRUSTED_VERIFIER" || "$path" == "$FAKE_TRUSTED_SIGNERS" || "$path" == "$FAKE_CURRENT_LINK" || "$path" == "$FAKE_ROLLBACK_ENV_FILE" || "$path" == "$FAKE_RELEASE_ROOT"/* || "$path" == "$FAKE_BACKUP_ROOT"/* || "$path" == "$FAKE_STATE_ROOT/approvals/"* || "$path" == "$FAKE_STATE_ROOT/prepared/"* || "$path" == "$FAKE_STATE_ROOT/last-activated-sha" || "$path" == "$FAKE_STATE_ROOT/practice-smoke-"* ]]; then
     printf '0'
   else
     id -u
@@ -345,8 +379,10 @@ printf 'deploy %s\\n' "$*" >> "$FAKE_CALL_LOG"
     }
     writeFileSync(active, `${previousSha}\n`);
     symlinkSync(previousRelease, currentLink, "dir");
+    symlinkSync(previousRelease, compatibilityLink, "dir");
   }
 
+  forwarderContract(state, releases, compatibilityLink, currentLink);
   writeExecutable(
     join(bin, "gh"),
     `#!/usr/bin/env bash
@@ -455,11 +491,42 @@ cat > "$runtime_tree/bin/deploy-henukit-artifact.sh" <<'HELPER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 printf 'deploy %s\\n' "$*" >> "$FAKE_CALL_LOG"
+if [[ "\${FAKE_KILL_CANDIDATE_BEFORE_SWITCH:-0}" == "1" ]]; then
+  kill -KILL "$PPID"
+  exit 137
+fi
 if [[ "$FAKE_MUTATE_ROLLBACK_ENV_ON_FAILURE" == "1" ]]; then
   printf 'TAMPERED=1\\n' >> "$FAKE_ROLLBACK_ENV_FILE"
 fi
 if [[ "$FAKE_BREAK_MATERIALS_WEBHOOK_BEFORE_FAILURE" == "1" ]]; then
   : > "$FAKE_MATERIALS_WEBHOOK_UNHEALTHY"
+fi
+if [[ -n "$FAKE_MATERIALS_RUNTIME_TARGETS" ]]; then
+  backup_root="$FAKE_MATERIALS_ROOT/runtime-backups/$(cat "$1/RELEASE_SHA")"
+  mkdir -p "$backup_root"
+  while IFS= read -r target; do
+    [[ -n "$target" ]] || continue
+    live="$FAKE_MATERIALS_RUNTIME_PREFIX/$target"
+    [[ -e "$live" ]] || continue
+    mkdir -p "$backup_root/$(dirname "$target")"
+    [[ -e "$backup_root/$target" ]] || cp -a "$live" "$backup_root/$target"
+    printf 'candidate-runtime\\n' > "$live"
+  done <<< "$FAKE_MATERIALS_RUNTIME_TARGETS"
+fi
+record_root="$FAKE_MATERIALS_ROOT/runtime-backups/$(cat "$1/RELEASE_SHA")"
+if [[ "$FAKE_REMOVE_MATERIALS_RUNTIME_RECORD" == "1" ]]; then
+  rm -rf "$record_root"
+fi
+if [[ "$FAKE_DANGLING_MATERIALS_RUNTIME_RECORD" == "1" ]]; then
+  mv "$record_root" "$record_root.real"
+  ln -s "$record_root.real" "$record_root"
+fi
+if [[ "$FAKE_UNREADABLE_MATERIALS_RECORD_DIRECTORY" == "1" ]]; then
+  chmod 000 "$record_root/usr/local/libexec/henukit"
+fi
+if [[ -n "$FAKE_MATERIALS_DESTINATION_IS_DIRECTORY" ]]; then
+  rm -f "$FAKE_MATERIALS_RUNTIME_PREFIX/$FAKE_MATERIALS_DESTINATION_IS_DIRECTORY"
+  mkdir -p "$FAKE_MATERIALS_RUNTIME_PREFIX/$FAKE_MATERIALS_DESTINATION_IS_DIRECTORY"
 fi
 if [[ "$FAKE_FAIL_CANDIDATE_DEPLOY_BEFORE_SWITCH" == "1" ]]; then exit 1; fi
 printf 'disabled\\n' > "$FAKE_MATERIALS_PATH_STATE"
@@ -728,6 +795,9 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
 `,
   );
 
+  writeTree(join(materialsRoot, "runtime-backups", releaseSha), materialsRuntimeBackup);
+  writeTree(materialsRuntimePrefix, materialsRuntimeInstalled);
+
   return {
     active,
     libraryHealthAttempts,
@@ -736,6 +806,8 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
     materialsPathState,
     mixedRuntime,
     state,
+    materialsRoot,
+    materialsRuntimePrefix,
     env: {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
@@ -792,12 +864,24 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
       FAKE_RUN_RELEASE_SHA: releaseSha,
       FAKE_RUN_STATUS: runStatus,
       FAKE_STATE_ROOT: state,
+      FAKE_MATERIALS_ROOT: materialsRoot,
+      FAKE_MATERIALS_RUNTIME_TARGETS: materialsRuntimeTargets.join("\n"),
+      FAKE_MATERIALS_RUNTIME_PREFIX: materialsRuntimePrefix,
+      FAKE_REMOVE_MATERIALS_RUNTIME_RECORD: removeMaterialsRuntimeRecord ? "1" : "0",
+      FAKE_DANGLING_MATERIALS_RUNTIME_RECORD: danglingMaterialsRuntimeRecord ? "1" : "0",
+      FAKE_UNREADABLE_MATERIALS_RECORD_DIRECTORY: unreadableMaterialsRecordDirectory ? "1" : "0",
+      FAKE_MATERIALS_DESTINATION_IS_DIRECTORY: materialsRuntimeDestinationIsDirectory,
+      HENUKIT_MATERIALS_ROOT: materialsRoot,
+      HENUKIT_MATERIALS_RUNTIME_PREFIX: materialsRuntimePrefix,
       GH_TOKEN_FILE: token,
       HENUKIT_ACCOUNT_OPERATOR_ROLE_CODE: accountOperatorRole,
       HENUKIT_ACTIVE_RELEASE_ATTEMPTS: "5",
       HENUKIT_BACKUP_ROOT: backups,
       HENUKIT_ENV_FILE: envFile,
       HENUKIT_CURRENT_LINK: currentLink,
+      HENUKIT_COMPAT_CURRENT_LINK: compatibilityLink,
+      HENUKIT_SOURCE_DEPLOY_LOCK: sourceLock,
+      HENUKIT_SOURCE_DEPLOY_CONFIG: sourceConfig,
       HENUKIT_IMAGE_INVENTORY: imageInventory,
       HENUKIT_RELEASE_ROOT: releases,
       HENUKIT_RELEASE_SIGNERS_FILE: releaseSigners,
@@ -813,6 +897,172 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
     },
   };
 }
+
+function aliasReplaceFault(setup, destination, action) {
+  const python = execFileSync("python3", ["-I", "-c", "import sys;print(sys.executable)"], { encoding: "utf8" }).trim();
+  const wrapper = join(setup.root, "bin", "python3");
+  writeExecutable(wrapper, `#!${python}
+import os, signal, stat, sys
+assert sys.argv[1:3] == ['-I', '-']
+source = sys.stdin.read()
+sys.argv = ['-', *sys.argv[3:]]
+replace = os.replace
+symlink = os.symlink
+fsync = os.fsync
+sync_log = ${JSON.stringify(join(setup.root, "alias-parent-fsync.log"))}
+alias_parents = ${JSON.stringify([dirname(setup.env.HENUKIT_COMPAT_CURRENT_LINK)])}
+def traced_fsync(fd):
+    result = fsync(fd)
+    held = os.fstat(fd)
+    if ${JSON.stringify(action)} == 'assert-parent-sync' and stat.S_ISDIR(held.st_mode):
+        for directory in alias_parents:
+            expected = os.stat(directory)
+            if (held.st_dev, held.st_ino) == (expected.st_dev, expected.st_ino):
+                with open(sync_log, 'a') as stream: stream.write(directory + '\\n')
+    return result
+os.fsync = traced_fsync
+def changed_symlink(src, dst, *args, **kwargs):
+    result = symlink(src, dst, *args, **kwargs)
+    if ${JSON.stringify(action)} == 'replace-source-config' and os.path.basename(os.fspath(dst)).startswith('.henukit-active-'):
+        destination = ${JSON.stringify(destination)}
+        incoming = destination + '.same-bytes-replacement'
+        with open(destination, 'rb') as stream: contents = stream.read()
+        fd = os.open(incoming, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, 'wb') as stream: stream.write(contents)
+        replace(incoming, destination)
+    return result
+os.symlink = changed_symlink
+def interrupted_replace(src, dst, *args, **kwargs):
+    selected = os.fspath(dst) == ${JSON.stringify(destination)} and os.path.basename(os.fspath(src)).startswith(('.henukit-active-', '.active-marker-'))
+    if selected and ${JSON.stringify(action)} == 'error':
+        raise OSError('controlled active-alias filesystem failure')
+    if selected and ${JSON.stringify(action)} == 'kill-before':
+        os.kill(os.getppid(), signal.SIGKILL); os._exit(137)
+    if selected and ${JSON.stringify(action)} == 'assert-parent-sync':
+        observed = set(open(sync_log).read().splitlines()) if os.path.exists(sync_log) else set()
+        if not set(alias_parents).issubset(observed):
+            raise OSError('alias parents were not fsynced after interrupted replacement')
+    result = replace(src, dst, *args, **kwargs)
+    if selected and ${JSON.stringify(action)} == 'kill-after':
+        os.kill(os.getppid(), signal.SIGKILL); os._exit(137)
+    return result
+os.replace = interrupted_replace
+exec(compile(source, '<stdin>', 'exec'), {'__name__': '__main__'})
+`);
+  return () => unlinkSync(wrapper);
+}
+
+function contractDurabilityFault(setup) {
+  const python = execFileSync("python3", ["-I", "-c", "import sys;print(sys.executable)"], { encoding: "utf8" }).trim();
+  const wrapper = join(setup.root, "bin", "python3");
+  const trace = join(setup.root, "contract-fsync.trace");
+  const contract = join(setup.state, "rollback-contracts", "pending", releaseSha);
+  writeExecutable(wrapper, `#!${python}
+import os, stat, sys
+assert sys.argv[1:3] == ['-I', '-']
+source = sys.stdin.read()
+sys.argv = ['-', *sys.argv[3:]]
+fsync, link = os.fsync, os.link
+contract, trace = ${JSON.stringify(contract)}, ${JSON.stringify(trace)}
+def traced_fsync(fd):
+    result = fsync(fd)
+    held = os.fstat(fd)
+    for label, path in [('file', contract), ('parent', os.path.dirname(contract))]:
+        if os.path.exists(path):
+            current = os.stat(path)
+            if (held.st_dev, held.st_ino) == (current.st_dev, current.st_ino):
+                with open(trace, 'a') as stream: stream.write(label + '\\n')
+    return result
+def checked_link(src, dst, *args, **kwargs):
+    if os.path.basename(os.fspath(dst)) == 'intent.json':
+        observed = open(trace).read().splitlines() if os.path.exists(trace) else []
+        if 'file' not in observed or 'parent' not in observed or observed.index('file') > observed.index('parent'):
+            raise OSError('rollback contract file and parent were not durable before alias intent')
+    return link(src, dst, *args, **kwargs)
+os.fsync, os.link = traced_fsync, checked_link
+exec(compile(source, '<stdin>', 'exec'), {'__name__': '__main__'})
+`);
+  return () => unlinkSync(wrapper);
+}
+
+async function holdLease(path) {
+  const holder = spawn("python3", ["-I", "-c", "import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); fcntl.flock(fd,fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()", path], { stdio: ["pipe", "pipe", "pipe"] });
+  const exited = new Promise(resolve => holder.once("close", resolve));
+  await new Promise((resolve, reject) => {
+    holder.stdout.once("data", resolve);
+    holder.once("error", reject);
+    holder.once("exit", code => { if (code !== null) reject(new Error(`lease holder exited: ${code}`)); });
+  });
+  return async () => { holder.stdin.end(); await exited; };
+}
+
+test("the watcher refuses an Actions attempt different from automatic authorization", () => {
+  const setup = fixture({ runAttempt: 2, approved: false });
+  const result = spawnSync(script, ["--once"], {
+    encoding: "utf8", env: { ...setup.env, HENUKIT_EXPECTED_ACTIONS_IDENTITY: "actions:123:1" },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /identity differs from the automatic authorization/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+});
+
+test("Notice reconciliation inherits all original locks without any full-release or business POST", () => {
+  const setup = fixture({ previousSha: releaseSha, approved: false });
+  writeFileSync(join(setup.state, "last-activated-sha"), releaseSha + "\n", { mode: 0o600 });
+  const lock = join(setup.state, "direct-deploy.lock");
+  writeFileSync(lock, "", { mode: 0o600 });
+  const helper = join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha, "bin", "notice-url-fixture.py");
+  mkdirSync(dirname(helper), { recursive: true });
+  writeFileSync(helper, `import fcntl,os,sys
+for fd in (8,9,6,7):
+ os.fstat(fd);fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+assert sys.argv[sys.argv.index('--mode')+1]=='apply'
+print('notice-fixture-four-locks-validated')
+`, { mode: 0o555 });
+  const plan = join(setup.root, "notice-plan.json"); writeFileSync(plan, "{}\n", { mode: 0o600 });
+  const wrapper = `import fcntl,os,sys
+fd=os.open(sys.argv[1],os.O_RDONLY);os.dup2(fd,8,inheritable=True)
+if fd!=8:os.close(fd)
+fcntl.flock(8,fcntl.LOCK_EX|fcntl.LOCK_NB)
+os.execv(sys.argv[2],sys.argv[2:])
+`;
+  const result = spawnSync("python3", ["-I", "-c", wrapper, lock, script,
+    "--notice-url", "apply", "--sha", releaseSha, "--plan", plan], {
+    encoding: "utf8", env: { ...setup.env, HENUKIT_NOTICE_URL_HELPER: helper },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /notice-fixture-four-locks-validated/);
+  const calls = readFileSync(setup.log, "utf8");
+  assert.doesNotMatch(calls, /docker |curl |deploy |grant-account|gh run|artifact/);
+});
+
+test("full release stages Notice before rollback binding and keeps committed activation when its separate receipt needs reconciliation", () => {
+  const setup = fixture();
+  const helper = join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40), "bin", "notice-url-fixture.py");
+  mkdirSync(dirname(helper), { recursive: true });
+  writeFileSync(helper, `import os,pathlib,sys
+mode=sys.argv[sys.argv.index('--mode')+1];state=pathlib.Path(os.environ['HENUKIT_STATE_ROOT']);sha='a'*40
+with open(os.environ['FAKE_CALL_LOG'],'a') as log:log.write('notice-hook '+mode+'\\n')
+if mode=='stage':
+ assert pathlib.Path(sys.argv[sys.argv.index('--baseline-env')+1]).is_file()
+ assert not (state/'rollback-contracts/pending'/sha).exists()
+elif mode=='health':
+ assert (state/'last-activated-sha').read_text().strip()==sha
+ raise SystemExit(13)
+else:raise SystemExit(14)
+`, { mode: 0o555 });
+  const plan = join(setup.root, "notice-plan.json"); writeFileSync(plan, "{}\n", { mode: 0o600 });
+  // The formal scheduler already holds direct-deploy.lock in production.
+  // The fake helper checks hook ordering; the real helper's lock/FS contract
+  // is exercised separately by test_notice_url_transaction.py.
+  const result = spawnSync(script, ["--once"], { encoding: "utf8",
+    env: { ...setup.env, HENUKIT_NOTICE_URL_HELPER: helper, HENUKIT_NOTICE_URL_PLAN: plan },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(setup.log, "utf8"), /notice-hook stage[\s\S]*notice-hook health/);
+  assert.match(result.stdout, /release active; Notice URL receipt requires explicit reconciliation/);
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+});
 
 test("one-shot downloads, verifies, backs up, and deploys one successful main artifact set", () => {
   const setup = fixture();
@@ -848,6 +1098,8 @@ test("one-shot downloads, verifies, backs up, and deploys one successful main ar
     readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(),
     releaseSha,
   );
+  assert.equal(realpathSync(setup.env.HENUKIT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha));
+  assert.equal(realpathSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha));
 
   execFileSync(script, ["--once"], { env: setup.env });
   const secondCalls = readFileSync(setup.log, "utf8");
@@ -983,7 +1235,8 @@ test("one-shot waits for a newly started Library healthcheck before accepting th
     output,
     new RegExp(`release ${releaseSha} activated and deterministic smoke checks passed`),
   );
-  assert.equal(readFileSync(join(setup.root, "library-health-attempts"), "utf8"), "4");
+  // Three starting reads plus readiness, pre-publication and pre-marker checks.
+  assert.equal(readFileSync(join(setup.root, "library-health-attempts"), "utf8"), "6");
   assert.equal((calls.match(/^sleep 2$/gm) ?? []).length, 3);
 });
 
@@ -1016,8 +1269,272 @@ test("an active release without an activation record converges the audited permi
   assert.equal((calls.match(/^deploy /gm) ?? []).length, 1);
   assert.equal((calls.match(/grant-account-operator-role/g) ?? []).length, 2);
   assert.equal(readFileSync(setup.materialsPathState, "utf8").trim(), "enabled");
-  assert.equal(readFileSync(setup.libraryHealthAttempts, "utf8"), "4");
+  assert.equal(readFileSync(setup.libraryHealthAttempts, "utf8"), "6");
   assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+});
+
+test("an activation marker cannot complete a pending contract over a foreign alias", () => {
+  const setup = fixture();
+  execFileSync(script, ["--once"], { env: setup.env, stdio: "pipe" });
+  reopenCompletedRollbackContract(setup);
+  const alias = setup.env.HENUKIT_COMPAT_CURRENT_LINK;
+  unlinkSync(alias);
+  symlinkSync(join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40)), alias, "dir");
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(result.status, 0);
+  assert.equal(existsSync(join(setup.state, "rollback-contracts/pending", releaseSha)), true);
+  assert.equal(realpathSync(alias), join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40)));
+  assert.equal((readFileSync(setup.log, "utf8").match(/^deploy /gm) ?? []).length, 1);
+});
+
+test("an already-consistent pre-invariant release does not fabricate a new alias attempt", () => {
+  const setup = fixture({ previousSha: releaseSha });
+  writeFileSync(join(setup.state, "last-activated-sha"), releaseSha + "\n", { mode: 0o600 });
+  const before = lstatSync(join(setup.state, "last-activated-sha")).ino;
+  execFileSync(script, ["--once"], { env: setup.env, stdio: "pipe" });
+  assert.equal(lstatSync(join(setup.state, "last-activated-sha")).ino, before);
+  assert.equal(existsSync(join(setup.state, "active-aliases")), false);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+});
+
+test("the versioned fixed outer alias remains unchanged through a normal activation", () => {
+  const setup = fixture();
+  const outer = setup.env.HENUKIT_CURRENT_LINK;
+  const before = lstatSync(outer).ino;
+  execFileSync(script, ["--once"], { env: setup.env, stdio: "pipe" });
+  assert.equal(lstatSync(outer).ino, before);
+  assert.equal(realpathSync(outer), join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha));
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+});
+
+test("a new approval cannot replay an unresolved previously-published attempt", () => {
+  const setup = fixture();
+  execFileSync(script, ["--once"], { env: setup.env, stdio: "pipe" });
+  reopenCompletedRollbackContract(setup);
+  unlinkSync(join(setup.state, "last-activated-sha"));
+  writeFileSync(setup.active, "b".repeat(40) + "\n");
+  writeFileSync(join(setup.state, "approvals", releaseSha), releaseSha + "\n", { mode: 0o600 });
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(result.status, 0);
+  assert.equal((readFileSync(setup.log, "utf8").match(/^deploy /gm) ?? []).length, 1);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+});
+
+test("an inner-alias I/O failure remains pending and resumes without another deployment", () => {
+  const setup = fixture();
+  const removeFault = aliasReplaceFault(setup, setup.env.HENUKIT_COMPAT_CURRENT_LINK, "error");
+  const first = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  removeFault();
+  assert.notEqual(first.status, 0);
+  assert.equal(realpathSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40)));
+  assert.equal(realpathSync(setup.env.HENUKIT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40)));
+  assert.equal(existsSync(join(setup.state, "last-activated-sha")), false);
+  assert.equal(existsSync(join(setup.state, "rollback-contracts/pending", releaseSha)), true);
+  execFileSync(script, ["--once"], { env: setup.env, stdio: "pipe" });
+  assert.equal(realpathSync(setup.env.HENUKIT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha));
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+  assert.equal((readFileSync(setup.log, "utf8").match(/^deploy /gm) ?? []).length, 1);
+});
+
+test("a killed alias transaction resumes its persisted attempt without replaying deployment", () => {
+  for (const boundary of ["before-first-alias", "after-first-alias", "after-marker"]) {
+    const setup = fixture();
+    const destination = boundary === "after-marker" ? join(setup.state, "last-activated-sha") : setup.env.HENUKIT_COMPAT_CURRENT_LINK;
+    const removeFault = aliasReplaceFault(setup, destination, boundary === "before-first-alias" ? "kill-before" : "kill-after");
+    const interrupted = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+    removeFault();
+    assert.equal(interrupted.signal, "SIGKILL", boundary);
+    assert.equal(existsSync(join(setup.state, "rollback-contracts/pending", releaseSha)), true);
+    setup.env.FAKE_GH_MUST_NOT_RUN = "1";
+    const verifySync = boundary === "after-first-alias" ? aliasReplaceFault(setup, join(setup.state, "last-activated-sha"), "assert-parent-sync") : () => {};
+    try {
+      execFileSync(script, ["--once"], { env: setup.env, stdio: "pipe" });
+    } finally {
+      verifySync();
+    }
+    assert.equal(realpathSync(setup.env.HENUKIT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha));
+    assert.equal(realpathSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha));
+    assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+    assert.equal(existsSync(join(setup.state, "rollback-contracts/pending", releaseSha)), false);
+    assert.equal((readFileSync(setup.log, "utf8").match(/^deploy /gm) ?? []).length, 1);
+  }
+});
+
+test("a foreign same-target inode after interruption is preserved without declaring activation", () => {
+  const setup = fixture();
+  const alias = setup.env.HENUKIT_COMPAT_CURRENT_LINK;
+  const removeFault = aliasReplaceFault(setup, alias, "kill-after");
+  const interrupted = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  removeFault();
+  assert.equal(interrupted.signal, "SIGKILL");
+  const foreign = join(dirname(alias), ".foreign-active-link");
+  symlinkSync(join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha), foreign, "dir");
+  renameSync(foreign, alias);
+  const foreignInode = lstatSync(alias).ino;
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(result.status, 0);
+  assert.equal(lstatSync(alias).ino, foreignInode);
+  assert.equal(existsSync(join(setup.state, "last-activated-sha")), false);
+  assert.equal(existsSync(join(setup.state, "rollback-contracts/pending", releaseSha)), true);
+  assert.equal((readFileSync(setup.log, "utf8").match(/^deploy /gm) ?? []).length, 1);
+});
+
+test("a fresh same-SHA approval cannot replay a consumed attempt before alias preparation", () => {
+  const setup = fixture();
+  setup.env.FAKE_KILL_CANDIDATE_BEFORE_SWITCH = "1";
+  const interrupted = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(interrupted.signal, "SIGKILL");
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), false);
+  assert.equal(existsSync(join(setup.state, "rollback-contracts", "pending", releaseSha)), true);
+  const attempts = join(setup.state, "active-aliases", releaseSha);
+  assert.equal(readdirSync(join(attempts, readdirSync(attempts)[0])).includes("prepared-0.json"), false);
+  setup.env.FAKE_KILL_CANDIDATE_BEFORE_SWITCH = "0";
+  writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+
+  const resumed = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(resumed.status, 0);
+  assert.match(resumed.stderr, /interrupted release .* reconciled/i);
+  assert.equal((readFileSync(setup.log, "utf8").match(/^deploy /gm) ?? []).length, 1);
+  assert.equal(readFileSync(setup.active, "utf8").trim(), "b".repeat(40));
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), "b".repeat(40));
+});
+
+test("the original rollback contract is durable before the alias intent is published", () => {
+  const setup = fixture();
+  const removeFault = contractDurabilityFault(setup);
+  try {
+    execFileSync(script, ["--once"], { env: setup.env, stdio: "pipe" });
+  } finally {
+    removeFault();
+  }
+  assert.equal((readFileSync(setup.log, "utf8").match(/^deploy /gm) ?? []).length, 1);
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+});
+
+test("the original group-readable source config permits activation without changing its authority", () => {
+  const setup = fixture();
+  const path = setup.env.HENUKIT_SOURCE_DEPLOY_CONFIG;
+  chmodSync(path, 0o640);
+  const before = { info: lstatSync(path), bytes: readFileSync(path) };
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+  const after = lstatSync(path);
+  for (const key of ["dev", "ino", "uid", "gid", "mode"]) assert.equal(after[key], before.info[key], key);
+  assert.deepEqual(readFileSync(path), before.bytes);
+});
+
+function assertSourceConfigRejected(setup) {
+  const path = setup.env.HENUKIT_SOURCE_DEPLOY_CONFIG;
+  const before = { info: lstatSync(path), bytes: readFileSync(path) };
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.equal(existsSync(join(setup.state, "active-aliases")), false);
+  assert.equal(existsSync(join(setup.state, "last-activated-sha")), false);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+  const after = lstatSync(path);
+  for (const key of ["dev", "ino", "uid", "gid", "mode"]) assert.equal(after[key], before.info[key], key);
+  assert.deepEqual(readFileSync(path), before.bytes);
+}
+
+test("writable source configs stop before approval consumption", () => {
+  for (const mode of [0o660, 0o602]) {
+    const setup = fixture();
+    chmodSync(setup.env.HENUKIT_SOURCE_DEPLOY_CONFIG, mode);
+    assertSourceConfigRejected(setup);
+  }
+});
+
+test("a group-readable source config belonging to another group is refused", (t) => {
+  const setup = fixture();
+  const path = setup.env.HENUKIT_SOURCE_DEPLOY_CONFIG;
+  const other = process.getgroups().find((gid) => gid !== process.getgid()) ?? (process.getuid() === 0 ? 1 : null);
+  if (other === null) return t.skip("no alternate permitted GID for a real foreign-group filesystem fixture");
+  chmodSync(path, 0o640);
+  chownSync(path, process.getuid(), other);
+  assertSourceConfigRejected(setup);
+});
+
+test("a source config belonging to another owner is refused", (t) => {
+  const setup = fixture();
+  const path = setup.env.HENUKIT_SOURCE_DEPLOY_CONFIG;
+  chmodSync(path, 0o640);
+  try {
+    chownSync(path, process.getuid() === 0 ? 1 : 0, process.getgid());
+  } catch (error) {
+    if (["EPERM", "EACCES"].includes(error.code)) {
+      if (process.env.HENUKIT_REQUIRE_FOREIGN_OWNER === "1") {
+        assert.fail(`required foreign-owner filesystem fixture is unavailable: ${error.code}`);
+      }
+      return t.skip(`actual chown probe cannot construct foreign-owner fixture: ${error.code}; Linux/root gate remains unverified`);
+    }
+    throw error;
+  }
+  assertSourceConfigRejected(setup);
+});
+
+test("same-byte source-config inode drift is rejected before any alias replacement", () => {
+  const setup = fixture();
+  chmodSync(setup.env.HENUKIT_SOURCE_DEPLOY_CONFIG, 0o640);
+  const removeFault = aliasReplaceFault(setup, setup.env.HENUKIT_SOURCE_DEPLOY_CONFIG, "replace-source-config");
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  removeFault();
+  assert.notEqual(result.status, 0);
+  assert.equal(existsSync(join(setup.state, "last-activated-sha")), false);
+  for (const alias of [setup.env.HENUKIT_COMPAT_CURRENT_LINK, setup.env.HENUKIT_CURRENT_LINK]) {
+    assert.equal(realpathSync(alias), join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40)));
+  }
+});
+
+test("competing watcher, adoption and source leases stop before approval consumption", { timeout: 30000 }, async () => {
+  for (const kind of ["watcher", "adoption", "source"]) {
+    const setup = fixture();
+    const watcherLock = join(setup.state, "watcher.lock");
+    writeFileSync(watcherLock, "", { mode: 0o600 });
+    const path = kind === "watcher" ? watcherLock : kind === "adoption" ? setup.state : setup.env.HENUKIT_SOURCE_DEPLOY_LOCK;
+    const release = await holdLease(path);
+    try {
+      const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+      assert.notEqual(result.status, 0, kind);
+      assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+      assert.equal(existsSync(join(setup.state, "active-aliases")), false);
+      assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+      assert.equal(realpathSync(setup.env.HENUKIT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40)));
+    } finally {
+      await release();
+    }
+  }
+});
+
+test("isolated active-alias overrides require a private deployment root", () => {
+  const setup = fixture();
+  chmodSync(setup.root, 0o755);
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+});
+
+test("legacy aliases and a foreign fixed outer link stop before approval consumption", () => {
+  for (const kind of ["missing-contract", "direct-legacy", "foreign-outer"]) {
+    const setup = fixture();
+    const outer = setup.env.HENUKIT_CURRENT_LINK;
+    if (kind === "missing-contract") unlinkSync(join(setup.state, "active-alias-contract.json"));
+    else {
+      const incoming = join(setup.root, ".foreign-outer");
+      symlinkSync(kind === "direct-legacy" ? join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40)) : setup.env.HENUKIT_COMPAT_CURRENT_LINK, incoming, "dir");
+      renameSync(incoming, outer);
+    }
+    const before = lstatSync(outer).ino;
+    const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+    assert.notEqual(result.status, 0, kind);
+    assert.equal(lstatSync(outer).ino, before);
+    assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+    assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+  }
 });
 
 test("restart after materials quiesce restores the previous runtime before requesting a new approval", () => {
@@ -1080,16 +1597,16 @@ for (const [label, envKey] of [
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /interrupted release .* reconciled/i);
     assert.equal(readFileSync(setup.active, "utf8").trim(), previousSha);
-    assert.equal(existsSync(join(setup.state, "last-activated-sha")), false);
+    assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), previousSha);
   });
 }
 
 test("an approved pending candidate blocks a newer main candidate from creating a second contract", () => {
   const setup = fixture();
-  execFileSync(script, ["--once"], { env: setup.env });
-  reopenCompletedRollbackContract(setup);
-  unlinkSync(join(setup.state, "last-activated-sha"));
-  writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+  setup.env.FAKE_ACTIVATION_FREE_KIB = "1";
+  const interrupted = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(interrupted.status, 0);
+  assert.match(interrupted.stderr, /approval remains unconsumed/i);
   const nextSha = "d".repeat(40);
   setup.env.FAKE_BRANCH_SHA = nextSha;
   setup.env.FAKE_RUN_RELEASE_SHA = nextSha;
@@ -1301,6 +1818,12 @@ test("watch mode honors a maintenance request bound to its live instance at a sa
   const child = spawn(script, ["--watch"], {
     env: { ...setup.env, HENUKIT_POLL_SECONDS: "1" },
   });
+  // Register before the first await: a fast safe-boundary exit must not be
+  // lost while the test is writing the maintenance request.
+  let closed = false;
+  const completion = new Promise(resolve => child.once("close", (status, signal) => {
+    closed = true; resolve({ status, signal });
+  }));
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8");
@@ -1308,25 +1831,33 @@ test("watch mode honors a maintenance request bound to its live instance at a sa
   child.stdout.on("data", (chunk) => { stdout += chunk; });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
 
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve({ timeout: true }), 30_000); });
+  try {
   const deadline = Date.now() + 10_000;
   while (!existsSync(instance) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  assert.equal(existsSync(instance), true, "watcher did not publish its instance id");
+  assert.equal(existsSync(instance), true, `watcher did not publish its instance id: ${stderr}`);
   const instanceId = readFileSync(instance, "utf8").trim();
   assert.match(instanceId, /^[1-9][0-9]*$/);
   const nonce = "b".repeat(32);
   writeFileSync(quiesce, `${releaseSha} ${instanceId} ${nonce}\n`, { mode: 0o600 });
   chmodSync(quiesce, 0o600);
 
-  const status = await new Promise((resolve) => child.on("close", resolve));
+  const outcome = await Promise.race([completion, timeout]);
+  assert.notEqual(outcome.timeout, true, `owned fixture watcher PID ${child.pid} did not close: ${stdout}\n${stderr}`);
 
-  assert.equal(status, 0, stderr);
+  assert.equal(outcome.status, 0, stderr);
   assert.match(stdout, /quiesce requested (at a safe boundary|after a completed check)/i);
   assert.equal(
     readFileSync(join(setup.state, "quiesced"), "utf8").trim(),
     `${releaseSha} ${instanceId} ${nonce}`,
   );
+  } finally {
+    clearTimeout(timer);
+    if (!closed && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+  }
 });
 
 test("watch mode ignores a stale request bound to a prior watcher instance", () => {
@@ -1360,6 +1891,9 @@ test("failed public verification restores and verifies the previous fixed-SHA re
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /rolled back/);
   assert.equal(readFileSync(join(setup.root, "active-sha"), "utf8").trim(), previousSha);
+  assert.equal(realpathSync(setup.env.HENUKIT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, previousSha));
+  assert.equal(realpathSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, previousSha));
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), previousSha);
   assert.equal((calls.match(/^deploy /gm) ?? []).length, 1);
   assert.match(calls, /docker compose --env-file .*henukit\.rollback\.env .* up -d --remove-orphans/);
   assert.doesNotMatch(calls, /--runtime-only/);
@@ -1401,7 +1935,7 @@ test("a pre-switch migration failure keeps the verified previous runtime without
   const calls = readFileSync(setup.log, "utf8");
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stdout, /remained active; rollback needs no runtime replacement/);
+  assert.match(result.stdout, /remained active; rollback needs no container replacement/);
   assert.equal(readFileSync(join(setup.root, "active-sha"), "utf8").trim(), previousSha);
   assert.equal(readFileSync(setup.materialsPathState, "utf8").trim(), "enabled");
   assert.equal((calls.match(/^deploy /gm) ?? []).length, 1);
@@ -1425,7 +1959,7 @@ test("a pre-switch failure repairs an unhealthy materials receiver before declar
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /rolled back/);
-  assert.match(result.stdout, /rollback needs no runtime replacement/);
+  assert.match(result.stdout, /rollback needs no container replacement/);
   assert.equal(readFileSync(join(setup.root, "active-sha"), "utf8").trim(), previousSha);
   assert.doesNotMatch(calls, /docker compose --env-file .*henukit\.rollback\.env/);
   assert.match(calls, /systemctl restart henukit-materials-webhook\.service/);
@@ -1449,7 +1983,7 @@ test("a partial candidate switch cannot masquerade as the exact previous runtime
   assert.doesNotMatch(calls, /--runtime-only/);
 });
 
-test("activation refuses a candidate whose materials payload cannot be rolled back atomically", () => {
+test("activation accepts a candidate whose materials runtime differs from the previous release", () => {
   const setup = fixture({ candidateMaterialsDiffer: true });
 
   const result = spawnSync(script, ["--once"], {
@@ -1458,10 +1992,300 @@ test("activation refuses a candidate whose materials payload cannot be rolled ba
   });
   const calls = readFileSync(setup.log, "utf8");
 
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /do not satisfy the exact rollback contract/i);
+  assert.equal(
+    readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(),
+    releaseSha,
+  );
+  assert.match(calls, /^deploy /m);
+});
+
+// What the previous release left on the host. The fake release helper backs
+// each of these up before overwriting it, the way install-materials-runtime.sh
+// does, so a rollback has a record to replay.
+const previousRuntime = {
+  "usr/local/libexec/henukit/henukit-materials-activate": "previous-tooling\n",
+  "usr/local/bin/henukit-deploy-webhook": "previous-receiver\n",
+};
+const previousRuntimeTargets = Object.keys(previousRuntime);
+
+function runtimeFile(setup, relative) {
+  return readFileSync(join(setup.materialsRuntimePrefix, relative), "utf8");
+}
+
+function assertRuntimeIsStillTheCandidate(setup) {
+  for (const relative of previousRuntimeTargets) {
+    assert.equal(runtimeFile(setup, relative), "candidate-runtime\n", relative);
+  }
+}
+
+function assertPreviousRuntimeIsBack(setup) {
+  for (const [relative, contents] of Object.entries(previousRuntime)) {
+    assert.equal(runtimeFile(setup, relative), contents, relative);
+  }
+}
+
+// The helper installs the materials runtime before it switches containers, so
+// this failure leaves the previous images running and the candidate's tooling on
+// the host. The rollback returns early without touching containers; it must
+// still put the tooling back.
+test("a rollback that keeps the previous containers still restores the materials runtime", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failCandidateDeployBeforeSwitch: true,
+    materialsPathInitiallyEnabled: true,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /do not satisfy the exact rollback contract/i);
-  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
-  assert.doesNotMatch(calls, /docker load|^deploy /m);
+  assert.match(result.stdout, /remained active; rollback needs no container replacement/);
+  assert.match(result.stdout, /restored 2 materials runtime file\(s\) overwritten by release/);
+  assertPreviousRuntimeIsBack(setup);
+});
+
+test("a container rollback restores the materials runtime the candidate overwrote", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /rolled back/);
+  assertPreviousRuntimeIsBack(setup);
+});
+
+// install.sh keeps a target's first backup and skips it afterwards, so a record
+// left by an earlier activation of the same SHA would describe whatever release
+// preceded that attempt. The watcher clears it before the helper runs.
+test("a rollback ignores a materials runtime record left by an earlier attempt at the same SHA", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeBackup: {
+      "usr/local/libexec/henukit/henukit-materials-activate": "stale-from-an-older-attempt\n",
+      "usr/local/bin/henukit-deploy-webhook": "stale-from-an-older-attempt\n",
+    },
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /rolled back/);
+  assertPreviousRuntimeIsBack(setup);
+});
+
+// A release that overwrote nothing leaves its record empty, and that is the
+// normal outcome: restoring nothing is correct and is not a failure.
+test("a rollback with an empty materials runtime record restores nothing", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({ failTargetHealth: true, previousSha });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /restored 0 materials runtime file\(s\)/);
+  assert.match(result.stderr, /rolled back/);
+  assert.doesNotMatch(result.stderr, /also failed/);
+});
+
+test("a materials knob pointed somewhere else alongside a production root is refused", () => {
+  const setup = fixture();
+
+  const result = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: {
+      ...setup.env,
+      HENUKIT_MATERIALS_ROOT: "/tmp/somewhere-else",
+      HENUKIT_RELEASE_ROOT: "/opt/henukit-releases",
+    },
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /HENUKIT_MATERIALS_ROOT cannot be combined with the production roots/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+});
+
+// The watcher creates the record before the helper runs, so a record that is
+// gone by rollback time was removed -- the runbook sends operators into this
+// directory to reclaim disk. Restoring nothing here would report a clean
+// rollback while leaving the candidate's tooling installed.
+test("a rollback refuses a materials runtime record that was removed", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    removeMaterialsRuntimeRecord: true,
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /materials runtime record .* is missing/);
+  assert.match(result.stderr, /rollback to .* also failed/);
+});
+
+// A record it cannot trust or replay fails the rollback -- but only after the
+// containers are back, never instead of them.
+test("a rollback refuses a materials runtime record that is not root-owned", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    nonRootTrustRoot: "materials-backup",
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /is not a trusted root-owned path/);
+  assert.match(result.stderr, /rollback to .* also failed/);
+  assert.match(
+    readFileSync(setup.log, "utf8"),
+    /docker compose --env-file .*henukit\.rollback\.env .* up -d --remove-orphans/,
+  );
+});
+
+// The replay stages every file before it replaces any, so a record it cannot
+// finish reading leaves the host exactly as it was. The good entry sorts first,
+// so it is staged before the bad one is refused: if staging and replacing were
+// interleaved it would already be back in place by then.
+test("a record with one unusable entry replaces nothing at all", () => {
+  const previousSha = "c".repeat(40);
+  const good = "usr/local/libexec/henukit/henukit-materials-activate";
+  const bad = "var/lib/henukit-not-an-install-target";
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeInstalled: { [good]: "previous-tooling\n", [bad]: "previous-stray\n" },
+    materialsRuntimeTargets: [good, bad],
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /which this unit may not write/);
+  assert.equal(runtimeFile(setup, good), "candidate-runtime\n");
+  assert.equal(
+    existsSync(
+      join(setup.materialsRuntimePrefix, "usr/local/libexec/henukit/.henukit-rollback-henukit-materials-activate"),
+    ),
+    false,
+    "staging must not be left behind",
+  );
+});
+
+// A record's directories are checked too. Trusting them because their files
+// passed would let a subdirectory anyone can write to smuggle entries in.
+test("a rollback refuses a materials runtime record with an untrusted directory", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    nonRootTrustRoot: "materials-record-directory",
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /record entry .* is not a trusted root-owned path/);
+  assert.match(result.stderr, /rollback to .* also failed/);
+  assertRuntimeIsStillTheCandidate(setup);
+});
+
+test("a rollback refuses a materials runtime record root that is a symlink", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failTargetHealth: true,
+    danglingMaterialsRuntimeRecord: true,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /is not a directory/);
+  assert.match(result.stderr, /rollback to .* also failed/);
+});
+
+// find's exit status is easy to lose to a pipeline, and losing it would turn an
+// unreadable record into an empty one -- a rollback that restores nothing and
+// says so cheerfully.
+test("a rollback refuses a materials runtime record it cannot read through", () => {
+  const previousSha = "c".repeat(40);
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    unreadableMaterialsRecordDirectory: true,
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /could not be listed/);
+  assert.match(result.stderr, /rollback to .* also failed/);
+});
+
+// mv would move the file into the directory rather than replace it.
+test("a rollback refuses to replace a runtime path that became a directory", () => {
+  const previousSha = "c".repeat(40);
+  const target = "usr/local/bin/henukit-deploy-webhook";
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeDestinationIsDirectory: target,
+    materialsRuntimeInstalled: previousRuntime,
+    materialsRuntimeTargets: previousRuntimeTargets,
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /which this unit may not write/);
+  assert.match(result.stderr, /rollback to .* also failed/);
+});
+
+// install.sh also records files under /etc/henukit-deploy, which ProtectSystem
+// keeps out of this unit's ReadWritePaths. A record it cannot replay fails the
+// rollback loudly rather than being skipped.
+test("a rollback refuses a materials runtime record outside the paths it may write", () => {
+  const previousSha = "c".repeat(40);
+  const outside = "etc/henukit-deploy/materials-activate.env";
+  const setup = fixture({
+    failTargetHealth: true,
+    materialsRuntimeInstalled: { [outside]: "previous-config\n" },
+    materialsRuntimeTargets: [outside],
+    previousSha,
+  });
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /which this unit may not write/);
+  assert.match(result.stderr, /rollback to .* also failed/);
+  assert.equal(runtimeFile(setup, outside), "candidate-runtime\n");
 });
 
 test("activation refuses a rollback baseline with a missing required materials unit", () => {
@@ -1709,12 +2533,16 @@ test("degraded recovery resumes after authorization but before approval consumpt
     "--sha", releaseSha,
     "--recover-degraded-baseline", previousSha,
   ];
-  execFileSync(script, args, { env: setup.env });
-  reopenCompletedRollbackContract(setup);
-  unlinkSync(join(setup.state, "last-activated-sha"));
-  unlinkSync(join(setup.state, "degraded-recoveries", `${releaseSha}.activated`));
-  writeFileSync(setup.active, `${previousSha}\n`);
-  writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+  // Stop the original attempt after its authorization, with its original
+  // approval inode still present; do not fabricate this phase from success.
+  setup.env.FAKE_ACTIVATION_FREE_KIB = "1";
+  const interrupted = spawnSync(script, args, { encoding: "utf8", env: setup.env });
+  assert.notEqual(interrupted.status, 0);
+  assert.match(interrupted.stderr, /approval remains unconsumed/i);
+  assert.equal(existsSync(join(setup.state, "degraded-recoveries", `${releaseSha}.authorized`)), true);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /^deploy /m);
+  setup.env.FAKE_ACTIVATION_FREE_KIB = "8388608";
 
   execFileSync(script, args, { env: setup.env });
 
@@ -1806,8 +2634,8 @@ test("explicit recovery refuses a baseline that does not own the current release
   const previousSha = "c".repeat(40);
   const setup = fixture({ failPreviousHealth: true, previousSha });
   const artifacts = writeLocalArtifacts(setup.root);
-  unlinkSync(join(setup.root, "current"));
-  symlinkSync(join(setup.root, "releases", "d".repeat(40)), join(setup.root, "current"), "dir");
+  unlinkSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK);
+  symlinkSync(join(setup.root, "releases", "d".repeat(40)), setup.env.HENUKIT_COMPAT_CURRENT_LINK, "dir");
 
   const result = spawnSync(
     script,
@@ -2115,6 +2943,35 @@ test("one-shot accepts the Suification plaintext exception only for the exact ap
   assert.doesNotMatch(readFileSync(httpsWithException.log, "utf8"), /pg_dump|docker load|^deploy /m);
 });
 
+test("explicitly disabled job scanning does not require a getWork credential or contact the WSL relay", () => {
+  const setup = fixture({ careerGetWorkEnabled: "0", getWorkToken: "" });
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /activated and deterministic smoke checks passed/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /18100|18101|getwork-mcp-relay/);
+});
+
+test("job scanning requires an explicit production mode before backup or activation", () => {
+  for (const careerGetWorkEnabled of ["", "false", "2"]) {
+    const setup = fixture({ careerGetWorkEnabled });
+    const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /CAREER_GETWORK_ENABLED must explicitly be 0.*or 1/);
+    assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+  }
+});
+
+test("disabled job scanning retains all independent Career credential gates", () => {
+  const setup = fixture({ careerGetWorkEnabled: "0", getWorkToken: "", careerDigestSecret: "" });
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Career digest credentials are missing or invalid/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /pg_dump|docker load|^deploy /m);
+});
+
 test("one-shot refuses Career LLM, digest, and getWork MCP placeholder credentials", () => {
   for (const options of [
     { careerAIKey: "replace-career-ai-key-32bytes-minimum" },
@@ -2161,4 +3018,14 @@ test("one-shot refuses while the Account EasyPay provider remains disabled", () 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /ACCOUNT_PORTFOLIO_EASYPAY_ENABLED must be 1/i);
   assert.doesNotMatch(calls, /pg_dump|docker load|^deploy /m);
+});
+
+test("full watcher pauses before artifact or runtime mutations while a scoped release is active", () => {
+  const setup = fixture();
+  writeFileSync(join(setup.state, "scoped-food-release"), "private scoped receipt\n", { mode: 0o600 });
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /scoped Food release/);
+  const calls = readFileSync(setup.log, "utf8");
+  assert.doesNotMatch(calls, /docker load|pg_dump|deploy |iptables|gh run download/);
 });

@@ -1,0 +1,792 @@
+// Package mcp implements the read-only HENU-Kit Library Streamable HTTP MCP
+// server (Issue #676 / ADR-0033 / ADR-0031 Download-Only). It exposes only
+// read-only public catalog search, material metadata/download links, subject
+// counts, and contributor leaderboard queries.
+package mcp
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"net"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/google/uuid"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"henukit.dev/library-mcp/internal/libraryclient"
+)
+
+const (
+	defaultSearchLimit = 10
+	maxSearchLimit     = 50
+)
+
+var validMaterialTypes = []string{"handout", "exam", "slides", "exercise", "answer", "note", "textbook"}
+
+var materialTypeLabels = map[string]string{
+	"handout":  "复习讲义",
+	"exam":     "往年真题",
+	"slides":   "课件",
+	"exercise": "题库练习",
+	"answer":   "答案解析",
+	"note":     "笔记总结",
+	"textbook": "电子版教材",
+}
+
+var seasonStatusLabels = map[string]string{
+	"draft":  "草稿",
+	"active": "进行中",
+	"ended":  "已结束",
+}
+
+// Handler is the Library MCP HTTP handler.
+type Handler struct {
+	client         *libraryclient.Client
+	mcpServer      *mcpsdk.Server
+	accessToken    string
+	publicReadOnly bool
+	limiter        *ipRateLimiter
+	httpHandler    http.Handler
+}
+
+// Options configures the Library MCP server handler.
+type Options struct {
+	Client         *libraryclient.Client
+	AccessToken    string
+	PublicReadOnly bool
+	RateLimitRPM   int
+}
+
+type ipRateLimiter struct {
+	mu      sync.Mutex
+	rpm     int
+	windows map[string][]time.Time
+}
+
+func newIPRateLimiter(rpm int) *ipRateLimiter {
+	if rpm <= 0 {
+		rpm = 60
+	}
+	return &ipRateLimiter{rpm: rpm, windows: make(map[string][]time.Time)}
+}
+
+func (l *ipRateLimiter) allow(key string, now time.Time) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-time.Minute)
+	if len(l.windows) >= 10000 {
+		for k, times := range l.windows {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(l.windows, k)
+			}
+		}
+		if _, exists := l.windows[key]; !exists && len(l.windows) >= 10000 {
+			return false, 60
+		}
+	}
+	times := l.windows[key]
+	keep := times[:0]
+	for _, ts := range times {
+		if ts.After(cutoff) {
+			keep = append(keep, ts)
+		}
+	}
+	if len(keep) >= l.rpm {
+		l.windows[key] = keep
+		wait := int(math.Ceil(keep[0].Add(time.Minute).Sub(now).Seconds()))
+		if wait < 1 {
+			wait = 1
+		}
+		return false, wait
+	}
+	l.windows[key] = append(keep, now)
+	return true, 0
+}
+
+func clientRateLimitKey(r *http.Request) string {
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		return realIP
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+// NewHandler constructs the read-only Library MCP server and Streamable HTTP
+// handler. It fails closed when the client is missing, or when PublicReadOnly
+// is false and the MCP access token is missing.
+func NewHandler(options Options) (*Handler, error) {
+	if options.Client == nil {
+		return nil, errors.New("library client is required")
+	}
+	token := strings.TrimSpace(options.AccessToken)
+	if !options.PublicReadOnly && token == "" {
+		return nil, errors.New("LIBRARY_MCP_ACCESS_TOKEN is required (fail closed)")
+	}
+	handler := &Handler{
+		client:         options.Client,
+		accessToken:    token,
+		publicReadOnly: options.PublicReadOnly,
+	}
+	if options.PublicReadOnly {
+		handler.limiter = newIPRateLimiter(options.RateLimitRPM)
+	}
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "henukit-library", Version: "1.0.0"}, nil)
+	handler.mcpServer = server
+	if err := handler.registerTools(server); err != nil {
+		return nil, err
+	}
+	handler.httpHandler = mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server {
+		return server
+	}, nil)
+	return handler, nil
+}
+
+// Handler returns an HTTP handler exposing unauthenticated GET /healthz and
+// Streamable HTTP /mcp (Bearer-authenticated by default, or rate-limited
+// anonymous read-only when PublicReadOnly is enabled).
+func (h *Handler) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
+	})
+	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.publicReadOnly {
+			if ok, retryAfter := h.limiter.allow(clientRateLimitKey(r), time.Now()); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+				return
+			}
+			h.httpHandler.ServeHTTP(w, r)
+			return
+		}
+		if h.accessToken == "" {
+			http.Error(w, "MCP server is not configured", http.StatusServiceUnavailable)
+			return
+		}
+		if !validBearer(r.Header.Get("Authorization"), h.accessToken) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		h.httpHandler.ServeHTTP(w, r)
+	}))
+	return mux
+}
+
+func validBearer(header, expected string) bool {
+	const prefix = "Bearer "
+	if !strings.HasPrefix(header, prefix) {
+		return false
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	return len(token) == len(expected) && subtle.ConstantTimeCompare([]byte(token), []byte(expected)) == 1
+}
+
+func boolPtr(v bool) *bool          { return &v }
+func float64Ptr(v float64) *float64 { return &v }
+
+func readOnlyAnnotations(title string) *mcpsdk.ToolAnnotations {
+	return &mcpsdk.ToolAnnotations{
+		Title:           title,
+		ReadOnlyHint:    true,
+		IdempotentHint:  true,
+		DestructiveHint: boolPtr(false),
+		OpenWorldHint:   boolPtr(false),
+	}
+}
+
+func schemaFor[T any](mutate func(*jsonschema.Schema)) (*jsonschema.Schema, error) {
+	s, err := jsonschema.For[T](nil)
+	if err != nil {
+		return nil, err
+	}
+	if mutate != nil {
+		mutate(s)
+	}
+	return s, nil
+}
+
+func (h *Handler) registerTools(server *mcpsdk.Server) error {
+	searchSchema, err := schemaFor[searchMaterialsInput](func(s *jsonschema.Schema) {
+		if prop, ok := s.Properties["material_type"]; ok {
+			prop.Enum = []any{"handout", "exam", "slides", "exercise", "answer", "note", "textbook"}
+		}
+		if prop, ok := s.Properties["sort"]; ok {
+			prop.Enum = []any{"relevance", "downloads", "title"}
+		}
+		if prop, ok := s.Properties["limit"]; ok {
+			prop.Types = nil
+			prop.Type = "integer"
+			prop.Minimum = float64Ptr(1)
+			prop.Maximum = float64Ptr(maxSearchLimit)
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("build search schema: %w", err)
+	}
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "search_library_materials",
+		Description: "按关键词、科目或资料类型检索当前公开资料库（仅限只读元数据与下载链接，不提供在线全文预览）。支持按 relevance/downloads/title 排序，最多返回 50 条。",
+		Annotations: readOnlyAnnotations("检索公开资料"),
+		InputSchema: searchSchema,
+	}, h.searchMaterials)
+
+	getSchema, err := schemaFor[getMaterialInput](func(s *jsonschema.Schema) {
+		if prop, ok := s.Properties["material_id"]; ok {
+			prop.Format = "uuid"
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("build get material schema: %w", err)
+	}
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "get_library_material",
+		Description: "按 material_id（UUID）获取单条公开资料的完整元数据、贡献者署名（若公开）及 Portal 下载链接（遵循仅下载原则，无在线全文预览）。",
+		Annotations: readOnlyAnnotations("获取公开资料详情"),
+		InputSchema: getSchema,
+	}, h.getMaterial)
+
+	subjectsSchema, err := schemaFor[listSubjectsInput](nil)
+	if err != nil {
+		return fmt.Errorf("build subjects schema: %w", err)
+	}
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "list_library_subjects",
+		Description: "汇总当前公开资料库中的全部科目名称与资料数量，可选附带按 material_type 分类明细，并返回整体类型统计与发布版本。",
+		Annotations: readOnlyAnnotations("列出资料库科目汇总"),
+		InputSchema: subjectsSchema,
+	}, h.listSubjects)
+
+	leaderboardSchema, err := schemaFor[getLeaderboardInput](func(s *jsonschema.Schema) {
+		if prop, ok := s.Properties["scope"]; ok {
+			prop.Enum = []any{"season", "all_time"}
+		}
+		if prop, ok := s.Properties["limit"]; ok {
+			prop.Types = nil
+			prop.Type = "integer"
+			prop.Minimum = float64Ptr(1)
+			prop.Maximum = float64Ptr(maxSearchLimit)
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("build leaderboard schema: %w", err)
+	}
+	mcpsdk.AddTool(server, &mcpsdk.Tool{
+		Name:        "get_library_leaderboard",
+		Description: "查询公开资料贡献榜，返回当前活跃赛季信息、赛季榜/总榜排名（含匿名处理）及历史致谢名单。",
+		Annotations: readOnlyAnnotations("查询资料贡献榜"),
+		InputSchema: leaderboardSchema,
+	}, h.getLeaderboard)
+
+	return nil
+}
+
+type searchMaterialsInput struct {
+	Query        string `json:"query,omitempty" jsonschema:"搜索关键词（可选，空格分词不区分大小写匹配标题、科目、文件名或贡献者署名）"`
+	Subject      string `json:"subject,omitempty" jsonschema:"科目筛选（可选，不区分大小写包含匹配）"`
+	MaterialType string `json:"material_type,omitempty" jsonschema:"资料类型筛选（可选）：handout|exam|slides|exercise|answer|note|textbook"`
+	Sort         string `json:"sort,omitempty" jsonschema:"排序方式（可选，默认 relevance）：relevance|downloads|title"`
+	Limit        *int   `json:"limit,omitempty" jsonschema:"返回条数上限（可选，1-50，默认 10）"`
+}
+
+type materialResult struct {
+	ID                string                             `json:"id"`
+	Title             string                             `json:"title"`
+	Subject           string                             `json:"subject"`
+	Type              string                             `json:"type"`
+	Role              string                             `json:"role"`
+	FileName          string                             `json:"file_name"`
+	FileSize          int64                              `json:"file_size"`
+	Downloads         int64                              `json:"downloads"`
+	DownloadAvailable bool                               `json:"download_available"`
+	Attribution       *libraryclient.MaterialAttribution `json:"attribution,omitempty"`
+	DownloadPageURL   string                             `json:"download_page_url"`
+	DownloadAPIURL    string                             `json:"download_api_url"`
+}
+
+type searchMaterialsOutput struct {
+	ReleaseID     *string          `json:"release_id"`
+	TotalMatches  int              `json:"total_matches"`
+	ReturnedCount int              `json:"returned_count"`
+	DownloadOnly  bool             `json:"download_only"`
+	Materials     []materialResult `json:"materials"`
+}
+
+type getMaterialInput struct {
+	MaterialID string `json:"material_id" jsonschema:"公开资料 UUID"`
+}
+
+type getMaterialOutput struct {
+	ReleaseID    *string        `json:"release_id"`
+	DownloadOnly bool           `json:"download_only"`
+	Material     materialResult `json:"material"`
+}
+
+type listSubjectsInput struct {
+	IncludeTypeBreakdown bool `json:"include_type_breakdown,omitempty" jsonschema:"是否按 material_type 返回每个科目的分布统计（可选，默认 false）"`
+}
+
+type subjectSummary struct {
+	Subject string           `json:"subject"`
+	Count   int              `json:"count"`
+	ByType  map[string]int64 `json:"by_type,omitempty"`
+}
+
+type listSubjectsOutput struct {
+	ReleaseID     *string          `json:"release_id"`
+	MaterialCount int64            `json:"material_count"`
+	TypeCounts    map[string]int64 `json:"type_counts"`
+	SubjectCount  int              `json:"subject_count"`
+	Subjects      []subjectSummary `json:"subjects"`
+	AsOf          string           `json:"as_of"`
+}
+
+type getLeaderboardInput struct {
+	Scope string `json:"scope,omitempty" jsonschema:"榜单范围（可选）：season|all_time，留空返回两份榜单"`
+	Limit *int   `json:"limit,omitempty" jsonschema:"返回排名条数上限（可选，1-50，默认 10）"`
+}
+
+type getLeaderboardOutput struct {
+	Season                     *libraryclient.ContributionSeason         `json:"season"`
+	SeasonRankings             []libraryclient.LeaderboardEntry          `json:"season_rankings,omitempty"`
+	AllTimeRankings            []libraryclient.LeaderboardEntry          `json:"all_time_rankings,omitempty"`
+	HistoricalAcknowledgements []libraryclient.HistoricalAcknowledgement `json:"historical_acknowledgements"`
+	AsOf                       string                                    `json:"as_of"`
+}
+
+func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest, input searchMaterialsInput) (*mcpsdk.CallToolResult, searchMaterialsOutput, error) {
+	materialType := strings.ToLower(strings.TrimSpace(input.MaterialType))
+	if materialType != "" && !slices.Contains(validMaterialTypes, materialType) {
+		return nil, searchMaterialsOutput{}, errors.New("material_type 必须是 handout|exam|slides|exercise|answer|note|textbook 之一")
+	}
+	sortBy := strings.ToLower(strings.TrimSpace(input.Sort))
+	if sortBy == "" {
+		sortBy = "relevance"
+	}
+	if sortBy != "relevance" && sortBy != "downloads" && sortBy != "title" {
+		return nil, searchMaterialsOutput{}, errors.New("sort 必须是 relevance|downloads|title 之一")
+	}
+	limit, err := parseLimit(input.Limit)
+	if err != nil {
+		return nil, searchMaterialsOutput{}, err
+	}
+
+	catalog, err := h.client.Catalog(ctx)
+	if err != nil {
+		return nil, searchMaterialsOutput{}, upstreamMessage(err)
+	}
+
+	subjectFilter := strings.ToLower(strings.TrimSpace(input.Subject))
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(input.Query)))
+
+	type scoredMaterial struct {
+		material libraryclient.PublicMaterial
+		score    int
+	}
+	matches := make([]scoredMaterial, 0, len(catalog.Materials))
+	for _, m := range catalog.Materials {
+		if materialType != "" && strings.ToLower(m.Type) != materialType {
+			continue
+		}
+		if subjectFilter != "" && !strings.Contains(strings.ToLower(m.Subject), subjectFilter) {
+			continue
+		}
+		score, ok := matchScore(m, tokens)
+		if !ok {
+			continue
+		}
+		matches = append(matches, scoredMaterial{material: m, score: score})
+	}
+
+	sort.Slice(matches, func(i, j int) bool {
+		a, b := matches[i], matches[j]
+		switch sortBy {
+		case "downloads":
+			if a.material.Downloads != b.material.Downloads {
+				return a.material.Downloads > b.material.Downloads
+			}
+		case "title":
+			if a.material.Title != b.material.Title {
+				return a.material.Title < b.material.Title
+			}
+		default: // relevance
+			if a.score != b.score {
+				return a.score > b.score
+			}
+			if a.material.Downloads != b.material.Downloads {
+				return a.material.Downloads > b.material.Downloads
+			}
+		}
+		if a.material.Title != b.material.Title {
+			return a.material.Title < b.material.Title
+		}
+		return a.material.ID < b.material.ID
+	})
+
+	totalMatches := len(matches)
+	if len(matches) > limit {
+		matches = matches[:limit]
+	}
+
+	results := make([]materialResult, 0, len(matches))
+	var lines []string
+	for idx, entry := range matches {
+		item := toMaterialResult(h.client, entry.material)
+		results = append(results, item)
+		lines = append(lines, fmt.Sprintf("%d. [%s] %s（%s，%s，下载 %d 次）\n   页面: %s\n   下载链接: %s",
+			idx+1, item.Subject, item.Title, formatMaterialTypeLabel(item.Type), item.FileName, item.Downloads, item.DownloadPageURL, item.DownloadAPIURL))
+	}
+
+	out := searchMaterialsOutput{
+		ReleaseID:     catalog.ReleaseID,
+		TotalMatches:  totalMatches,
+		ReturnedCount: len(results),
+		DownloadOnly:  true,
+		Materials:     results,
+	}
+
+	summary := fmt.Sprintf("共匹配 %d 份公开资料（返回 %d 份；仅支持下载阅读，不提供在线全文预览）：", totalMatches, len(results))
+	if len(lines) == 0 {
+		summary = "未找到符合条件的公开资料。"
+	} else {
+		summary = summary + "\n" + strings.Join(lines, "\n")
+	}
+	return textResult(summary), out, nil
+}
+
+func (h *Handler) getMaterial(ctx context.Context, _ *mcpsdk.CallToolRequest, input getMaterialInput) (*mcpsdk.CallToolResult, getMaterialOutput, error) {
+	trimmedID := strings.TrimSpace(input.MaterialID)
+	parsedID, err := uuid.Parse(trimmedID)
+	if err != nil || !isCanonicalUUID(trimmedID) {
+		return nil, getMaterialOutput{}, errors.New("material_id 必须是标准 36 位 UUID")
+	}
+	catalog, err := h.client.Catalog(ctx)
+	if err != nil {
+		return nil, getMaterialOutput{}, upstreamMessage(err)
+	}
+
+	wantID := parsedID.String()
+	for _, m := range catalog.Materials {
+		idParsed, parseErr := uuid.Parse(strings.TrimSpace(m.ID))
+		matched := (parseErr == nil && idParsed.String() == wantID) || strings.EqualFold(strings.TrimSpace(m.ID), wantID)
+		if !matched {
+			continue
+		}
+		item := toMaterialResult(h.client, m)
+		out := getMaterialOutput{
+			ReleaseID:    catalog.ReleaseID,
+			DownloadOnly: true,
+			Material:     item,
+		}
+		detailLines := []string{
+			"公开资料详情（仅支持下载，不提供在线全文预览）：",
+			fmt.Sprintf("标题：%s", item.Title),
+			fmt.Sprintf("科目：%s", item.Subject),
+			fmt.Sprintf("类型：%s", formatMaterialTypeLabel(item.Type)),
+			fmt.Sprintf("文件名：%s（%s，下载 %d 次）", item.FileName, formatFileSize(item.FileSize), item.Downloads),
+		}
+		detailLines = append(detailLines, formatAttributionLines(item.Attribution)...)
+		detailLines = append(detailLines,
+			fmt.Sprintf("详情页：%s", item.DownloadPageURL),
+			fmt.Sprintf("下载链接：%s", item.DownloadAPIURL),
+		)
+		return textResult(strings.Join(detailLines, "\n")), out, nil
+	}
+
+	return nil, getMaterialOutput{}, fmt.Errorf("未找到公开资料（material_id=%s），该资料可能未发布或已从当前发布版本移除。", wantID)
+}
+
+func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, input listSubjectsInput) (*mcpsdk.CallToolResult, listSubjectsOutput, error) {
+	catalog, err := h.client.Catalog(ctx)
+	if err != nil {
+		return nil, listSubjectsOutput{}, upstreamMessage(err)
+	}
+
+	typeCounts := make(map[string]int64, len(validMaterialTypes))
+	for _, materialType := range validMaterialTypes {
+		typeCounts[materialType] = 0
+	}
+
+	type agg struct {
+		count  int
+		byType map[string]int64
+	}
+	bySubject := make(map[string]*agg)
+	for _, m := range catalog.Materials {
+		typeKey := strings.ToLower(strings.TrimSpace(m.Type))
+		if typeKey != "" {
+			typeCounts[typeKey]++
+		}
+		subj := strings.TrimSpace(m.Subject)
+		if subj == "" {
+			subj = "未分类"
+		}
+		entry := bySubject[subj]
+		if entry == nil {
+			entry = &agg{}
+			if input.IncludeTypeBreakdown {
+				entry.byType = make(map[string]int64)
+			}
+			bySubject[subj] = entry
+		}
+		entry.count++
+		if input.IncludeTypeBreakdown {
+			if typeKey != "" {
+				entry.byType[typeKey]++
+			} else {
+				entry.byType[m.Type]++
+			}
+		}
+	}
+
+	subjects := make([]subjectSummary, 0, len(bySubject))
+	for name, entry := range bySubject {
+		subjects = append(subjects, subjectSummary{
+			Subject: name,
+			Count:   entry.count,
+			ByType:  entry.byType,
+		})
+	}
+	sort.Slice(subjects, func(i, j int) bool {
+		if subjects[i].Count != subjects[j].Count {
+			return subjects[i].Count > subjects[j].Count
+		}
+		return subjects[i].Subject < subjects[j].Subject
+	})
+
+	materialCount := int64(len(catalog.Materials))
+	out := listSubjectsOutput{
+		ReleaseID:     catalog.ReleaseID,
+		MaterialCount: materialCount,
+		TypeCounts:    typeCounts,
+		SubjectCount:  len(subjects),
+		Subjects:      subjects,
+		AsOf:          catalog.AsOf,
+	}
+
+	lines := make([]string, 0, len(subjects))
+	for _, s := range subjects {
+		lines = append(lines, fmt.Sprintf("- %s：%d 份", s.Subject, s.Count))
+	}
+	summary := fmt.Sprintf("当前公开资料库共 %d 个科目、总计 %d 份资料：", len(subjects), materialCount)
+	if len(lines) > 0 {
+		summary += "\n" + strings.Join(lines, "\n")
+	}
+	return textResult(summary), out, nil
+}
+
+func (h *Handler) getLeaderboard(ctx context.Context, _ *mcpsdk.CallToolRequest, input getLeaderboardInput) (*mcpsdk.CallToolResult, getLeaderboardOutput, error) {
+	scope := strings.ToLower(strings.TrimSpace(input.Scope))
+	if scope != "" && scope != "season" && scope != "all_time" {
+		return nil, getLeaderboardOutput{}, errors.New("scope 必须是 season 或 all_time")
+	}
+	limit, err := parseLimit(input.Limit)
+	if err != nil {
+		return nil, getLeaderboardOutput{}, err
+	}
+
+	lb, err := h.client.Leaderboard(ctx)
+	if err != nil {
+		return nil, getLeaderboardOutput{}, upstreamMessage(err)
+	}
+
+	out := getLeaderboardOutput{
+		Season:                     lb.Season,
+		HistoricalAcknowledgements: lb.HistoricalAcknowledgements,
+		AsOf:                       lb.AsOf,
+	}
+	if scope == "" || scope == "season" {
+		out.SeasonRankings = truncateRankings(lb.SeasonRankings, limit)
+	}
+	if scope == "" || scope == "all_time" {
+		out.AllTimeRankings = truncateRankings(lb.AllTimeRankings, limit)
+	}
+
+	var parts []string
+	if lb.Season != nil {
+		parts = append(parts, fmt.Sprintf("当前赛季：%s（状态：%s）", lb.Season.Name, formatSeasonStatusLabel(lb.Season.Status)))
+	} else {
+		parts = append(parts, "当前无活跃赛季")
+	}
+	if scope == "" || scope == "season" {
+		parts = append(parts, formatRankingSection("赛季榜", out.SeasonRankings))
+	}
+	if scope == "" || scope == "all_time" {
+		parts = append(parts, formatRankingSection("历史总榜", out.AllTimeRankings))
+	}
+	if len(lb.HistoricalAcknowledgements) > 0 {
+		parts = append(parts, fmt.Sprintf("历史致谢共 %d 位贡献者", len(lb.HistoricalAcknowledgements)))
+	}
+	return textResult(strings.Join(parts, "\n")), out, nil
+}
+
+func parseLimit(raw *int) (int, error) {
+	if raw == nil {
+		return defaultSearchLimit, nil
+	}
+	if *raw < 1 || *raw > maxSearchLimit {
+		return 0, fmt.Errorf("limit 必须在 1 到 %d 之间", maxSearchLimit)
+	}
+	return *raw, nil
+}
+
+func matchScore(m libraryclient.PublicMaterial, tokens []string) (int, bool) {
+	if len(tokens) == 0 {
+		return 0, true
+	}
+	title := strings.ToLower(m.Title)
+	subject := strings.ToLower(m.Subject)
+	fileName := strings.ToLower(m.FileName)
+	var attrParts []string
+	if m.Attribution != nil {
+		attrParts = append(attrParts, m.Attribution.Authors...)
+		attrParts = append(attrParts, m.Attribution.Collectors...)
+	}
+	attrText := strings.ToLower(strings.Join(attrParts, " "))
+
+	score := 0
+	for _, tok := range tokens {
+		tokenScore := 0
+		if title == tok {
+			tokenScore += 100
+		} else if strings.HasPrefix(title, tok) {
+			tokenScore += 60
+		} else if strings.Contains(title, tok) {
+			tokenScore += 40
+		}
+		if strings.Contains(subject, tok) {
+			tokenScore += 25
+		}
+		if strings.Contains(fileName, tok) {
+			tokenScore += 15
+		}
+		if strings.Contains(attrText, tok) {
+			tokenScore += 10
+		}
+		if tokenScore == 0 {
+			return 0, false
+		}
+		score += tokenScore
+	}
+	return score, true
+}
+
+func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMaterial) materialResult {
+	return materialResult{
+		ID:                m.ID,
+		Title:             m.Title,
+		Subject:           m.Subject,
+		Type:              m.Type,
+		Role:              m.Role,
+		FileName:          m.FileName,
+		FileSize:          m.FileSize,
+		Downloads:         m.Downloads,
+		DownloadAvailable: m.DownloadAvailable,
+		Attribution:       m.Attribution,
+		DownloadPageURL:   client.DownloadPageURL(m.ID),
+		DownloadAPIURL:    client.DownloadAPIURL(m.ID),
+	}
+}
+
+func truncateRankings(entries []libraryclient.LeaderboardEntry, limit int) []libraryclient.LeaderboardEntry {
+	if len(entries) <= limit {
+		return entries
+	}
+	return entries[:limit]
+}
+
+func formatRankingSection(label string, entries []libraryclient.LeaderboardEntry) string {
+	if len(entries) == 0 {
+		return label + "：暂无记录"
+	}
+	lines := make([]string, 0, len(entries)+1)
+	lines = append(lines, label+"：")
+	for _, e := range entries {
+		lines = append(lines, fmt.Sprintf("  #%d %s（贡献 %d 份）", e.Rank, e.DisplayName, e.Count))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func isCanonicalUUID(raw string) bool {
+	return len(raw) == 36 && raw[8] == '-' && raw[13] == '-' && raw[18] == '-' && raw[23] == '-'
+}
+
+func formatMaterialTypeLabel(raw string) string {
+	if label, ok := materialTypeLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
+		return label
+	}
+	return raw
+}
+
+func formatSeasonStatusLabel(raw string) string {
+	if label, ok := seasonStatusLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
+		return label
+	}
+	return raw
+}
+
+func formatFileSize(size int64) string {
+	if size >= 1024*1024 {
+		return fmt.Sprintf("%.1f MB", float64(size)/1024/1024)
+	}
+	if size >= 1024 {
+		return fmt.Sprintf("%.1f KB", float64(size)/1024)
+	}
+	if size < 0 {
+		size = 0
+	}
+	return fmt.Sprintf("%d B", size)
+}
+
+func formatAttributionLines(attr *libraryclient.MaterialAttribution) []string {
+	if attr == nil {
+		return nil
+	}
+	var lines []string
+	if len(attr.Authors) > 0 {
+		lines = append(lines, fmt.Sprintf("原创署名：%s", strings.Join(attr.Authors, "、")))
+	}
+	if len(attr.Collectors) > 0 {
+		lines = append(lines, fmt.Sprintf("整理贡献：%s", strings.Join(attr.Collectors, "、")))
+	}
+	return lines
+}
+
+func upstreamMessage(err error) error {
+	var upstream *libraryclient.UpstreamError
+	if errors.As(err, &upstream) {
+		log.Printf("library upstream error: status=%d code=%q request_id=%q err=%v",
+			upstream.StatusCode, upstream.Code, upstream.RequestID, err)
+		return errors.New("资料库暂时不可用，请稍后再试。")
+	}
+	if errors.Is(err, libraryclient.ErrInvalidResponse) {
+		log.Printf("library invalid response: err=%v", err)
+		return errors.New("资料库返回的数据异常，请稍后再试。")
+	}
+	log.Printf("library request failed: err=%v", err)
+	return errors.New("资料库暂时不可用，请稍后再试。")
+}
+
+func textResult(text string) *mcpsdk.CallToolResult {
+	return &mcpsdk.CallToolResult{
+		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}},
+	}
+}

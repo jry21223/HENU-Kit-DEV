@@ -63,13 +63,15 @@ test("account profile page renders the career profile and saves the full replace
   await expect(page.getByLabel("目标岗位 / 方向（≤500 字）")).toHaveValue("后端开发");
   await expect(page.getByLabel("技术栈关键词（≤1000 字）")).toHaveValue("go,postgres");
   await expect(page.getByLabel("目标城市（≤500 字）")).toHaveValue("郑州");
-  await expect(page.getByLabel("求职类型")).toHaveValue("daily_intern");
-  await expect(page.getByLabel("毕业年份（可空）")).toHaveValue("2027");
+  await expect(page.getByLabel("求职类型")).toHaveAttribute("data-value", "daily_intern");
+  await expect(page.getByLabel("求职类型")).toContainText("日常实习");
+  await expect(page.getByLabel("毕业年份（选填）")).toHaveValue("2027");
   await expect(page.getByLabel("经历摘要（≤4000 字）")).toHaveValue("校内项目经历");
   await expect(page.getByLabel("扫描结果邮件通知")).toBeChecked();
 
   await page.getByRole("button", { name: "保存画像" }).click();
   await expect(page.locator('[data-account-career-profile-save="success"]')).toBeVisible();
+  await expect(page.getByRole("link", { name: "去求职雷达发起扫描 →" })).toHaveAttribute("href", "/career");
   await expect(page.getByText("求职画像已保存，将用于下一次求职雷达匹配。")).toBeVisible();
 });
 
@@ -101,10 +103,10 @@ test("resume suification previews without overwriting and applies only after con
   const original = page.getByLabel("经历摘要（≤4000 字）");
   await expect(original).toHaveValue("校内项目经历");
 
-  await page.getByRole("button", { name: "酥化" }).click();
+  await page.getByRole("button", { name: "AI 润色经历" }).click();
   const preview = page.locator('[data-account-career-suification="preview"]');
   await expect(preview).toBeVisible();
-  await expect(preview.getByLabel("酥化预览")).toHaveValue("校内项目经历（重点表达版）");
+  await expect(preview.getByLabel("润色预览")).toHaveValue("校内项目经历（重点表达版）");
   await expect(original).toHaveValue("校内项目经历");
   expect(profilePutCount).toBe(0);
 
@@ -112,7 +114,7 @@ test("resume suification previews without overwriting and applies only after con
   await expect(preview).toHaveCount(0);
   await expect(original).toHaveValue("校内项目经历");
 
-  await page.getByRole("button", { name: "酥化" }).click();
+  await page.getByRole("button", { name: "AI 润色经历" }).click();
   await expect(preview).toBeVisible();
   await preview.getByRole("button", { name: "应用" }).click();
   await expect(preview).toHaveCount(0);
@@ -166,9 +168,9 @@ test("a newly extracted resume invalidates an older in-flight Suification", asyn
 
   await page.goto("/account/profile", { waitUntil: "domcontentloaded" });
   const resumeText = page.getByLabel("经历摘要（≤4000 字）");
-  await page.getByRole("button", { name: "酥化" }).click();
-  await expect(page.getByRole("button", { name: "酥化中" })).toHaveText("酥化中…");
-  await expect(page.getByRole("button", { name: "酥化中" })).toHaveAttribute("aria-busy", "true");
+  await page.getByRole("button", { name: "AI 润色经历" }).click();
+  await expect(page.getByRole("button", { name: "AI 润色中…" })).toHaveText("AI 润色中…");
+  await expect(page.getByRole("button", { name: "AI 润色中…" })).toHaveAttribute("aria-busy", "true");
 
   await page.locator("#career-resume-upload").setInputFiles({
     name: "new-resume.txt",
@@ -229,7 +231,7 @@ test("a free member sees the lifetime gate instead of the profile form", async (
       contentType: "application/json",
       body: JSON.stringify({
         error: "lifetime_required",
-        message: "求职雷达需要 Lifetime VIP 会员",
+        message: "求职雷达需要终身会员，开通后即可使用",
         request_id: "req_profile_gate",
       }),
     });
@@ -237,7 +239,8 @@ test("a free member sees the lifetime gate instead of the profile form", async (
 
   await page.goto("/account/profile", { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-account-career-profile-state="locked"]')).toBeVisible();
-  await expect(page.getByText("求职雷达需要 Lifetime VIP 会员")).toBeVisible();
+  await expect(page.getByText("求职雷达需要终身会员")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("Lifetime VIP");
   await expect(page.locator('[data-account-career-profile-state="ready"]')).toHaveCount(0);
   const purchaseEntry = page.getByRole("link", { name: "前往会员权益开通" });
   await expect(purchaseEntry).toHaveAttribute("href", "/account/membership");
@@ -265,7 +268,7 @@ test("invalid graduation year blocks saving with a readable message", async ({ p
 
   await page.goto("/account/profile", { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-account-career-profile-state="ready"]')).toBeVisible();
-  await page.getByLabel("毕业年份（可空）").fill("202");
+  await page.getByLabel("毕业年份（选填）").fill("202");
   await page.getByRole("button", { name: "保存画像" }).click();
   await expect(page.locator('[data-account-career-profile-save="error"]')).toContainText("毕业年份需为 4 位数字");
   expect(putCount).toBe(0);
@@ -283,7 +286,7 @@ test("a failed profile read is a recoverable error, never a local profile", asyn
 
   await page.goto("/account/profile", { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-account-career-profile-state="error"]')).toBeVisible();
-  await expect(page.getByText("画像加载不出来时，不会以本地或会话数据替代真实画像。")).toBeVisible();
+  await expect(page.locator('[data-account-career-profile-state="error"]')).toContainText("服务暂时不可用，请稍后再试。");
   await expect(page.locator('[data-account-career-profile-state="ready"]')).toHaveCount(0);
   await expect(page.getByRole("button", { name: "重新加载" })).toHaveCSS("min-height", "44px");
 });
@@ -424,8 +427,12 @@ test("/career keeps free members off the scan entry and points at ¥9.9 membersh
 
   await page.goto("/career", { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-career-state="free"]')).toBeVisible();
-  await expect(page.getByText("¥9.9 开通 Lifetime VIP →")).toBeVisible();
-  const buy = page.getByRole("link", { name: "¥9.9 开通 Lifetime VIP →" });
+  await expect(page.getByText("¥9.9 开通终身会员 →")).toBeVisible();
+  // 描述段说扫描什么，下面的要点不再逐字重复一遍（#549）。
+  await expect(page.locator('[data-career-state="free"]').getByText(/扫描已收录的官方招聘来源/)).toHaveCount(1);
+  await expect(page.locator('[data-career-state="free"]')).not.toContainText("永久");
+  await expect(page.locator("body")).not.toContainText("Lifetime VIP");
+  const buy = page.getByRole("link", { name: "¥9.9 开通终身会员 →" });
   await expect(buy).toHaveAttribute("href", "/account/membership");
   await expect(page.getByRole("button", { name: /开始扫描/ })).toHaveCount(0);
 });
@@ -492,7 +499,7 @@ test("career pages carry exactly one h1 and their own document title", async ({ 
   await expect(page.locator('[data-career-history-state="ready"]')).toBeVisible();
   await expect(page.locator("h1")).toHaveCount(1);
   await expect(page.locator("h1")).toHaveText("扫描历史");
-  await expect(page).toHaveTitle("扫描历史 — henukit 求职雷达");
+  await expect(page).toHaveTitle("扫描历史 — 求职雷达 | HENU Kit");
 });
 
 // 表盘只反映服务端确认的状态与推荐数：completed 时点亮 matched_count 个目标，
@@ -523,7 +530,7 @@ test("completed scans expose every source outcome and keep low-score jobs inspec
       ],
       jobs: [
         { source_key: "getwork.meituan", company: "美团", title: "AI 工具开发实习生", location: "北京", url: "https://jobs.example.test/1", match_score: 24, match_reasons: ["匹配技术栈 Go、MCP"] },
-        { source_key: "getwork.meituan", company: "美团", title: "其他岗位", location: "", url: "https://jobs.example.test/2", match_score: 0, match_reasons: [] },
+        { source_key: "  ", company: "美团", title: "其他岗位", location: "", url: "https://jobs.example.test/2", match_score: 0, match_reasons: [] },
       ],
     },
   };
@@ -533,10 +540,18 @@ test("completed scans expose every source outcome and keep low-score jobs inspec
   await expect(page.locator('[data-career-scan-status="completed"]')).toBeVisible();
   await expect(page.getByText("AI 工具开发实习生")).toBeVisible();
   await expect(page.getByText("其他岗位")).toBeVisible();
-  await expect(page.getByText("meituan")).toBeVisible();
-  await expect(page.getByText("已响应 · 可展示 2 / 抓取 3 / 未展示 1")).toBeVisible();
+  const report = page.getByRole("listitem").filter({ hasText: "已响应 · 收录 2 个岗位" });
+  await expect(report.getByText("meituan", { exact: true })).toBeVisible();
+  await expect(page.getByText("已响应 · 收录 2 个岗位")).toBeVisible();
   await expect(page.getByText("tencent")).toBeVisible();
   await expect(page.getByText("暂时不可用")).toBeVisible();
+  const sources = page.getByRole("group", { name: "岗位来源" });
+  await expect(sources.getByRole("button")).toHaveCount(2);
+  await expect(sources.getByRole("button", { name: "全部来源", exact: true })).toHaveCount(1);
+  await expect(page.getByText(/展示共 2 个岗位/)).toBeVisible();
+  await sources.getByRole("button", { name: "meituan", exact: true }).click();
+  await expect(page.getByText("AI 工具开发实习生")).toBeVisible();
+  await expect(page.getByText("其他岗位")).toHaveCount(0);
 
   await page.goto("/career/history", { waitUntil: "domcontentloaded" });
   await expect(page.getByText("2 个来源 · 2 个岗位")).toBeVisible();
@@ -554,8 +569,8 @@ test("the marketing radar is labelled a schematic and claims no counts", async (
   await expect(page.locator('[data-career-state="anonymous"]')).toBeVisible();
   await expect(page.locator('svg[aria-label="求职雷达示意图"]')).toBeVisible();
   await expect(page.getByText("SCHEMATIC")).toBeVisible();
-  // 读数区（SOURCES / JOBS FOUND / MATCHED）不得出现在示意表盘上。
-  await expect(page.getByText("JOBS FOUND")).toHaveCount(0);
+  // 读数区（来源 / 发现岗位 / 匹配岗位）不得出现在示意表盘上。
+  await expect(page.getByText("发现岗位")).toHaveCount(0);
 });
 
 test("/career renders the ready view for a lifetime member with a complete profile", async ({ page }) => {

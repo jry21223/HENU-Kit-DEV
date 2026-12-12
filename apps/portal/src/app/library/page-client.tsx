@@ -1,40 +1,42 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  fetchLibraryLeaderboard,
   fetchLibraryMaterials,
+  fetchSession,
+  portalErrorRequestId,
 } from "@/lib/api/client";
-import type { Material as ApiMaterial } from "@/lib/api/types";
+import type { PortalSession, PublicLibraryLeaderboardData } from "@/lib/api/types";
 import type { Material } from "@/lib/library/mock";
+import { rememberLibraryMaterials, toMaterial } from "@/lib/library/gateway";
 import { MATERIAL_TYPES, type MaterialType } from "@/lib/library/material-types";
+import { readableMaterialTitle } from "@/lib/library/material-title";
+import ContributorStrip from "@/components/library/contributor-strip";
+import LeaderboardDrawer from "@/components/library/leaderboard-drawer";
 import MaterialCard from "@/components/library/material-card";
+import SubmissionModal from "@/components/library/submission-modal";
+import { Combobox } from "@/components/ui/combobox";
+import type { SelectOption } from "@/components/ui/select";
 import SubHero from "@/components/site-hero/sub-hero";
 import { SceneBooks } from "@/components/site-hero/scenes";
 import { useReveal } from "@/components/account/use-reveal";
 import { useScrollRestoration } from "@/components/use-scroll-restoration";
 import { EmptyBlock, ErrorBanner, LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
+import { matchesSearchText } from "@/lib/search-text";
 
 const TYPE_KEYS = Object.keys(MATERIAL_TYPES) as MaterialType[];
-
-function toMaterial(m: ApiMaterial): Material {
-  return {
-    id: m.id,
-    type: m.type,
-    subject: m.subject,
-    title: m.title,
-    author: m.author,
-    intro: m.intro,
-    toc: m.toc ?? [],
-    pages: [],
-    price: m.price,
-    previewPages: 0,
-    rating: m.rating,
-    downloads: m.downloads,
-    favs: m.favs,
-    downloadAvailable: m.downloadAvailable,
-  };
-}
+const PAGE_SIZE = 24;
+type LibraryView = {
+  query: string;
+  type: MaterialType | "all";
+  subject: string;
+  visibleCount: number;
+};
+const DEFAULT_VIEW: LibraryView = { query: "", type: "all", subject: "all", visibleCount: PAGE_SIZE };
+// 仅 effect 写入：同一标签页内返回目录时立即恢复，不进入服务端共享状态。
+let rememberedView = DEFAULT_VIEW;
 
 type LoadState = "loading" | "ready" | "error";
 type LibraryStatistics = {
@@ -43,16 +45,27 @@ type LibraryStatistics = {
 };
 
 export default function LibraryHomePage() {
-  const [query, setQuery] = useState("");
-  const [type, setType] = useState<MaterialType | "all">("all");
-  const [price, setPrice] = useState<"all" | "free" | "paid">("all");
-  const [subject, setSubject] = useState("all");
+  const [view, setView] = useState(rememberedView);
+  const { query, type, subject, visibleCount } = view;
   const [materials, setMaterials] = useState<Material[]>([]);
   const [statistics, setStatistics] = useState<LibraryStatistics | null>(null);
   const [loadState, setLoadState] = useState<LoadState>("loading");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [leaderboard, setLeaderboard] = useState<PublicLibraryLeaderboardData | null>(null);
+  const [leaderboardState, setLeaderboardState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [session, setSession] = useState<PortalSession | null | undefined>(undefined);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [submitModalOpen, setSubmitModalOpen] = useState(false);
+  const [submitTab, setSubmitTab] = useState<"upload" | "mine">("upload");
+  const filtersRef = useRef<HTMLDivElement>(null);
   useReveal();
   useScrollRestoration(loadState === "ready");
+
+  useEffect(() => { rememberedView = view; }, [view]);
+
+  function changeFilters(filters: Partial<Pick<LibraryView, "query" | "type" | "subject">>) {
+    setView((current) => ({ ...current, ...filters, visibleCount: PAGE_SIZE }));
+  }
 
   const load = useCallback(async () => {
     setLoadState("loading");
@@ -69,38 +82,77 @@ export default function LibraryHomePage() {
         throw new Error("资料库返回了不一致的目录统计，请稍后重试。");
       }
       setMaterials(resp.materials.map(toMaterial));
+      // 列表每次都实时读取；顺手更新共享目录，点进详情时“相关资料”不再下载一遍（#546）。
+      rememberLibraryMaterials(resp.materials);
       setStatistics({
         materialCount: resp.statistics.materialCount,
         downloadStarts: resp.statistics.downloadStarts,
       });
       setLoadState("ready");
       return;
-    } catch {
-      setError("资料库暂时无法加载，请稍后重试。");
+    } catch (loadError) {
+      setError({ message: "资料库暂时无法加载，请稍后重试。", requestId: portalErrorRequestId(loadError) });
       setLoadState("error");
     }
   }, []);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
+  const loadLeaderboard = useCallback(async () => {
+    setLeaderboardState("loading");
+    try {
+      const resp = await fetchLibraryLeaderboard();
+      setLeaderboard(resp.data);
+      setLeaderboardState("ready");
+    } catch {
+      setLeaderboard(null);
+      setLeaderboardState("unavailable");
+    }
+  }, []);
 
-  const subjects = useMemo(
-    () => Array.from(new Set(materials.map((m) => m.subject))),
-    [materials]
-  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+      void loadLeaderboard();
+      void fetchSession()
+        .then((resolved) => setSession(resolved))
+        .catch(() => setSession(null));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load, loadLeaderboard]);
+
+  const { subjects, subjectOptions } = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const material of materials) {
+      counts.set(material.subject, (counts.get(material.subject) ?? 0) + 1);
+    }
+    const list = Array.from(counts.keys());
+    const options: SelectOption[] = [
+      {
+        value: "all",
+        label: "全部科目",
+        badge: materials.length > 0 ? materials.length : undefined,
+      },
+      ...list.map((name) => ({
+        value: name,
+        label: name,
+        badge: counts.get(name) ?? 0,
+      })),
+    ];
+    return { subjects: list, subjectOptions: options };
+  }, [materials]);
 
   const items = materials.filter(
     (m) =>
       (type === "all" || m.type === type) &&
-      (price === "all" || (price === "free" ? m.price === 0 : m.price > 0)) &&
       (subject === "all" || m.subject === subject) &&
-      (!query.trim() ||
-        m.title.includes(query.trim()) ||
-        m.subject.includes(query.trim()))
+      matchesSearchText(query, m.title, readableMaterialTitle(m), m.subject, m.author, m.intro)
   );
-  const hasActiveFilter = query.trim() !== "" || type !== "all" || price !== "all" || subject !== "all";
+  const hasActiveFilter = query.trim() !== "" || type !== "all" || subject !== "all";
+  const clearFilters = () => {
+    setView(DEFAULT_VIEW);
+    // 清除筛选按钮会随空状态一起消失；焦点交给刚复位的搜索与筛选区，键盘和读屏用户不丢位置。
+    // 不直接聚焦搜索框：手机上会弹出输入法，挡住刚恢复的书架。
+    filtersRef.current?.focus();
+  };
   const hasElectronicTextbooks = materials.some((material) => material.type === "textbook");
   const emptyLabel =
     materials.length === 0 && !hasActiveFilter
@@ -110,7 +162,9 @@ export default function LibraryHomePage() {
         : "无匹配资料";
 
   return (
-    <main>
+    // 主体至少一屏高：资料是挂载后才拉取的，加载中的短页面会让页脚露在首屏底部，
+    // 资料一到就把页脚挤出去，手机上这一下就是 0.12 的布局偏移（#548）。
+    <main className="min-h-svh">
       <SubHero
         index="01"
         en="LIBRARY"
@@ -128,80 +182,145 @@ export default function LibraryHomePage() {
             busy: loadState === "loading",
           },
         ]}
-        fig="FIG.02 书脊 / SPINES"
+        fig={{ code: "FIG.02", name: "书脊", en: "SPINES" }}
         scene={<SceneBooks />}
+        compactOnMobile
       />
 
-      <div className="mx-auto max-w-[1440px] px-5 py-10 md:px-8">
+      <div className="mx-auto max-w-site px-5 py-2 md:px-8 md:py-6 lg:py-10">
         {loadState === "error" && error && (
-          <ErrorBanner message={error} onRetry={() => void load()} className="mb-6" />
+          <ErrorBanner
+            message={error.message}
+            requestId={error.requestId}
+            onRetry={() => void load()}
+            className="mb-4 md:mb-6"
+          />
         )}
 
+        <ContributorStrip
+          leaderboard={leaderboard}
+          leaderboardState={leaderboardState}
+          isSignedIn={Boolean(session)}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenSubmit={() => {
+            setSubmitTab("upload");
+            setSubmitModalOpen(true);
+          }}
+          onOpenMySubmissions={() => {
+            setSubmitTab("mine");
+            setSubmitModalOpen(true);
+          }}
+        />
+
         {/* 搜索 + 筛选行 */}
-        <div data-enter className="flex flex-wrap items-center gap-2">
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索：真题 / 高数 / 课件"
-            className="w-56 border-b border-ink/30 bg-transparent py-2 font-mono text-sm outline-none placeholder:text-ink/30 focus:border-accent"
-          />
-          <span aria-hidden className="hidden h-4 w-px bg-ink/20 sm:block" />
-          {(["all", ...TYPE_KEYS] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setType(t)}
-              className={cn(
-                "border px-3 py-1.5 font-mono text-xs transition-colors",
-                type === t ? "border-ink bg-ink text-paper" : "border-line text-ink/60 hover:border-ink/40"
-              )}
-            >
-              {t === "all" ? "全部" : MATERIAL_TYPES[t].name}
-            </button>
-          ))}
-          <span aria-hidden className="hidden h-4 w-px bg-ink/20 sm:block" />
-          {(["all", "free", "paid"] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => setPrice(p)}
-              className={cn(
-                "border px-3 py-1.5 font-mono text-xs transition-colors",
-                price === p ? "border-ink bg-ink text-paper" : "border-line text-ink/60 hover:border-ink/40"
-              )}
-            >
-              {p === "all" ? "全部" : p === "free" ? "免费" : "收费"}
-            </button>
-          ))}
-          <select
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="border border-line bg-paper px-3 py-1.5 font-mono text-xs text-ink/70 outline-none focus:border-ink"
-          >
-            <option value="all">全部科目</option>
-            {subjects.map((s) => (
-              <option key={s} value={s}>{s}</option>
+        <div
+          ref={filtersRef}
+          data-enter
+          role="search"
+          aria-label="资料搜索与筛选"
+          tabIndex={-1}
+          className="space-y-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring md:space-y-4"
+        >
+          <div className="flex max-w-3xl items-end gap-3">
+            <div className="min-w-0 flex-1">
+              <label htmlFor="library-query" className="mb-0.5 block font-mono text-xs text-ink/70 md:mb-1">搜索资料</label>
+              <input
+                id="library-query"
+                type="search"
+                value={query}
+                onChange={(e) => changeFilters({ query: e.target.value })}
+                placeholder="如：真题 / 高数 / 课件"
+                className="min-h-11 w-full border-b border-ink/30 bg-transparent py-2 font-mono text-base outline-none placeholder:text-ink/60 focus:border-focus-ring md:text-sm"
+              />
+            </div>
+            <div className="max-w-[45%] min-w-28">
+              <label htmlFor="library-subject" className="mb-0.5 block font-mono text-xs text-ink/70 md:mb-1">科目</label>
+              <Combobox
+                id="library-subject"
+                aria-label="按科目筛选"
+                value={subject}
+                onValueChange={(next) => changeFilters({ subject: next })}
+                options={subjectOptions}
+                searchPlaceholder="搜索科目…"
+                emptyMessage="无匹配科目"
+                triggerClassName="border-line bg-paper text-xs text-ink/70 hover:border-ink hover:text-ink"
+              />
+            </div>
+          </div>
+          {/* 公开目录只收免费资料（契约 price 恒为 0），不提供价格筛选。 */}
+          <div role="group" aria-label="资料类型" className="flex flex-wrap gap-1.5 md:gap-2">
+            {(["all", ...TYPE_KEYS] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => changeFilters({ type: t })}
+                aria-pressed={type === t}
+                className={cn(
+                  "min-h-11 min-w-11 border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3 md:py-1.5",
+                  type === t ? "border-ink bg-ink text-paper" : "border-line text-ink/60 hover:border-ink/40"
+                )}
+              >
+                {t === "all" ? "全部" : MATERIAL_TYPES[t].name}
+              </button>
             ))}
-          </select>
+          </div>
         </div>
 
         {/* 书架网格 */}
-        <div data-enter className="mt-8">
+        <div data-enter className="mt-2 md:mt-8">
           {loadState === "loading" ? (
             <LoadingBlock label="加载资料" />
-          ) : loadState === "error" ? (
-            <EmptyBlock label="内容暂时加载不出来，请稍后刷新试试" />
-          ) : items.length === 0 ? (
-            <EmptyBlock label={emptyLabel} />
+          ) : loadState === "error" ? null : items.length === 0 ? (
+            <EmptyBlock
+              label={emptyLabel}
+              action={hasActiveFilter ? { label: "清除筛选", onClick: clearFilters } : undefined}
+            />
           ) : (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {items.map((m) => (
-                <MaterialCard key={m.id} material={m} />
-              ))}
-            </div>
+            <>
+              <p role="status" className="mb-1.5 font-mono text-xs text-ink/60 md:mb-3">
+                已显示 {Math.min(visibleCount, items.length)} / {items.length} 份
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
+                {items.slice(0, visibleCount).map((m) => (
+                  <MaterialCard key={m.id} material={m} />
+                ))}
+              </div>
+              {visibleCount < items.length && (
+                <button
+                  type="button"
+                  onClick={() => setView((current) => ({ ...current, visibleCount: current.visibleCount + PAGE_SIZE }))}
+                  className="mt-5 inline-flex min-h-11 items-center border border-ink px-5 font-mono text-sm transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                >
+                  加载更多资料
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
+
+      <LeaderboardDrawer
+        open={leaderboardOpen}
+        onOpenChange={setLeaderboardOpen}
+        leaderboard={leaderboard}
+        leaderboardState={leaderboardState}
+        onRetry={() => void loadLeaderboard()}
+        onStartSubmit={() => {
+          setLeaderboardOpen(false);
+          setSubmitTab("upload");
+          setSubmitModalOpen(true);
+        }}
+      />
+
+      <SubmissionModal
+        open={submitModalOpen}
+        activeTab={submitTab}
+        onTabChange={setSubmitTab}
+        subjects={subjects}
+        session={session}
+        onSessionResolved={setSession}
+        onOpenChange={setSubmitModalOpen}
+      />
     </main>
   );
 }

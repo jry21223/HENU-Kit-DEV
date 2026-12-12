@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +20,13 @@ import (
 )
 
 var (
-	ErrUnauthorized = errors.New("platform core rejected session")
-	ErrForbidden    = errors.New("platform core denied access")
-	ErrConflict     = errors.New("platform core conflict")
-	ErrNotFound     = errors.New("platform core resource not found")
-	ErrInvalid      = errors.New("platform core rejected request")
+	ErrUnauthorized         = errors.New("platform core rejected session")
+	ErrForbidden            = errors.New("platform core denied access")
+	ErrConflict             = errors.New("platform core conflict")
+	ErrNotFound             = errors.New("platform core resource not found")
+	ErrInvalid              = errors.New("platform core rejected request")
+	ErrRateLimited          = errors.New("platform core rate limited request")
+	ErrAuthorizationUnknown = errors.New("platform core authentication result is not verified")
 )
 
 type Client struct {
@@ -32,8 +35,62 @@ type Client struct {
 	httpClient        *http.Client
 }
 
-func (c *Client) PlatformOperations(ctx context.Context, exchangeToken string) (json.RawMessage, error) {
-	return c.operationRequest(ctx, http.MethodGet, "/api/v1/platform-operations", exchangeToken, "", nil)
+type PlatformOperationPages struct {
+	Accounts, Sessions, Inbox, Audit int
+	SnapshotAt                       time.Time
+	AccountsCursor, SessionsCursor   string
+	InboxCursor, AuditCursor         string
+}
+
+func DefaultPlatformOperationPages() PlatformOperationPages {
+	return PlatformOperationPages{Accounts: 1, Sessions: 1, Inbox: 1, Audit: 1}
+}
+
+func (pages PlatformOperationPages) Valid() bool {
+	needsSnapshot := false
+	for _, page := range []int{pages.Accounts, pages.Sessions, pages.Inbox, pages.Audit} {
+		if page < 1 {
+			return false
+		}
+		needsSnapshot = needsSnapshot || page > 1
+	}
+	for _, cursor := range []string{pages.AccountsCursor, pages.SessionsCursor, pages.InboxCursor, pages.AuditCursor} {
+		if len(cursor) > 512 {
+			return false
+		}
+		needsSnapshot = needsSnapshot || cursor != ""
+	}
+	if (pages.Accounts > 1) != (pages.AccountsCursor != "") || (pages.Sessions > 1) != (pages.SessionsCursor != "") || (pages.Inbox > 1) != (pages.InboxCursor != "") || (pages.Audit > 1) != (pages.AuditCursor != "") {
+		return false
+	}
+	if needsSnapshot && pages.SnapshotAt.IsZero() {
+		return false
+	}
+	return pages.SnapshotAt.IsZero() || !pages.SnapshotAt.After(time.Now().UTC().Add(time.Minute))
+}
+
+func (c *Client) PlatformOperations(ctx context.Context, exchangeToken string, pages PlatformOperationPages) (json.RawMessage, error) {
+	if !pages.Valid() {
+		return nil, ErrInvalid
+	}
+	query := url.Values{}
+	query.Set("accounts_page", strconv.Itoa(pages.Accounts))
+	query.Set("sessions_page", strconv.Itoa(pages.Sessions))
+	query.Set("inbox_page", strconv.Itoa(pages.Inbox))
+	query.Set("audit_page", strconv.Itoa(pages.Audit))
+	for name, cursor := range map[string]string{"accounts_cursor": pages.AccountsCursor, "sessions_cursor": pages.SessionsCursor, "inbox_cursor": pages.InboxCursor, "audit_cursor": pages.AuditCursor} {
+		if cursor != "" {
+			query.Set(name, cursor)
+		}
+	}
+	if !pages.SnapshotAt.IsZero() {
+		query.Set("snapshot_at", pages.SnapshotAt.UTC().Format(time.RFC3339Nano))
+	}
+	return c.operationRequest(ctx, http.MethodGet, "/api/v1/platform-operations?"+query.Encode(), exchangeToken, "", nil)
+}
+
+func (c *Client) SearchPlatformOperationAccounts(ctx context.Context, exchangeToken string, body []byte) (json.RawMessage, error) {
+	return c.operationRequest(ctx, http.MethodPost, "/api/v1/platform-operations/accounts/search", exchangeToken, "", body)
 }
 
 func (c *Client) RevokeSession(ctx context.Context, exchangeToken, sessionID, idempotencyKey string, body []byte) (json.RawMessage, error) {
@@ -65,7 +122,7 @@ func (c *Client) AccountLookup(ctx context.Context, exchangeToken string, body [
 }
 
 func (c *Client) UserIdentities(ctx context.Context, exchangeToken, permission string, userIDs []string) (json.RawMessage, error) {
-	if len(userIDs) == 0 || len(userIDs) > 100 || (permission != "account.tickets.read" && permission != "account.tickets.reply" && permission != "account.tickets.transition") {
+	if len(userIDs) == 0 || len(userIDs) > 100 || (permission != "account.tickets.read" && permission != "account.tickets.reply" && permission != "account.tickets.transition" && permission != "account.orders.read" && permission != "account.membership.write") {
 		return nil, ErrInvalid
 	}
 	seen := make(map[string]struct{}, len(userIDs))
@@ -89,6 +146,14 @@ func (c *Client) MembershipAccounts(ctx context.Context, exchangeToken string, b
 	return c.operationRequest(ctx, http.MethodPost, "/api/v1/platform-operations/membership-accounts/search", exchangeToken, "", body)
 }
 
+func (c *Client) Roles(ctx context.Context, exchangeToken string) (json.RawMessage, error) {
+	return c.operationRequest(ctx, http.MethodGet, "/api/v1/platform-operations/roles", exchangeToken, "", nil)
+}
+
+func (c *Client) UpdateInbox(ctx context.Context, exchangeToken, itemID, key string, body []byte) (json.RawMessage, error) {
+	return c.operationRequest(ctx, http.MethodPost, "/api/v1/platform-operations/inbox/"+url.PathEscape(itemID)+"/updates", exchangeToken, key, body)
+}
+
 func (c *Client) operationRequest(ctx context.Context, method, path, exchangeToken, idempotencyKey string, body []byte) (json.RawMessage, error) {
 	request, err := c.signedRequest(ctx, method, path, body)
 	if err != nil {
@@ -103,7 +168,7 @@ func (c *Client) operationRequest(ctx context.Context, method, path, exchangeTok
 		return nil, err
 	}
 	defer response.Body.Close()
-	if err := responseError(response); err != nil {
+	if err := sessionResponseError(response); err != nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 		return nil, err
 	}
@@ -133,6 +198,10 @@ func New(baseURL, clientID, clientSecret, keyID string, client *http.Client) (*C
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
+	} else if client.Timeout <= 0 {
+		bounded := *client
+		bounded.Timeout = 5 * time.Second
+		client = &bounded
 	}
 	signer, err := serviceauth.New(clientID, clientSecret, keyID)
 	if err != nil {
@@ -222,7 +291,7 @@ func (c *Client) CheckFood(ctx context.Context, exchangeToken, permissionCode st
 // check for points or payment state.
 func (c *Client) CheckAccount(ctx context.Context, exchangeToken, permissionCode string) error {
 	switch permissionCode {
-	case "account.membership.write", "account.points.adjust", "account.tickets.read", "account.tickets.reply", "account.tickets.transition":
+	case "account.membership.write", "account.points.adjust", "account.tickets.read", "account.tickets.reply", "account.tickets.transition", "account.orders.read", "account.orders.close", "account.orders.refund":
 	default:
 		return ErrInvalid
 	}
@@ -243,7 +312,7 @@ func (c *Client) checkPermission(ctx context.Context, exchangeToken, permissionC
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 		_ = response.Body.Close()
 	}()
-	return responseError(response)
+	return sessionResponseError(response)
 }
 
 func (c *Client) signedRequest(ctx context.Context, method, path string, body []byte) (*http.Request, error) {
@@ -256,6 +325,24 @@ func (c *Client) signedRequest(ctx context.Context, method, path string, body []
 		return nil, err
 	}
 	return request, nil
+}
+
+// Signed Core APIs must distinguish a verified invalid exchange Session from
+// service credentials/signature errors and old Core's ambiguous 401 response.
+// OAuth code exchange retains its separate responseError mapping.
+func sessionResponseError(response *http.Response) error {
+	if response.StatusCode != http.StatusUnauthorized {
+		return responseError(response)
+	}
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 16<<10)).Decode(&envelope); err == nil && envelope.Error.Code == "SESSION_INVALID" {
+		return ErrUnauthorized
+	}
+	return ErrAuthorizationUnknown
 }
 
 func responseError(response *http.Response) error {
@@ -272,7 +359,44 @@ func responseError(response *http.Response) error {
 		return ErrNotFound
 	case http.StatusBadRequest:
 		return ErrInvalid
+	case http.StatusTooManyRequests:
+		return ErrRateLimited
 	default:
 		return fmt.Errorf("platform core returned %d", response.StatusCode)
 	}
+}
+
+// CheckQuizcraft binds the Console exchange Session to the exact management capability.
+func (c *Client) CheckQuizcraft(ctx context.Context, token, permission, bank string) error {
+	switch permission {
+	case "quizcraft.workshop.read", "quizcraft.workshop.write", "quizcraft.workshop.publish":
+	default:
+		return ErrInvalid
+	}
+	scope := map[string]string{"kind": "product", "product_code": "quizcraft"}
+	if bank != "" {
+		if id, err := uuid.Parse(bank); err != nil || id == uuid.Nil || id.String() != bank {
+			return ErrInvalid
+		}
+		scope = map[string]string{"kind": "resource", "product_code": "quizcraft", "resource_type": "bank", "resource_id": bank}
+	}
+	return c.checkPermission(ctx, token, permission, scope)
+}
+
+func (c *Client) CheckCareer(ctx context.Context, exchangeToken, permissionCode string) error {
+	switch permissionCode {
+	case "career.read", "career.manage":
+	default:
+		return ErrInvalid
+	}
+	return c.checkPermission(ctx, exchangeToken, permissionCode, map[string]string{"kind": "product", "product_code": "career"})
+}
+
+func (c *Client) CheckCampus(ctx context.Context, exchangeToken, permissionCode string) error {
+	switch permissionCode {
+	case "campus.read", "campus.moderate":
+	default:
+		return ErrInvalid
+	}
+	return c.checkPermission(ctx, exchangeToken, permissionCode, map[string]string{"kind": "product", "product_code": "campus"})
 }

@@ -16,6 +16,9 @@ import (
 
 const maxDeliveryAttempts = 3
 
+// DefaultDeliveryTimeout is the default deadline for a webhook request.
+const DefaultDeliveryTimeout = 30 * time.Second
+
 type Delivery struct {
 	ID              uuid.UUID `json:"id"`
 	NoticeVersionID uuid.UUID `json:"notice_version_id"`
@@ -117,6 +120,25 @@ type WebhookSender struct {
 	Client *http.Client
 }
 
+// ChannelWebhookSender uses a dedicated webhook for QQ when both QQ fields are set.
+type ChannelWebhookSender struct {
+	WebhookSender
+	QQURL   string
+	QQToken string
+}
+
+func (s ChannelWebhookSender) Deliver(ctx context.Context, delivery Delivery) error {
+	sender := s.WebhookSender
+	if delivery.Channel == "qq_group" {
+		if s.QQURL != "" && s.QQToken != "" {
+			sender.URL, sender.Token = s.QQURL, s.QQToken
+		} else if sender.URL == "" || sender.Token == "" {
+			return errors.New("notice delivery webhook for qq_group is not configured")
+		}
+	}
+	return sender.Deliver(ctx, delivery)
+}
+
 func (s WebhookSender) Deliver(ctx context.Context, delivery Delivery) error {
 	if s.URL == "" || s.Token == "" {
 		return errors.New("notice delivery webhook is not configured")
@@ -134,7 +156,7 @@ func (s WebhookSender) Deliver(ctx context.Context, delivery Delivery) error {
 	request.Header.Set("Idempotency-Key", delivery.ID.String())
 	client := s.Client
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{Timeout: DefaultDeliveryTimeout}
 	}
 	response, err := client.Do(request)
 	if err != nil {

@@ -1,7 +1,8 @@
-// Code generated from account-portfolio.yaml (SHA256 5555bb8ca3945a53fbb3b2be9874d8a3c76f0a2ac190c7f61adbbd42013edc01); DO NOT EDIT.
+// Code generated from account-portfolio.yaml (SHA256 a3c60bdd9ac0c03c787c87d39f25edbd62a28589cb1346f306997d6cebdae300); DO NOT EDIT.
 package contract
 
 const (
+	BotMembershipRoute                  = "/api/v1/bot/membership-entitlement"
 	HealthRoute                         = "/healthz"
 	SummaryRoute                        = "/api/v1/account/summary"
 	PointsRoute                         = "/api/v1/account/points"
@@ -18,6 +19,8 @@ const (
 	ConsoleMembershipGrantsRoute        = "/api/v1/console/memberships/{user_id}/grants"
 	ConsoleMembershipRevocationsRoute   = "/api/v1/console/memberships/{user_id}/revocations"
 	ConsolePointAdjustmentsRoute        = "/api/v1/console/points/adjustments"
+	ConsoleOperationRoute               = "/api/v1/console/operations/{operation}/{idempotency_key}"
+	ConsoleTicketFactsRoute             = "/api/v1/console/tickets/facts"
 	ConsoleTicketsRoute                 = "/api/v1/console/tickets"
 	ConsoleTicketRoute                  = "/api/v1/console/tickets/{ticket_id}"
 	ConsoleTicketRepliesRoute           = "/api/v1/console/tickets/{ticket_id}/replies"
@@ -25,4 +28,5 @@ const (
 	ConsoleMembershipOrderClosuresRoute = "/api/v1/console/membership-orders/{order_id}/closures"
 	ConsoleMembershipOrderRefundsRoute  = "/api/v1/console/membership-orders/{order_id}/refunds"
 	ConsoleMembershipOrderRefundRoute   = "/api/v1/console/membership-orders/{order_id}/refunds/{refund_id}"
+	InternalNotificationsRoute          = "/api/v1/internal/notifications"
 )

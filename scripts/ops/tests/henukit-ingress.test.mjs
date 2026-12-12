@@ -52,3 +52,41 @@ test("Compose edge exposes only the exact Account Portfolio payment callback", (
     "owner account routes must never be exposed directly",
   );
 });
+
+test("Compose edge exposes only the exact Library internal GHA submission routes on henukit.cn", () => {
+  const consoleServerStart = composeEdge.indexOf("server_name console.henukit.cn;");
+  assert.ok(consoleServerStart > 0, "console.henukit.cn server block must exist");
+  const portalServer = composeEdge.slice(0, consoleServerStart);
+  const consoleServer = composeEdge.slice(consoleServerStart);
+
+  const exactRoute =
+    'location ~ "^/api/v1/library/internal/submissions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(ingest-payload|pr-callback)$"';
+  const failClosedInternal = "location ~ ^/api/v1/library/internal(?:/|$)";
+  const publicLibraryFence = "location ~ ^/api/v1/library(?:/|$)";
+
+  assert.ok(portalServer.includes(exactRoute), "exact canonical UUID internal route must exist in henukit.cn");
+  assert.ok(portalServer.includes(failClosedInternal), "fail-closed /api/v1/library/internal deny route must exist");
+  assert.ok(
+    portalServer.indexOf(exactRoute) < portalServer.indexOf(failClosedInternal),
+    "exact internal submission route must match before the internal fail-closed route",
+  );
+  assert.ok(
+    portalServer.indexOf(failClosedInternal) < portalServer.indexOf(publicLibraryFence),
+    "internal routes must match before the generic /api/v1/library maintenance fence",
+  );
+  assert.match(
+    portalServer,
+    /limit_except POST \{\s*deny all;\s*\}/,
+    "internal submission routes must allow POST only",
+  );
+  assert.match(portalServer, /client_max_body_size 64k;/);
+  assert.match(
+    portalServer,
+    /set \$library_upstream library:8095;\s*rewrite \^\/api\/v1\/library\/internal\/submissions\/\(\[0-9a-f-\]\+\)\/\(\(\?:ingest-payload\|pr-callback\)\)\$ \/api\/v1\/internal\/submissions\/\$1\/\$2 break;\s*proxy_pass http:\/\/\$library_upstream;/,
+  );
+
+  assert.ok(
+    !consoleServer.includes("/api/v1/library/internal") && !consoleServer.includes("library:8095"),
+    "console.henukit.cn must never expose Library internal GHA routes directly",
+  );
+});

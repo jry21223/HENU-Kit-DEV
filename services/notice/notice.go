@@ -75,6 +75,7 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(contract.ConsoleSummaryRoute, h.consoleSummary)
 		protected.Get(contract.SnapshotRoute, h.snapshot)
 		protected.Post(contract.SourceCreateRoute, h.createSource)
+		protected.Get(contract.SourceCreateRoute, h.listSources)
 		protected.Post(contract.VersionCreateRoute, h.createVersion)
 		protected.Post(contract.ReviewRoute, h.review)
 		protected.Post(contract.DistributionRoute, h.distribute)
@@ -89,7 +90,7 @@ func (h *service) consoleSummary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Notice summary is unavailable")
 		return
 	}
-	writeData(w, r, http.StatusOK, map[string]any{"id": "notice", "status": "ok", "status_message": "通知服务运行正常", "as_of": h.now().UTC(), "metrics": []map[string]any{{"label": "待审核", "value": fmt.Sprint(counts["pending_review"])}, {"label": "已批准", "value": fmt.Sprint(counts["approved"])}, {"label": "已分发", "value": fmt.Sprint(counts["distributed"])}}})
+	writeData(w, r, http.StatusOK, map[string]any{"id": "notice", "status": "ok", "status_message": "通知服务运行正常", "as_of": h.now().UTC(), "metrics": []map[string]any{{"label": "待审核", "value": fmt.Sprint(counts["pending_review"])}, {"label": "已批准", "value": fmt.Sprint(counts["approved"])}, {"label": "已提交分发", "value": fmt.Sprint(counts["distributed"])}}})
 }
 
 func (h *service) require(w http.ResponseWriter, r *http.Request, permission string) (actor, bool) {
@@ -106,6 +107,19 @@ type sourceInput struct {
 	Name         string `json:"name"`
 	CanonicalURL string `json:"canonical_url"`
 }
+
+func (h *service) listSources(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.require(w, r, "notice.read"); !ok {
+		return
+	}
+	sources, err := h.lifecycle.listSources(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Notice sources are unavailable")
+		return
+	}
+	writeData(w, r, http.StatusOK, map[string]any{"sources": sources})
+}
+
 type versionInput struct {
 	Title             string     `json:"title"`
 	Body              string     `json:"body"`
@@ -140,7 +154,7 @@ func (h *service) createSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "source fields are invalid")
 		return
 	}
-	h.writeOperation(w, r, "source_create", body, func(tx pgx.Tx) (map[string]any, error) {
+	h.writeOperation(w, r, value, "source_create", body, func(tx pgx.Tx) (map[string]any, error) {
 		return h.lifecycle.createSource(r.Context(), tx, value, requestID(r), input)
 	})
 }
@@ -164,7 +178,7 @@ func (h *service) createVersion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "version fields are invalid")
 		return
 	}
-	h.writeOperation(w, r, "version_create", body, func(tx pgx.Tx) (map[string]any, error) {
+	h.writeOperation(w, r, value, "version_create", body, func(tx pgx.Tx) (map[string]any, error) {
 		return h.lifecycle.createVersion(r.Context(), tx, value, requestID(r), sourceID, input)
 	})
 }
@@ -188,7 +202,7 @@ func (h *service) review(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "review decision is invalid")
 		return
 	}
-	h.writeOperation(w, r, "review", body, func(tx pgx.Tx) (map[string]any, error) {
+	h.writeOperation(w, r, value, "review", body, func(tx pgx.Tx) (map[string]any, error) {
 		return h.lifecycle.review(r.Context(), tx, value, requestID(r), versionID, input)
 	})
 }
@@ -208,11 +222,11 @@ func (h *service) distribute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if (input.Channel != "in_app" && input.Channel != "email") || (input.Audience.Kind != "all_students" && input.Audience.Kind != "college" && input.Audience.Kind != "role") || (input.Audience.Kind == "all_students" && input.Audience.Value != nil) || (input.Audience.Kind != "all_students" && (input.Audience.Value == nil || *input.Audience.Value == "")) {
+	if (input.Channel != "in_app" && input.Channel != "email" && input.Channel != "qq_group") || (input.Audience.Kind != "all_students" && input.Audience.Kind != "college" && input.Audience.Kind != "role") || (input.Audience.Kind == "all_students" && input.Audience.Value != nil) || (input.Audience.Kind != "all_students" && (input.Audience.Value == nil || *input.Audience.Value == "")) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "distribution fields are invalid")
 		return
 	}
-	h.writeOperation(w, r, "distribution", body, func(tx pgx.Tx) (map[string]any, error) {
+	h.writeOperation(w, r, value, "distribution", body, func(tx pgx.Tx) (map[string]any, error) {
 		return h.lifecycle.distribute(r.Context(), tx, value, requestID(r), versionID, input)
 	})
 }

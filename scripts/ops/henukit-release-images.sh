@@ -21,6 +21,7 @@ release_names=(
   food
   food-mcp
   library
+  library-mcp
   career-opportunities
   getwork-mcp
   career-mcp
@@ -42,6 +43,7 @@ release_images=(
   henukit-food
   henukit-food-mcp
   henukit-library
+  henukit-library-mcp
   henukit-career-opportunities
   henukit-getwork-mcp
   henukit-career-mcp
@@ -63,6 +65,7 @@ release_services=(
   food
   food-mcp
   library
+  library-mcp
   career-opportunities
   getwork-mcp
   career-mcp
@@ -78,6 +81,7 @@ release_roles=(
   baseline
   baseline
   baseline
+  conditional
   conditional
   conditional
   conditional
@@ -105,6 +109,7 @@ release_contexts=(
   services/food
   services/food-mcp
   services/library
+  services/library-mcp
   services/career-opportunities
   services/getwork-mcp
   services/career-mcp
@@ -126,6 +131,7 @@ release_dockerfiles=(
   services/food/Dockerfile
   services/food-mcp/Dockerfile
   services/library/Dockerfile
+  services/library-mcp/Dockerfile
   services/career-opportunities/Dockerfile
   services/getwork-mcp/Dockerfile
   services/career-mcp/Dockerfile
@@ -146,6 +152,7 @@ release_build_args=(
   ""
   ""
   $'NEXT_PUBLIC_PORTAL_GATEWAY_URL=\nNEXT_PUBLIC_PORTAL_GATEWAY_BASE_URL=/api\nNEXT_PUBLIC_PORTAL_REQUIRE_GATEWAY=1\nNEXT_PUBLIC_PORTAL_ENABLE_QUIZCRAFT_CATALOG=1\nNEXT_PUBLIC_PORTAL_ENABLE_QUIZCRAFT_V2_READS=1'
+  ""
   ""
   ""
   ""

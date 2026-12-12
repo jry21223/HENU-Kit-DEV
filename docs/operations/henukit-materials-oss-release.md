@@ -24,16 +24,58 @@ repository change does not itself upload or activate a production release.
    clean IMDSv2-only environment. Keep its `release-commit.json`; per-object
    receipts are not activation evidence.
 2. Inspect the commit: every reviewed non-`待复核` manifest path must have its
-   size, SHA-256, derived Object key, and exact OSS VersionId. An empty reviewed
+   size, SHA-256, derived Object key, and exact OSS VersionId. A complete release
+   supports up to 1,000 reviewed materials, subject to the existing metadata,
+   disk and runtime limits. Above 500 materials, activation also checks that
+   the complete catalog with escaped attribution fits the 4 MiB encoded
+   response budget before it creates the maintenance fence. An empty reviewed
    release is valid and has `asset_count: 0`.
 3. Run the root activation wrapper with the same two identity arguments. It
    regenerates and pins the Library bundle, verifies derived slides/index for
-   the same release, and keeps the maintenance fence until Library, legacy
-   catalog, static tree, and active marker converge.
+   the same release, and keeps the maintenance fence until the Library catalog,
+   static tree and active marker converge. Activation reads every sealed asset
+   once and hard-links it into the installed tree, so the sealed and public
+   roots must share one filesystem mount; it never writes a second copy.
 4. Do not remove `activation-journal.json` or `.maintenance` by hand. A
    `library_running` or later failure is uncertain. Restart only the same
    release identity; the Library CLI replays the exact package. A different
    release is rejected while recovery is pending.
+
+## Resume a committed release after a capacity failure
+
+1. Keep the materials path disabled and wait for the runner to be idle. Check
+   that there is no waiting or running delivery, unresolved admin request,
+   maintenance fence or activation journal. Resolve any existing recovery
+   state using the [materials sync runbook](henukit-materials-sync.md).
+2. Record the previous active release and its retained receipt and OSS commit.
+   Verify the Library database backup and available disk before activation.
+   Follow the [signed artifact deployment procedure](henukit-artifact-deployment.md)
+   for an approved main release containing the capacity update. Verify the
+   installed materials runtime and the running Library, Portal Gateway and
+   Library MCP artifact versions before activating a catalog over 500.
+3. Verify that the intended sealed target still matches the approved source
+   SHA and full manifest digest. Compare the raw sealed receipt digest with
+   the retained publication evidence. Verify that its existing root-owned
+   `release-commit.json` binds that receipt, manifest, inventory, tree and
+   complete reviewed count. Retain the approved receipt and OSS commit digests
+   for readback. If a newer source revision has been approved, stop and confirm
+   the intended target before continuing.
+4. With that same ID and receipt, use the signed runtime's activation wrapper.
+   It builds the bundle from the retained commit and verifies each pinned
+   VersionId, size, SHA-256, encryption and private access before the Library
+   transaction. This reuses the committed OSS versions.
+
+   ```bash
+   sudo /usr/local/libexec/henukit/henukit-materials-activate \
+     --release-id <approved-sealed-release-id> \
+     --receipt-sha256 <approved-raw-sealed-receipt-sha256>
+   ```
+
+5. Read back `ACTIVE_RELEASE`, the activation audit, Library owner catalog
+   and type counts, and Portal catalog and counts. Require the exact release
+   ID and complete reviewed count, no fence or journal, and a successful
+   Portal download before restoring the approved watcher state. Keep the
+   original delivery and failed-event audit.
 
 ## Forward rollback
 
@@ -41,7 +83,10 @@ Select a retained prior release only after the current activation is complete.
 Re-run the same publication verification and activation entry with that prior
 release's original receipt digest. This is a new forward activation: it retains
 the newer OSS versions, release commits, installed derived tree, Library audit,
-and activation history. Never delete an Object version to perform rollback.
+and activation history. Before rolling consumer or runtime artifacts back
+to their 500-material capacity, use the current signed activator to restore
+the retained release within that capacity and verify both catalog surfaces.
+Never delete an Object version to perform rollback.
 
 ## Failure evidence
 

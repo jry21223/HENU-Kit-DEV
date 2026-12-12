@@ -47,6 +47,12 @@ export default function RecoverPage() {
     return () => window.clearTimeout(t);
   }, [cd]);
 
+  useEffect(() => {
+    if (step !== 2) return;
+    const timer = window.setTimeout(() => window.location.assign(returnTo), 500);
+    return () => window.clearTimeout(timer);
+  }, [returnTo, step]);
+
   const ensureCsrf = async () => {
     if (csrf) return csrf;
     if (!csrfBootstrap.current) {
@@ -67,6 +73,7 @@ export default function RecoverPage() {
   };
 
   const onSend = async () => {
+    if (pending || (step === 1 && cd > 0)) return;
     setError("");
     if (!isValidHenuLocalPart(localPart)) {
       setError("请输入邮箱前缀（自动补全 @henu.edu.cn）");
@@ -97,6 +104,7 @@ export default function RecoverPage() {
   };
 
   const onVerify = async () => {
+    if (pending) return;
     setError("");
     if (!/^\d{6}$/.test(code.trim())) {
       setError("请输入 6 位数字验证码");
@@ -121,7 +129,6 @@ export default function RecoverPage() {
       });
       setStep(2);
       // Always continue via Portal Gateway OAuth after core session is set.
-      window.setTimeout(() => window.location.assign(returnTo), 500);
     } catch (e) {
       if (e instanceof AccountCenterError && e.code === "CSRF") {
         setCsrf("");
@@ -140,12 +147,13 @@ export default function RecoverPage() {
         className="w-full max-w-md border border-ink bg-paper p-5 sm:p-8 md:p-10"
       >
         <div className="flex items-baseline justify-between">
-          <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
+          <p className="font-mono text-xs text-ink/60">
             账号恢复
           </p>
+          {/* 点击区撑到 44 × 44，等量负外边距让这一行的高度不变。 */}
           <Link
             href="/account/login"
-            className="font-mono text-[10px] tracking-widest text-ink/40 hover:text-accent"
+            className="-my-3.5 inline-flex min-h-11 min-w-11 items-center justify-end font-mono text-xs text-ink/60 hover:text-accent-text"
           >
             ← 登录
           </Link>
@@ -153,7 +161,7 @@ export default function RecoverPage() {
         <h1 className="mt-4 font-display text-4xl font-bold tracking-tight">
           找回密码
         </h1>
-        <p className="mt-3 font-mono text-xs leading-6 tracking-wider text-ink/55">
+        <p className="mt-3 font-mono text-xs leading-6 text-ink/60">
           验证学校邮箱后设置新密码；完成后旧会话会全部失效，并自动登录当前设备。
         </p>
 
@@ -162,39 +170,43 @@ export default function RecoverPage() {
             <li
               key={label}
               className={cn(
-                "font-mono text-[10px] tracking-widest",
+                "font-mono text-xs",
                 i === step
-                  ? "text-accent"
+                  ? "text-accent-text"
                   : i < step
-                    ? "text-ink/50"
-                    : "text-ink/25"
+                    ? "text-ink"
+                    : "text-ink/60"
               )}
             >
-              {String(i + 1).padStart(2, "0")} {label}
+              <span className="tracking-widest">{String(i + 1).padStart(2, "0")}</span> {label}
               {i < STEPS.length - 1 ? (
-                <span className="mx-2 text-ink/20">/</span>
+                <span aria-hidden className="mx-2 text-ink/20">/</span>
               ) : null}
             </li>
           ))}
         </ol>
 
-        <div className="mt-8 space-y-5">
+        <form className="mt-8 space-y-5" onSubmit={(event) => {
+          event.preventDefault();
+          if (step === 0) void onSend();
+          if (step === 1) void onVerify();
+        }}>
           {step === 0 && (
             <>
               <HenuEmailField
                 id="recover-email"
                 value={localPart}
                 onChange={setLocalPart}
+                showSendHint
                 autoFocus
               />
               {error ? (
-                <p className="font-mono text-[10px] text-accent">{error}</p>
+                <p className="font-mono text-xs text-accent-text">{error}</p>
               ) : null}
               <Button
-                type="button"
+                type="submit"
                 className="w-full"
                 disabled={pending}
-                onClick={() => void onSend()}
               >
                 {pending ? "发送中…" : "发送验证码"}
               </Button>
@@ -203,9 +215,18 @@ export default function RecoverPage() {
 
           {step === 1 && (
             <>
-              <p className="font-mono text-[11px] text-ink/50">
+              <p className="font-mono text-xs text-ink/60">
                 已发送至 <span className="text-ink">{fullEmail}</span>
               </p>
+              <Button type="button" variant="outline" size="sm" disabled={pending} onClick={() => {
+                setCode("");
+                setPassword("");
+                setPasswordConfirm("");
+                setError("");
+                setStep(0);
+              }}>
+                返回修改邮箱
+              </Button>
               <div>
                 <Label htmlFor="recover-code">6 位验证码</Label>
                 <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end sm:gap-3">
@@ -253,13 +274,12 @@ export default function RecoverPage() {
                 />
               </div>
               {error ? (
-                <p className="font-mono text-[10px] text-accent">{error}</p>
+                <p className="font-mono text-xs text-accent-text">{error}</p>
               ) : null}
               <Button
-                type="button"
+                type="submit"
                 className="w-full"
                 disabled={pending}
-                onClick={() => void onVerify()}
               >
                 {pending ? "重置中…" : "重置密码并登录"}
               </Button>
@@ -280,7 +300,7 @@ export default function RecoverPage() {
               </Button>
             </div>
           )}
-        </div>
+        </form>
       </div>
     </main>
   );

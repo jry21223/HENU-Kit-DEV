@@ -17,6 +17,12 @@ server {
   server_name _;
   client_max_body_size 32m;
 
+  location ^~ /.well-known/acme-challenge/ {
+    root /var/www/certbot;
+    default_type text/plain;
+    try_files $uri =404;
+  }
+
   # Portal public site
   location / {
     set $portal_upstream portal:3001;
@@ -39,6 +45,19 @@ server {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $henukit_forwarded_proto;
+  }
+
+  # Dedicated Bot key authorizes this exact read-only owner endpoint only.
+  # Preserve signed headers; no Portal/Console owner routes are exposed here.
+  location = /api/v1/bot/membership-entitlement {
+    set $account_portfolio_upstream account-portfolio:8097;
+    proxy_pass http://$account_portfolio_upstream;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $henukit_forwarded_proto;
+    add_header Cache-Control "no-store" always;
   }
 
   # EasyPay callback enters the Account Portfolio owner through one exact,
@@ -65,6 +84,38 @@ server {
     add_header Cache-Control "no-store" always;
     add_header X-Content-Type-Options "nosniff" always;
     return 404 "资料文件只通过资料库的 OSS 下载入口提供。";
+  }
+
+  # GitHub Actions ingestion & PR callback boundary (ADR-0061).
+  # Reached only on henukit.cn (never console.henukit.cn), authenticated by
+  # Library's dedicated HMAC secret, and exempt from /srv/materials/.maintenance
+  # because it only touches staged submission rows.
+  location ~ "^/api/v1/library/internal/submissions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(ingest-payload|pr-callback)$" {
+    limit_except POST {
+      deny all;
+    }
+    client_max_body_size 64k;
+    set $library_upstream library:8095;
+    rewrite ^/api/v1/library/internal/submissions/([0-9a-f-]+)/((?:ingest-payload|pr-callback))$ /api/v1/internal/submissions/$1/$2 break;
+    proxy_pass http://$library_upstream;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $henukit_forwarded_proto;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+  }
+
+  # Fail closed for any other /api/v1/library/internal* path so invalid UUIDs
+  # or unknown internal routes never reach portal-gateway or library.
+  location ~ ^/api/v1/library/internal(?:/|$) {
+    default_type application/json;
+    charset utf-8;
+    charset_types application/json;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    return 404 '{"error":{"code":"NOT_FOUND","message":"请求的接口不存在。"},"request_id":"$request_id"}';
   }
 
   # Keep the public Library catalogue on the same release boundary as its

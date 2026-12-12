@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,7 @@ const (
 	sessionCookie              = "__Host-henukit_console_session"
 	oauthFlowCookie            = "__Host-henukit_console_oauth"
 	stateTTL                   = 5 * time.Minute
+	sessionVerificationTimeout = 3 * time.Second
 	maxPublicPointValue        = int64(9_007_199_254_740_991)
 	membershipAggregateTimeout = 3 * time.Second
 )
@@ -46,7 +48,10 @@ type platformClient interface {
 	CheckOverview(context.Context, string) error
 	CheckPlatformOperations(context.Context, string) error
 	CheckPlatformOperationsWrite(context.Context, string) error
-	PlatformOperations(context.Context, string) (json.RawMessage, error)
+	PlatformOperations(context.Context, string, platformcore.PlatformOperationPages) (json.RawMessage, error)
+	Roles(context.Context, string) (json.RawMessage, error)
+	UpdateInbox(context.Context, string, string, string, []byte) (json.RawMessage, error)
+	SearchPlatformOperationAccounts(context.Context, string, []byte) (json.RawMessage, error)
 	RevokeSession(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	UpdateAccess(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	OperationStatus(context.Context, string, string, string) (json.RawMessage, error)
@@ -61,6 +66,7 @@ type platformClient interface {
 
 type noticeClient interface {
 	Snapshot(context.Context, string) (json.RawMessage, error)
+	Sources(context.Context, string) (json.RawMessage, error)
 	CreateSource(context.Context, string, string, []byte) (json.RawMessage, error)
 	CreateVersion(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	Review(context.Context, string, string, string, []byte) (json.RawMessage, error)
@@ -69,9 +75,19 @@ type noticeClient interface {
 }
 
 type libraryClient interface {
+	Readiness(context.Context, string) (json.RawMessage, error)
 	Workspace(context.Context, string) (json.RawMessage, error)
 	Command(context.Context, string, string, []byte) (json.RawMessage, error)
 	Operation(context.Context, string, string, string) (json.RawMessage, error)
+	ListSubmissions(context.Context, string, string, int) (json.RawMessage, error)
+	GetSubmission(context.Context, string, string) (json.RawMessage, error)
+	CreateSubmissionDownloadGrant(context.Context, string, string) (json.RawMessage, error)
+	ApproveSubmission(context.Context, string, string, string, []byte) (json.RawMessage, error)
+	RejectSubmission(context.Context, string, string, string, []byte) (json.RawMessage, error)
+	RetrySubmissionPR(context.Context, string, string, string, []byte) (json.RawMessage, error)
+	ListContributionSeasons(context.Context, string) (json.RawMessage, error)
+	CreateContributionSeason(context.Context, string, string, []byte) (json.RawMessage, error)
+	UpdateContributionSeason(context.Context, string, string, string, []byte) (json.RawMessage, error)
 }
 
 type foodClient interface {
@@ -81,7 +97,11 @@ type foodClient interface {
 }
 
 type accountPortfolioClient interface {
+	Operation(context.Context, string, string, string) (json.RawMessage, error)
 	Membership(context.Context, string, string) (json.RawMessage, error)
+	Points(context.Context, string, string, url.Values) (json.RawMessage, error)
+	Memberships(context.Context, string, url.Values) (json.RawMessage, error)
+	MembershipOrders(context.Context, string, url.Values) (json.RawMessage, error)
 	Grant(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	Revoke(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	Adjust(context.Context, string, string, []byte) (json.RawMessage, error)
@@ -145,6 +165,9 @@ type overviewClient interface {
 }
 
 type Handler struct {
+	quizcraft                             quizcraftClient
+	career                                careerClient
+	campus                                campusClient
 	platformOrigin, clientID, redirectURI string
 	platform                              platformClient
 	notice                                noticeClient
@@ -191,43 +214,79 @@ func New(platformOrigin, clientID, redirectURI string, platform platformClient, 
 		account, _ = ownerClients[2].(accountPortfolioClient)
 	}
 	handler := &Handler{platformOrigin: strings.TrimRight(platformOrigin, "/"), clientID: clientID, redirectURI: redirectURI, platform: platform, notice: notice, library: library, food: food, account: account, overview: overview, redis: redisClient, codec: codec, logger: logger, now: time.Now}
+	if len(ownerClients) > 3 {
+		handler.quizcraft, _ = ownerClients[3].(quizcraftClient)
+	}
+	if len(ownerClients) > 4 {
+		handler.career, _ = ownerClients[4].(careerClient)
+	}
+	if len(ownerClients) > 5 {
+		handler.campus, _ = ownerClients[5].(campusClient)
+	}
 	router := chi.NewRouter()
 	router.Use(handler.requestContext)
 	router.Use(securityHeaders)
+	router.Handle("/api/v1/quizcraft/workshop/*", http.HandlerFunc(handler.quizcraftManagement))
 	router.Get(contract.HealthRoute, handler.health)
 	router.Get(contract.LoginRoute, handler.login)
 	router.Get(contract.CallbackRoute, handler.callback)
 	router.Get(contract.SessionRoute, handler.getSession)
 	router.Get(contract.OverviewRoute, handler.getOverview)
 	router.Get(contract.OperationsRoute, handler.getPlatformOperations)
+	router.Get(contract.OperationsRoute+"/roles", handler.listRoles)
+	router.Post(contract.OperationsRoute+"/inbox/{item_id}/updates", handler.updateInbox)
+	router.Post(contract.AccountSearchRoute, handler.searchPlatformOperationAccounts)
 	router.Post(contract.RevokeSessionRoute, handler.revokePlatformSession)
 	router.Post(contract.UpdateAccessRoute, handler.updatePlatformAccess)
 	router.Get(contract.OperationStatusRoute, handler.getPlatformOperationStatus)
 	router.Post(contract.AccountLookupRoute, handler.lookupAccount)
 	router.Get(contract.NoticeSnapshotRoute, handler.getNotices)
 	router.Post(contract.NoticeSourceRoute, handler.createNoticeSource)
+	router.Get(contract.NoticeSourceRoute, handler.listSources)
 	router.Post(contract.NoticeVersionRoute, handler.createNoticeVersion)
 	router.Post(contract.NoticeReviewRoute, handler.reviewNoticeVersion)
 	router.Post(contract.NoticeDistributionRoute, handler.distributeNoticeVersion)
 	router.Get(contract.NoticeOperationRoute, handler.getNoticeOperation)
+	router.Get(contract.LibraryReadinessRoute, handler.getLibraryReadiness)
 	router.Get(contract.LibraryWorkspaceRoute, handler.getLibraryWorkspace)
 	router.Post(contract.LibraryCommandRoute, handler.executeLibraryCommand)
 	router.Get(contract.LibraryOperationRoute, handler.getLibraryOperation)
+	router.Get("/api/v1/library/submissions", handler.listLibrarySubmissions)
+	router.Get("/api/v1/library/submissions/{id}", handler.getLibrarySubmission)
+	router.Post("/api/v1/library/submissions/{id}/download-grant", handler.createLibrarySubmissionDownloadGrant)
+	router.Post("/api/v1/library/submissions/{id}/approve", handler.approveLibrarySubmission)
+	router.Post("/api/v1/library/submissions/{id}/reject", handler.rejectLibrarySubmission)
+	router.Post("/api/v1/library/submissions/{id}/retry-pr", handler.retryLibrarySubmissionPR)
+	router.Get("/api/v1/library/contribution-seasons", handler.listLibraryContributionSeasons)
+	router.Post("/api/v1/library/contribution-seasons", handler.createLibraryContributionSeason)
+	router.Patch("/api/v1/library/contribution-seasons/{id}", handler.updateLibraryContributionSeason)
+	router.Get(contract.FoodFactsRoute, handler.getFoodFacts)
 	router.Get(contract.FoodWorkspaceRoute, handler.getFoodWorkspace)
 	router.Post(contract.FoodCommandRoute, handler.executeFoodCommand)
 	router.Get(contract.FoodOperationRoute, handler.getFoodOperation)
+	router.Get(contract.FoodOperationOutcomeRoute, handler.getFoodOperationOutcome)
 	router.Get(contract.AccountMembershipRoute, handler.getAccountMembership)
+	router.Get("/api/v1/account/points/{user_id}", handler.getAccountPoints)
+	router.Get("/api/v1/account/memberships", handler.listMemberships)
+	router.Get("/api/v1/account/membership-orders", handler.listMembershipOrders)
 	router.Post(contract.SearchAccountMembershipsRoute, handler.searchAccountMemberships)
 	router.Post(contract.AccountMembershipGrantsRoute, handler.grantAccountMembership)
 	router.Post(contract.AccountMembershipRevocationsRoute, handler.revokeAccountMembership)
 	router.Post(contract.AccountPointAdjustmentsRoute, handler.adjustAccountPoints)
+	router.Get(contract.AccountTicketFactsRoute, handler.getAccountTicketFacts)
 	router.Get(contract.AccountTicketsRoute, handler.getAccountTickets)
+	router.Get(contract.AccountOperationRoute, handler.getAccountOperation)
 	router.Get(contract.AccountTicketRoute, handler.getAccountTicket)
 	router.Post(contract.AccountTicketRepliesRoute, handler.replyAccountTicket)
 	router.Post(contract.AccountTicketTransitionsRoute, handler.transitionAccountTicket)
 	router.Post(contract.AccountMembershipOrderClosuresRoute, handler.closeAccountMembershipOrder)
 	router.Post(contract.AccountMembershipOrderRefundsRoute, handler.refundAccountMembershipOrder)
 	router.Get(contract.AccountMembershipOrderRefundRoute, handler.getAccountMembershipOrderRefund)
+	router.Get("/api/v1/career/workspace", handler.getCareerWorkspace)
+	router.Post("/api/v1/career/searches/{search_id}/retry-digest", handler.retryCareerDigest)
+	router.Get("/api/v1/campus/workspace", handler.getCampusWorkspace)
+	router.Post("/api/v1/campus/items/{id}/moderate", handler.moderateCampusItem)
+	router.Post("/api/v1/campus/messages/{id}/moderate", handler.moderateCampusMessage)
 	router.Post(contract.LogoutRoute, handler.logout)
 	return router, nil
 }
@@ -279,6 +338,14 @@ func (h *Handler) executeFoodCommand(writer http.ResponseWriter, request *http.R
 }
 
 func (h *Handler) getFoodOperation(writer http.ResponseWriter, request *http.Request) {
+	h.readFoodOperation(writer, request, false)
+}
+
+func (h *Handler) getFoodOperationOutcome(writer http.ResponseWriter, request *http.Request) {
+	h.readFoodOperation(writer, request, true)
+}
+
+func (h *Handler) readFoodOperation(writer http.ResponseWriter, request *http.Request, includeStoredFailure bool) {
 	operation, key := chi.URLParam(request, "operation"), request.Header.Get("Idempotency-Key")
 	if len(key) < 8 || len(key) > 200 {
 		writeError(writer, request, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", "请求内容不完整，请检查后重试")
@@ -293,7 +360,11 @@ func (h *Handler) getFoodOperation(writer http.ResponseWriter, request *http.Req
 	if !ok {
 		return
 	}
-	data, err := h.food.Operation(foodapi.WithRequestID(request.Context(), requestID(request)), value.UserID, operation, key)
+	ctx := foodapi.WithRequestID(request.Context(), requestID(request))
+	if includeStoredFailure {
+		ctx = foodapi.WithOperationOutcome(ctx)
+	}
+	data, err := h.food.Operation(ctx, value.UserID, operation, key)
 	h.writeFoodResult(writer, request, data, err)
 }
 
@@ -320,7 +391,9 @@ func (h *Handler) writeFoodResult(writer http.ResponseWriter, request *http.Requ
 	}
 	switch {
 	case errors.Is(err, foodapi.ErrUnauthorized):
-		writeError(writer, request, http.StatusUnauthorized, "CONSOLE_SESSION_EXPIRED", "登录已过期，请重新登录")
+		// Core already verified the browser actor; owner service authentication
+		// failure does not prove that the browser Session expired.
+		h.unavailable(writer, request, err)
 	case errors.Is(err, foodapi.ErrForbidden):
 		writeError(writer, request, http.StatusForbidden, "ACCESS_DENIED", "暂无操作权限，请联系管理员")
 	case errors.Is(err, foodapi.ErrConflict):
@@ -340,6 +413,38 @@ func (h *Handler) getAccountTickets(writer http.ResponseWriter, request *http.Re
 	data, err := h.account.Tickets(accountportfolioapi.WithRequestID(request.Context(), requestID(request)), value.UserID)
 	if err == nil {
 		data, err = h.enrichTicketIdentities(request.Context(), value.ExchangeToken, "account.tickets.read", ticketQueueEnvelope, data)
+	}
+	h.writeAccountResult(writer, request, data, err)
+}
+
+func (h *Handler) getAccountOperation(writer http.ResponseWriter, request *http.Request) {
+	operation := chi.URLParam(request, "operation")
+	permission := map[string]string{
+		"membership_grant": "account.membership.write", "membership_revoke": "account.membership.write",
+		"point_adjustment": "account.points.adjust", "ticket_reply": "account.tickets.reply", "ticket_transition": "account.tickets.transition",
+	}[operation]
+	key := chi.URLParam(request, "idempotency_key")
+	if permission == "" || !accountIdempotencyKeyPattern.MatchString(key) || request.URL.RawQuery != "" {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "操作结果查询内容无效")
+		return
+	}
+	value, ok := h.authorizeAccount(writer, request, permission)
+	if !ok {
+		return
+	}
+	data, err := h.account.Operation(accountportfolioapi.WithRequestID(request.Context(), requestID(request)), value.UserID, operation, key)
+	if err == nil && (operation == "ticket_reply" || operation == "ticket_transition") {
+		var outcome struct {
+			Operation string          `json:"operation"`
+			Status    string          `json:"status"`
+			Result    json.RawMessage `json:"result,omitempty"`
+		}
+		if err = json.Unmarshal(data, &outcome); err == nil && outcome.Status == "succeeded" {
+			outcome.Result, err = h.enrichTicketIdentities(request.Context(), value.ExchangeToken, permission, ticketCommandEnvelope, outcome.Result)
+			if err == nil {
+				data, err = json.Marshal(outcome)
+			}
+		}
 	}
 	h.writeAccountResult(writer, request, data, err)
 }
@@ -785,8 +890,10 @@ func (h *Handler) writeAccountOwnerResult(writer http.ResponseWriter, request *h
 		return
 	}
 	switch {
-	case errors.Is(err, accountportfolioapi.ErrUnauthorized), errors.Is(err, platformcore.ErrUnauthorized):
-		writeError(writer, request, http.StatusUnauthorized, "CONSOLE_SESSION_EXPIRED", "登录已过期，请重新登录")
+	case errors.Is(err, accountportfolioapi.ErrUnauthorized):
+		h.unavailable(writer, request, err)
+	case errors.Is(err, platformcore.ErrUnauthorized):
+		h.handlePlatformSessionError(writer, request, err)
 	case errors.Is(err, accountportfolioapi.ErrForbidden), errors.Is(err, platformcore.ErrForbidden):
 		writeError(writer, request, http.StatusForbidden, "ACCESS_DENIED", "暂无操作权限，请联系管理员")
 	case errors.Is(err, accountportfolioapi.ErrNotFound):
@@ -798,6 +905,15 @@ func (h *Handler) writeAccountOwnerResult(writer http.ResponseWriter, request *h
 	default:
 		h.unavailable(writer, request, err)
 	}
+}
+
+func (h *Handler) getLibraryReadiness(writer http.ResponseWriter, request *http.Request) {
+	value, ok := h.authorizeLibrary(writer, request, "library.read")
+	if !ok {
+		return
+	}
+	data, err := h.library.Readiness(libraryapi.WithRequestID(request.Context(), requestID(request)), value.UserID)
+	h.writeLibraryResult(writer, request, data, err)
 }
 
 func (h *Handler) getLibraryWorkspace(writer http.ResponseWriter, request *http.Request) {
@@ -874,7 +990,9 @@ func (h *Handler) writeLibraryResult(writer http.ResponseWriter, request *http.R
 	}
 	switch {
 	case errors.Is(err, libraryapi.ErrUnauthorized):
-		writeError(writer, request, http.StatusUnauthorized, "CONSOLE_SESSION_EXPIRED", "Library rejected the verified actor")
+		// Core already verified the browser actor; owner service authentication
+		// failure does not prove that the browser Session expired.
+		h.unavailable(writer, request, err)
 	case errors.Is(err, libraryapi.ErrForbidden):
 		writeError(writer, request, http.StatusForbidden, "ACCESS_DENIED", "Library permission or Scope is missing")
 	case errors.Is(err, libraryapi.ErrConflict):
@@ -952,7 +1070,13 @@ func (h *Handler) distributeNoticeVersion(writer http.ResponseWriter, request *h
 }
 
 func (h *Handler) getNoticeOperation(writer http.ResponseWriter, request *http.Request) {
-	value, ok := h.authorizeNotice(writer, request, "notice.read")
+	operation := chi.URLParam(request, "operation")
+	permission, ok := noticeOperationPermission(operation)
+	if !ok {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "操作类型无效，请刷新后重试")
+		return
+	}
+	value, ok := h.authorizeNotice(writer, request, permission)
 	if !ok {
 		return
 	}
@@ -961,8 +1085,21 @@ func (h *Handler) getNoticeOperation(writer http.ResponseWriter, request *http.R
 		writeError(writer, request, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", "请求内容不完整，请检查后重试")
 		return
 	}
-	data, err := h.notice.Operation(noticeapi.WithRequestID(request.Context(), requestID(request)), value.UserID, chi.URLParam(request, "operation"), key)
+	data, err := h.notice.Operation(noticeapi.WithRequestID(request.Context(), requestID(request)), value.UserID, operation, key)
 	h.writeNoticeResult(writer, request, data, err)
+}
+
+func noticeOperationPermission(operation string) (string, bool) {
+	switch operation {
+	case "source_create", "version_create":
+		return "notice.manage", true
+	case "review":
+		return "notice.review", true
+	case "distribution":
+		return "notice.distribute", true
+	default:
+		return "", false
+	}
 }
 
 func (h *Handler) authorizeNotice(writer http.ResponseWriter, request *http.Request, permission string) (session.Value, bool) {
@@ -970,12 +1107,12 @@ func (h *Handler) authorizeNotice(writer http.ResponseWriter, request *http.Requ
 	if !ok {
 		return session.Value{}, false
 	}
-	if isUnconfigured(h.notice) {
-		h.unavailable(writer, request, errors.New("notice API is not configured"))
-		return session.Value{}, false
-	}
 	if err := h.platform.CheckNotice(request.Context(), value.ExchangeToken, permission); err != nil {
 		h.handlePlatformSessionError(writer, request, err)
+		return session.Value{}, false
+	}
+	if isUnconfigured(h.notice) {
+		writeError(writer, request, http.StatusServiceUnavailable, "NOTICE_NOT_CONFIGURED", "通知工作台尚未接入，请联系管理员完成接入")
 		return session.Value{}, false
 	}
 	return value, true
@@ -988,7 +1125,9 @@ func (h *Handler) writeNoticeResult(writer http.ResponseWriter, request *http.Re
 	}
 	switch {
 	case errors.Is(err, noticeapi.ErrUnauthorized):
-		writeError(writer, request, http.StatusUnauthorized, "CONSOLE_SESSION_EXPIRED", "登录已过期，请重新登录")
+		// Core already verified the browser actor; owner service authentication
+		// failure does not prove that the browser Session expired.
+		h.unavailable(writer, request, err)
 	case errors.Is(err, noticeapi.ErrForbidden):
 		writeError(writer, request, http.StatusForbidden, "ACCESS_DENIED", "暂无操作权限，请联系管理员")
 	case errors.Is(err, noticeapi.ErrConflict):
@@ -1003,11 +1142,16 @@ func (h *Handler) writeNoticeResult(writer http.ResponseWriter, request *http.Re
 }
 
 func (h *Handler) getPlatformOperations(writer http.ResponseWriter, request *http.Request) {
+	pages, ok := consolePlatformOperationPages(request)
+	if !ok {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "分页参数无效，请刷新后重试")
+		return
+	}
 	value, ok := h.readSession(writer, request)
 	if !ok {
 		return
 	}
-	data, err := h.platform.PlatformOperations(request.Context(), value.ExchangeToken)
+	data, err := h.platform.PlatformOperations(request.Context(), value.ExchangeToken, pages)
 	if err != nil {
 		h.handlePlatformSessionError(writer, request, err)
 		return
@@ -1026,6 +1170,91 @@ func (h *Handler) getPlatformOperations(writer http.ResponseWriter, request *htt
 	}
 	snapshot.AccessContext = contract.ConsoleAccessContext{Permissions: permissions, Scopes: []contract.ConsoleScope{{Kind: "platform"}}, VerifiedAt: h.now().UTC()}
 	writeJSON(writer, request, http.StatusOK, snapshot)
+}
+
+func (h *Handler) searchPlatformOperationAccounts(writer http.ResponseWriter, request *http.Request) {
+	value, ok := h.readSession(writer, request)
+	if !ok {
+		return
+	}
+	var input contract.PlatformOperationsAccountSearchRequest
+	body, ok := decodePlatformAccountSearch(writer, request, &input)
+	if !ok {
+		return
+	}
+	data, err := h.platform.SearchPlatformOperationAccounts(request.Context(), value.ExchangeToken, body)
+	if err != nil {
+		h.handlePlatformSessionError(writer, request, err)
+		return
+	}
+	writeJSON(writer, request, http.StatusOK, data)
+}
+
+func decodePlatformAccountSearch(writer http.ResponseWriter, request *http.Request, target *contract.PlatformOperationsAccountSearchRequest) ([]byte, bool) {
+	decoder := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 64<<10))
+	decoder.DisallowUnknownFields()
+	cursor := ""
+	decodeErr := decoder.Decode(target)
+	if decodeErr == nil && target.Cursor != nil {
+		cursor = *target.Cursor
+	}
+	if decodeErr != nil || len([]rune(strings.TrimSpace(target.Query))) < 2 || len([]rune(target.Query)) > 100 || target.Page < 1 || target.SnapshotAt.IsZero() || len(cursor) > 512 || (target.Page > 1) != (cursor != "") || decoder.Decode(&struct{}{}) != io.EOF {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "请输入有效的账户搜索条件")
+		return nil, false
+	}
+	body, err := json.Marshal(target)
+	if err != nil {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "请输入有效的账户搜索条件")
+		return nil, false
+	}
+	return body, true
+}
+
+func consolePlatformOperationPages(request *http.Request) (platformcore.PlatformOperationPages, bool) {
+	pages := platformcore.DefaultPlatformOperationPages()
+	values := request.URL.Query()
+	allowed := map[string]*int{
+		"accounts_page": &pages.Accounts,
+		"sessions_page": &pages.Sessions,
+		"inbox_page":    &pages.Inbox,
+		"audit_page":    &pages.Audit,
+	}
+	cursors := map[string]*string{
+		"accounts_cursor": &pages.AccountsCursor,
+		"sessions_cursor": &pages.SessionsCursor,
+		"inbox_cursor":    &pages.InboxCursor,
+		"audit_cursor":    &pages.AuditCursor,
+	}
+	for name, entries := range values {
+		if name == "snapshot_at" {
+			if len(entries) != 1 {
+				return platformcore.PlatformOperationPages{}, false
+			}
+			parsed, err := time.Parse(time.RFC3339Nano, entries[0])
+			if err != nil {
+				return platformcore.PlatformOperationPages{}, false
+			}
+			pages.SnapshotAt = parsed
+			continue
+		}
+		if target, exists := cursors[name]; exists {
+			if len(entries) != 1 || entries[0] == "" || len(entries[0]) > 512 {
+				return platformcore.PlatformOperationPages{}, false
+			}
+			*target = entries[0]
+			continue
+		}
+		target, exists := allowed[name]
+		if !exists || len(entries) != 1 {
+			return platformcore.PlatformOperationPages{}, false
+		}
+		parsed, err := strconv.Atoi(entries[0])
+		if err != nil {
+			return platformcore.PlatformOperationPages{}, false
+		}
+		*target = parsed
+	}
+	return pages, pages.Valid()
 }
 
 func (h *Handler) revokePlatformSession(writer http.ResponseWriter, request *http.Request) {
@@ -1312,37 +1541,86 @@ func (h *Handler) getSession(writer http.ResponseWriter, request *http.Request) 
 	if !ok {
 		return
 	}
-	overviewErr := h.platform.CheckOverview(request.Context(), value.ExchangeToken)
-	operationsErr := h.platform.CheckPlatformOperations(request.Context(), value.ExchangeToken)
-	noticeErr := h.platform.CheckNotice(request.Context(), value.ExchangeToken, "notice.read")
-	noticeManageErr := h.platform.CheckNotice(request.Context(), value.ExchangeToken, "notice.manage")
-	noticeReviewErr := h.platform.CheckNotice(request.Context(), value.ExchangeToken, "notice.review")
-	noticeDistributeErr := h.platform.CheckNotice(request.Context(), value.ExchangeToken, "notice.distribute")
+	ctx, cancel := context.WithTimeout(request.Context(), sessionVerificationTimeout)
+	defer cancel()
+	overviewErr := h.platform.CheckOverview(ctx, value.ExchangeToken)
+	operationsErr := h.platform.CheckPlatformOperations(ctx, value.ExchangeToken)
+	operationsWriteErr := h.platform.CheckPlatformOperationsWrite(ctx, value.ExchangeToken)
+	noticeErr := h.platform.CheckNotice(ctx, value.ExchangeToken, "notice.read")
+	noticeManageErr := h.platform.CheckNotice(ctx, value.ExchangeToken, "notice.manage")
+	noticeReviewErr := h.platform.CheckNotice(ctx, value.ExchangeToken, "notice.review")
+	noticeDistributeErr := h.platform.CheckNotice(ctx, value.ExchangeToken, "notice.distribute")
 	libraryReadErr, libraryManageErr, libraryReviewErr := error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden)
 	if h.library != nil {
-		libraryReadErr = h.platform.CheckLibrary(request.Context(), value.ExchangeToken, "library.read")
-		libraryManageErr = h.platform.CheckLibrary(request.Context(), value.ExchangeToken, "library.manage")
-		libraryReviewErr = h.platform.CheckLibrary(request.Context(), value.ExchangeToken, "library.review")
+		libraryReadErr = h.platform.CheckLibrary(ctx, value.ExchangeToken, "library.read")
+		libraryManageErr = h.platform.CheckLibrary(ctx, value.ExchangeToken, "library.manage")
+		libraryReviewErr = h.platform.CheckLibrary(ctx, value.ExchangeToken, "library.review")
 	}
 	foodReadErr, foodReviewErr, foodAnomalyErr, foodTierErr := error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden)
 	if h.food != nil {
-		foodReadErr = h.platform.CheckFood(request.Context(), value.ExchangeToken, "food.read")
-		foodReviewErr = h.platform.CheckFood(request.Context(), value.ExchangeToken, "food.review")
-		foodAnomalyErr = h.platform.CheckFood(request.Context(), value.ExchangeToken, "food.anomaly")
-		foodTierErr = h.platform.CheckFood(request.Context(), value.ExchangeToken, "food.tier_adjust")
+		foodReadErr = h.platform.CheckFood(ctx, value.ExchangeToken, "food.read")
+		foodReviewErr = h.platform.CheckFood(ctx, value.ExchangeToken, "food.review")
+		foodAnomalyErr = h.platform.CheckFood(ctx, value.ExchangeToken, "food.anomaly")
+		foodTierErr = h.platform.CheckFood(ctx, value.ExchangeToken, "food.tier_adjust")
 	}
-	accountMembershipErr, accountPointsAdjustErr, accountReadErr, accountReplyErr, accountTransitionErr := error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden)
+	accountMembershipErr, accountPointsAdjustErr, accountReadErr, accountReplyErr, accountTransitionErr, accountOrdersReadErr, accountOrdersCloseErr, accountOrdersRefundErr := error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden)
 	if h.account != nil {
-		accountMembershipErr = h.platform.CheckAccount(request.Context(), value.ExchangeToken, "account.membership.write")
-		accountPointsAdjustErr = h.platform.CheckAccount(request.Context(), value.ExchangeToken, "account.points.adjust")
-		accountReadErr = h.platform.CheckAccount(request.Context(), value.ExchangeToken, "account.tickets.read")
-		accountReplyErr = h.platform.CheckAccount(request.Context(), value.ExchangeToken, "account.tickets.reply")
-		accountTransitionErr = h.platform.CheckAccount(request.Context(), value.ExchangeToken, "account.tickets.transition")
+		accountMembershipErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.membership.write")
+		accountPointsAdjustErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.points.adjust")
+		accountReadErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.tickets.read")
+		accountReplyErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.tickets.reply")
+		accountTransitionErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.tickets.transition")
+		accountOrdersReadErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.orders.read")
+		accountOrdersCloseErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.orders.close")
+		accountOrdersRefundErr = h.platform.CheckAccount(ctx, value.ExchangeToken, "account.orders.refund")
 	}
-	if errors.Is(overviewErr, platformcore.ErrUnauthorized) || errors.Is(operationsErr, platformcore.ErrUnauthorized) || errors.Is(noticeErr, platformcore.ErrUnauthorized) || errors.Is(noticeManageErr, platformcore.ErrUnauthorized) || errors.Is(noticeReviewErr, platformcore.ErrUnauthorized) || errors.Is(noticeDistributeErr, platformcore.ErrUnauthorized) || errors.Is(libraryReadErr, platformcore.ErrUnauthorized) || errors.Is(libraryManageErr, platformcore.ErrUnauthorized) || errors.Is(libraryReviewErr, platformcore.ErrUnauthorized) || errors.Is(foodReadErr, platformcore.ErrUnauthorized) || errors.Is(foodReviewErr, platformcore.ErrUnauthorized) || errors.Is(foodAnomalyErr, platformcore.ErrUnauthorized) || errors.Is(foodTierErr, platformcore.ErrUnauthorized) || errors.Is(accountMembershipErr, platformcore.ErrUnauthorized) || errors.Is(accountPointsAdjustErr, platformcore.ErrUnauthorized) || errors.Is(accountReadErr, platformcore.ErrUnauthorized) || errors.Is(accountReplyErr, platformcore.ErrUnauthorized) || errors.Is(accountTransitionErr, platformcore.ErrUnauthorized) {
-		h.clearSession(writer)
-		h.writePlatformError(writer, request, platformcore.ErrUnauthorized)
-		return
+	quizcraftReadErr, quizcraftWriteErr, quizcraftPublishErr := error(platformcore.ErrForbidden), error(platformcore.ErrForbidden), error(platformcore.ErrForbidden)
+	if !isUnconfigured(h.quizcraft) {
+		if authorizer, ok := h.platform.(quizcraftAuthorizer); ok {
+			quizcraftReadErr = authorizer.CheckQuizcraft(ctx, value.ExchangeToken, "quizcraft.workshop.read", "")
+			quizcraftWriteErr = authorizer.CheckQuizcraft(ctx, value.ExchangeToken, "quizcraft.workshop.write", "")
+			quizcraftPublishErr = authorizer.CheckQuizcraft(ctx, value.ExchangeToken, "quizcraft.workshop.publish", "")
+		}
+	}
+	careerReadErr, careerManageErr := error(platformcore.ErrForbidden), error(platformcore.ErrForbidden)
+	if !isUnconfigured(h.career) {
+		if authorizer, ok := h.platform.(careerAuthorizer); ok {
+			careerReadErr = authorizer.CheckCareer(ctx, value.ExchangeToken, "career.read")
+			careerManageErr = authorizer.CheckCareer(ctx, value.ExchangeToken, "career.manage")
+		}
+	}
+	campusReadErr, campusModerateErr := error(platformcore.ErrForbidden), error(platformcore.ErrForbidden)
+	if !isUnconfigured(h.campus) {
+		if authorizer, ok := h.platform.(campusAuthorizer); ok {
+			campusReadErr = authorizer.CheckCampus(ctx, value.ExchangeToken, "campus.read")
+			campusModerateErr = authorizer.CheckCampus(ctx, value.ExchangeToken, "campus.moderate")
+		}
+	}
+	allSessionChecks := []error{
+		overviewErr, operationsErr, operationsWriteErr,
+		noticeErr, noticeManageErr, noticeReviewErr, noticeDistributeErr,
+		libraryReadErr, libraryManageErr, libraryReviewErr,
+		foodReadErr, foodReviewErr, foodAnomalyErr, foodTierErr,
+		accountMembershipErr, accountPointsAdjustErr, accountReadErr, accountReplyErr, accountTransitionErr,
+		accountOrdersReadErr, accountOrdersCloseErr, accountOrdersRefundErr,
+		quizcraftReadErr, quizcraftWriteErr, quizcraftPublishErr,
+		careerReadErr, careerManageErr,
+		campusReadErr, campusModerateErr,
+	}
+	for _, err := range allSessionChecks {
+		if errors.Is(err, platformcore.ErrUnauthorized) {
+			h.clearSession(writer)
+			h.writePlatformError(writer, request, platformcore.ErrUnauthorized)
+			return
+		}
+	}
+	// A Core outage is not a denial. Do not advertise a complete verified
+	// access context when any configured capability could not be checked.
+	for _, err := range allSessionChecks {
+		if err != nil && !errors.Is(err, platformcore.ErrForbidden) {
+			h.unavailable(writer, request, err)
+			return
+		}
 	}
 	permissions := make([]string, 0, 2)
 	if overviewErr == nil {
@@ -1350,6 +1628,9 @@ func (h *Handler) getSession(writer http.ResponseWriter, request *http.Request) 
 	}
 	if operationsErr == nil {
 		permissions = append(permissions, "platform.operations.read")
+	}
+	if operationsWriteErr == nil {
+		permissions = append(permissions, "platform.operations.write")
 	}
 	if noticeErr == nil {
 		permissions = append(permissions, "notice.read")
@@ -1399,6 +1680,36 @@ func (h *Handler) getSession(writer http.ResponseWriter, request *http.Request) 
 	if accountTransitionErr == nil {
 		permissions = append(permissions, "account.tickets.transition")
 	}
+	if accountOrdersReadErr == nil {
+		permissions = append(permissions, "account.orders.read")
+	}
+	if accountOrdersCloseErr == nil {
+		permissions = append(permissions, "account.orders.close")
+	}
+	if accountOrdersRefundErr == nil {
+		permissions = append(permissions, "account.orders.refund")
+	}
+	if quizcraftReadErr == nil {
+		permissions = append(permissions, "quizcraft.workshop.read")
+	}
+	if quizcraftWriteErr == nil {
+		permissions = append(permissions, "quizcraft.workshop.write")
+	}
+	if quizcraftPublishErr == nil {
+		permissions = append(permissions, "quizcraft.workshop.publish")
+	}
+	if careerReadErr == nil {
+		permissions = append(permissions, "career.read")
+	}
+	if careerManageErr == nil {
+		permissions = append(permissions, "career.manage")
+	}
+	if campusReadErr == nil {
+		permissions = append(permissions, "campus.read")
+	}
+	if campusModerateErr == nil {
+		permissions = append(permissions, "campus.moderate")
+	}
 	if len(permissions) == 0 {
 		err := overviewErr
 		if errors.Is(err, platformcore.ErrForbidden) {
@@ -1428,9 +1739,21 @@ func (h *Handler) getSession(writer http.ResponseWriter, request *http.Request) 
 		foodProduct := "food"
 		response.AccessContext.Scopes = append(response.AccessContext.Scopes, contract.ConsoleScope{Kind: "product", ProductCode: &foodProduct})
 	}
-	if accountMembershipErr == nil || accountPointsAdjustErr == nil || accountReadErr == nil || accountReplyErr == nil || accountTransitionErr == nil {
+	if accountMembershipErr == nil || accountPointsAdjustErr == nil || accountReadErr == nil || accountReplyErr == nil || accountTransitionErr == nil || accountOrdersReadErr == nil || accountOrdersCloseErr == nil || accountOrdersRefundErr == nil {
 		accountProduct := "account-portfolio"
 		response.AccessContext.Scopes = append(response.AccessContext.Scopes, contract.ConsoleScope{Kind: "product", ProductCode: &accountProduct})
+	}
+	if quizcraftReadErr == nil || quizcraftWriteErr == nil || quizcraftPublishErr == nil {
+		quizcraftProduct := "quizcraft"
+		response.AccessContext.Scopes = append(response.AccessContext.Scopes, contract.ConsoleScope{Kind: "product", ProductCode: &quizcraftProduct})
+	}
+	if careerReadErr == nil || careerManageErr == nil {
+		careerProduct := "career"
+		response.AccessContext.Scopes = append(response.AccessContext.Scopes, contract.ConsoleScope{Kind: "product", ProductCode: &careerProduct})
+	}
+	if campusReadErr == nil || campusModerateErr == nil {
+		campusProduct := "campus"
+		response.AccessContext.Scopes = append(response.AccessContext.Scopes, contract.ConsoleScope{Kind: "product", ProductCode: &campusProduct})
 	}
 	response.User.ID = value.UserID
 	writeJSON(writer, request, http.StatusOK, response)
@@ -1480,6 +1803,8 @@ func (h *Handler) writePlatformError(writer http.ResponseWriter, request *http.R
 		writeError(writer, request, http.StatusNotFound, "PLATFORM_RESOURCE_NOT_FOUND", "内容不存在或已下架")
 	case errors.Is(err, platformcore.ErrInvalid):
 		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "操作内容无效，请检查填写后重试")
+	case errors.Is(err, platformcore.ErrRateLimited):
+		writeError(writer, request, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后重试")
 	default:
 		h.unavailable(writer, request, err)
 	}

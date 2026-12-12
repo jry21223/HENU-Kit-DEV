@@ -19,6 +19,9 @@ import { dirname, isAbsolute, join, posix, resolve, sep } from "node:path";
 const RELEASE_PATTERN = /^[a-f0-9]{40}-[a-f0-9]{16}$/;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
 const MAX_METADATA_BYTES = 16 * 1024 * 1024;
+const MAX_REVIEWED_MATERIALS = 1000;
+const LEGACY_REVIEWED_MATERIALS_LIMIT = 500;
+const MAX_CATALOG_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 function fail(message) {
   throw new Error(message);
@@ -120,12 +123,12 @@ function validateCommit(commit, options, receiptBytes) {
     digest(receiptBytes) !== options.receiptSHA256 ||
     !Number.isSafeInteger(commit.asset_count) ||
     commit.asset_count < 0 ||
-    commit.asset_count > 500 ||
+    commit.asset_count > MAX_REVIEWED_MATERIALS ||
     !Array.isArray(commit.assets) ||
     commit.assets.length !== commit.asset_count
   ) {
-    if (Number.isSafeInteger(commit?.asset_count) && commit.asset_count > 500) {
-      fail("activation bundle supports at most 500 reviewed materials");
+    if (Number.isSafeInteger(commit?.asset_count) && commit.asset_count > MAX_REVIEWED_MATERIALS) {
+      fail(`activation bundle supports at most ${MAX_REVIEWED_MATERIALS} reviewed materials`);
     }
     fail("OSS release commit receipt does not match the approved complete release");
   }
@@ -145,6 +148,30 @@ function validateCommit(commit, options, receiptBytes) {
     seenPaths.add(asset.public_path);
     return { public_path: asset.public_path, object_key: asset.object_key, object_version_id: asset.object_version_id };
   }).sort((left, right) => Buffer.compare(Buffer.from(left.public_path), Buffer.from(right.public_path)));
+}
+
+function validateCatalogBudget(manifestBytes, objects) {
+  // Retained releases admitted under the old limit can still be replayed.
+  if (objects.length <= LEGACY_REVIEWED_MATERIALS_LIMIT) return;
+  const manifest = parseJSON(manifestBytes, "sealed manifest");
+  if (!Array.isArray(manifest?.subjects)) fail("sealed manifest subjects are invalid");
+  const remainingPaths = new Set(objects.map((object) => object.public_path));
+  // Reserve envelope overhead plus fixed fields, JSON keys and counters per
+  // row. Titles and attribution are measured before Library trims or dedupes them.
+  let bytes = 4096;
+  for (const subject of manifest.subjects) {
+    if (!Array.isArray(subject?.assets)) fail("sealed manifest subject assets are invalid");
+    for (const asset of subject.assets) {
+      if (!remainingPaths.delete(asset?.publicPath)) continue;
+      const fields = [subject.name, asset.title, posix.basename(asset.publicPath),
+        asset.attribution?.authors, asset.attribution?.collectors];
+      // Go's JSON encoder escapes these characters as six ASCII bytes.
+      const escaped = JSON.stringify(fields).replace(/[&<>\u2028\u2029]/gu, "\\u0000");
+      bytes += 512 + Buffer.byteLength(escaped, "utf8");
+      if (bytes > MAX_CATALOG_RESPONSE_BYTES) fail("catalog exceeds the 4 MiB encoded response budget");
+    }
+  }
+  if (remainingPaths.size > 0) fail("OSS release commit includes paths missing from the sealed manifest");
 }
 
 function validateDerived(installedRelease, releaseID) {
@@ -216,6 +243,7 @@ function main() {
   if (commit.manifest_sha256 !== receipt.manifest_sha256 || commit.inventory_sha256 !== receipt.inventory_sha256 || commit.tree_sha256 !== receipt.tree_sha256) {
     fail("OSS release commit metadata does not match the sealed receipt");
   }
+  validateCatalogBudget(manifestBytes, objects);
   const bundle = {
     version: 1,
     release_id: options.releaseID,

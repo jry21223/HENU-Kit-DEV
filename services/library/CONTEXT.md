@@ -39,14 +39,46 @@ _Avoid_: 逐行导入、当前 OSS 目录、部分激活、覆盖回滚
 Library 在一个数据库读快照中返回的完整活动资料集合、稳定逐资料 Download Start 次数与全局累计次数；它不接受或应用浏览器搜索和筛选。
 _Avoid_: 当前筛选结果、Portal 汇总值、硬编码下载量
 
+**Material Submission**:
+已登录 `@henu.edu.cn` 学生在 Portal `/library` 发起的公开复习资料投稿记录，绑定私密 OSS 暂存对象、资料元数据、署名模式、状态机（`uploading` → `pending_review` → `pr_creating` → `pr_open` → `published`，及 `withdrawn` / `rejected` / `pr_failed`）与乐观锁版本号；经 Console 复核并由上游 `HENU-Final-Review` PR 合并激活后才正式上架。
+_Avoid_: 直接写入公开目录、免审上传、在线预览文件
+
+**Pending OSS Object**:
+位于私有阿里云 OSS `submissions/pending/<submission_id>/<safe_filename>` 前缀下的暂存文件，通过 10 分钟预签名 `PUT` 直传写入，单文件上限十进制 `100,000,000` 字节（100 MB）；仅用于 Console 60 秒只读复核与 GitHub Actions 5 分钟只读拉取，绝不直接作为公开下载源。
+_Avoid_: 公开对象前缀、永久暂存地址、突破 100 MiB GitHub 红线
+
+**Submission Ingest Token**:
+审核通过或重试提 PR 时由 Library 生成的一次性不透明拉取令牌（库内仅存 SHA-256 摘要与 15 分钟有效期），供 `HENU-Final-Review` 工作流在 HMAC 签名请求中一次性换取规范化元数据与 5 分钟只读 OSS `GET` URL，消费后立即作废。
+_Avoid_: 长效 API Key、Workflow 输入明文 URL
+
+**Contribution Event**:
+写入不可变追加账本 `library_contribution_events` 的单条贡献记分（`+1` `published` / `republished`）或撤下冲销（`-1` `removed_after_publish`）事实；仅在 `ActivatePublicRelease` 事务内按精确 `sha256`、基于 `(submission_id, activation_event_id)` 唯一约束（关联 `library_public_release_activation_events(id)`）做状态对账原子写入，且所有冲销与重发布事件均沿用首次发布时钉住的 `submission.season_id`。
+_Avoid_: 可修改积分余额、审核通过即记分、重复激活重复记分、用 `(submission_id, reason, release_id)` 唯一约束阻断回滚后再激活
+
+**Contribution Season**:
+由 Console `library.manage` 配置的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；首次从已审批状态（`pr_creating`/`pr_open`/`pr_failed`）转入 `published` 时按 `status='active' AND starts_at <= activated_at < ends_at` 归属并钉住 `season_id`（无覆盖赛季时为 `NULL`，仅计入总榜），赛季榜与总榜/历史致谢墙分离。
+_Avoid_: 永久赛季、历史致谢占用当期奖品名额、跨赛季冲销扣减
+
+**Anonymous Contributor Handle**:
+当投稿选择 `attribution_mode=anonymous` 时，公开排行榜展示的服务端加盐派生脱敏代号 `匿名同学 #xxxx`（由 `user_id` 派生 4 位十六进制）；每个 `user_id` 在同一榜单范围至多占一行，只要该范围内当前净计分（`SUM(delta) > 0`）的投稿中存在任一条匿名投稿，整行即以 `匿名同学 #xxxx` 展示；`manifest.json` 省略其 `attribution`，获奖后通过站内通知私下领奖。
+_Avoid_: 暴露 `user_id`、邮箱前缀、从 Git 作者推断署名、混投时通过实名昵称反推匿名投稿
+
+**Notification Outbox**:
+Library 数据库内与审核/激活同一事务落盘的可靠发件箱表 `library_notification_outbox`，负责以幂等重试方式向 `services/account-portfolio` 投递投稿状态通知，避免下游短暂不可用阻塞审核或发布激活。
+_Avoid_: 事务内同步强依赖下游、直连 Account Portfolio 数据库
+
 ## Owns
 
 - The bounded HTTP translation from Library terms to existing Study Legacy API operations.
 - Durable 24-hour idempotency results and append-only adapter audit events.
 - Explicit degraded state when one or more legacy Library sources are unavailable.
-- The active public-free OSS material snapshot, download-grant decision,
+- The active public-free OSS material snapshot (including `attribution` JSONB), download-grant decision,
   append-only Download Start ledger, material/global aggregates, and atomic
   Owner Catalog Activation history.
+- Student material submissions (`library_submissions`), pending OSS staging presign/verify decisions,
+  one-time GitHub Actions ingest tokens and HMAC callback convergence, contribution seasons
+  (`library_contribution_seasons`), append-only contribution events (`library_contribution_events`),
+  public leaderboard projections, and the durable `library_notification_outbox`.
 
 ## Does not own
 
@@ -59,6 +91,16 @@ _Avoid_: 当前筛选结果、Portal 汇总值、硬编码下载量
 
 ## Current boundary
 
+As of 2026-11-07, `GET /api/v1/console-readiness` explicitly reports that the
+management workspace, commands, and operation-result lookup are not ready while
+the management migration remains pending. It uses the existing signed Console
+service authentication, `library.read`, actor, and Library product Scope. The
+response contains no catalog facts and needs no database read. Its `checked_at`
+is the time of the capability check, not catalog freshness. This separate route
+preserves the old strict Workspace response without adding fields. It says
+nothing about the independently owned public material catalog; this slice does
+not migrate or restore management capabilities.
+
 HC-14 exposes only courses, materials, downloads, material submissions/reviews, and course/material corrections. Console Gateway verifies `library.*` with product Scope `library`, signs the actor context, and never connects to the legacy database. The Adapter holds a dedicated legacy API credential and maps old commercial access values to the opaque `restricted` state instead of exposing payment or membership concepts.
 
 ADR-0027 adopts #250 option A only for the public-free OSS download surface.
@@ -70,6 +112,11 @@ production download and rollback evidence.
 ADR-0029 makes the complete verified owner catalog and its unfiltered aggregate
 read atomic. Its activation command remains unwired to a public HTTP route;
 passing local tests is not production activation evidence.
+The type-count read (`GET /api/v1/public-materials/type-counts`, #555) counts
+the same active public-free rows as the catalog in one repeatable snapshot
+without listing them. It always names every canonical material type, answers an
+explicit all-zero success when no release is active, and fails closed on a type
+the contract does not know.
 ADR-0031 keeps every activated material download-only: activation rejects any
 derived preview asset, and Library snapshots contain no online-preview field.
 
@@ -86,3 +133,26 @@ General-material `reviewStatus` and `licenseStatus` remain advisory, as defined
 by HENU-Final-Review's current validator; Library does not invent a stricter
 allowlist after accepting the exact upstream SHA. These boundaries are pinned
 by contract tests.
+
+ADR-0061 extends Library's owned surface with the student submission Git PR loop
+and seasonal contributor leaderboard while preserving ADR-0029 atomic activation,
+ADR-0031 download-only delivery for published materials (amending ADR-0031 only
+for short-lived private `submissions/pending/` staging PUT/GET URLs), and
+ADR-0039 canonical-type and safety rules (submissions allow only the 7
+publishable types and reject `待复核资料` and `unknown-reviewing`).
+Library issues short-lived presigned `PUT` URLs into `submissions/pending/`
+(enforcing per-user, per-operation Redis rate limits `429 SUBMISSION_RATE_LIMITED`
+on `upload-intents` and `finalize`, passed through by Portal Gateway),
+verifies finalized uploads via OSS `HeadObject` (existence + `Content-Length`)
+followed by bounded streaming `GetObject` SHA-256 verification (`100,000,001`-byte
+limit, zero disk buffering), exposes Console review and
+season management under Scope `library` (`library.read`/`library.review`/`library.manage`),
+serves isolated HMAC-authenticated ingest/callback routes for
+`HENU-Final-Review/.github/workflows/ingest-submission.yml` (signing and
+verifying the canonical external path `/api/v1/library/internal/submissions/{id}/{ingest-payload|pr-callback}`,
+exempt from `/srv/materials/.maintenance` 503 on `henukit.cn`),
+converges all approved post-review submissions (`pr_creating`/`pr_open`/`pr_failed`/`published`,
+independent of callback delivery; never unapproved/withdrawn/rejected rows) and
+append-only `+1`/`-1` contribution events (`UNIQUE (submission_id, activation_event_id)`)
+inside `ActivatePublicRelease`, and delivers submission status notifications to Account
+Portfolio asynchronously through `library_notification_outbox`.

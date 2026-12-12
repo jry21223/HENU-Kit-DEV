@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,23 +129,61 @@ func TestActivatePublicReleaseEnforcesTheBoundedCompleteCatalogSize(t *testing.T
 		}
 		return assets
 	}
-	pool := activationPool(t)
 	store := &activationStore{objects: map[string]library.DownloadObjectState{}}
-	accepted := activationBundle(t, makeAssets(500), store)
-	result, err := library.ActivatePublicRelease(context.Background(), pool, store, accepted, time.Now)
-	if err != nil || result.MaterialCount != 500 {
-		t.Fatalf("500-material activation=%#v, %v", result, err)
+	server, pool := newLibraryDownloadServer(t, store)
+	defer server.Close()
+	defer pool.Close()
+	clearPublicCatalog(t, pool)
+
+	var activeRelease string
+	for _, count := range []int{1000, 509} {
+		assets := makeAssets(count)
+		assets = append(assets, manifestAsset{Subject: "数学", Role: "待复核资料", Title: "未复核.pdf", PublicPath: "pending.pdf", Body: "pending"})
+		bundle := activationBundle(t, assets, store)
+		startHead, startAnonymous := store.headCalls, store.anonymousCalls
+		result, err := library.ActivatePublicRelease(context.Background(), pool, store, bundle, time.Now)
+		if err != nil || result.MaterialCount != count || result.PreviousReleaseID != activeRelease {
+			t.Fatalf("%d-material activation=%#v, %v", count, result, err)
+		}
+		if store.headCalls-startHead != count || store.anonymousCalls-startAnonymous != count {
+			t.Fatalf("did not verify all %d exact OSS versions and their anonymous access", count)
+		}
+		activeRelease = bundle.ReleaseID
 	}
 
 	rejectedStore := &activationStore{objects: map[string]library.DownloadObjectState{}}
-	rejected := activationBundle(t, makeAssets(501), rejectedStore)
+	rejected := activationBundle(t, makeAssets(1001), rejectedStore)
 	if _, err := library.ActivatePublicRelease(context.Background(), pool, rejectedStore, rejected, time.Now); err == nil {
-		t.Fatal("501-material activation was accepted")
+		t.Fatal("1001-material activation was accepted")
 	}
 	if rejectedStore.headCalls != 0 {
 		t.Fatalf("oversized activation reached OSS %d times", rejectedStore.headCalls)
 	}
-	assertActiveRelease(t, pool, accepted.ReleaseID, 500)
+	const catalogPath = "/api/v1/public-materials"
+	response := sendDownload(t, server.URL, http.MethodGet, catalogPath, nil)
+	defer response.Body.Close()
+	var catalog struct {
+		Data struct {
+			ReleaseID     string                   `json:"release_id"`
+			Materials     []struct{ Title string } `json:"materials"`
+			MaterialCount int                      `json:"material_count"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&catalog); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("catalog status=%d decode=%v", response.StatusCode, err)
+	}
+	if catalog.Data.ReleaseID != activeRelease || catalog.Data.MaterialCount != 509 || len(catalog.Data.Materials) != 509 || catalog.Data.Materials[508].Title != "资料508" {
+		t.Fatalf("unexpected catalog after rejected activation: release=%s count=%d rows=%d", catalog.Data.ReleaseID, catalog.Data.MaterialCount, len(catalog.Data.Materials))
+	}
+	_, counts := readTypeCounts(t, server.URL, typeCountsContract(t))
+	if counts["handout"] != 509 {
+		t.Fatalf("signed owner type counts = %v", counts)
+	}
+	unauthorized := sendSignedService(t, server.URL, "portal-gateway", "wrong-download-service-credential", http.MethodGet, catalogPath, nil)
+	defer unauthorized.Body.Close()
+	if unauthorized.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("invalid credential status=%d, want 401", unauthorized.StatusCode)
+	}
 }
 
 func TestActivatePublicReleaseRejectsObjectKeyBeyondDatabaseLimitBeforeOSSOrTransaction(t *testing.T) {

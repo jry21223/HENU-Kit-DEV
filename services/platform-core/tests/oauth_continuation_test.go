@@ -26,12 +26,15 @@ import (
 )
 
 const (
-	portalContinuationClientID     = "portal-gateway"
-	portalContinuationRedirectURI  = "https://portal.henukit.test/api/v1/auth/callback"
-	portalContinuationClientSecret = "portal-continuation-secret-with-enough-entropy"
-	portalContinuationVerifier     = "portal-continuation-verifier-at-least-forty-three-characters"
-	consoleContinuationClientID    = "console-gateway"
-	consoleContinuationRedirectURI = "https://console.henukit.test/api/v1/auth/callback"
+	portalContinuationClientID      = "portal-gateway"
+	portalContinuationRedirectURI   = "https://portal.henukit.test/api/v1/auth/callback"
+	portalContinuationClientSecret  = "portal-continuation-secret-with-enough-entropy"
+	portalContinuationVerifier      = "portal-continuation-verifier-at-least-forty-three-characters"
+	consoleContinuationClientID     = "console-gateway"
+	consoleContinuationRedirectURI  = "https://console.henukit.test/api/v1/auth/callback"
+	henubotContinuationClientID     = "henubot-admin"
+	henubotContinuationRedirectURI  = "https://bot.henukit.test/api/admin/auth/callback"
+	henubotContinuationClientSecret = "henubot-continuation-secret-with-enough-entropy"
 )
 
 func TestPortalOAuthContinuationRestoresValidatedAuthorizeRequest(t *testing.T) {
@@ -289,6 +292,120 @@ func TestConsoleOAuthContinuationUsesTrustedDestination(t *testing.T) {
 	}
 	if err := json.NewDecoder(bootstrap.Body).Decode(&envelope); err != nil || bootstrap.StatusCode != http.StatusOK || envelope.Data.Continuation.ProductName != "HENUKit Console" {
 		t.Fatalf("Console continuation Bootstrap = %d %+v err=%v", bootstrap.StatusCode, envelope, err)
+	}
+}
+
+func TestHenuBotOAuthContinuationBootstrapResumeAndFastPath(t *testing.T) {
+	ctx := context.Background()
+	pool, redisClient := openDependencies(t, ctx)
+	resetIdentityTables(t, ctx, pool, redisClient)
+	server := newVerificationServer(t, pool, redisClient)
+	seedRegisteredAccount(t, ctx, pool, redisClient, server.URL, clientForDevice(server, "henubot-continuation-registration-seed"))
+	secretHash := sha256.Sum256([]byte(henubotContinuationClientSecret))
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_clients (id, redirect_uris) VALUES ($1, $2)`, henubotContinuationClientID, []string{henubotContinuationRedirectURI}); err != nil {
+		t.Fatalf("seed HenuBot OAuth client: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_client_keys (client_id, key_id, secret_hash, status) VALUES ($1, 'primary', $2, 'active')`, henubotContinuationClientID, secretHash[:]); err != nil {
+		t.Fatalf("seed HenuBot OAuth client key: %v", err)
+	}
+
+	// 1. Signed-out OAuth continuation -> Bootstrap product_name == "HenuBot Console" -> login -> resume -> token exchange
+	client := clientForDevice(server, "henubot-continuation-browser")
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	const signedOutState = "henubot_continuation_state_01"
+	authorizeURL := server.URL + "/api/v1/oauth/authorize?" + url.Values{
+		"response_type": {"code"}, "client_id": {henubotContinuationClientID},
+		"redirect_uri": {henubotContinuationRedirectURI}, "state": {signedOutState},
+		"code_challenge": {portalContinuationChallenge()}, "code_challenge_method": {"S256"},
+	}.Encode()
+	authorize, err := client.Get(authorizeURL)
+	if err != nil {
+		t.Fatalf("start signed-out HenuBot authorize: %v", err)
+	}
+	authorize.Body.Close()
+	accountCenter, err := url.Parse(authorize.Header.Get("Location"))
+	if err != nil || authorize.StatusCode != http.StatusFound || accountCenter.Path != "/account/login" || accountCenter.Query().Get("continuation") == "" {
+		t.Fatalf("HenuBot authorize = %d %q err=%v, want Portal Account Center continuation", authorize.StatusCode, authorize.Header.Get("Location"), err)
+	}
+	continuation := accountCenter.Query().Get("continuation")
+
+	bootstrap := requestContinuationBootstrap(t, client, server.URL, continuation)
+	defer bootstrap.Body.Close()
+	var bootstrapEnvelope struct {
+		Data struct {
+			Flow         string `json:"flow"`
+			CSRFToken    string `json:"csrf_token"`
+			Continuation struct {
+				Available   bool   `json:"available"`
+				ProductName string `json:"product_name"`
+			} `json:"continuation"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(bootstrap.Body).Decode(&bootstrapEnvelope); err != nil || bootstrap.StatusCode != http.StatusOK || !bootstrapEnvelope.Data.Continuation.Available || bootstrapEnvelope.Data.Continuation.ProductName != "HenuBot Console" {
+		t.Fatalf("HenuBot continuation Bootstrap = %d %+v err=%v", bootstrap.StatusCode, bootstrapEnvelope, err)
+	}
+
+	login := postExplicitCredentialForm(t, client, server.URL+"/login/password", url.Values{
+		"csrf_token": {bootstrapEnvelope.Data.CSRFToken}, "email": {testStudentEmail},
+		"password": {"correct horse 电池 staple"}, "return_to": {"/"},
+	})
+	login.Body.Close()
+	if login.StatusCode != http.StatusNoContent {
+		t.Fatalf("HenuBot continuation password login = %d, want 204", login.StatusCode)
+	}
+
+	resume := postContinuationResume(t, client, server.URL, continuation, bootstrapEnvelope.Data.CSRFToken)
+	resume.Body.Close()
+	callback, err := url.Parse(resume.Header.Get("Location"))
+	if err != nil || resume.StatusCode != http.StatusSeeOther || callback.Scheme+"://"+callback.Host+callback.Path != henubotContinuationRedirectURI || callback.Query().Get("state") != signedOutState || callback.Query().Get("code") == "" {
+		t.Fatalf("resumed HenuBot callback = %d %q err=%v", resume.StatusCode, resume.Header.Get("Location"), err)
+	}
+
+	exchangeRequest := signedExchangeRequest(t, server, callback.Query().Get("code"), portalContinuationVerifier, "henubot_continuation_exchange", "henubot_continuation_nonce", "", "", exchangeClientCreds{
+		clientID: henubotContinuationClientID, clientSecret: henubotContinuationClientSecret,
+		redirectURI: henubotContinuationRedirectURI, keyID: "primary",
+	})
+	exchange, err := server.Client().Do(exchangeRequest)
+	if err != nil {
+		t.Fatalf("exchange resumed HenuBot authorization code: %v", err)
+	}
+	defer exchange.Body.Close()
+	var exchangeEnvelope struct {
+		Data struct {
+			SessionToken string `json:"session_exchange_token"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(exchange.Body).Decode(&exchangeEnvelope); err != nil || exchange.StatusCode != http.StatusOK || len(exchangeEnvelope.Data.SessionToken) < 32 {
+		t.Fatalf("resumed HenuBot exchange = %d %+v err=%v", exchange.StatusCode, exchangeEnvelope, err)
+	}
+
+	// 2. Signed-in Core Session fast path issues authorization code directly without continuation
+	resetIdentityTables(t, ctx, pool, redisClient)
+	seedIdentity(t, ctx, pool)
+	if _, err := pool.Exec(ctx, `INSERT INTO oauth_clients (id, redirect_uris) VALUES ($1, $2)`, henubotContinuationClientID, []string{henubotContinuationRedirectURI}); err != nil {
+		t.Fatalf("re-seed HenuBot OAuth client: %v", err)
+	}
+	fastClient := clientForDevice(server, "henubot-existing-core-session")
+	fastClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	const fastState = "henubot_fast_path_state_01"
+	fastURL := server.URL + "/api/v1/oauth/authorize?" + url.Values{
+		"response_type": {"code"}, "client_id": {henubotContinuationClientID},
+		"redirect_uri": {henubotContinuationRedirectURI}, "state": {fastState},
+		"code_challenge": {portalContinuationChallenge()}, "code_challenge_method": {"S256"},
+	}.Encode()
+	fastReq, err := http.NewRequest(http.MethodGet, fastURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastReq.AddCookie(&http.Cookie{Name: "__Host-henukit_core_session", Value: testCoreToken})
+	fastResp, err := fastClient.Do(fastReq)
+	if err != nil {
+		t.Fatalf("authorize HenuBot with Core Session: %v", err)
+	}
+	defer fastResp.Body.Close()
+	fastLocation, err := url.Parse(fastResp.Header.Get("Location"))
+	if err != nil || fastResp.StatusCode != http.StatusFound || fastLocation.Scheme+"://"+fastLocation.Host+fastLocation.Path != henubotContinuationRedirectURI || fastLocation.Query().Get("code") == "" || fastLocation.Query().Get("state") != fastState || fastLocation.Query().Get("continuation") != "" {
+		t.Fatalf("HenuBot existing Core Session authorize = %d %q err=%v", fastResp.StatusCode, fastResp.Header.Get("Location"), err)
 	}
 }
 

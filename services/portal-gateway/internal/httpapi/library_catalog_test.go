@@ -124,15 +124,17 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 	for _, tc := range []struct {
 		count      int
 		wantStatus int
-	}{{count: 500, wantStatus: http.StatusOK}, {count: 501, wantStatus: http.StatusServiceUnavailable}} {
+	}{{count: 509, wantStatus: http.StatusOK}, {count: 1000, wantStatus: http.StatusOK}, {count: 1001, wantStatus: http.StatusServiceUnavailable}} {
 		t.Run(fmt.Sprintf("count_%d", tc.count), func(t *testing.T) {
 			materials := make([]map[string]any, 0, tc.count)
 			subject, title, role, fileName := "数学", "资料", "讲义", "material.pdf"
-			if tc.count == 500 {
-				subject = strings.Repeat("&", 160)
+			var attribution map[string][]string
+			if tc.count == 1000 {
+				subject = strings.Repeat("&", 120)
 				title = strings.Repeat("&", 200)
-				role = strings.Repeat("&", 160)
+				role = "笔记总结"
 				fileName = strings.Repeat("&", 251) + ".pdf"
+				attribution = map[string][]string{"authors": {"资料组 & 同学"}}
 			}
 			for index := range tc.count {
 				materials = append(materials, map[string]any{
@@ -140,6 +142,9 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 					"title": title, "role": role, "file_name": fileName,
 					"file_size": 1, "downloads": 0, "download_available": true,
 				})
+				if attribution != nil {
+					materials[index]["attribution"] = attribution
+				}
 			}
 			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -157,9 +162,32 @@ func TestLibraryCatalogEnforcesOwnerCatalogBound(t *testing.T) {
 			response := httptest.NewRecorder()
 			handler.Router().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
 			if response.Code != tc.wantStatus {
-				t.Fatalf("count=%d status=%d body=%s", tc.count, response.Code, response.Body.String())
+				t.Fatalf("count=%d status=%d want=%d", tc.count, response.Code, tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusOK {
+				var body struct {
+					Materials  []struct{ ID string }
+					Statistics struct{ MaterialCount int }
+				}
+				wantLastID := fmt.Sprintf("11111111-1111-4111-8111-%012x", tc.count-1)
+				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.Statistics.MaterialCount != tc.count || len(body.Materials) != tc.count || body.Materials[tc.count-1].ID != wantLastID {
+					t.Fatalf("catalog did not return all %d materials: count=%d rows=%d err=%v", tc.count, body.Statistics.MaterialCount, len(body.Materials), err)
+				}
 			}
 		})
+	}
+}
+
+func TestLibraryCatalogRejectsAnOwnerBodyAboveFourMiB(t *testing.T) {
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, strings.Repeat(" ", 4<<20), `{"data":{"release_id":null,"materials":[],"material_count":0,"download_starts":0,"counting_since":null,"as_of":"2026-08-11T01:00:00Z"},"request_id":"req_owner"}`)
+	}))
+	defer owner.Close()
+	handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
+	response := httptest.NewRecorder()
+	handler.Router().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("oversized owner body status=%d, want 503", response.Code)
 	}
 }
 
@@ -194,5 +222,103 @@ func TestLibraryCatalogRejectsPartialOrInvalidOwnerFacts(t *testing.T) {
 		if response.Code != http.StatusServiceUnavailable {
 			t.Fatalf("invalid owner fact status=%d body=%s", response.Code, response.Body.String())
 		}
+	}
+}
+
+func TestLibraryCatalogAndMaterialPassThroughOptionalAttribution(t *testing.T) {
+	const attributedID = "11111111-1111-4111-8111-111111111111"
+	const plainID = "22222222-2222-4222-8222-222222222222"
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"release_id": "0123456789abcdef0123456789abcdef01234567-0123456789abcdef",
+				"materials": []map[string]any{
+					{
+						"id": attributedID, "type": "note", "subject": "高等数学",
+						"title": "高数笔记", "role": "笔记总结", "file_name": "高数笔记.pdf",
+						"file_size": 1024, "downloads": 3, "download_available": true,
+						"attribution": map[string]any{
+							"authors":    []string{"张三同学"},
+							"collectors": []string{"河大资料组"},
+						},
+					},
+					{
+						"id": plainID, "type": "exam", "subject": "线性代数",
+						"title": "线代真题", "role": "往年真题", "file_name": "线代真题.pdf",
+						"file_size": 2048, "downloads": 5, "download_available": true,
+						"attribution": map[string]any{},
+					},
+				},
+				"material_count": 2, "download_starts": 8,
+				"counting_since": "2026-08-11T00:00:00Z", "as_of": "2026-08-11T01:00:00Z",
+			},
+			"request_id": "req_attr_owner",
+		})
+	}))
+	defer owner.Close()
+
+	handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
+
+	// List endpoint
+	listResp := httptest.NewRecorder()
+	handler.Router().ServeHTTP(listResp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
+	if listResp.Code != http.StatusOK {
+		t.Fatalf("catalog status = %d: %s", listResp.Code, listResp.Body.String())
+	}
+	var listBody struct {
+		Materials []map[string]any `json:"materials"`
+	}
+	if err := json.Unmarshal(listResp.Body.Bytes(), &listBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(listBody.Materials) != 2 {
+		t.Fatalf("materials len = %d", len(listBody.Materials))
+	}
+	if _, ok := listBody.Materials[0]["attribution"]; !ok {
+		t.Fatalf("expected attribution on first material: %s", listResp.Body.String())
+	}
+	if _, ok := listBody.Materials[1]["attribution"]; ok {
+		t.Fatalf("expected empty attribution to be omitted on second material: %s", listResp.Body.String())
+	}
+
+	// Single material detail endpoint
+	detailResp := httptest.NewRecorder()
+	handler.Router().ServeHTTP(detailResp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials/"+attributedID, nil))
+	if detailResp.Code != http.StatusOK || !strings.Contains(detailResp.Body.String(), `"张三同学"`) || !strings.Contains(detailResp.Body.String(), `"河大资料组"`) {
+		t.Fatalf("detail response missing attribution: status=%d body=%s", detailResp.Code, detailResp.Body.String())
+	}
+
+	plainDetailResp := httptest.NewRecorder()
+	handler.Router().ServeHTTP(plainDetailResp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials/"+plainID, nil))
+	if plainDetailResp.Code != http.StatusOK || strings.Contains(plainDetailResp.Body.String(), `"attribution"`) {
+		t.Fatalf("plain detail should omit empty attribution: status=%d body=%s", plainDetailResp.Code, plainDetailResp.Body.String())
+	}
+}
+
+func TestLibraryCatalogRejectsInvalidOwnerAttribution(t *testing.T) {
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"release_id": "0123456789abcdef0123456789abcdef01234567-0123456789abcdef",
+				"materials": []map[string]any{{
+					"id": "11111111-1111-4111-8111-111111111111", "type": "note", "subject": "高等数学",
+					"title": "高数笔记", "role": "笔记总结", "file_name": "高数笔记.pdf",
+					"file_size": 1024, "downloads": 0, "download_available": true,
+					"attribution": map[string]any{"authors": []string{"坏\n名字"}},
+				}},
+				"material_count": 1, "download_starts": 0,
+				"counting_since": "2026-08-11T00:00:00Z", "as_of": "2026-08-11T01:00:00Z",
+			},
+			"request_id": "req_bad_attr",
+		})
+	}))
+	defer owner.Close()
+
+	handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
+	resp := httptest.NewRecorder()
+	handler.Router().ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
+	if resp.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invalid attribution status = %d, want 503: %s", resp.Code, resp.Body.String())
 	}
 }

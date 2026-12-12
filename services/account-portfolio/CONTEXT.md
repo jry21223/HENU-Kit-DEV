@@ -20,6 +20,14 @@
 
 ## Current boundary
 
+Console command-result reads use the existing committed idempotency row bound
+to the signed client, actor, operation and original key. Only membership grant,
+membership revoke, point adjustment, ticket reply and ticket transition are
+queryable. A committed row reports its original successful result; absence is
+`unknown`, including work still uncommitted or a rolled-back rejection, and
+never proves non-execution or authorizes replay. No new command store,
+credential, payment operation or account initialization is introduced by reads.
+
 HC-167 establishes the owner read boundary. Portal Gateway forwards only the
 verified Portal Session user ID in a replay-protected signed request. Every
 read reconciles the user’s missing default rows transactionally and returns a
@@ -170,3 +178,33 @@ sorting boundary, expires after ten minutes, and uses Account Portfolio's
 independent cursor key. Portal forwards it only as an uninspected bounded
 query value; clients do not derive it from an identifier or timestamp.
 _Avoid_: Offset pagination, exposed audit identifier
+
+**Internal Service Notification**:
+An in-app account notification created by an authorized peer product service
+(such as Library for submission review and publication milestones) through
+`POST /api/v1/internal/notifications`. It authenticates with the isolated
+`ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_{CLIENT_ID,KEY_ID,SECRET}` keyring (separate
+from Portal Gateway, Console Gateway, and Bot credentials) using HTTP Basic
+credentials matching `X-Service-Id` and `X-Key-Id` plus a dedicated 5-line
+actorless HMAC-SHA256 `X-Signature` (`base64.RawURLEncoding` over
+`POST\n/api/v1/internal/notifications\n<X-Timestamp>\n<X-Nonce>\n<SHA256_HEX(RAW_BODY)>`),
+enforces idempotency on `(source_service, source_event_id)` (`201` on creation,
+`200` on replay), and transactionally initializes missing default Account
+Portfolio rows for the target `user_id` without expanding browser or Gateway
+write privileges.
+_Avoid_: Shared Portal/Console credential, direct DB insert from peer services,
+non-idempotent notification fan-out
+
+The QQ Bot has a separately keyed Membership Entitlement read boundary. It may
+read only whether its actor has lifetime membership; it cannot initialize an
+Account Portfolio or access Portal owner or Console operations. Platform Core
+still owns the current QQ Binding and active-user status; the Bot resolves that
+identity afresh before asking the membership owner.
+
+ADR-0061 adds the isolated `POST /api/v1/internal/notifications` boundary for
+peer product services (starting with `services/library` submission lifecycle
+notifications). Only callers authenticated by
+`ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_{CLIENT_ID,KEY_ID,SECRET}` may invoke it;
+Portal Gateway, Console Gateway, and Bot credentials are rejected. Each write is
+deduplicated by `(source_service, source_event_id)` and transactionally ensures
+default Account Portfolio rows exist for the target `user_id`.

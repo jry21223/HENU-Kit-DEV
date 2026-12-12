@@ -102,6 +102,7 @@ install -d \
   "$runtime/migrations/account-portfolio" \
   "$runtime/migrations/notice" \
   "$runtime/migrations/food" \
+  "$runtime/migrations/quizcraft" \
   "$runtime/migrations/library" \
   "$runtime/migrations/career" \
   "$runtime/migrations/portal" \
@@ -123,11 +124,14 @@ docker compose \
 
 cp "$source_root/infra/nginx/henukit.conf.example" "$runtime/infra/nginx/"
 cp "$source_root/infra/systemd/henukit-actions-watch.service" "$runtime/infra/systemd/"
+cp "$source_root/infra/systemd/henukit-actions-auto-deploy.service" "$runtime/infra/systemd/"
+cp "$source_root"/infra/systemd/henukit-actions-webhook* "$runtime/infra/systemd/"
 cp "$source_root"/infra/epay-gateway/patches/*.patch "$runtime/infra/epay-gateway/patches/"
 cp "$source_root"/services/platform-core/db/migrations/*.up.sql "$runtime/migrations/platform-core/"
 cp "$source_root"/services/account-portfolio/db/migrations/*.up.sql "$runtime/migrations/account-portfolio/"
 cp "$source_root"/services/notice/db/migrations/*.up.sql "$runtime/migrations/notice/"
 cp "$source_root"/services/food/db/migrations/*.up.sql "$runtime/migrations/food/"
+cp "$source_root"/products/quizcraft/go-service/db/migrations/*.sql "$runtime/migrations/quizcraft/"
 cp "$source_root"/services/library/db/migrations/*.up.sql "$runtime/migrations/library/"
 cp -a "$source_root"/services/getwork-mcp/deploy/. "$runtime/getwork-node-deploy/"
 cp "$source_root"/services/career-opportunities/db/migrations/*.up.sql "$runtime/migrations/career/"
@@ -143,7 +147,7 @@ docker run --rm --platform linux/amd64 \
   --volume "$runtime/materials-runtime/bin:/out" \
   --volume "$runtime/bin:/host-out" \
   --workdir /src \
-  golang:1.26.6-alpine \
+  golang:1.26.12-alpine \
   sh -ceu '
     cd /src/services/deploy-webhook
     go build -buildvcs=false -trimpath -ldflags="-s -w" -o /out/henukit-deploy-webhook ./cmd/server
@@ -158,6 +162,7 @@ chmod 0555 "$runtime/materials-runtime/bin"/*
 chmod 0555 "$runtime/bin/food-sanitize-post-image"
 
 for helper in \
+  henukit-materials-control \
   henukit-materials-orchestrate \
   henukit-materials-prepare \
   henukit-materials-seal \
@@ -168,6 +173,7 @@ for helper in \
     "$runtime/materials-runtime/libexec/$helper"
 done
 for helper in \
+  resync-henukit-materials.mjs \
   prepare-henukit-materials.mjs \
   seal-henukit-materials.mjs \
   activate-henukit-materials.mjs \
@@ -191,8 +197,15 @@ install -m 0444 "$source_root"/services/deploy-webhook/deploy/systemd/henukit-ma
 )
 
 for helper in \
+  deploy-henukit-food-scoped.py \
+  deploy-henukit-practice-scoped.py \
+  deploy-henukit-portal-successor.py \
+  deploy-henukit-account-membership.py \
+  deploy-henukit-stack-transition.py \
+  henukit-notice-url-transaction.py \
   deploy-henukit-artifact.sh \
   watch-henukit-actions.sh \
+  auto-deploy-henukit-actions.sh \
   activate-henukit-release.sh \
   adopt-henukit-degraded-baseline.sh \
   rotate-henukit-release-signers.sh \
@@ -203,6 +216,8 @@ for helper in \
 done
 install -m 0555 "$source_root/scripts/ops/import-legacy-portal-food-images.mjs" \
   "$runtime/bin/import-legacy-portal-food-images.mjs"
+install -m 0555 "$source_root/services/platform-core/scripts/provision-qq-binding-client.sh" \
+  "$runtime/bin/provision-qq-binding-client.sh"
 
 RELEASE_SHA="$release_sha" node "$source_root/scripts/ops/check-account-production-boundary.mjs" \
   --report "$runtime/release-gates/account-production-boundary.env"

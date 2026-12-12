@@ -59,9 +59,19 @@ func main() {
 			log.Fatalf("Career extraction LLM startup probe failed: %v", err)
 		}
 	}
+	consoleClient := strings.TrimSpace(os.Getenv("CAREER_CONSOLE_CLIENT_ID"))
+	consoleKey := strings.TrimSpace(os.Getenv("CAREER_CONSOLE_KEY_ID"))
+	consoleSecret := os.Getenv("CAREER_CONSOLE_SECRET")
+	var consoleKeys map[string]string
+	if consoleClient != "" || consoleKey != "" || consoleSecret != "" {
+		consoleKeys = map[string]string{consoleKey: consoleSecret}
+	}
 	service, err := career.New(career.Config{
+		ConsoleClientID: consoleClient, ConsoleKeys: consoleKeys,
 		Database: pool, Redis: redisClient, ClientID: clientID, Keys: map[string]string{keyID: secret},
 		Work:              work,
+		JobSourceDisabled: strings.TrimSpace(os.Getenv("CAREER_GETWORK_ENABLED")) == "0",
+		AIMode:            strings.TrimSpace(os.Getenv("CAREER_AI_MODE")),
 		Extract:           extractor,
 		Suify:             suifier,
 		ExtractRateLimit:  intEnv("CAREER_EXTRACT_RATE_LIMIT", 5),
@@ -102,6 +112,14 @@ func main() {
 // Source selection is not an operator or browser input; the fixed upstream
 // configuration and Career's HTTPS apply-URL policies remain the boundary.
 func buildWork() (career.WorkFunc, error) {
+	switch strings.TrimSpace(os.Getenv("CAREER_GETWORK_ENABLED")) {
+	case "0":
+		return career.DisabledJobSourceWork, nil
+	case "", "1":
+		// Keep the existing enabled behavior unless explicitly disabled.
+	default:
+		return nil, errors.New("CAREER_GETWORK_ENABLED must be 0 or 1")
+	}
 	mcpEndpoint := strings.TrimSpace(os.Getenv("CAREER_GETWORK_MCP_URL"))
 	mcpToken := strings.TrimSpace(os.Getenv("CAREER_GETWORK_MCP_ACCESS_TOKEN"))
 	if mcpEndpoint != "" || mcpToken != "" {

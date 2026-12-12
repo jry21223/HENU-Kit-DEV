@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="request_id" content="__REQUEST_ID__">
+<title>资料投稿 · HENU Kit</title>
+<style nonce="__NONCE__">
+__TOKENS__
+:root { --container-site: 1440px; }
+* { box-sizing: border-box }
+body { font: 1rem/1.65 var(--hk-font-sans); color: var(--hk-ink); background: var(--hk-paper); margin: 0 }
+main { max-width: var(--container-site); margin: 2rem auto; padding: 0 20px }
+@media (min-width: 768px) { main { padding: 0 32px } }
+main > :not(header) { max-width: 47rem }
+[role=alert]:empty { display:none }
+[role=alert] { color:var(--hk-accent-text) }
+header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .25rem; padding-bottom: .75rem; border-bottom: 1px solid var(--hk-ink); font-size: .875rem }
+header strong { color: var(--hk-accent-text) }
+section, article { border: 1px solid var(--hk-line); border-radius: var(--hk-radius-control); background: var(--hk-paper-raised); padding: 1rem; margin: 1rem 0 }
+label { display: block; cursor: pointer; margin-bottom: .75rem }
+label, input[type=file], button, a { min-height: var(--hk-touch-target) }
+input, button { font: inherit; max-width: 100%; cursor: pointer; accent-color: var(--hk-ink) }
+input[type=file] { display: block; width: 100%; margin-top: .25rem }
+input::file-selector-button { border: 1px solid var(--hk-ink); border-radius: var(--hk-radius-control); color: var(--hk-ink); background: var(--hk-paper); font: inherit; padding: 0 .75rem; min-height: var(--hk-touch-target); margin-right: .75rem }
+button { padding: .6rem 1rem; border: 0; border-radius: var(--hk-radius-control); background: var(--hk-ink); color: var(--hk-paper) }
+button:disabled { opacity: .55; cursor: not-allowed }
+button:enabled:hover, #confirm { background: var(--hk-accent); color: var(--hk-ink) }
+:focus-visible { outline: 3px solid var(--hk-focus-ring); outline-offset: 3px }
+a { display: inline-flex; align-items: center; color: var(--hk-accent-text) }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; margin-bottom: 0 }
+#message { font-weight: 600; color: var(--hk-accent-text) }
+h1, h2 { margin: .75rem 0; line-height: 1.3 }
+h1 { font-size: 1.875rem }
+p { margin: .75rem 0 }
+</style>
+<main>
+<header><strong>HENU Kit　/　资料库</strong><span>学生自主运营 · 非河南大学官方项目</span></header>
+<h1>本机批量投稿</h1>
+<!-- authenticated -->
+<p>仅在你刚从本机客户端发起预检时继续。请选择 1 至 20 份资料及对应的 JSON 清单，每份不超过 100 MB。授权后 10 分钟内，客户端可逐份送审并查询本批状态。关闭页面后，已发出的请求仍可能完成。</p>
+<section>
+<label>投稿清单 <input id="manifest" type="file" accept=".json"></label>
+<label>资料文件 <input id="files" type="file" multiple accept=".pdf,.pptx,.ppt,.docx,.md,.txt,.zip"></label>
+<p role="alert" id="selection-error"></p>
+<button id="preview">核对文件与清单</button>
+</section>
+<button id="revoke" hidden>停止授权并清空本批</button>
+<p id="message" role="status"></p>
+<div id="details"></div>
+<section id="consent" hidden>
+<h2>本批投稿授权</h2>
+<p>请逐份核对上方资料、来源、署名、授权范围与 SHA-256 摘要。文件经审核后可能公开下载。客户端只收到批次摘要、数量、投稿编号和状态。</p>
+<label><input type="checkbox" id="privacy" autocomplete="off"> 我已逐份检查，本批所有资料均不含个人隐私。</label>
+<label><input type="checkbox" id="copyright" autocomplete="off"> 我确认有权按所列授权范围分享本批全部资料，且不侵犯他人版权。</label>
+<p role="alert" id="consent-error"></p>
+<button id="confirm">授权本机客户端提交本批资料</button>
+</section>
+</main>
+<script nonce="__NONCE__">
+"use strict";
+const el = id => document.getElementById(id);
+const say = text => { el("message").textContent = text; };
+const pairing = /^#([1-9]\d{3,4})\.([A-Z2-7]{26})$/.exec(location.hash);
+history.replaceState(null, "", location.pathname);
+const binding = "__BINDING__";
+const encoder = new TextEncoder();
+function fieldError(group, text="") {
+  const fields = group === "selection" ? ["manifest","files"] : ["privacy","copyright"];
+  const id = group+"-error";
+  el(id).textContent = text;
+  for (const field of fields) {
+    const input=el(field);
+    if (text && (group === "selection" || !input.checked)) {
+      input.setAttribute("aria-invalid","true");
+      input.setAttribute("aria-describedby",id);
+    } else {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    }
+  }
+}
+el("privacy").onchange = el("copyright").onchange = () => fieldError("consent");
+const fields = ["original_filename", "subject", "title", "material_type", "attribution_mode",
+  "attribution_role", "source_type", "source_note", "license_status", "year", "college", "public_display_name"];
+const labels = {
+  original_filename:"文件名", subject:"课程", title:"标题", material_type:"资料类型", attribution_mode:"署名方式",
+  attribution_role:"贡献角色", source_type:"来源", source_note:"来源说明", license_status:"授权范围",
+  year:"年份", college:"学院", public_display_name:"公开署名", byte_size:"字节数", content_type:"文件类型", sha256:"SHA-256"
+};
+const options = {
+  attribution_mode:{named:"公开署名",anonymous:"匿名"}, attribution_role:{collector:"整理收集",author:"作者"},
+  material_type:{note:"笔记总结",exam:"往年真题",slides:"课件",handout:"复习讲义",exercise:"题库练习",answer:"答案解析",textbook:"电子版教材"},
+  source_type:{"personal-note":"个人整理笔记","student-recall":"同学回忆整理","community-note":"社区或学习小组整理",
+    "course-group":"课程群公开资料","teacher-courseware":"任课教师公开课件","teacher-handout":"任课教师公开讲义",
+    "doc-converted":"文档整理转换",other:"其他合规公开来源"},
+  license_status:{"learning-reference":"个人学习参考","public-review-only":"仅限公开复习分享","authorized-redistribution":"已获公开再分发授权"}
+};
+const messages = {
+  submission_unavailable:"投稿服务暂不可用，本批已暂停。请核对本人记录，点击「停止授权并清空本批」，服务恢复后重新预检并确认。",
+  repeated_file:"本批包含内容相同的文件，请移除重复文件及清单中的对应条目，再重新核对。",
+  filename:"清单与资料文件名不匹配或重复，请逐项核对文件名并重新选择。",
+  size:"文件大小须在 1 至 100,000,000 字节之间，请重新选择文件。",
+  textbook:"电子版教材须有公开再分发授权，请核查授权范围并在来源说明中注明依据。",
+  contact:"来源说明或署名中可能包含联系方式或学号，请删除后重新预检。",
+  not_ready:"请先选择资料并核对清单。", not_confirmed:"请核对本批资料并亲自完成两项确认。",
+  batch_changed:"批次或序号不符，请重新预检。", upload_failed:"上传失败，请检查网络并在有效期内重试原序号。",
+  digest_mismatch:"文件摘要不符，请检查文件后重新预检。", duplicate:"文件已存在，请勿重复投稿。",
+  rate_limited:"操作过于频繁，请稍后重新预检。", session_expired:"登录状态已变化，原配对已停止。请关闭本页，重新登录后从客户端发起预检。",
+  not_found:"在最近的本人记录中未找到该投稿，请到资料库核对。", failed:"未能完成操作，请检查清单及本人投稿记录后重试。",
+  expired:"本批授权已过期，请在资料库核对原记录后重新预检并确认。",
+  upload_expired:"上传链接已过期，请核对本人记录。首次申请后 24 小时内重试不会刷新链接，请等该时段结束再预检。"
+};
+let batch, approvedUntil = 0, stopped = false;
+function requireValue(ok, state = "failed") { if (!ok) throw new Error(state); }
+async function hash(data) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return Array.from(bytes, x => x.toString(16).padStart(2,"0")).join("");
+}
+function reset() {
+  fieldError("selection");
+  fieldError("consent");
+  say("");
+  batch = undefined;
+  approvedUntil = 0;
+  el("revoke").hidden = true;
+  el("details").replaceChildren();
+  el("consent").hidden = true;
+  el("privacy").checked = el("copyright").checked = false;
+}
+function revoke() {
+  reset();
+  lock(false);
+  el("manifest").value = el("files").value = "";
+}
+el("revoke").onclick = () => {
+  revoke();
+  say("本批授权已停止。请在资料库核对已提交记录。");
+};
+function lock(locked) {
+  for (const id of ["preview","manifest","files"]) el(id).disabled = locked;
+}
+async function prepare() {
+  const manifest = el("manifest").files[0];
+  const files = Array.from(el("files").files);
+  requireValue(manifest && manifest.size <= 256*1024 && files.length >= 1 && files.length <= 20);
+  const rows = JSON.parse(await manifest.text());
+  const byName = new Map(files.map(f => [f.name,f]));
+  requireValue(Array.isArray(rows) && rows.length === files.length && byName.size === files.length, "filename");
+  const items = [], seen = new Set();
+  for (const row of rows) {
+    requireValue(row && Object.keys(row).every(k => fields.includes(k) || k === "sha256"));
+    const file = byName.get(row.original_filename);
+    requireValue(file, "filename");
+    requireValue(file.size > 0 && file.size <= 100000000, "size");
+    requireValue(/\.(pdf|pptx?|docx|md|txt|zip)$/i.test(file.name));
+    byName.delete(file.name);
+    const meta = {};
+    for (const field of fields) {
+      const value = row[field] ?? "";
+      requireValue(typeof value === "string" && value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value));
+      requireValue(value || ["year","college","public_display_name"].includes(field));
+      meta[field] = value;
+    }
+    for (const [field,values] of Object.entries(options)) requireValue(Object.hasOwn(values,meta[field]));
+    requireValue((meta.attribution_mode === "named") === Boolean(meta.public_display_name));
+    requireValue(meta.material_type !== "textbook" || meta.license_status === "authorized-redistribution", "textbook");
+    requireValue(!/[,?:*<>|"\\/]|^\.|\.\./.test(meta.subject) && encoder.encode(meta.subject).length<=160);
+    requireValue(!["docs","scripts","skills","tests"].includes(meta.subject.toLowerCase()));
+    requireValue(encoder.encode(meta.title).length<=255 && encoder.encode(meta.title.replace(/\.[^.]+$/,"")).length<=200);
+    requireValue([...meta.year].length<=64 && [...meta.college].length<=120 && [...meta.public_display_name].length<=64 && [...meta.source_note].length<=1000);
+    for (const value of [meta.public_display_name,meta.source_note]) {
+      requireValue(!/[\w.%+-]+\s*@\s*[\w.-]+\.[a-z]{2,}|(?:^|\D)\d{10,12}(?:$|\D)|qq\s*[:：]?\s*[1-9]\d{4,11}|微信\s*[:：]?|联系方式|联系邮箱|联系电话|手机号|二维码|学号/i.test(value),"contact");
+    }
+    meta.content_type = file.type || "application/octet-stream";
+    meta.byte_size = file.size;
+    meta.sha256 = await hash(await file.arrayBuffer());
+    requireValue(!Object.hasOwn(row,"sha256") || row.sha256 === meta.sha256, "digest_mismatch");
+    requireValue(!seen.has(meta.sha256), "repeated_file");
+    seen.add(meta.sha256);
+    const key = await hash(encoder.encode(JSON.stringify(meta)));
+    items.push({file, meta:Object.freeze(meta), key});
+  }
+  const id = await hash(encoder.encode(JSON.stringify(items.map(i => i.key))));
+  return {id,items};
+}
+
+async function api(path, body, key) {
+  const headers = {"X-Library-Companion":binding};
+  if (body) Object.assign(headers, {"Content-Type":"application/json","Idempotency-Key":key});
+  const resp = await fetch("/api/v1/library/submissions/"+path, {
+    method:body ? "POST":"GET", headers, body:JSON.stringify(body), redirect:"error",
+    mode:"same-origin", cache:"no-store", signal:AbortSignal.timeout(65000)
+  });
+  if ([401,403].includes(resp.status)) throw new Error("session_expired");
+  // A temporary outage and deliberately disabled staging share the same 503.
+  if (resp.status === 503) throw new Error("submission_unavailable");
+  if (resp.status === 429) throw new Error("rate_limited");
+  const envelope = await resp.json();
+  if (!resp.ok) {
+    if (envelope.error === "SUBMISSION_DIGEST_MISMATCH") throw new Error("digest_mismatch");
+    if (envelope.error === "SUBMISSION_DUPLICATE_MATERIAL") throw new Error("duplicate");
+    throw new Error("failed");
+  }
+  return envelope.data;
+}
+async function mine(item) {
+  const records = (await api("mine")).submissions;
+  const found = records.find(r => r.id === item.id && r.sha256 === item.meta.sha256 && r.byte_size === item.meta.byte_size);
+  requireValue(found, "not_found");
+  checkApproval(item);
+  return {state:found.status, batch:batch.id, submission_id:found.id};
+}
+function checkApproval(item) {
+  requireValue(batch?.items.includes(item), "batch_changed");
+  requireValue(approvedUntil, "not_confirmed");
+  requireValue(Date.now() < approvedUntil && !stopped, "expired");
+}
+async function checkReplay(item) {
+  const current = await mine(item);
+  requireValue(["uploading","pending_review"].includes(current.state),"duplicate");
+  return current.state === "pending_review" ? current : null;
+}
+async function submit(item) {
+  checkApproval(item);
+  const {file,meta,key} = item;
+  if (item.id) {
+    const completed = await checkReplay(item);
+    if (completed) return completed;
+  }
+  // Hash and upload the same immutable snapshot, never re-open a filesystem path.
+  const bytes = await file.arrayBuffer().catch(() => { throw new Error("digest_mismatch"); });
+  requireValue(await hash(bytes) === meta.sha256, "digest_mismatch");
+  checkApproval(item);
+  const intent = await api("upload-intents", {...meta,no_pii_confirmed:true,copyright_confirmed:true}, "mcp-intent-"+key);
+  const id = intent.submission.id;
+  requireValue(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) && (!item.id || item.id === id));
+  checkApproval(item);
+  if (!item.id) {
+    item.id = id;
+    // Intent replay can return the original uploading snapshot even after finalize.
+    const completed = await checkReplay(item);
+    if (completed) return completed;
+  }
+  requireValue(Date.parse(intent.expires_at)>Date.now(),"upload_expired");
+  const url = new URL(intent.upload_url);
+  requireValue(intent.upload_method === "PUT" && url.origin === "https://__OSS_HOST__" && !url.username && !url.password &&
+    url.pathname.startsWith("/submissions/pending/"+id+"/") && url.search && !url.hash);
+  checkApproval(item);
+  let put;
+  try {
+    put = await fetch(url, {method:"PUT",headers:intent.upload_headers,body:bytes,
+      credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(60000)});
+  } catch { throw new Error("upload_failed"); }
+  requireValue(put.status !== 503, "submission_unavailable");
+  requireValue(put.ok, "upload_failed");
+  checkApproval(item);
+  const final = await api(id+"/finalize",{sha256:meta.sha256,byte_size:meta.byte_size},"mcp-final-"+id);
+  requireValue(final.id === id && final.status === "pending_review");
+  const result = await mine(item);
+  requireValue(result.state === "pending_review");
+  return result;
+}
+async function execute(cmd) {
+  requireValue(binding, "submission_unavailable");
+  requireValue(batch, "not_ready");
+  if (cmd.action !== "status") requireValue(!batch.paused, "submission_unavailable");
+  if (cmd.action === "preflight") {
+    if (approvedUntil) checkApproval(batch.items[0]);
+    return {state:approvedUntil ? "confirmed":"preview",batch:batch.id,count:batch.items.length};
+  }
+  requireValue(cmd.batch === batch.id && Number.isInteger(cmd.index) && batch.items[cmd.index-1],"batch_changed");
+  const item = batch.items[cmd.index-1];
+  checkApproval(item);
+  if (cmd.action === "status") {
+    requireValue(item.id, "not_found");
+    return mine(item);
+  }
+  requireValue(cmd.action === "submit");
+  return submit(item);
+}
+function stopPairing() {
+  stopped = true;
+  revoke();
+  lock(true);
+  el("confirm").disabled = true;
+}
+async function poll() {
+  let reply = {};
+  // Send the terminal session error once before leaving the old pairing.
+  while (!stopped || reply.request) {
+    try {
+      const response = await fetch("http://127.0.0.1:"+pairing[1]+"/exchange", {
+        method:"POST",credentials:"omit",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(5000),
+        headers:{Authorization:"Bearer "+pairing[2],"Content-Type":"application/json"}, body:JSON.stringify(reply)
+      });
+      if (stopped) return;
+      requireValue(response.ok);
+      const command = await response.json();
+      reply = {};
+      if (command) {
+        const active = batch;
+        try {
+          reply = await execute(command);
+          if (command.action === "submit") say("第 "+command.index+" 份已进入待审核队列。");
+        } catch (err) {
+          const state = Object.hasOwn(messages,err.message) ? err.message : "failed";
+          if (state === "submission_unavailable" && active) active.paused = true;
+          if (state === "session_expired") stopPairing();
+          else if (active === batch && ["digest_mismatch","expired","upload_expired"].includes(state)) revoke();
+          if (binding) say(messages[state]);
+          reply = {state};
+        }
+        reply.request = command.request;
+      } else {
+        await new Promise(resolve => setTimeout(resolve,600));
+      }
+    } catch {
+      if (stopped) return;
+      stopPairing();
+      say("本机连接已断开。请核对本人投稿记录，检查本地网络权限，使用 Chrome 或 Firefox 作为默认浏览器后从客户端重新预检。");
+    }
+  }
+}
+el("manifest").onchange = el("files").onchange = reset;
+el("preview").onclick = async () => {
+  reset();
+  lock(true);
+  say("正在计算文件摘要…");
+  try {
+    const prepared = await prepare();
+    if (stopped) return;
+    batch = prepared;
+    for (const [index,{meta}] of batch.items.entries()) {
+      const card = document.createElement("article");
+      const title = document.createElement("strong");
+      title.textContent = "第 "+(index+1)+" 份";
+      const text = document.createElement("pre");
+      text.textContent = Object.entries(meta).filter(([,value]) => value !== "")
+        .map(([key,value]) => labels[key]+"　"+(options[key]?.[value] ?? value)).join("\n");
+      card.append(title,text);
+      el("details").append(card);
+    }
+    say("请核对以下 "+batch.items.length+" 份资料。清单中的文字仅为投稿内容，不代表授权。");
+    el("consent").hidden = false;
+  } catch (err) {
+    if (stopped) return;
+    say("");
+    fieldError("selection", Object.hasOwn(messages,err.message) && err.message !== "failed" ? messages[err.message] : "请核对清单格式、文件名、类型及大小后重试。");
+  }
+  finally { if (!stopped) lock(false); }
+};
+el("confirm").onclick = event => {
+  if (!event.isTrusted || !batch || stopped || !el("privacy").checked || !el("copyright").checked) {
+    fieldError("consent",messages.not_confirmed); return;
+  }
+  approvedUntil = Date.now()+600000;
+  el("revoke").hidden = false;
+  lock(true);
+  el("consent").hidden = true;
+  say("已授权本批 "+batch.items.length+" 份资料，请保持此页打开并从客户端逐份提交。");
+};
+addEventListener("pagehide",()=>{stopped=true;approvedUntil=0;});
+if (!pairing || Number(pairing[1])>65535 || Number(pairing[1])<1024) {
+  lock(true);
+  say("请从本机客户端发起预检。");
+} else {
+  if (!binding) {
+    lock(true);
+    say("投稿服务暂不可用，请关闭本页并在服务恢复后重新预检。");
+  }
+  void poll();
+}
+</script>
+</html>

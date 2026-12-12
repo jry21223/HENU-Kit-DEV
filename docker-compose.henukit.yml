@@ -137,6 +137,12 @@ services:
       PORTAL_ORIGIN: ${PORTAL_ORIGIN:-http://localhost:8088}
       STUDY_DATABASE_URL: ${STUDY_DATABASE_URL:-postgres://henukit:henukit_dev_change_me@postgres:5432/study?sslmode=disable}
       PORTAL_DATABASE_URL: ${PORTAL_DATABASE_URL:-}
+      CAMPUS_PORTAL_CLIENT_ID: ${CAMPUS_PORTAL_CLIENT_ID:-}
+      CAMPUS_PORTAL_KEY_ID: ${CAMPUS_PORTAL_KEY_ID:-}
+      CAMPUS_PORTAL_SECRET: ${CAMPUS_PORTAL_SECRET:-}
+      CAMPUS_CONSOLE_CLIENT_ID: ${CAMPUS_CONSOLE_CLIENT_ID:-}
+      CAMPUS_CONSOLE_KEY_ID: ${CAMPUS_CONSOLE_KEY_ID:-}
+      CAMPUS_CONSOLE_SECRET: ${CAMPUS_CONSOLE_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -159,6 +165,12 @@ services:
       ACCOUNT_PORTFOLIO_CONSOLE_CLIENT_ID: ${ACCOUNT_PORTFOLIO_CONSOLE_CLIENT_ID:-console-gateway}
       ACCOUNT_PORTFOLIO_CONSOLE_KEY_ID: ${ACCOUNT_PORTFOLIO_CONSOLE_KEY_ID:-account-portfolio-console-key}
       ACCOUNT_PORTFOLIO_CONSOLE_SECRET: ${ACCOUNT_PORTFOLIO_CONSOLE_SECRET:-replace-account-portfolio-console-secret-32bytes-min!!}
+      ACCOUNT_PORTFOLIO_BOT_CLIENT_ID: ${ACCOUNT_PORTFOLIO_BOT_CLIENT_ID:-}
+      ACCOUNT_PORTFOLIO_BOT_KEY_ID: ${ACCOUNT_PORTFOLIO_BOT_KEY_ID:-}
+      ACCOUNT_PORTFOLIO_BOT_SECRET: ${ACCOUNT_PORTFOLIO_BOT_SECRET:-}
+      ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID: ${ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID:-}
+      ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_KEY_ID: ${ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_KEY_ID:-}
+      ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET: ${ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET:-}
       ACCOUNT_PORTFOLIO_POINT_CURSOR_KEY: ${ACCOUNT_PORTFOLIO_POINT_CURSOR_KEY:-cmVwbGFjZS14eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=}
       ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET: ${ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET:-0}
       ACCOUNT_PORTFOLIO_EASYPAY_ENABLED: ${ACCOUNT_PORTFOLIO_EASYPAY_ENABLED:-0}
@@ -210,8 +222,7 @@ services:
 
   # Notice delivery daemon: claims queued distributions with SKIP LOCKED,
   # retries provider failures up to three times, and records audited outcomes.
-  # Delivery completes only when NOTICE_DELIVERY_URL / NOTICE_DELIVERY_TOKEN
-  # point at a provider webhook; until then distributions stay queued.
+  # QQ can use a dedicated provider webhook. Other channels use the default.
   notice-worker:
     build:
       context: ./services/notice
@@ -220,6 +231,9 @@ services:
       NOTICE_DATABASE_URL: ${NOTICE_DATABASE_URL:-postgres://henukit:henukit_dev_change_me@postgres:5432/notice?sslmode=disable}
       NOTICE_DELIVERY_URL: ${NOTICE_DELIVERY_URL:-}
       NOTICE_DELIVERY_TOKEN: ${NOTICE_DELIVERY_TOKEN:-}
+      NOTICE_QQ_DELIVERY_URL: ${NOTICE_QQ_DELIVERY_URL:-}
+      NOTICE_QQ_DELIVERY_TOKEN: ${NOTICE_QQ_DELIVERY_TOKEN:-}
+      NOTICE_DELIVERY_TIMEOUT_SECONDS: ${NOTICE_DELIVERY_TIMEOUT_SECONDS:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -269,6 +283,10 @@ services:
     environment:
       FOOD_MCP_ADDR: ${FOOD_MCP_ADDR:-:8098}
       FOOD_MCP_ACCESS_TOKEN: ${FOOD_MCP_ACCESS_TOKEN:-}
+      FOOD_MCP_ACTOR_SECRET: ${FOOD_MCP_ACTOR_SECRET:-}
+      FOOD_MCP_REQUIRE_ACTOR_CONTEXT: ${FOOD_MCP_REQUIRE_ACTOR_CONTEXT:-false}
+      FOOD_MCP_KIT_SESSION_URL: ${FOOD_MCP_KIT_SESSION_URL-http://portal-gateway:8084/api/v1/session}
+      FOOD_MCP_KIT_SESSION_COOKIE_NAME: ${FOOD_MCP_KIT_SESSION_COOKIE_NAME:-__Host-henukit_portal_session}
       FOOD_POSTS_URL: ${FOOD_POSTS_URL:-http://food:8096}
       FOOD_POST_CREATE_CLIENT_ID: ${FOOD_POST_CREATE_CLIENT_ID:-portal-gateway-food-post-create}
       FOOD_POST_CREATE_KEY_ID: ${FOOD_POST_CREATE_KEY_ID:-food-post-create-key}
@@ -301,6 +319,29 @@ services:
         condition: service_healthy
     expose:
       - "8099"
+
+  # Library Read-Only MCP (ADR-0033 / ADR-0031 Download-Only): exposes
+  # read-only public catalog search, material detail, subjects summary, and
+  # contributor leaderboard over Streamable HTTP. Reuses the Library download
+  # service ring; fails closed without LIBRARY_MCP_ACCESS_TOKEN.
+  library-mcp:
+    build:
+      context: ./services/library-mcp
+    environment:
+      LIBRARY_MCP_ADDR: ${LIBRARY_MCP_ADDR:-:8101}
+      LIBRARY_MCP_ACCESS_TOKEN: ${LIBRARY_MCP_ACCESS_TOKEN:-}
+      LIBRARY_MCP_PUBLIC_READONLY: ${LIBRARY_MCP_PUBLIC_READONLY:-0}
+      LIBRARY_MCP_RATE_LIMIT_RPM: ${LIBRARY_MCP_RATE_LIMIT_RPM:-60}
+      LIBRARY_URL: ${LIBRARY_URL:-http://library:8095}
+      LIBRARY_PUBLIC_BASE_URL: ${LIBRARY_PUBLIC_BASE_URL:-https://henukit.cn}
+      LIBRARY_DOWNLOAD_CLIENT_ID: ${LIBRARY_DOWNLOAD_CLIENT_ID:-portal-gateway-library-download}
+      LIBRARY_DOWNLOAD_KEY_ID: ${LIBRARY_DOWNLOAD_KEY_ID:-library-download-key-1}
+      LIBRARY_DOWNLOAD_SECRET: ${LIBRARY_DOWNLOAD_SECRET:-${LIBRARY_DOWNLOAD_CLIENT_SECRET:-replace-library-download-client-secret-32bytes!!}}
+    depends_on:
+      library:
+        condition: service_healthy
+    expose:
+      - "8101"
 
   # Authorized upstream getWork MCP: internal job-fact source for the Career
   # worker. It is not published to the host and its mutable/login/mail tools are
@@ -361,6 +402,10 @@ services:
       CAREER_SERVICE_CLIENT_ID: ${CAREER_CLIENT_ID:-portal-gateway-career}
       CAREER_SERVICE_KEY_ID: ${CAREER_KEY_ID:-career-key-1}
       CAREER_SERVICE_SECRET: ${CAREER_CLIENT_SECRET:-replace-career-service-secret-32bytes!!}
+      CAREER_CONSOLE_CLIENT_ID: ${CAREER_CONSOLE_CLIENT_ID:-}
+      CAREER_CONSOLE_KEY_ID: ${CAREER_CONSOLE_KEY_ID:-}
+      CAREER_CONSOLE_SECRET: ${CAREER_CONSOLE_SECRET:-}
+      CAREER_GETWORK_ENABLED: ${CAREER_GETWORK_ENABLED:-1}
       CAREER_GETWORK_MCP_URL: ${CAREER_GETWORK_MCP_URL:-}
       CAREER_GETWORK_MCP_ACCESS_TOKEN: ${GETWORK_MCP_ACCESS_TOKEN:-}
       CAREER_GETWORK_SINCE_DAYS: ${CAREER_GETWORK_SINCE_DAYS:-7}
@@ -426,6 +471,17 @@ services:
       LIBRARY_OSS_PUBLIC_ENDPOINT: ${LIBRARY_OSS_PUBLIC_ENDPOINT:-https://oss-cn-beijing.aliyuncs.com}
       LIBRARY_OSS_ECS_RAM_ROLE: ${LIBRARY_OSS_ECS_RAM_ROLE:-henukit-library-download}
       ALIBABA_CLOUD_IMDSV1_DISABLE: "true"
+      HENUKIT_SUBMISSION_CALLBACK_SECRET: ${HENUKIT_SUBMISSION_CALLBACK_SECRET:-}
+      LIBRARY_LEADERBOARD_SALT: ${LIBRARY_LEADERBOARD_SALT:-}
+      LIBRARY_CATALOG_EXPOSE_ATTRIBUTION: ${LIBRARY_CATALOG_EXPOSE_ATTRIBUTION:-false}
+      LIBRARY_GITHUB_DISPATCH_TOKEN: ${LIBRARY_GITHUB_DISPATCH_TOKEN:-}
+      LIBRARY_GITHUB_DISPATCH_REPO: ${LIBRARY_GITHUB_DISPATCH_REPO:-jry21223/HENU-Final-Review}
+      LIBRARY_GITHUB_DISPATCH_WORKFLOW: ${LIBRARY_GITHUB_DISPATCH_WORKFLOW:-ingest-submission.yml}
+      LIBRARY_GITHUB_DISPATCH_REF: ${LIBRARY_GITHUB_DISPATCH_REF:-main}
+      ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_URL: ${ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_URL:-http://account-portfolio:8097/api/v1/internal/notifications}
+      ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID: ${ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID:-}
+      ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_KEY_ID: ${ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_KEY_ID:-}
+      ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET: ${ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -458,6 +514,13 @@ services:
       PORTAL_TRUSTED_PROXY_CIDRS: ${PORTAL_TRUSTED_PROXY_CIDRS:-172.16.0.0/12}
       REDIS_URL: ${PORTAL_GATEWAY_REDIS_URL:-redis://redis:6379/2}
       PORTAL_API_URL: ${PORTAL_API_URL:-http://portal-api:8085}
+      HENUBOT_PORTAL_MCP_URL: ${HENUBOT_PORTAL_MCP_URL:-}
+      HENUBOT_PORTAL_MCP_SECRET: ${HENUBOT_PORTAL_MCP_SECRET:-}
+      PORTAL_LIBRARY_MCP_PUBLIC_URL: ${PORTAL_LIBRARY_MCP_PUBLIC_URL:-}
+      PORTAL_KB_MCP_PUBLIC_URL: ${PORTAL_KB_MCP_PUBLIC_URL:-}
+      CAMPUS_PORTAL_CLIENT_ID: ${CAMPUS_PORTAL_CLIENT_ID:-}
+      CAMPUS_PORTAL_KEY_ID: ${CAMPUS_PORTAL_KEY_ID:-}
+      CAMPUS_PORTAL_SECRET: ${CAMPUS_PORTAL_SECRET:-}
       PRACTICE_SERVICE_URL: ${PRACTICE_SERVICE_URL:-http://portal-api:8085}
       PORTAL_ENABLE_QUIZCRAFT_CATALOG: ${PORTAL_ENABLE_QUIZCRAFT_CATALOG:-0}
       NOTICE_SERVICE_URL: ${NOTICE_SERVICE_URL:-http://portal-api:8085}
@@ -538,6 +601,9 @@ services:
       context: ./products/quizcraft/go-service
     environment:
       QUIZCRAFT_HTTP_ADDR: ":10089"
+      QUIZCRAFT_CONSOLE_ENABLED: ${QUIZCRAFT_CONSOLE_ENABLED:-0}
+      QUIZCRAFT_CONSOLE_CLIENT_ID: ${QUIZCRAFT_CONSOLE_CLIENT_ID:-}
+      QUIZCRAFT_CONSOLE_KEYS_JSON: ${QUIZCRAFT_CONSOLE_KEYS_JSON:-}
       # 兼容键（FastAPI 时代遗留；Go core 实际读取 QUIZCRAFT_HTTP_ADDR）。
       QUIZCRAFT_APP_HOST: ${QUIZCRAFT_APP_HOST:-0.0.0.0}
       QUIZCRAFT_WRITES_ENABLED: ${QUIZCRAFT_WRITES_ENABLED:-0}
@@ -630,7 +696,20 @@ services:
       PLATFORM_CLIENT_SECRET: ${CONSOLE_PLATFORM_CLIENT_SECRET:-replace-console-gateway-client-secret}
       PLATFORM_KEY_ID: ${CONSOLE_PLATFORM_KEY_ID:-console-gateway-key}
       CONSOLE_REDIRECT_URI: ${CONSOLE_REDIRECT_URI:-http://localhost:8088/console-api/v1/auth/callback}
+      QUIZCRAFT_CONSOLE_ENABLED: ${QUIZCRAFT_CONSOLE_ENABLED:-0}
+      QUIZCRAFT_CONSOLE_API_URL: ${QUIZCRAFT_CONSOLE_API_URL:-}
+      QUIZCRAFT_CONSOLE_CLIENT_ID: ${QUIZCRAFT_CONSOLE_CLIENT_ID:-}
+      QUIZCRAFT_CONSOLE_KEY_ID: ${QUIZCRAFT_CONSOLE_KEY_ID:-}
+      QUIZCRAFT_CONSOLE_SECRET: ${QUIZCRAFT_CONSOLE_SECRET:-}
       CONSOLE_SESSION_KEY: ${CONSOLE_SESSION_KEY:-cUUpjiEH+E5FD5YBx3ZKWN7qS7tyWHo24/HCXs+OIGI=}
+      CAMPUS_API_URL: ${CAMPUS_API_URL:-}
+      CAMPUS_CONSOLE_CLIENT_ID: ${CAMPUS_CONSOLE_CLIENT_ID:-}
+      CAMPUS_CONSOLE_KEY_ID: ${CAMPUS_CONSOLE_KEY_ID:-}
+      CAMPUS_CONSOLE_SECRET: ${CAMPUS_CONSOLE_SECRET:-}
+      CAREER_API_URL: ${CAREER_API_URL:-}
+      CAREER_CONSOLE_CLIENT_ID: ${CAREER_CONSOLE_CLIENT_ID:-}
+      CAREER_CONSOLE_KEY_ID: ${CAREER_CONSOLE_KEY_ID:-}
+      CAREER_CONSOLE_SECRET: ${CAREER_CONSOLE_SECRET:-}
       REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
       PORTAL_SUMMARY_URL: ${PORTAL_SUMMARY_URL-http://portal-summary:8083/api/v1/console-summary}
       PORTAL_SUMMARY_CLIENT_ID: ${PORTAL_SUMMARY_CLIENT_ID:-console-gateway-portal}
@@ -711,6 +790,7 @@ services:
       - "127.0.0.1:${HENUKIT_EDGE_PORT:-8088}:80"
     volumes:
       - ./infra/nginx/henukit.conf.example:/etc/nginx/conf.d/default.conf:ro
+      - /var/www/certbot:/var/www/certbot:ro
       # Mount the public release parent, not one resolved release. Nginx follows
       # its current symlink on each request and observes the activation fence.
       - type: bind

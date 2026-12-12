@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useLayoutEffect, useRef } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Float } from "@react-three/drei";
 import * as THREE from "three";
 
@@ -70,6 +70,22 @@ function Rig() {
   );
 }
 
+function HeroCameraFraming() {
+  const camera = useThree((state) => state.camera);
+  const { width, height } = useThree((state) => state.size);
+
+  useLayoutEffect(() => {
+    if (!(camera instanceof THREE.PerspectiveCamera) || !width || !height) return;
+
+    // Expand the frustum to the left without moving the model on screen:
+    // the old right-hand 55% column was centered at 72.5% of the hero.
+    camera.setViewOffset(width, height, -width * 0.225, 0, width, height);
+    return () => camera.clearViewOffset();
+  }, [camera, width, height]);
+
+  return null;
+}
+
 export default function Hero3D({ active = true }: { active?: boolean }) {
   return (
     <Canvas
@@ -80,6 +96,7 @@ export default function Hero3D({ active = true }: { active?: boolean }) {
       className="!pointer-events-none"
       style={{ background: "transparent" }}
     >
+      <HeroCameraFraming />
       <Rig />
     </Canvas>
   );

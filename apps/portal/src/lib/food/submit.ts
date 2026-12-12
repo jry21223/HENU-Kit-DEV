@@ -50,6 +50,38 @@ export interface FoodPostCreateResponse {
   request_id: string;
 }
 
+export interface FoodPostUpdateInput extends FoodPostCreateInput {
+  expected_version: number;
+  retained_image_positions: number[];
+}
+
+export interface FoodPostEditData extends Omit<FoodPostCreateInput, "images"> {
+  id: string;
+  version: number;
+  dishes: FoodPostDishInput[];
+  images: { position: number; url: string }[];
+}
+
+export function fetchFoodPostForEdit(
+  id: string,
+): Promise<{ post: FoodPostEditData; request_id: string }> {
+  return apiFetchRequired(`/api/v1/food/posts/${encodeURIComponent(id)}/edit`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+}
+
+export function updateFoodPost(
+  id: string,
+  input: FoodPostUpdateInput,
+  key: string,
+): Promise<FoodPostCreateResponse> {
+  return apiFetchRequired(`/api/v1/food/posts/${encodeURIComponent(id)}`, {
+    ...foodPostCommandInit(key, input),
+    method: "PUT",
+  });
+}
+
 // ---- 每日上限 ----
 
 /** Food 每日投稿上限错误码(food.yaml 429 响应,经 Gateway 原样透传)。 */
@@ -74,7 +106,10 @@ export function isFoodPostDailyCapError(error: unknown): boolean {
 }
 
 export function isFoodPostPlaceholderError(error: unknown): boolean {
-  return error instanceof PortalHttpError && error.errorCode === FOOD_POST_PLACEHOLDER_CODE;
+  return (
+    error instanceof PortalHttpError &&
+    error.errorCode === FOOD_POST_PLACEHOLDER_CODE
+  );
 }
 
 export function foodPostPlaceholderMessage(): string {
@@ -85,7 +120,7 @@ export function foodPostPlaceholderMessage(): string {
 
 function foodPostCommandInit(
   idempotencyKey: string,
-  input: FoodPostCreateInput
+  input: FoodPostCreateInput,
 ): RequestInit {
   const key = idempotencyKey.trim();
   if (key.length < 8 || key.length > 200) {
@@ -112,22 +147,48 @@ function foodPostCommandInit(
  */
 export async function createFoodPost(
   input: FoodPostCreateInput,
-  idempotencyKey: string
+  idempotencyKey: string,
 ): Promise<FoodPostCreateResponse> {
   return apiFetchRequired<FoodPostCreateResponse>(
     "/api/v1/food/posts",
-    foodPostCommandInit(idempotencyKey, input)
+    foodPostCommandInit(idempotencyKey, input),
   );
 }
 
 // ---- 图片转换 ----
+
+/** 只把浏览器能够解码的图片加入投稿，避免坏图在提交时才被 Food 拒绝。 */
+export async function foodPostImagePreview(file: File): Promise<string> {
+  const preview = await fileToDataUrl(file);
+  const image = new Image();
+  image.src = preview;
+  try {
+    await image.decode();
+  } catch {
+    throw new Error("图片无法读取，请重新选择 JPG / PNG / WebP 图片");
+  }
+  // 浏览器会自动识别真实格式，Food 则要求它与声明的 content_type 一致。
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const matchesType = file.type === "image/jpeg"
+    ? [0xff, 0xd8, 0xff].every((byte, index) => header[index] === byte)
+    : file.type === "image/png"
+      ? [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every(
+          (byte, index) => header[index] === byte,
+        )
+      : String.fromCharCode(...header.slice(0, 4)) === "RIFF" &&
+        String.fromCharCode(...header.slice(8, 12)) === "WEBP";
+  if (!matchesType) {
+    throw new Error("图片格式与文件类型不一致，请重新导出 JPG / PNG / WebP 图片");
+  }
+  return preview;
+}
 
 /**
  * File → {content_type, data}:复用 fileToDataUrl 的类型/大小预检
  * (JPG/PNG/WebP、单张 ≤2MiB),再从 dataURL 去掉 data: 前缀得到纯 base64。
  */
 export async function foodPostImageFromFile(
-  file: File
+  file: File,
 ): Promise<FoodPostImageInput> {
   const dataUrl = await fileToDataUrl(file);
   const comma = dataUrl.indexOf(",");

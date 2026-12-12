@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -20,25 +21,38 @@ import (
 var requestIDPattern = regexp.MustCompile(`^req_[A-Za-z0-9_-]+$`)
 
 type Config struct {
-	Database         *pgxpool.Pool
-	Redis            redis.UniversalClient
-	ClientID         string
-	Keys             map[string]string
-	HTTPClient       *http.Client
-	DownloadClientID string
-	DownloadKeys     map[string]string
-	DownloadStore    DownloadObjectStore
+	Database                 *pgxpool.Pool
+	Redis                    redis.UniversalClient
+	ClientID                 string
+	Keys                     map[string]string
+	HTTPClient               *http.Client
+	DownloadClientID         string
+	DownloadKeys             map[string]string
+	DownloadStore            DownloadObjectStore
+	SubmissionStore          SubmissionObjectStore
+	WorkflowDispatcher       WorkflowDispatcher
+	SubmissionCallbackSecret string
+	LeaderboardSalt          string
+	ExposeCatalogAttribution bool
+	RateLimits               *SubmissionRateLimitConfig
+	Now                      func() time.Time
 }
 
 type service struct {
-	database         *pgxpool.Pool
-	redis            redis.UniversalClient
-	clientID         string
-	keys             map[string]string
-	now              func() time.Time
-	downloadClientID string
-	downloadKeys     map[string]string
-	downloadStore    DownloadObjectStore
+	database                 *pgxpool.Pool
+	redis                    redis.UniversalClient
+	clientID                 string
+	keys                     map[string]string
+	now                      func() time.Time
+	downloadClientID         string
+	downloadKeys             map[string]string
+	downloadStore            DownloadObjectStore
+	submissionStore          SubmissionObjectStore
+	workflowDispatcher       WorkflowDispatcher
+	submissionCallbackSecret string
+	leaderboardSalt          string
+	exposeCatalogAttribution bool
+	rateLimits               SubmissionRateLimitConfig
 }
 
 type actor struct{ userID, permission string }
@@ -62,7 +76,36 @@ func New(config Config) (http.Handler, error) {
 	if keyRingsOverlap(config.Keys, config.DownloadKeys) {
 		return nil, errors.New("library download service secret must be independent")
 	}
-	h := &service{database: config.Database, redis: config.Redis, clientID: config.ClientID, keys: config.Keys, now: time.Now, downloadClientID: config.DownloadClientID, downloadKeys: config.DownloadKeys, downloadStore: config.DownloadStore}
+	nowFn := config.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	subStore := config.SubmissionStore
+	if subStore == nil {
+		if store, ok := config.DownloadStore.(SubmissionObjectStore); ok {
+			subStore = store
+		}
+	}
+	rateLimits := defaultSubmissionRateLimits()
+	if config.RateLimits != nil {
+		rateLimits = *config.RateLimits
+	}
+	h := &service{
+		database:                 config.Database,
+		redis:                    config.Redis,
+		clientID:                 config.ClientID,
+		keys:                     config.Keys,
+		now:                      nowFn,
+		downloadClientID:         config.DownloadClientID,
+		downloadKeys:             config.DownloadKeys,
+		downloadStore:            config.DownloadStore,
+		submissionStore:          subStore,
+		workflowDispatcher:       config.WorkflowDispatcher,
+		submissionCallbackSecret: strings.TrimSpace(config.SubmissionCallbackSecret),
+		leaderboardSalt:          strings.TrimSpace(config.LeaderboardSalt),
+		exposeCatalogAttribution: config.ExposeCatalogAttribution,
+		rateLimits:               rateLimits,
+	}
 	router := chi.NewRouter()
 	router.Use(h.requestContext)
 	router.Get(contract.HealthRoute, func(w http.ResponseWriter, r *http.Request) {
@@ -71,17 +114,37 @@ func New(config Config) (http.Handler, error) {
 	router.Group(func(protected chi.Router) {
 		protected.Use(h.authenticate)
 		protected.Get(contract.SummaryRoute, h.consoleSummary)
+		protected.Get(contract.ReadinessRoute, h.consoleReadiness)
 		protected.Get(contract.WorkspaceRoute, h.workspace)
 		protected.Post(contract.CommandRoute, h.command)
 		protected.Get(contract.OperationRoute, h.operationStatus)
+		protected.Get(consoleSubmissionsRoute, h.listConsoleSubmissions)
+		protected.Get(consoleSubmissionDetailRoute, h.getConsoleSubmission)
+		protected.Post(consoleSubmissionDownloadGrantRoute, h.createConsoleSubmissionDownloadGrant)
+		protected.Post(consoleSubmissionApproveRoute, h.approveConsoleSubmission)
+		protected.Post(consoleSubmissionRejectRoute, h.rejectConsoleSubmission)
+		protected.Post(consoleSubmissionRetryPRRoute, h.retryConsoleSubmissionPR)
+		protected.Get(consoleContributionSeasonsRoute, h.listConsoleContributionSeasons)
+		protected.Post(consoleContributionSeasonsRoute, h.createConsoleContributionSeason)
+		protected.Patch(consoleContributionSeasonUpdateRoute, h.updateConsoleContributionSeason)
 	})
 	router.Group(func(download chi.Router) {
 		download.Use(h.authenticateDownload)
 		download.Get(contract.PublicMaterialCatalogRoute, h.publicMaterialCatalog)
+		download.Get(contract.PublicMaterialTypeCountsRoute, h.publicMaterialTypeCounts)
 		download.Post(contract.DownloadStartRoute, h.startPublicDownload)
 		download.Get(contract.GlobalDownloadAggregateRoute, h.globalDownloadAggregate)
 		download.Get(contract.MaterialDownloadAggregateRoute, h.materialDownloadAggregate)
+		download.Get(publicLeaderboardRoute, h.publicLeaderboard)
+		download.Post(submissionUploadIntentsRoute, h.createSubmissionUploadIntent)
+		download.Post(submissionFinalizeRoute, h.finalizeSubmission)
+		download.Get(submissionMineRoute, h.listMySubmissions)
+		download.Post(submissionWithdrawRoute, h.withdrawSubmission)
 	})
+	// Isolated GitHub Actions ingestion & callback routes: strictly excluded
+	// from Portal and Console service authentication.
+	router.Post(internalSubmissionIngestPayloadRoute, h.authenticateSubmissionCallback("ingest-payload", h.consumeInternalSubmissionIngestPayload))
+	router.Post(internalSubmissionPRCallbackRoute, h.authenticateSubmissionCallback("pr-callback", h.recordInternalSubmissionPRCallback))
 	return router, nil
 }
 
@@ -118,27 +181,88 @@ func (h *service) workspace(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.require(w, r, "library.read"); !ok {
 		return
 	}
-	writeData(w, r, http.StatusOK, degradedWorkspace(h.now()))
+	ws, err := h.loadWorkspace(r.Context())
+	if err != nil {
+		writeData(w, r, http.StatusOK, degradedWorkspace(h.now()))
+		return
+	}
+	writeData(w, r, http.StatusOK, ws)
+}
+
+func (h *service) consoleReadiness(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.require(w, r, "library.read"); !ok {
+		return
+	}
+	writeData(w, r, http.StatusOK, map[string]any{
+		"management": "ready", "reason": "native_catalog_ready",
+		"capabilities": map[string]bool{
+			"workspace":         true,
+			"commands":          true,
+			"operation_results": true,
+			"courses_write":     true,
+			"materials_write":   true,
+			"review":            true,
+			"releases_read":     true,
+		},
+		"checked_at": h.now(),
+	})
 }
 
 func (h *service) consoleSummary(w http.ResponseWriter, r *http.Request) {
-	workspace := degradedWorkspace(h.now())
-	writeData(w, r, http.StatusOK, map[string]any{"id": "library", "status": workspace.Status, "status_message": workspace.StatusMessage, "as_of": workspace.GeneratedAt, "metrics": []map[string]string{}})
+	ws, err := h.loadWorkspace(r.Context())
+	if err != nil {
+		fallback := degradedWorkspace(h.now())
+		writeData(w, r, http.StatusOK, map[string]any{
+			"id":             "library",
+			"status":         fallback.Status,
+			"status_message": fallback.StatusMessage,
+			"as_of":          fallback.GeneratedAt,
+			"metrics":        []map[string]string{},
+		})
+		return
+	}
+	publishedCount := 0
+	pendingCount := 0
+	for _, m := range ws.Materials {
+		if m.Status == "published" {
+			publishedCount++
+		} else if m.Status == "pending_review" || m.Status == "draft" {
+			pendingCount++
+		}
+	}
+	openCorrections := 0
+	for _, c := range ws.Corrections {
+		if c.Status == "open" || c.Status == "in_progress" {
+			openCorrections++
+		}
+	}
+	metrics := []map[string]string{
+		{"label": "课程数", "value": fmt.Sprintf("%d", len(ws.Courses))},
+		{"label": "已发布资料", "value": fmt.Sprintf("%d", publishedCount)},
+		{"label": "待审核资料", "value": fmt.Sprintf("%d", pendingCount)},
+		{"label": "待处理纠错", "value": fmt.Sprintf("%d", openCorrections)},
+		{"label": "公开版本数", "value": fmt.Sprintf("%d", len(ws.Releases))},
+	}
+	writeData(w, r, http.StatusOK, map[string]any{
+		"id":             "library",
+		"status":         "ok",
+		"status_message": fmt.Sprintf("课程 %d 门，已发布资料 %d 份，待审核 %d 份，待处理纠错 %d 条", len(ws.Courses), publishedCount, pendingCount, openCorrections),
+		"as_of":          ws.GeneratedAt,
+		"metrics":        metrics,
+	})
 }
 
-// degradedWorkspace is the honest state after ADR-0037 removed the Study
-// Legacy adapter: catalog data (courses/materials) is owned by the legacy
-// study database until the T1 migration moves it into library's own tables.
 func degradedWorkspace(now time.Time) Workspace {
 	return Workspace{
 		Status:        "partial",
-		StatusMessage: "legacy Study API adapter removed (ADR-0037); catalog migration (T1) pending",
+		StatusMessage: "资料库目录暂时不可读，请检查数据库连接",
 		Degraded:      true,
 		Courses:       []Course{},
 		Materials:     []Material{},
 		Downloads:     []Download{},
 		Submissions:   []Material{},
 		Corrections:   []Correction{},
+		Releases:      []ReleaseSummary{},
 		GeneratedAt:   now,
 	}
 }

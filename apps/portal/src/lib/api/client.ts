@@ -14,6 +14,7 @@ import {
   hasGatewayConfigured,
   requireGateway,
 } from "./env";
+import { gatewayUserMessage } from "./gateway-errors";
 import type {
   AccountCreateTicketInput,
   AccountMembershipOrderResponse,
@@ -36,13 +37,20 @@ import type {
   FavoriteWriteResponse,
   FoodPostDetailResponse,
   FoodPostListResponse,
-  FoodVenuesResponse,
   LibraryCoursesResponse,
+  LibraryMaterialCountsResponse,
   MaterialDetailResponse,
   MaterialListResponse,
   NoticeListResponse,
   PersonalPracticeStatsEnvelope,
+  PortalLibrarySubmissionFinalizeInput,
+  PortalLibrarySubmissionResponse,
+  PortalLibrarySubmissionsResponse,
+  PortalLibrarySubmissionUploadIntentInput,
+  PortalLibrarySubmissionUploadIntentResponse,
+  PortalLibrarySubmissionWithdrawInput,
   PortalSession,
+  PublicLibraryLeaderboardResponse,
 	PortalPracticeAnswerInput,
 	PortalPracticeAnswerResponse,
 	PortalPracticeFeedbackInput,
@@ -109,13 +117,19 @@ export class PortalNetworkError extends PortalApiError {
 
 export class PortalHttpError extends PortalApiError {
   readonly errorCode?: string;
+  /** The error envelope's user-facing message; formatPortalError decides whether to show it. */
+  readonly serverMessage?: string;
+  /** Optional Retry-After header value (seconds or HTTP-date), e.g. on 429 rate limits. */
+  readonly retryAfter?: string;
 
   constructor(
     path: string,
     status: number,
     message: string,
     requestId?: string,
-    errorCode?: string
+    errorCode?: string,
+    serverMessage?: string,
+    retryAfter?: string
   ) {
     super(message, {
       code: "PORTAL_HTTP_ERROR",
@@ -125,6 +139,8 @@ export class PortalHttpError extends PortalApiError {
     });
     this.name = "PortalHttpError";
     this.errorCode = errorCode;
+    this.serverMessage = serverMessage;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -147,9 +163,10 @@ export class PortalForbiddenError extends PortalHttpError {
     path: string,
     message: string,
     requestId?: string,
-    errorCode?: string
+    errorCode?: string,
+    serverMessage?: string
   ) {
-    super(path, 403, message, requestId);
+    super(path, 403, message, requestId, undefined, serverMessage);
     this.name = "PortalForbiddenError";
     this.errorCode = errorCode;
     (this as { code: string }).code = "PORTAL_FORBIDDEN";
@@ -181,8 +198,15 @@ function baseUrlOrEmpty(): string {
 
 async function parseErrorBody(
   res: Response
-): Promise<{ message: string; requestId?: string; errorCode?: string }> {
+): Promise<{
+  message: string;
+  requestId?: string;
+  errorCode?: string;
+  serverMessage?: string;
+  retryAfter?: string;
+}> {
   const headerRequestId = res.headers.get("X-Request-Id")?.trim() || undefined;
+  const retryAfter = res.headers.get("Retry-After")?.trim() || undefined;
   try {
     const body = (await res.json()) as ErrorEnvelope;
     // Gateway errors are a flat string; Career upstream errors are forwarded
@@ -196,9 +220,15 @@ async function parseErrorBody(
       message,
       requestId: body.request_id || headerRequestId,
       errorCode,
+      // Only a flat envelope can carry a message written for users. The
+      // Gateway writes its own errors flat and the allowlist names only its
+      // codes, so portal-api's flat not_found stays withheld; a nested
+      // {code, message} is an upstream body passed through.
+      serverMessage: typeof raw === "string" ? body.message : undefined,
+      retryAfter,
     };
   } catch {
-    return { message: res.statusText || `HTTP ${res.status}`, requestId: headerRequestId };
+    return { message: res.statusText || `HTTP ${res.status}`, requestId: headerRequestId, retryAfter };
   }
 }
 
@@ -247,13 +277,13 @@ async function apiFetch<T>(
   }
 
   if (res.status === 403) {
-    const { message, requestId, errorCode } = await parseErrorBody(res);
-    throw new PortalForbiddenError(path, message, requestId, errorCode);
+    const { message, requestId, errorCode, serverMessage } = await parseErrorBody(res);
+    throw new PortalForbiddenError(path, message, requestId, errorCode, serverMessage);
   }
 
   if (!res.ok) {
-    const { message, requestId, errorCode } = await parseErrorBody(res);
-    throw new PortalHttpError(path, res.status, message, requestId, errorCode);
+    const { message, requestId, errorCode, serverMessage, retryAfter } = await parseErrorBody(res);
+    throw new PortalHttpError(path, res.status, message, requestId, errorCode, serverMessage, retryAfter);
   }
 
   try {
@@ -338,6 +368,20 @@ export async function logout(): Promise<void> {
   }
 }
 
+const cachedSessionClearedListeners = new Set<() => void>();
+
+/**
+ * Registers a synchronous listener invoked whenever `clearCachedSession()` runs.
+ * Keeps Account Console decoupled from the legacy auth store module while still
+ * dropping any in-memory cached user immediately on sign-out or 401 expiry.
+ */
+export function onCachedSessionCleared(listener: () => void): () => void {
+  cachedSessionClearedListeners.add(listener);
+  return () => {
+    cachedSessionClearedListeners.delete(listener);
+  };
+}
+
 /**
  * Clears the legacy cached auth session (henukit.session) written by the old
  * mock-era auth store. In require-Gateway builds the real session lives in the
@@ -350,6 +394,9 @@ export function clearCachedSession(): void {
     localStorage.removeItem("henukit.session");
   } catch {
     /* private-mode / storage-unavailable contexts: nothing to clear */
+  }
+  for (const listener of cachedSessionClearedListeners) {
+    listener();
   }
 }
 
@@ -500,6 +547,11 @@ export async function fetchLibraryMaterials(params?: {
   );
 }
 
+/** 各类型资料数量（#555）：首页资料库区块只需要这些数字，不下载完整目录。 */
+export async function fetchLibraryMaterialCounts(): Promise<LibraryMaterialCountsResponse> {
+  return apiFetchRequired<LibraryMaterialCountsResponse>("/api/v1/library/material-counts");
+}
+
 export async function fetchLibraryMaterialDetail(
   id: string
 ): Promise<MaterialDetailResponse | null> {
@@ -514,15 +566,71 @@ export function libraryMaterialDownloadURL(id: string): string {
   return `${gatewayUrlRaw()}/api/v1/library/materials/${encodeURIComponent(id)}/download`;
 }
 
-// ---- Food ----
+/** Public seasonal & all-time contributor leaderboard; forwards session cookie when present. */
+export async function fetchLibraryLeaderboard(): Promise<PublicLibraryLeaderboardResponse> {
+  return apiFetchRequired<PublicLibraryLeaderboardResponse>("/api/v1/library/leaderboard", {
+    cache: "no-store",
+  });
+}
 
-export async function fetchFoodVenues(
-  campus: string
-): Promise<FoodVenuesResponse | null> {
-  return apiFetch<FoodVenuesResponse>(
-    `/api/v1/food/venues?campus=${encodeURIComponent(campus)}`
+function librarySubmissionCommandInit(idempotencyKey: string, body: unknown): RequestInit {
+  const key = idempotencyKey.trim();
+  if (key.length < 8 || key.length > 200) {
+    throw new PortalApiError("Invalid Library submission idempotency key", {
+      code: "PORTAL_INVALID_LIBRARY_SUBMISSION_IDEMPOTENCY_KEY",
+    });
+  }
+  return {
+    method: "POST",
+    cache: "no-store",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": key,
+    },
+    body: JSON.stringify(body),
+  };
+}
+
+export async function createLibrarySubmissionUploadIntent(
+  input: PortalLibrarySubmissionUploadIntentInput,
+  idempotencyKey: string
+): Promise<PortalLibrarySubmissionUploadIntentResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionUploadIntentResponse>(
+    "/api/v1/library/submissions/upload-intents",
+    librarySubmissionCommandInit(idempotencyKey, input)
   );
 }
+
+export async function finalizeLibrarySubmission(
+  submissionID: string,
+  input: PortalLibrarySubmissionFinalizeInput,
+  idempotencyKey: string
+): Promise<PortalLibrarySubmissionResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionResponse>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionID)}/finalize`,
+    librarySubmissionCommandInit(idempotencyKey, input)
+  );
+}
+
+export async function fetchMyLibrarySubmissions(): Promise<PortalLibrarySubmissionsResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionsResponse>("/api/v1/library/submissions/mine", {
+    cache: "no-store",
+  });
+}
+
+export async function withdrawLibrarySubmission(
+  submissionID: string,
+  input: PortalLibrarySubmissionWithdrawInput,
+  idempotencyKey: string
+): Promise<PortalLibrarySubmissionResponse> {
+  return apiFetchRequired<PortalLibrarySubmissionResponse>(
+    `/api/v1/library/submissions/${encodeURIComponent(submissionID)}/withdraw`,
+    librarySubmissionCommandInit(idempotencyKey, input)
+  );
+}
+
+// ---- Food ----
 
 export async function fetchFoodPosts(campus?: string): Promise<FoodPostListResponse> {
   const qs = campus ? `?campus=${encodeURIComponent(campus)}` : "";
@@ -878,23 +986,49 @@ export async function createCareerResumeSuification(
   );
 }
 
-/** Human-readable error for UI banners. */
+/**
+ * Human-readable error for UI banners: what happened and what the user can do.
+ *
+ * Error messages carry diagnostics (API paths, status text, internal names)
+ * and never reach the screen. The one server text that may is the Gateway's
+ * own envelope message for a code in the gateway-errors.ts allowlist (#554);
+ * callers that need a specific outcome branch on status / errorCode first and
+ * show their own copy.
+ */
 export function formatPortalError(err: unknown): string {
-  if (err instanceof PortalConfigError) {
-    return err.message;
-  }
   if (err instanceof PortalUnauthorizedError) {
-    return "需要登录后才能加载数据，请先完成统一认证。";
+    return "需要先登录才能继续，请登录后再试。";
   }
   if (err instanceof PortalNetworkError) {
-    return "无法连接 Gateway，请检查网络或后端服务状态。";
+    return "网络连接失败，请检查网络后重试。";
   }
   if (err instanceof PortalHttpError) {
-    return `服务暂时不可用，请稍后再试。`;
+    const serverMessage = gatewayUserMessage(err.errorCode, err.serverMessage);
+    if (serverMessage) return serverMessage;
+    // Only an API error envelope says "forbidden" or "gone"; a proxy or WAF
+    // HTML page with the same status is the service being unavailable.
+    if (err.errorCode !== undefined && err.status === 403) {
+      return "你没有权限进行这个操作。如有疑问，请到账户中心提交工单。";
+    }
+    if (err.errorCode !== undefined && err.status === 404) {
+      return "内容不存在或已下架，请返回上一页重新选择。";
+    }
   }
+  // Config, HTTP, non-JSON and empty responses, and client-side guards alike.
   if (err instanceof PortalApiError) {
-    return err.message;
+    return "服务暂时不可用，请稍后再试。";
   }
-  if (err instanceof Error) return "加载失败，请稍后重试。";
   return "加载失败，请稍后重试。";
+}
+
+/** Same shape the Gateway accepts and issues for X-Request-Id. */
+const REQUEST_ID_PATTERN = /^req_[A-Za-z0-9_-]{1,116}$/;
+
+/**
+ * The request id to show as 错误编号 so the user can quote it in a ticket;
+ * null when the failure carries none (or anything that is not a request id).
+ */
+export function portalErrorRequestId(err: unknown): string | null {
+  if (!(err instanceof PortalApiError) || !err.requestId) return null;
+  return REQUEST_ID_PATTERN.test(err.requestId) ? err.requestId : null;
 }

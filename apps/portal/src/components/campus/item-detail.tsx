@@ -1,97 +1,251 @@
 "use client";
 
-import Link from "next/link";
-import { categoryOf } from "@/lib/campus/mock";
-import Img from "@/components/ui/img";
+import { useState } from "react";
 import { useReveal } from "@/components/account/use-reveal";
-import { cn } from "@/lib/cn";
+import { DetailStateBackLink } from "@/components/back-link";
+import { ErrorBanner } from "@/components/data-state";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import Img from "@/components/ui/img";
+import { useDocumentTitle } from "@/components/use-document-title";
+import type { CampusItem, CampusMessage } from "@/lib/api/types";
+import { categoryOf } from "@/lib/campus/mock";
 import { useCampusItemDetail } from "@/lib/campus/use-campus-item-detail";
+import { cn } from "@/lib/cn";
+import { CampusExchangePanel, CampusMessageForm } from "./item-actions";
 
 const STATUS_LABEL = { open: "待接单", ongoing: "进行中", done: "已完成", hidden: "已隐藏" } as const;
+
+export function normalizeCampusPhotos(images?: string[]): string[] {
+  if (!images?.length) return [];
+  return images.filter((src): src is string => typeof src === "string" && src.trim().length > 0).slice(0, 6);
+}
 
 export default function ItemDetail({ id }: { id: string }) {
   const state = useCampusItemDetail(id);
   useReveal();
+  useDocumentTitle(state.loadState === "ready" ? state.item.title : null, "campus");
 
   if (state.loadState !== "ready") {
-    if (state.loadState === "error") {
+    if (state.loadState === "not-found") {
       return (
         <main className="mx-auto max-w-3xl px-5 py-24 text-center md:px-8">
-          <p className="font-mono text-xs tracking-[0.3em] text-ink/40">404 / NOT FOUND</p>
+          <p className="font-mono text-xs tracking-[0.3em] text-ink/60">404 / NOT FOUND</p>
           <p className="mt-4 font-display text-2xl font-bold">单子不存在或已下架</p>
-          {state.error && <p className="mt-2 font-mono text-[11px] text-ink/50">{state.error}</p>}
-          <Link href="/campus" className="mt-6 inline-block font-mono text-sm text-accent hover:underline">
-            ← 返回市集
-          </Link>
+          <DetailStateBackLink />
+        </main>
+      );
+    }
+    // 暂时读不到不等于单子不存在：说明原因并给重试，不显示 404。
+    if (state.loadState === "error") {
+      return (
+        <main className="mx-auto max-w-3xl px-5 py-24 md:px-8">
+          <ErrorBanner message={state.error} requestId={state.requestId} onRetry={state.retry} />
+          <DetailStateBackLink />
         </main>
       );
     }
     return (
       <main className="mx-auto max-w-3xl px-5 py-24 text-center md:px-8">
-        <p className="font-mono text-xs tracking-[0.3em] text-ink/40">LOADING / 加载中</p>
-        <Link href="/campus" className="mt-6 inline-block font-mono text-sm text-accent hover:underline">
-          ← 返回市集
-        </Link>
+        <p className="font-mono text-xs leading-6 text-ink/70">加载中…</p>
+        <DetailStateBackLink />
       </main>
     );
   }
 
-  const { item, messages } = state;
+  return <CampusItemContent key={id} initialItem={state.item} initialMessages={state.messages} />;
+}
+
+export function CampusItemContent({
+  initialItem,
+  initialMessages,
+}: {
+  initialItem: CampusItem;
+  initialMessages: CampusMessage[];
+}) {
+  const [status, setStatus] = useState(initialItem.status);
+  const [newMessages, setNewMessages] = useState<CampusMessage[]>([]);
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const item = { ...initialItem, status };
+  const messages = [...initialMessages, ...newMessages];
   const cat = categoryOf(item.category);
+  const photos = normalizeCampusPhotos(item.images);
+  const activeIndex = photoIndex < photos.length ? photoIndex : 0;
+  const activePhoto = photos[activeIndex];
+
+  const showPrevious = () =>
+    setPhotoIndex((current) => (current - 1 + photos.length) % photos.length);
+  const showNext = () =>
+    setPhotoIndex((current) => (current + 1) % photos.length);
 
   return (
-    <main className="mx-auto max-w-[1440px] px-5 py-10 md:px-8">
+    <main className="mx-auto max-w-site px-5 py-10 md:px-8">
       <div className="gap-10 lg:flex">
-        {/* 左侧：单子内容 + 留言 */}
+        {/* 左侧：单子图片、正文与留言 */}
         <div className="min-w-0 flex-1">
-          <div data-enter className="bg-blueprint relative flex h-44 items-center justify-center border border-ink/25">
-            {item.images?.[0] ? (
-              <Img src={item.images[0]} alt={item.title} label={cat.code} className="h-full w-full border-0" />
+          <div
+            data-enter
+            className={cn(
+              "relative w-full overflow-hidden border border-ink/25",
+              photos.length
+                ? "aspect-[4/3] max-h-[28rem] bg-paper-raised"
+                : "bg-blueprint flex h-44 items-center justify-center"
+            )}
+          >
+            {activePhoto ? (
+              <Dialog>
+                <DialogTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`查看大图：${item.title}，第 ${activeIndex + 1} 张，共 ${photos.length} 张`}
+                    className="block h-full w-full cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring"
+                  >
+                    <Img
+                      key={activePhoto}
+                      src={activePhoto}
+                      alt={`${item.title}，图片 ${activeIndex + 1} / ${photos.length}`}
+                      label={cat.code}
+                      loading="eager"
+                      fetchPriority="high"
+                      className="h-full w-full border-0 object-contain"
+                    />
+                  </button>
+                </DialogTrigger>
+                <DialogContent aria-describedby={undefined} className="w-[min(92vw,64rem)] p-5 sm:p-6">
+                  <DialogTitle className="pr-10">
+                    {item.title}
+                    {photos.length > 1 ? `（${activeIndex + 1} / ${photos.length}）` : ""}
+                  </DialogTitle>
+                  <div className="mt-4 overflow-hidden border border-line bg-paper-raised">
+                    <Img
+                      key={`preview-${activePhoto}`}
+                      src={activePhoto}
+                      alt={`${item.title}，大图 ${activeIndex + 1} / ${photos.length}`}
+                      label={cat.code}
+                      loading="eager"
+                      className="h-[65vh] w-full border-0 object-contain"
+                    />
+                  </div>
+                  {photos.length > 1 && (
+                    <div className="mt-4 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={showPrevious}
+                        className="inline-flex min-h-11 items-center border border-ink/30 bg-paper-raised px-4 font-mono text-xs text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                      >
+                        ← 上一张
+                      </button>
+                      <span className="font-mono text-xs tabular-nums text-ink/70">
+                        {activeIndex + 1} / {photos.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={showNext}
+                        className="inline-flex min-h-11 items-center border border-ink/30 bg-paper-raised px-4 font-mono text-xs text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                      >
+                        下一张 →
+                      </button>
+                    </div>
+                  )}
+                </DialogContent>
+              </Dialog>
             ) : (
-              <span className="font-display text-6xl font-bold tracking-widest text-ink/20">
+              <span aria-hidden className="font-display text-6xl font-bold tracking-widest text-ink/20">
                 {cat.code}
               </span>
             )}
             <span
               className={cn(
-                "absolute left-0 top-0 px-2 py-0.5 font-mono text-[10px] text-paper",
-                item.type === "help" ? "bg-accent" : "bg-ink"
+                "pointer-events-none absolute left-0 top-0 px-2 py-0.5 font-mono text-xs",
+                item.type === "help" ? "bg-accent text-ink" : "bg-ink text-paper"
               )}
             >
               {item.type === "help" ? "求助单" : "闲置单"}
             </span>
-            <span className="absolute right-3 top-3 font-mono text-[10px] tracking-widest text-ink/50">
+            <span className="pointer-events-none absolute right-2 top-2 border border-ink/25 bg-paper/95 px-2 py-0.5 font-mono text-xs text-ink/75">
               {STATUS_LABEL[item.status]}
             </span>
+            {photos.length > 1 && (
+              <span className="pointer-events-none absolute bottom-2 right-2 border border-ink/25 bg-paper/95 px-2 py-0.5 font-mono text-xs tabular-nums text-ink">
+                {activeIndex + 1} / {photos.length}
+              </span>
+            )}
           </div>
+
+          {photos.length > 1 && (
+            <div data-enter className="mt-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-mono text-xs text-ink/65">
+                  共 {photos.length} 张图片，点击主图可查看大图
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={showPrevious}
+                    aria-label="查看上一张图片"
+                    className="inline-flex min-h-11 items-center border border-ink/25 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                  >
+                    ← 上一张
+                  </button>
+                  <button
+                    type="button"
+                    onClick={showNext}
+                    aria-label="查看下一张图片"
+                    className="inline-flex min-h-11 items-center border border-ink/25 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                  >
+                    下一张 →
+                  </button>
+                </div>
+              </div>
+              <div
+                role="group"
+                aria-label="单子图片"
+                className="grid grid-cols-3 gap-2 sm:grid-cols-6"
+              >
+                {photos.map((src, index) => (
+                  <button
+                    key={`${src}-${index}`}
+                    type="button"
+                    aria-label={`查看图片 ${index + 1}`}
+                    aria-pressed={activeIndex === index}
+                    onClick={() => setPhotoIndex(index)}
+                    className={cn(
+                      "block min-h-11 min-w-0 overflow-hidden border p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-focus-ring",
+                      activeIndex === index
+                        ? "border-ink bg-ink"
+                        : "border-ink/20 bg-paper-raised hover:border-ink/60"
+                    )}
+                  >
+                    <Img
+                      src={src}
+                      alt=""
+                      label={String(index + 1).padStart(2, "0")}
+                      className="aspect-[4/3] w-full border-0"
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <h1 data-enter className="mt-6 font-display text-3xl font-bold leading-tight tracking-tight">
             {item.title}
           </h1>
 
-          {/* 图集（第 2 张起） */}
-          {item.images && item.images.length > 1 && (
-            <div data-enter className={cn("mt-4 grid gap-2", item.images.length === 2 ? "grid-cols-2" : "grid-cols-3")}>
-              {item.images.slice(1).map((src, i) => (
-                <Img key={i} src={src} alt={`${item.title} 图 ${i + 2}`} label={`FIG.${i + 2}`} className="h-32 w-full" />
-              ))}
-            </div>
-          )}
           <p data-enter className="mt-4 whitespace-pre-line text-sm leading-7 text-ink/80">
             {item.desc}
           </p>
 
-          <div data-enter className="mt-6 grid grid-cols-2 gap-3 border-y border-line py-4 font-mono text-[11px] text-ink/60 md:grid-cols-3">
+          <div data-enter className="mt-6 grid grid-cols-2 gap-3 border-y border-line py-4 font-mono text-xs text-ink/60 md:grid-cols-3">
             <p>分类 · {cat.name}</p>
             <p>位置 · {item.place}</p>
-            {item.deadline && <p className="text-accent">时限 · {item.deadline}</p>}
+            {item.deadline && <p className="text-accent-text">时限 · {item.deadline}</p>}
             <p>发布于 · {item.time}</p>
           </div>
 
-          {/* 留言区（真实数据来自服务端；留言发布接口尚未接通） */}
+          {/* 留言区 */}
           <section data-enter className="mt-10">
-            <p className="font-mono text-xs tracking-[0.25em] text-ink/60">
-              MESSAGES / 留言 · {messages.length}
+            <p className="font-mono text-xs text-ink/60">
+              <span className="tracking-[0.25em]">MESSAGES</span> / 留言 · {messages.length}
             </p>
             <ul className="mt-5 space-y-5">
               {messages.map((m) => (
@@ -100,7 +254,7 @@ export default function ItemDetail({ id }: { id: string }) {
                     {m.author.slice(0, 1)}
                   </span>
                   <div className="min-w-0">
-                    <p className="font-mono text-[11px] text-ink/50">
+                    <p className="font-mono text-xs text-ink/60">
                       {m.author}
                       <span className="mx-2">·</span>
                       {m.time}
@@ -111,12 +265,7 @@ export default function ItemDetail({ id }: { id: string }) {
               ))}
             </ul>
             <div className="mt-6 border-t border-line pt-5">
-              <p
-                data-campus-message-state="unavailable"
-                className="font-mono text-xs text-ink/50"
-              >
-                留言功能尚未接通，上线后即可咨询发单人。
-              </p>
+              <CampusMessageForm id={item.id} onMessage={(message) => setNewMessages((current) => [...current, message])} />
             </div>
           </section>
         </div>
@@ -126,42 +275,22 @@ export default function ItemDetail({ id }: { id: string }) {
           <div className="lg:sticky lg:top-20 lg:space-y-5">
             {/* 赏金卡 */}
             <div data-enter className="border border-ink p-6">
-              <p className="font-mono text-[10px] tracking-[0.25em] text-ink/50">
-                {item.type === "help" ? "BOUNTY / 赏金" : "PRICE / 一口价"}
+              <p className="font-mono text-xs text-ink/60">
+                <span className="tracking-[0.25em]">{item.type === "help" ? "BOUNTY" : "PRICE"}</span> /{" "}
+                {item.type === "help" ? "赏金" : "一口价"}
               </p>
               <p className="mt-2 font-display text-5xl font-bold tabular-nums">
-                <span className="text-accent">¥</span>
+                <span className="text-accent-text">¥</span>
                 {item.price}
               </p>
               <p
                 data-campus-escrow-state="unavailable"
-                className="mt-3 border border-dashed border-ink/30 px-2.5 py-1.5 font-mono text-[10px] tracking-widest text-ink/50"
+                className="mt-3 border border-dashed border-ink/30 px-2.5 py-1.5 font-mono text-xs text-ink/60"
               >
-                接单与结算功能尚未接通，暂不涉及资金托管。
+                金额仅供双方沟通参考，请自行约定结算方式。
               </p>
-
-              {item.status === "open" ? (
-                <button
-                  type="button"
-                  disabled
-                  className="mt-5 w-full cursor-not-allowed border border-line py-3 font-mono text-sm tracking-widest text-ink/40"
-                >
-                  {item.type === "help" ? "接单功能即将开放" : "想要功能即将开放"}
-                </button>
-              ) : (
-                <p className="mt-5 border border-line py-3 text-center font-mono text-sm tracking-widest text-ink/40">
-                  {item.status === "ongoing" ? "进行中 · 已被接" : item.status === "done" ? "已完成" : "已隐藏"}
-                </p>
-              )}
-
-              <button
-                type="button"
-                disabled
-                className="mt-3 w-full cursor-not-allowed border border-line py-2.5 font-mono text-xs tracking-widest text-ink/40"
-              >
-                ☆ 想要 · {item.wants}
-              </button>
             </div>
+            <CampusExchangePanel item={item} onStatus={setStatus} />
 
             {/* 卖家信用卡 */}
             <div data-enter className="border border-ink/25 p-5">
@@ -171,13 +300,13 @@ export default function ItemDetail({ id }: { id: string }) {
                 </span>
                 <div>
                   <p className="text-sm font-medium">{item.seller}</p>
-                  <p className="font-mono text-[10px] text-ink/50">
+                  <p className="font-mono text-xs text-ink/60">
                     成交 {item.dealsDone} 单
                   </p>
                 </div>
                 <div className="ml-auto text-right">
-                  <p className="font-display text-2xl font-bold text-accent">{item.credit}</p>
-                  <p className="font-mono text-[9px] tracking-widest text-ink/40">信用分</p>
+                  <p className="font-display text-2xl font-bold text-accent-text">{item.credit}</p>
+                  <p className="font-mono text-xs text-ink/60">信用分</p>
                 </div>
               </div>
             </div>

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -27,9 +28,12 @@ import (
 )
 
 var (
-	requestIDPattern      = regexp.MustCompile(`^req_[A-Za-z0-9_-]+$`)
-	idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
-	ticketCategoryPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	requestIDPattern        = regexp.MustCompile(`^req_[A-Za-z0-9_-]+$`)
+	idempotencyKeyPattern   = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
+	ticketCategoryPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	sourceServicePattern    = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
+	notificationKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,79}$`)
+	actionHrefPattern       = regexp.MustCompile(`^/(?:[^/\\\x00-\x1f\x7f][^\\\x00-\x1f\x7f]*)?$`)
 )
 
 // maxPublicPointValue keeps every numeric point fact exactly representable by
@@ -40,11 +44,15 @@ const maxPublicPointValue int64 = 9_007_199_254_740_991
 // Config contains only private service-to-service configuration. Browser
 // clients always go through Portal Gateway and never receive these values.
 type Config struct {
-	Database        *pgxpool.Pool
-	ClientID        string
-	Keys            map[string]string
-	ConsoleClientID string
-	ConsoleKeys     map[string]string
+	Database               *pgxpool.Pool
+	ClientID               string
+	Keys                   map[string]string
+	ConsoleClientID        string
+	ConsoleKeys            map[string]string
+	BotClientID            string
+	BotKeys                map[string]string
+	InternalNotifyClientID string
+	InternalNotifyKeys     map[string]string
 	// PaymentProvider is nil in every production configuration until the
 	// separately authorized provider Spike supplies a real implementation.
 	PaymentProvider PaymentProvider
@@ -56,13 +64,16 @@ type Config struct {
 }
 
 type service struct {
-	database        *pgxpool.Pool
-	clientID        string
-	consoleClientID string
-	clientKeys      map[string]map[string]string
-	paymentProvider PaymentProvider
-	pointCursors    *pointCursorCodec
-	now             func() time.Time
+	database               *pgxpool.Pool
+	clientID               string
+	consoleClientID        string
+	botClientID            string
+	clientKeys             map[string]map[string]string
+	internalNotifyClientID string
+	internalNotifyKeys     map[string]string
+	paymentProvider        PaymentProvider
+	pointCursors           *pointCursorCodec
+	now                    func() time.Time
 }
 
 type actor struct {
@@ -110,6 +121,7 @@ type notificationView struct {
 	Kind            string     `json:"kind"`
 	TicketID        *string    `json:"ticket_id,omitempty"`
 	TicketReference *string    `json:"ticket_reference,omitempty"`
+	ActionHref      *string    `json:"action_href,omitempty"`
 	ReadAt          *time.Time `json:"read_at,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 }
@@ -160,12 +172,20 @@ func New(config Config) (http.Handler, error) {
 	if err != nil {
 		return nil, errors.New("account portfolio point cursor encryption key is invalid")
 	}
-	if pointCursorKeyReusesServiceSecret(config.PointCursorKey, config.Keys, config.ConsoleKeys) {
+	if pointCursorKeyReusesServiceSecret(config.PointCursorKey, config.Keys, config.ConsoleKeys, config.BotKeys, config.InternalNotifyKeys) {
 		return nil, errors.New("account portfolio point cursor encryption key must be independent from service credentials")
 	}
 	consoleConfigured := strings.TrimSpace(config.ConsoleClientID) != "" || len(config.ConsoleKeys) != 0
 	if consoleConfigured && (strings.TrimSpace(config.ConsoleClientID) == "" || config.ConsoleClientID == config.ClientID || !validClientKeys(config.ConsoleKeys) || sharedServiceSecret(config.Keys, config.ConsoleKeys)) {
 		return nil, errors.New("account portfolio Console service credentials are invalid")
+	}
+	botConfigured := strings.TrimSpace(config.BotClientID) != "" || len(config.BotKeys) != 0
+	if botConfigured && (strings.TrimSpace(config.BotClientID) == "" || config.BotClientID == config.ClientID || config.BotClientID == config.ConsoleClientID || !validClientKeys(config.BotKeys) || sharedServiceSecret(config.Keys, config.BotKeys) || sharedServiceSecret(config.ConsoleKeys, config.BotKeys)) {
+		return nil, errors.New("account portfolio Bot reader credentials are invalid")
+	}
+	internalNotifyConfigured := strings.TrimSpace(config.InternalNotifyClientID) != "" || len(config.InternalNotifyKeys) != 0
+	if internalNotifyConfigured && (strings.TrimSpace(config.InternalNotifyClientID) == "" || config.InternalNotifyClientID == config.ClientID || config.InternalNotifyClientID == config.ConsoleClientID || config.InternalNotifyClientID == config.BotClientID || !validClientKeys(config.InternalNotifyKeys) || sharedServiceSecret(config.Keys, config.InternalNotifyKeys) || sharedServiceSecret(config.ConsoleKeys, config.InternalNotifyKeys) || sharedServiceSecret(config.BotKeys, config.InternalNotifyKeys)) {
+		return nil, errors.New("account portfolio internal notification credentials are invalid")
 	}
 	if config.PaymentProvider != nil && !validPaymentProviderName(config.PaymentProvider.Name()) {
 		return nil, errors.New("account portfolio payment provider is invalid")
@@ -178,13 +198,32 @@ func New(config Config) (http.Handler, error) {
 	if consoleConfigured {
 		clientKeys[config.ConsoleClientID] = config.ConsoleKeys
 	}
-	h := &service{database: config.Database, clientID: config.ClientID, consoleClientID: config.ConsoleClientID, clientKeys: clientKeys, paymentProvider: config.PaymentProvider, pointCursors: pointCursors, now: now}
+	if botConfigured {
+		clientKeys[config.BotClientID] = config.BotKeys
+	}
+	h := &service{
+		database:               config.Database,
+		clientID:               config.ClientID,
+		consoleClientID:        config.ConsoleClientID,
+		botClientID:            config.BotClientID,
+		clientKeys:             clientKeys,
+		internalNotifyClientID: config.InternalNotifyClientID,
+		internalNotifyKeys:     config.InternalNotifyKeys,
+		paymentProvider:        config.PaymentProvider,
+		pointCursors:           pointCursors,
+		now:                    now,
+	}
 	router := chi.NewRouter()
 	router.Use(h.requestContext)
 	router.Get(contract.HealthRoute, h.health)
 	router.Post(contract.PaymentProviderNotificationRoute, h.paymentProviderNotification)
+	router.Group(func(internalNotify chi.Router) {
+		internalNotify.Use(h.authenticateInternalNotify)
+		internalNotify.Post(contract.InternalNotificationsRoute, h.createInternalNotification)
+	})
 	router.Group(func(protected chi.Router) {
 		protected.Use(h.authenticate)
+		protected.Get(contract.BotMembershipRoute, h.botMembershipEntitlement)
 		protected.Get(contract.SummaryRoute, h.summary)
 		protected.Get(contract.PointsRoute, h.points)
 		protected.Get(contract.MembershipRoute, h.membership)
@@ -197,13 +236,18 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(contract.MembershipOrdersRoute, h.membershipOrders)
 		protected.Post(contract.MembershipOrderCreateRoute, h.createMembershipOrder)
 		protected.Get(contract.ConsoleMembershipRoute, h.consoleMembership)
+		protected.Get("/api/v1/console/points/{user_id}", h.consolePoints)
+		protected.Get("/api/v1/console/memberships", h.consoleMemberships)
+		protected.Get("/api/v1/console/membership-orders", h.consoleMembershipOrders)
 		protected.Post(contract.ConsoleMembershipGrantsRoute, h.grantConsoleMembership)
 		protected.Post(contract.ConsoleMembershipRevocationsRoute, h.revokeConsoleMembership)
 		protected.Post(contract.ConsolePointAdjustmentsRoute, h.adjustConsolePoints)
+		protected.Get(contract.ConsoleOperationRoute, h.consoleOperation)
 		protected.Post(contract.ConsoleMembershipOrderClosuresRoute, h.closeConsoleMembershipOrder)
 		protected.Post(contract.ConsoleMembershipOrderRefundsRoute, h.refundConsoleMembershipOrder)
 		protected.Get(contract.ConsoleMembershipOrderRefundRoute, h.getConsoleMembershipOrderRefund)
 		protected.Get(contract.ConsoleTicketsRoute, h.consoleTickets)
+		protected.Get(contract.ConsoleTicketFactsRoute, h.consoleTicketFacts)
 		protected.Get(contract.ConsoleTicketRoute, h.consoleTicket)
 		protected.Post(contract.ConsoleTicketRepliesRoute, h.replyConsoleTicket)
 		protected.Post(contract.ConsoleTicketTransitionsRoute, h.transitionConsoleTicket)
@@ -376,7 +420,7 @@ func (h *service) notifications(w http.ResponseWriter, r *http.Request) {
 		Notifications []notificationView `json:"notifications"`
 	}{Notifications: make([]notificationView, 0)}
 	rows, err := h.database.Query(r.Context(), `
-		SELECT id, title, body, kind, ticket_id::text, read_at, created_at
+		SELECT id, title, body, kind, ticket_id::text, action_href, read_at, created_at
 		FROM account_portfolio_notifications
 		WHERE user_id=$1
 		ORDER BY created_at DESC, id DESC
@@ -389,11 +433,11 @@ func (h *service) notifications(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	for rows.Next() {
 		var value notificationView
-		if err := rows.Scan(&value.ID, &value.Title, &value.Body, &value.Kind, &value.TicketID, &value.ReadAt, &value.CreatedAt); err != nil {
+		if err := rows.Scan(&value.ID, &value.Title, &value.Body, &value.Kind, &value.TicketID, &value.ActionHref, &value.ReadAt, &value.CreatedAt); err != nil {
 			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notifications are unavailable")
 			return
 		}
-		setTicketReference(&value)
+		normalizeNotificationView(&value)
 		data.Notifications = append(data.Notifications, value)
 	}
 	if err := rows.Err(); err != nil {
@@ -702,6 +746,42 @@ func (h *service) consoleTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeData(w, r, http.StatusOK, data)
+}
+
+// A committed idempotency row is positive evidence of one successful command.
+// An absent row is deliberately unknown: an uncommitted command is invisible,
+// and rejected commands roll back without leaving durable failure evidence.
+// This read neither initializes an account nor reserves/replays a command.
+func (h *service) consoleOperation(w http.ResponseWriter, r *http.Request) {
+	operator, ok := h.prepareConsole(w, r)
+	if !ok {
+		return
+	}
+	operation, key := chi.URLParam(r, "operation"), chi.URLParam(r, "idempotency_key")
+	switch operation {
+	case "membership_grant", "membership_revoke", "point_adjustment", "ticket_reply", "ticket_transition":
+	default:
+		writeCommandFailure(w, r, invalidCommand("operation is invalid"))
+		return
+	}
+	if len(key) < 8 || len(key) > 200 || !idempotencyKeyPattern.MatchString(key) || r.URL.RawQuery != "" {
+		writeCommandFailure(w, r, invalidCommand("operation lookup is invalid"))
+		return
+	}
+	var payload json.RawMessage
+	err := h.database.QueryRow(r.Context(), `
+		SELECT response_payload FROM account_portfolio_command_idempotency
+		WHERE client_id=$1 AND actor_user_id=$2 AND operation=$3 AND idempotency_key=$4
+	`, operator.clientID, operator.userID, operation, key).Scan(&payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeData(w, r, http.StatusOK, map[string]any{"operation": operation, "status": "unknown"})
+		return
+	}
+	if err != nil || !json.Valid(payload) || bytes.Equal(payload, []byte("{}")) {
+		writeCommandFailure(w, r, dependencyFailure("Account Portfolio operation result is unavailable"))
+		return
+	}
+	writeData(w, r, http.StatusOK, map[string]any{"operation": operation, "status": "succeeded", "result": payload})
 }
 
 func (h *service) consoleTicket(w http.ResponseWriter, r *http.Request) {
@@ -1116,15 +1196,15 @@ func (h *service) markNotificationRead(w http.ResponseWriter, r *http.Request) {
 			UPDATE account_portfolio_notifications
 			SET read_at=COALESCE(read_at, $3)
 			WHERE id=$1 AND user_id=$2
-			RETURNING id, title, body, kind, ticket_id::text, read_at, created_at
-		`, notificationID, userID, now).Scan(&value.ID, &value.Title, &value.Body, &value.Kind, &value.TicketID, &value.ReadAt, &value.CreatedAt)
+			RETURNING id, title, body, kind, ticket_id::text, action_href, read_at, created_at
+		`, notificationID, userID, now).Scan(&value.ID, &value.Title, &value.Body, &value.Kind, &value.TicketID, &value.ActionHref, &value.ReadAt, &value.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, notFoundFailure("notification was not found")
 		}
 		if err != nil {
 			return nil, dependencyFailure("Account Portfolio notifications are unavailable")
 		}
-		setTicketReference(&value)
+		normalizeNotificationView(&value)
 		return map[string]any{"notification": value}, nil
 	})
 	if failure != nil {
@@ -1456,12 +1536,14 @@ func ticketReference(id string) string {
 	return "HKT-" + strings.ToLower(id)
 }
 
-func setTicketReference(value *notificationView) {
-	if value.TicketID == nil {
-		return
+func normalizeNotificationView(value *notificationView) {
+	if value.TicketID != nil {
+		reference := ticketReference(*value.TicketID)
+		value.TicketReference = &reference
 	}
-	reference := ticketReference(*value.TicketID)
-	value.TicketReference = &reference
+	if value.ActionHref != nil && *value.ActionHref == "" {
+		value.ActionHref = nil
+	}
 }
 
 func invalidCommand(message string) *commandFailure {
@@ -1624,4 +1706,154 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+// botMembershipEntitlement reads only the durable entitlement; it never initializes account rows.
+func (h *service) botMembershipEntitlement(w http.ResponseWriter, r *http.Request) {
+	value := authenticatedActor(r)
+	if h.botClientID == "" || value.clientID != h.botClientID {
+		writeError(w, r, http.StatusForbidden, "ACCESS_DENIED", "Membership entitlement requires the Bot reader")
+		return
+	}
+	var lifetime bool
+	err := h.database.QueryRow(r.Context(), `SELECT COALESCE((SELECT plan='lifetime' FROM account_portfolio_memberships WHERE user_id=$1),false)`, value.userID).Scan(&lifetime)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Membership entitlement is unavailable")
+		return
+	}
+	writeData(w, r, http.StatusOK, map[string]any{"user_id": value.userID, "lifetime": lifetime})
+}
+
+func (h *service) createInternalNotification(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		UserID        string  `json:"user_id"`
+		SourceService string  `json:"source_service"`
+		SourceEventID string  `json:"source_event_id"`
+		Kind          string  `json:"kind"`
+		Title         string  `json:"title"`
+		Body          string  `json:"body"`
+		ActionHref    *string `json:"action_href"`
+	}
+	if _, failure := decodeCommand(r, &input); failure != nil {
+		writeCommandFailure(w, r, failure)
+		return
+	}
+	parsedUserID, ok := parseStandardUUID(input.UserID)
+	if !ok {
+		writeCommandFailure(w, r, invalidCommand("internal notification user_id is invalid"))
+		return
+	}
+	userID := parsedUserID.String()
+	if !sourceServicePattern.MatchString(input.SourceService) {
+		writeCommandFailure(w, r, invalidCommand("internal notification source_service is invalid"))
+		return
+	}
+	if strings.TrimSpace(input.SourceEventID) == "" || !isValidUTF8Text(input.SourceEventID, 1, 200) {
+		writeCommandFailure(w, r, invalidCommand("internal notification source_event_id is invalid"))
+		return
+	}
+	if !notificationKindPattern.MatchString(input.Kind) {
+		writeCommandFailure(w, r, invalidCommand("internal notification kind is invalid"))
+		return
+	}
+	title := strings.TrimSpace(input.Title)
+	body := strings.TrimSpace(input.Body)
+	if !isValidUTF8Text(title, 1, 160) {
+		writeCommandFailure(w, r, invalidCommand("internal notification title is invalid"))
+		return
+	}
+	if !isValidUTF8Text(body, 1, 2000) {
+		writeCommandFailure(w, r, invalidCommand("internal notification body is invalid"))
+		return
+	}
+	if input.ActionHref != nil {
+		href := *input.ActionHref
+		if !isValidUTF8Text(href, 1, 512) || !actionHrefPattern.MatchString(href) {
+			writeCommandFailure(w, r, invalidCommand("internal notification action_href is invalid"))
+			return
+		}
+	}
+
+	tx, err := h.database.Begin(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	if err := ensureAccountTx(r.Context(), tx, userID); err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio is unavailable")
+		return
+	}
+
+	now := h.now().UTC()
+	var created notificationView
+	err = tx.QueryRow(r.Context(), `
+		INSERT INTO account_portfolio_notifications(id, user_id, title, body, kind, source_service, source_event_id, action_href, created_at)
+		VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (source_service, source_event_id) WHERE source_service IS NOT NULL AND source_event_id IS NOT NULL DO NOTHING
+		RETURNING id, title, body, kind, ticket_id::text, action_href, read_at, created_at
+	`, uuid.NewString(), userID, title, body, input.Kind, input.SourceService, input.SourceEventID, input.ActionHref, now).Scan(
+		&created.ID, &created.Title, &created.Body, &created.Kind, &created.TicketID, &created.ActionHref, &created.ReadAt, &created.CreatedAt,
+	)
+	if err == nil {
+		if err := tx.Commit(r.Context()); err != nil {
+			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
+			return
+		}
+		normalizeNotificationView(&created)
+		writeData(w, r, http.StatusCreated, map[string]any{"notification": created, "replayed": false})
+		return
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
+		return
+	}
+
+	var existingUserID string
+	var existing notificationView
+	err = tx.QueryRow(r.Context(), `
+		SELECT user_id::text, id, title, body, kind, ticket_id::text, action_href, read_at, created_at
+		FROM account_portfolio_notifications
+		WHERE source_service=$1 AND source_event_id=$2
+	`, input.SourceService, input.SourceEventID).Scan(
+		&existingUserID, &existing.ID, &existing.Title, &existing.Body, &existing.Kind, &existing.TicketID, &existing.ActionHref, &existing.ReadAt, &existing.CreatedAt,
+	)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
+		return
+	}
+	existingUUID, parseErr := uuid.Parse(existingUserID)
+	if parseErr != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
+		return
+	}
+	if existingUUID != parsedUserID {
+		writeError(w, r, http.StatusConflict, "INTERNAL_NOTIFICATION_CONFLICT", "source_event_id is already bound to a different user")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Account Portfolio notification store is unavailable")
+		return
+	}
+	normalizeNotificationView(&existing)
+	writeData(w, r, http.StatusOK, map[string]any{"notification": existing, "replayed": true})
+}
+
+func parseStandardUUID(raw string) (uuid.UUID, bool) {
+	if len(raw) != 36 {
+		return uuid.Nil, false
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return parsed, true
+}
+
+func isValidUTF8Text(value string, minRunes, maxRunes int) bool {
+	if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
+		return false
+	}
+	count := utf8.RuneCountInString(value)
+	return count >= minRunes && count <= maxRunes
 }

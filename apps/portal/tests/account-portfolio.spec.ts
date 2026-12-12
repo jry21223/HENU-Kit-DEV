@@ -125,6 +125,46 @@ test("account overview renders the real zero state and never exposes UID as a la
   await expect(page.getByText(sessionUserID, { exact: true })).toHaveCount(0);
 });
 
+test("account overview cards open their own pages (#549)", async ({ page }) => {
+  await mockSession(page);
+  await page.route("**/api/v1/account/summary", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          points_balance: 12,
+          plan: "lifetime",
+          lifetime: true,
+          unread_notification_count: 3,
+          open_ticket_count: 1,
+        },
+        request_id: "req_account_summary_links",
+      }),
+    });
+  });
+
+  await page.goto("/account", { waitUntil: "domcontentloaded" });
+  const summary = page.locator('[data-account-summary-state="success"]');
+  await expect(summary).toBeVisible();
+  for (const [name, href] of [
+    [/积分余额/, "/account/wallet"],
+    [/会员/, "/account/membership"],
+    [/未读通知/, "/account/notifications"],
+    [/进行中工单/, "/account/tickets"],
+  ] as const) {
+    const card = summary.getByRole("link", { name });
+    await expect(card).toHaveAttribute("href", href);
+    const box = await card.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+  await expect(summary.getByRole("link", { name: /积分余额/ })).toContainText("12");
+  await expect(page.getByText("详情即将上线")).toHaveCount(0);
+  await expect(page.getByText(/新用户从 0 积分/)).toHaveCount(0);
+
+  await summary.getByRole("link", { name: /进行中工单/ }).click();
+  await expect(page).toHaveURL(/\/account\/tickets$/);
+});
+
 test("account overview renders a recoverable error when Account Portfolio is unavailable", async ({ page }) => {
   await mockSession(page);
   await page.route("**/api/v1/account/summary", async (route) => {
@@ -397,6 +437,13 @@ test("account owner failures remain recoverable with 44px controls at 360px", as
   await expect(page.getByRole("button", { name: "新建工单" })).toHaveCSS("min-height", "44px");
   await expect(page.getByRole("button", { name: "退出登录" })).toHaveCSS("min-height", "44px");
   await expect(page.getByRole("link", { name: "小河同学的账户概览" })).toHaveCSS("min-height", "44px");
+  await expect(page.locator("header").getByRole("link", { name: /henukit/ })).toHaveCSS("min-height", "44px");
+
+  await page.goto("/account/security", { waitUntil: "domcontentloaded" });
+  for (const name of ["发送验证码", "确认修改"]) {
+    await expect(page.getByRole("button", { name })).toHaveCSS("min-height", "44px");
+  }
+  await expect(page.getByRole("link", { name: "管理 HENU Bot 的 QQ 账号绑定" })).toHaveCSS("min-height", "44px");
 });
 
 test("unshipped deals have no account-console entry or placeholder page", async ({ page }) => {
@@ -549,6 +596,7 @@ test("a 409 follow-up refreshes the version and retries with a new idempotency k
   let version = 1;
   let commandCount = 0;
   let firstKey = "";
+  const messages: Array<{ id: string; author_kind: "operator" | "user"; body: string; created_at: string }> = [];
   const ticket = () => ({
     id: ticketID,
     reference: `HKT-${ticketID}`,
@@ -569,7 +617,7 @@ test("a 409 follow-up refreshes the version and retries with a new idempotency k
   await page.route(`**/api/v1/account/tickets/${ticketID}`, async (route) => {
     await route.fulfill({
       contentType: "application/json",
-      body: JSON.stringify({ data: { ticket: ticket(), messages: [], events: [] }, request_id: "req_followup_detail" }),
+      body: JSON.stringify({ data: { ticket: ticket(), messages, events: [] }, request_id: "req_followup_detail" }),
     });
   });
   await page.route(`**/api/v1/account/tickets/${ticketID}/follow-ups`, async (route) => {
@@ -580,6 +628,12 @@ test("a 409 follow-up refreshes the version and retries with a new idempotency k
       firstKey = key;
       expect(input).toEqual({ body: "请保留这段补充说明。", expected_version: 1 });
       version = 2;
+      messages.push({
+        id: "96969696-9696-4969-8969-969696969696",
+        author_kind: "operator",
+        body: "客服已补充处理进展，请核对后再追问。",
+        created_at: "2030-01-01T00:00:02Z",
+      });
       await route.fulfill({
         status: 409,
         contentType: "application/json",
@@ -590,6 +644,12 @@ test("a 409 follow-up refreshes the version and retries with a new idempotency k
     expect(key).not.toBe(firstKey);
     expect(input).toEqual({ body: "请保留这段补充说明。", expected_version: 2 });
     version = 3;
+    messages.push({
+      id: "97979797-9797-4979-8979-979797979797",
+      author_kind: "user",
+      body: "请保留这段补充说明。",
+      created_at: "2030-01-01T00:00:03Z",
+    });
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({ data: { ticket: ticket() }, request_id: "req_followup_success" }),
@@ -601,11 +661,13 @@ test("a 409 follow-up refreshes the version and retries with a new idempotency k
   await expect(page.locator('[data-account-ticket-detail-state="success"]')).toBeVisible();
   await page.getByLabel("补充说明").fill("请保留这段补充说明。");
   await page.getByRole("button", { name: "提交补充" }).click();
-  await expect(page.getByText("工单刚刚发生更新，已刷新最新记录后再试。")).toBeVisible();
-  await expect(page.getByText(/版本 2/)).toBeVisible();
+  await expect(page.getByText("工单有新进展。请查看最新记录后再提交。")).toBeVisible();
+  await expect(page.getByText("客服已补充处理进展，请核对后再追问。")).toBeVisible();
+  await expect(page.getByText(/版本 \d+/)).toHaveCount(0);
   await page.getByRole("button", { name: "提交补充" }).click();
   await expect.poll(() => commandCount).toBe(2);
-  await expect(page.getByText(/版本 3/)).toBeVisible();
+  await expect(page.getByText("请保留这段补充说明。")).toBeVisible();
+  await expect(page.getByLabel("补充说明")).toHaveValue("");
 });
 
 for (const viewport of [
@@ -705,7 +767,11 @@ for (const viewport of [
     await page.goto("/account/membership", { waitUntil: "domcontentloaded" });
     await expect(page.locator('[data-account-membership-state="success"]')).toBeVisible();
     await expect(page.getByRole("heading", { name: "终身会员" })).toBeVisible();
-    await expect(page.getByText("权益已由系统确认，可跨设备读取。", { exact: true })).toBeVisible();
+    await expect(page.getByText("终身会员已生效，换设备登录同样可用。", { exact: true })).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("永久");
+    await expect(page.locator('[data-account-membership-state="success"]')).toContainText("求职雷达");
+    await expect(page.locator("body")).not.toContainText("不提供开通或支付入口");
+    await expect(page.locator("body")).not.toContainText("服务端");
     await expect(page.locator("[data-membership-purchase]")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /开通|支付/ })).toHaveCount(0);
     await expect(page.getByText(sessionUserID, { exact: true })).toHaveCount(0);
@@ -860,7 +926,8 @@ test("paid Library materials never use Account session mocks as purchase, previe
 
   await page.goto("/library/item/paid-math-exam25", { waitUntil: "domcontentloaded" });
   await expect(page.locator('[data-library-purchase-state="unavailable"]')).toBeVisible();
-  await expect(page.locator('[data-library-favorite-state="unavailable"]')).toBeVisible();
+  // 收藏上线前详情页不放占位按钮（#549）。
+  await expect(page.getByText("收藏功能即将上线")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /积分购买|登录后购买/ })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /立即阅读|免费试读/ })).toHaveCount(0);
 

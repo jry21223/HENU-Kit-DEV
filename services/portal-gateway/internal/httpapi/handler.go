@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,10 +25,12 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"henukit.dev/portal-gateway/internal/accountportfolio"
+	"henukit.dev/portal-gateway/internal/campus"
 	"henukit.dev/portal-gateway/internal/career"
 	"henukit.dev/portal-gateway/internal/config"
 	"henukit.dev/portal-gateway/internal/contract"
 	"henukit.dev/portal-gateway/internal/foodposts"
+	"henukit.dev/portal-gateway/internal/henubotmcp"
 	"henukit.dev/portal-gateway/internal/librarydownload"
 	"henukit.dev/portal-gateway/internal/platformcore"
 	"henukit.dev/portal-gateway/internal/practice"
@@ -42,10 +45,15 @@ type Handler struct {
 	quizCraft          *practice.Client
 	portalAPI          *http.Client
 	portalAPIURL       string
+	libraryCompanion   bool
 	libraryDownloads   *librarydownload.Client
 	accountPortfolio   *accountportfolio.Client
+	mcp                *henubotmcp.Client
+	mcpPublicLinks     mcpPublicLinks
 	foodPosts          *foodposts.Client
 	career             *career.Client
+	campus             *campus.Client
+	campusUploadSlots  chan struct{}
 	practiceCommands   *practice.CommandClient
 	quizCraftCatalog   *practice.Client
 	redis              *redis.Client
@@ -112,6 +120,13 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 			return nil, fmt.Errorf("librarydownload.NewClient: %w", err)
 		}
 	}
+	var mcp *henubotmcp.Client
+	if strings.TrimSpace(cfg.HenuBotPortalMCPURL) != "" && strings.TrimSpace(cfg.HenuBotPortalMCPSecret) != "" {
+		mcp, err = henubotmcp.NewClient(cfg.HenuBotPortalMCPURL, cfg.HenuBotPortalMCPSecret)
+		if err != nil {
+			return nil, fmt.Errorf("henubotmcp.NewClient: %w", err)
+		}
+	}
 	var foodPosts *foodposts.Client
 	if strings.TrimSpace(cfg.FoodPostsURL) != "" {
 		foodPosts, err = foodposts.NewClient(
@@ -131,6 +146,17 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		)
 		if err != nil {
 			return nil, fmt.Errorf("career.NewClient: %w", err)
+		}
+	}
+	var campusClient *campus.Client
+	if strings.TrimSpace(cfg.CampusPortalAuth.ClientID) != "" &&
+		strings.TrimSpace(cfg.CampusPortalAuth.KeyID) != "" && len(cfg.CampusPortalAuth.ClientSecret) >= 16 {
+		campusClient, err = campus.NewClient(
+			cfg.PortalAPIURL,
+			cfg.CampusPortalAuth.ClientID, cfg.CampusPortalAuth.ClientSecret, cfg.CampusPortalAuth.KeyID,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("campus.NewClient: %w", err)
 		}
 	}
 	var practiceCommands *practice.CommandClient
@@ -184,10 +210,15 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		quizCraft:          quizCraft,
 		portalAPI:          &http.Client{Timeout: 10 * time.Second},
 		portalAPIURL:       cfg.PortalAPIURL,
+		libraryCompanion:   cfg.LibraryCompanionEnabled,
 		libraryDownloads:   libraryDownloads,
 		accountPortfolio:   portfolio,
+		mcp:                mcp,
+		mcpPublicLinks:     mcpPublicLinks{LibraryURL: cfg.LibraryMCPPublicURL, KBURL: cfg.KBMCPPublicURL},
 		foodPosts:          foodPosts,
 		career:             careerClient,
+		campus:             campusClient,
+		campusUploadSlots:  make(chan struct{}, 1),
 		practiceCommands:   practiceCommands,
 		quizCraftCatalog:   quizCraftCatalog,
 		redis:              rdb,
@@ -212,6 +243,14 @@ func (h *Handler) Router() chi.Router {
 	r.Get("/api/v1/auth/callback", h.callback)
 	r.Get("/api/v1/session", h.getSession)
 	r.Post("/api/v1/session/logout", h.logout)
+	for _, action := range []string{"authorize", "status", "unlink"} {
+		r.Post("/api/v1/account/qq-binding/"+action, h.qqBinding)
+	}
+	r.Get("/api/v1/account/mcp", h.mcpAccess)
+	r.Post("/api/v1/account/mcp/campus-account/bind", h.mcpCommand(henubotmcp.CampusBindPath))
+	r.Post("/api/v1/account/mcp/campus-account/unbind", h.mcpCommand(mcpUnbindPath))
+	r.Post("/api/v1/account/mcp/tokens", h.mcpCommand(mcpTokensPath))
+	r.Post("/api/v1/account/mcp/tokens/{token_id}/revoke", h.mcpCommand(mcpRevokePath))
 	r.Get("/api/v1/account/summary", h.accountSummary)
 	r.Get("/api/v1/account/points", h.accountPoints)
 	r.Get("/api/v1/account/membership", h.accountMembership)
@@ -259,7 +298,22 @@ func (h *Handler) Router() chi.Router {
 	// The complete owner snapshot shadows Portal API's legacy mock catalog. It
 	// carries no browser filters so the global facts remain filter-independent.
 	r.Get("/api/v1/library/materials", h.libraryCatalog)
+	r.Get("/api/v1/library/material-counts", h.libraryMaterialCounts)
 	r.Get("/api/v1/library/materials/{material_id}", h.libraryMaterial)
+	r.Get("/api/v1/library/leaderboard", h.libraryLeaderboard)
+	r.Route("/api/v1/library/submissions", func(sub chi.Router) {
+		sub.Get("/companion", h.libraryCompanionPage)
+		sub.Post("/upload-intents", h.createLibrarySubmissionUploadIntent)
+		sub.Get("/mine", h.listMyLibrarySubmissions)
+		sub.Post("/{id}/finalize", h.finalizeLibrarySubmission)
+		sub.Post("/{id}/withdraw", h.withdrawLibrarySubmission)
+		sub.HandleFunc("/*", h.libraryNotFound)
+		sub.HandleFunc("/", h.libraryNotFound)
+	})
+	// Internal GHA ingestion/callback routes are handled directly by Nginx -> Library
+	// and must never fall through to portal-api.
+	r.HandleFunc("/api/v1/library/internal", h.libraryNotFound)
+	r.HandleFunc("/api/v1/library/internal/*", h.libraryNotFound)
 
 	// Product data — proxy to portal-api (public, no auth required)
 	r.Get("/api/v1/library/*", h.proxyToPortalAPI)
@@ -268,6 +322,8 @@ func (h *Handler) Router() chi.Router {
 	// credentials and never fall back to the Portal API proxy. The exact routes
 	// are registered before the wildcard, and /posts/mine before /posts/{post_id}.
 	r.Post("/api/v1/food/posts", h.createFoodPost)
+	r.Put("/api/v1/food/posts/{post_id}", h.updateFoodPost)
+	r.Get("/api/v1/food/posts/{post_id}/edit", h.authorFoodPost)
 	r.Get("/api/v1/food/posts", h.listFoodPosts)
 	r.Get("/api/v1/food/posts/mine", h.myFoodPosts)
 	r.Get("/api/v1/food/posts/{post_id}", h.foodPostDetail)
@@ -299,6 +355,16 @@ func (h *Handler) Router() chi.Router {
 	r.Get("/api/v1/practice/lists/{list_id}", h.practiceLegacyGone)
 	r.Get("/api/v1/practice/leaderboard", h.practiceLegacyGone)
 	r.Get("/api/v1/practice/*", h.proxyToPortalAPI)
+	// Exact authenticated Campus workflow & private Contact Book routes shadow the public GET wildcard.
+	r.Get("/api/v1/campus/contact-book", h.campusGetContactBook)
+	r.Put("/api/v1/campus/contact-book", h.campusPutContactBook)
+	r.Post("/api/v1/campus/items", h.campusCreateItem)
+	r.Get("/api/v1/campus/items/{id}/images/{position}", h.proxyToPortalAPI)
+	r.Post("/api/v1/campus/items/{id}/messages", h.campusCreateMessage)
+	r.Get("/api/v1/campus/items/{id}/exchanges", h.campusListExchanges)
+	r.Post("/api/v1/campus/items/{id}/exchanges", h.campusRequestExchange)
+	r.Post("/api/v1/campus/items/{id}/exchanges/{exchange_id}/respond", h.campusRespondExchange)
+	r.Post("/api/v1/campus/items/{id}/complete", h.campusCompleteItem)
 	r.Get("/api/v1/campus/*", h.proxyToPortalAPI)
 	r.Get("/api/v1/notices", h.proxyToPortalAPI)
 
@@ -306,19 +372,20 @@ func (h *Handler) Router() chi.Router {
 }
 
 type browserLibraryMaterial struct {
-	ID                string     `json:"id"`
-	Type              string     `json:"type"`
-	Subject           string     `json:"subject"`
-	Title             string     `json:"title"`
-	Author            string     `json:"author"`
-	Intro             string     `json:"intro"`
-	TOC               []string   `json:"toc"`
-	Pages             [][]string `json:"pages"`
-	Price             int64      `json:"price"`
-	PreviewPages      int64      `json:"previewPages"`
-	Downloads         int64      `json:"downloads"`
-	DownloadAvailable bool       `json:"downloadAvailable"`
-	FileSize          int64      `json:"fileSize"`
+	ID                string                               `json:"id"`
+	Type              string                               `json:"type"`
+	Subject           string                               `json:"subject"`
+	Title             string                               `json:"title"`
+	Author            string                               `json:"author"`
+	Intro             string                               `json:"intro"`
+	TOC               []string                             `json:"toc"`
+	Pages             [][]string                           `json:"pages"`
+	Price             int64                                `json:"price"`
+	PreviewPages      int64                                `json:"previewPages"`
+	Downloads         int64                                `json:"downloads"`
+	DownloadAvailable bool                                 `json:"downloadAvailable"`
+	FileSize          int64                                `json:"fileSize"`
+	Attribution       *librarydownload.MaterialAttribution `json:"attribution,omitempty"`
 }
 
 func (h *Handler) libraryCatalog(w http.ResponseWriter, r *http.Request) {
@@ -360,6 +427,37 @@ func (h *Handler) libraryCatalog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// libraryMaterialCounts serves the home page's per-type totals (#555) without
+// the catalog. Like the catalog it takes no browser filter and fails closed.
+func (h *Handler) libraryMaterialCounts(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.RawQuery != "" {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "资料库筛选请在页面内完成。")
+		return
+	}
+	if h.libraryDownloads == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "LIBRARY_TEMPORARILY_UNAVAILABLE", "资料库暂时无法加载，请稍后重试。")
+		return
+	}
+	counts, err := h.libraryDownloads.TypeCounts(r.Context(), requestIDOf(w, r))
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "LIBRARY_TEMPORARILY_UNAVAILABLE", "资料库暂时无法加载，请稍后重试。")
+		return
+	}
+	releaseID := any(nil)
+	if counts.ReleaseID != nil {
+		releaseID = *counts.ReleaseID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"counts": map[string]any{
+			"releaseId": releaseID, "materialCount": counts.MaterialCount,
+			"byType": counts.ByType,
+			"asOf":   counts.AsOf.UTC().Format(time.RFC3339),
+		},
+		"request_id": requestIDOf(w, r),
+	})
+}
+
 func (h *Handler) libraryMaterial(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.RawQuery != "" {
@@ -386,11 +484,18 @@ func (h *Handler) libraryMaterial(w http.ResponseWriter, r *http.Request) {
 }
 
 func toBrowserLibraryMaterial(material librarydownload.PublicMaterial) browserLibraryMaterial {
+	var attribution *librarydownload.MaterialAttribution
+	if material.Attribution != nil && !material.Attribution.Empty() {
+		attribution = &librarydownload.MaterialAttribution{
+			Authors:    slices.Clone(material.Attribution.Authors),
+			Collectors: slices.Clone(material.Attribution.Collectors),
+		}
+	}
 	return browserLibraryMaterial{
 		ID: material.ID, Type: material.Type, Subject: material.Subject, Title: material.Title,
 		Author: "资料库收录", Intro: "", TOC: []string{}, Pages: [][]string{}, Price: 0,
 		PreviewPages: 0, Downloads: material.Downloads, DownloadAvailable: material.DownloadAvailable,
-		FileSize: material.FileSize,
+		FileSize: material.FileSize, Attribution: attribution,
 	}
 }
 
@@ -573,7 +678,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	encoded, err := h.sessionCodec.Encode(session.Value{
-		UserID: result.UserID, DisplayName: result.DisplayName,
+		ActiveVerified: h.libraryCompanion && result.ActiveVerified,
+		UserID:         result.UserID, DisplayName: result.DisplayName,
 		ExchangeToken: result.SessionExchangeToken, ExpiresAt: result.ExpiresAt,
 	})
 	if err != nil {
@@ -941,7 +1047,7 @@ func (h *Handler) writePracticeCommandFailure(w http.ResponseWriter, r *http.Req
 	case errors.Is(err, practice.ErrPracticeCommandBadRequest):
 		writeJSON(w, http.StatusBadRequest, contract.ErrorEnvelope{Error: "practice_command_invalid", Message: "请求内容不完整，请检查后重试", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandForbidden):
-		writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "practice_session_forbidden", Message: "暂无练习权限，请联系管理员", RequestID: requestIDOf(w, r)})
+		writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "practice_session_forbidden", Message: "暂无练习权限。如有疑问，请到账户中心提交工单。", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandNotFound):
 		writeJSON(w, http.StatusNotFound, contract.ErrorEnvelope{Error: "practice_session_not_found", Message: "练习记录不存在，请刷新后重试", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandConflict):
@@ -999,6 +1105,21 @@ func readGatewayPracticeCommandBody(r *http.Request) ([]byte, error) {
 	return raw, nil
 }
 
+// practiceSelfServiceReadActor authenticates reads of the user's own learning
+// data under ADR-0052. The actor is never selected by browser headers, query
+// parameters, or the anonymous Practice cookie. Core still verifies the actor
+// bound to the independent read credential before accessing owner data.
+func (h *Handler) practiceSelfServiceReadActor(r *http.Request) (string, error) {
+	value, err := h.readSession(r)
+	if err != nil {
+		return "", err
+	}
+	if !practice.ValidUUID(value.UserID) || strings.TrimSpace(value.UserID) != value.UserID || value.UserID == "00000000-0000-0000-0000-000000000000" {
+		return "", errors.New("invalid Portal Session actor")
+	}
+	return value.UserID, nil
+}
+
 // personalPracticeStats returns only the signed-in user's Core-derived
 // statistics. It intentionally has no mock or Portal API success fallback.
 func (h *Handler) personalPracticeStats(w http.ResponseWriter, r *http.Request) {
@@ -1007,16 +1128,12 @@ func (h *Handler) personalPracticeStats(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, http.StatusServiceUnavailable, "practice statistics are not enabled", "学习统计暂时不可用，请稍后再试")
 		return
 	}
-	value, err := h.readSession(r)
+	actorUserID, err := h.practiceSelfServiceReadActor(r)
 	if err != nil {
 		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
 		return
 	}
-	if err := h.platform.CheckPermission(r.Context(), value.ExchangeToken, practice.CatalogReadPermission); err != nil {
-		h.writePracticeReadPermissionError(w, r, err)
-		return
-	}
-	stats, err := h.quizCraft.PersonalStats(r.Context(), value.UserID, requestIDOf(w, r))
+	stats, err := h.quizCraft.PersonalStats(r.Context(), actorUserID, requestIDOf(w, r))
 	if err != nil {
 		switch {
 		case errors.Is(err, practice.ErrStatsUnauthorized):
@@ -1049,7 +1166,7 @@ func (h *Handler) personalPracticeStats(w http.ResponseWriter, r *http.Request) 
 func (h *Handler) practiceLegacyGone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNotFound, contract.ErrorEnvelope{
 		Error:     "not found",
-		Message:   "练习目录与排行榜已迁移到新数据源，请刷新页面或升级客户端。",
+		Message:   "页面版本已过期，请刷新页面后重试。",
 		RequestID: requestIDOf(w, r),
 	})
 }
@@ -1082,25 +1199,21 @@ func (h *Handler) getPracticeFeedbackStatus(w http.ResponseWriter, r *http.Reque
 }
 
 // favoritesRead runs the shared actor-bound favorites read skeleton: private
-// response headers, service gate, session, permission, then the typed read
-// and JSON write. It mirrors personalPracticeStats/getPracticeFeedbackStatus
-// but stays scoped to favorites so the main-line handlers remain untouched.
+// response headers, service gate, verified Portal Session actor, then the typed
+// owner read. ADR-0052 uses the same self-service policy as favorite writes;
+// this is not an operator RBAC read.
 func (h *Handler) favoritesRead(w http.ResponseWriter, r *http.Request, read func(userID, requestID string) (any, error)) {
 	setPrivateResponseHeaders(w)
 	if h.quizCraft == nil {
 		writeError(w, r, http.StatusServiceUnavailable, "practice favorites are not enabled", "收藏暂时不可用，请稍后再试")
 		return
 	}
-	value, err := h.readSession(r)
+	actorUserID, err := h.practiceSelfServiceReadActor(r)
 	if err != nil {
 		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
 		return
 	}
-	if err := h.platform.CheckPermission(r.Context(), value.ExchangeToken, practice.CatalogReadPermission); err != nil {
-		h.writePracticeReadPermissionError(w, r, err)
-		return
-	}
-	envelope, err := read(value.UserID, requestIDOf(w, r))
+	envelope, err := read(actorUserID, requestIDOf(w, r))
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "practice favorites are temporarily unavailable", "收藏暂时不可用，请稍后再试")
 		return
@@ -1153,13 +1266,13 @@ func (h *Handler) favoritesCommand(w http.ResponseWriter, r *http.Request, succe
 }
 
 // writePracticeReadPermissionError maps Platform Core permission outcomes for
-// actor-bound practice reads (stats, feedback status, favorites).
+// feedback-status permission checks. Self-service stats/favorites use ADR-0052.
 func (h *Handler) writePracticeReadPermissionError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, platformcore.ErrUnauthorized):
 		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
 	case errors.Is(err, platformcore.ErrForbidden):
-		writeError(w, r, http.StatusForbidden, "practice access denied", "暂无练习权限，请联系管理员")
+		writeError(w, r, http.StatusForbidden, "practice access denied", "暂无练习权限。如有疑问，请到账户中心提交工单。")
 	default:
 		writeError(w, r, http.StatusServiceUnavailable, "practice authorization is temporarily unavailable", "服务暂时不可用，请稍后再来")
 	}
@@ -1172,6 +1285,14 @@ func (h *Handler) writePracticeReadPermissionError(w http.ResponseWriter, r *htt
 // missing session is a 401, never an anonymous downgrade. The browser body is
 // re-signed byte-for-byte with the independent create credential.
 func (h *Handler) createFoodPost(w http.ResponseWriter, r *http.Request) {
+	h.saveFoodPost(w, r, false)
+}
+
+func (h *Handler) updateFoodPost(w http.ResponseWriter, r *http.Request) {
+	h.saveFoodPost(w, r, true)
+}
+
+func (h *Handler) saveFoodPost(w http.ResponseWriter, r *http.Request, update bool) {
 	setPrivateResponseHeaders(w)
 	value, err := h.readSession(r)
 	if err != nil {
@@ -1179,7 +1300,7 @@ func (h *Handler) createFoodPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.foodPosts == nil {
-		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", "投稿服务暂时不可用，请稍后再试")
+		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", foodPostCreateUnavailable)
 		return
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
@@ -1196,9 +1317,14 @@ func (h *Handler) createFoodPost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "food_post_invalid", "请求内容不完整，请检查后重试")
 		return
 	}
-	data, err := h.foodPosts.CreatePost(r.Context(), value.UserID, value.DisplayName, requestIDOf(w, r), idempotencyKey, raw)
+	var data json.RawMessage
+	if update {
+		data, err = h.foodPosts.UpdatePost(r.Context(), chi.URLParam(r, "post_id"), value.UserID, value.DisplayName, requestIDOf(w, r), idempotencyKey, raw)
+	} else {
+		data, err = h.foodPosts.CreatePost(r.Context(), value.UserID, value.DisplayName, requestIDOf(w, r), idempotencyKey, raw)
+	}
 	if err != nil {
-		h.writeFoodPostsFailure(w, r, err)
+		h.writeFoodPostsFailure(w, r, err, foodPostCreateUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1224,6 +1350,18 @@ func (h *Handler) myFoodPosts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) authorFoodPost(w http.ResponseWriter, r *http.Request) {
+	setPrivateResponseHeaders(w)
+	value, err := h.readSession(r)
+	if err != nil {
+		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
+		return
+	}
+	h.foodPostsRead(w, r, func(ctx context.Context, requestID string) (json.RawMessage, error) {
+		return h.foodPosts.AuthorPost(ctx, chi.URLParam(r, "post_id"), value.UserID, requestID)
+	})
+}
+
 func (h *Handler) foodPostDetail(w http.ResponseWriter, r *http.Request) {
 	h.foodPostsRead(w, r, func(ctx context.Context, requestID string) (json.RawMessage, error) {
 		return h.foodPosts.Post(ctx, requestID, chi.URLParam(r, "post_id"))
@@ -1234,12 +1372,12 @@ func (h *Handler) foodPostDetail(w http.ResponseWriter, r *http.Request) {
 // and error body pass through unchanged, like every other Food Post read.
 func (h *Handler) foodPostImage(w http.ResponseWriter, r *http.Request) {
 	if h.foodPosts == nil {
-		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", "投稿服务暂时不可用，请稍后再试")
+		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", foodPostsReadUnavailable)
 		return
 	}
-	image, err := h.foodPosts.PostImage(r.Context(), requestIDOf(w, r), chi.URLParam(r, "post_id"), chi.URLParam(r, "position"))
+	image, err := h.foodPosts.PostImage(r.Context(), requestIDOf(w, r), chi.URLParam(r, "post_id"), chi.URLParam(r, "position"), r.URL.RawQuery)
 	if err != nil {
-		h.writeFoodPostsFailure(w, r, err)
+		h.writeFoodPostsFailure(w, r, err, foodPostsReadUnavailable)
 		return
 	}
 	if image.ContentType != "" {
@@ -1265,12 +1403,12 @@ func (h *Handler) foodVenues(w http.ResponseWriter, r *http.Request) {
 // an honest 503 and a Food failure is never replaced by the legacy wildcard.
 func (h *Handler) foodPostsRead(w http.ResponseWriter, r *http.Request, read func(ctx context.Context, requestID string) (json.RawMessage, error)) {
 	if h.foodPosts == nil {
-		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", "投稿服务暂时不可用，请稍后再试")
+		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", foodPostsReadUnavailable)
 		return
 	}
 	data, err := read(r.Context(), requestIDOf(w, r))
 	if err != nil {
-		h.writeFoodPostsFailure(w, r, err)
+		h.writeFoodPostsFailure(w, r, err, foodPostsReadUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1278,9 +1416,16 @@ func (h *Handler) foodPostsRead(w http.ResponseWriter, r *http.Request, read fun
 	_, _ = w.Write(data)
 }
 
+// Reads and creates hold separate Food credentials, so each names the service
+// the user was actually using when it is not configured.
+const (
+	foodPostsReadUnavailable  = "美食榜暂时不可用，请稍后再试"
+	foodPostCreateUnavailable = "投稿服务暂时不可用，请稍后再试"
+)
+
 // writeFoodPostsFailure forwards a Food non-2xx verbatim and otherwise writes
 // an honest Gateway error. It never falls back to the Portal API proxy.
-func (h *Handler) writeFoodPostsFailure(w http.ResponseWriter, r *http.Request, err error) {
+func (h *Handler) writeFoodPostsFailure(w http.ResponseWriter, r *http.Request, err error, unavailable string) {
 	var upstream *foodposts.UpstreamError
 	switch {
 	case errors.As(err, &upstream):
@@ -1292,7 +1437,7 @@ func (h *Handler) writeFoodPostsFailure(w http.ResponseWriter, r *http.Request, 
 		w.WriteHeader(upstream.StatusCode)
 		_, _ = w.Write(upstream.Body)
 	case errors.Is(err, foodposts.ErrUnconfigured):
-		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", "投稿服务暂时不可用，请稍后再试")
+		writeError(w, r, http.StatusServiceUnavailable, "food_posts_unavailable", unavailable)
 	case errors.Is(err, foodposts.ErrBadRequest):
 		writeError(w, r, http.StatusBadRequest, "food_post_invalid", "请求内容不完整，请检查后重试")
 	default:
@@ -1487,7 +1632,7 @@ func (h *Handler) requireLifetime(w http.ResponseWriter, r *http.Request, actorU
 	if err != nil {
 		if errors.Is(err, accountportfolio.ErrUnauthorized) || errors.Is(err, accountportfolio.ErrNotFound) {
 			// No valid membership for this actor: not a Lifetime member.
-			writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "lifetime_required", Message: "求职雷达需要 Lifetime VIP 会员", RequestID: requestIDOf(w, r)})
+			writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "lifetime_required", Message: "求职雷达需要终身会员，开通后即可使用", RequestID: requestIDOf(w, r)})
 			return false
 		}
 		writeJSON(w, http.StatusServiceUnavailable, contract.ErrorEnvelope{Error: "membership_unavailable", Message: "会员服务暂时不可用，请稍后再试", RequestID: requestIDOf(w, r)})
@@ -1503,7 +1648,7 @@ func (h *Handler) requireLifetime(w http.ResponseWriter, r *http.Request, actorU
 		return false
 	}
 	if !membership.Lifetime {
-		writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "lifetime_required", Message: "求职雷达需要 Lifetime VIP 会员", RequestID: requestIDOf(w, r)})
+		writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "lifetime_required", Message: "求职雷达需要终身会员，开通后即可使用", RequestID: requestIDOf(w, r)})
 		return false
 	}
 	return true
@@ -1551,7 +1696,7 @@ func readFoodPostBody(r *http.Request) ([]byte, error) {
 // --- Proxy to portal-api ---
 
 func (h *Handler) proxyToPortalAPI(w http.ResponseWriter, r *http.Request) {
-	targetURL := h.portalAPIURL + r.URL.Path
+	targetURL := h.portalAPIURL + r.URL.EscapedPath()
 	if r.URL.RawQuery != "" {
 		targetURL += "?" + r.URL.RawQuery
 	}
@@ -1562,7 +1707,7 @@ func (h *Handler) proxyToPortalAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("X-Request-Id", w.Header().Get("X-Request-Id"))
-	// Let a cached food photo revalidate instead of transferring the bytes again.
+	// Forward conditional reads for cached images.
 	if match := r.Header.Get("If-None-Match"); match != "" {
 		req.Header.Set("If-None-Match", match)
 	}
@@ -1574,16 +1719,13 @@ func (h *Handler) proxyToPortalAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	// Most Portal API routes answer JSON, but food photos come back as image
-	// bytes; forwarding them as application/json would stop a browser rendering
-	// them. Carry the upstream content type, and the headers that let a photo be
-	// cached and revalidated, rather than assuming a single shape.
 	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "application/json"
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	} else if resp.StatusCode != http.StatusNotModified {
+		w.Header().Set("Content-Type", "application/json")
 	}
-	w.Header().Set("Content-Type", contentType)
-	for _, header := range []string{"Cache-Control", "ETag", "Content-Disposition", "X-Content-Type-Options"} {
+	for _, header := range []string{"Cache-Control", "ETag", "Content-Disposition", "X-Content-Type-Options", "Content-Security-Policy"} {
 		if value := resp.Header.Get(header); value != "" {
 			w.Header().Set(header, value)
 		}

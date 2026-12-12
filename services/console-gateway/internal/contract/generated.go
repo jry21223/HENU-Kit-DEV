@@ -10,6 +10,7 @@ const (
 	SessionRoute                        = "/api/v1/session"
 	OverviewRoute                       = "/api/v1/overview"
 	OperationsRoute                     = "/api/v1/operations"
+	AccountSearchRoute                  = "/api/v1/operations/accounts/search"
 	RevokeSessionRoute                  = "/api/v1/operations/sessions/{session_id}/revocations"
 	UpdateAccessRoute                   = "/api/v1/operations/users/{user_id}/access-updates"
 	OperationStatusRoute                = "/api/v1/operations/results/{operation}"
@@ -20,17 +21,22 @@ const (
 	NoticeReviewRoute                   = "/api/v1/notices/versions/{version_id}/reviews"
 	NoticeDistributionRoute             = "/api/v1/notices/versions/{version_id}/distributions"
 	NoticeOperationRoute                = "/api/v1/notices/operations/{operation}"
+	LibraryReadinessRoute               = "/api/v1/library/readiness"
 	LibraryWorkspaceRoute               = "/api/v1/library"
 	LibraryCommandRoute                 = "/api/v1/library/commands"
 	LibraryOperationRoute               = "/api/v1/library/operations/{operation}"
+	FoodFactsRoute                      = "/api/v1/food/facts"
 	FoodWorkspaceRoute                  = "/api/v1/food"
 	FoodCommandRoute                    = "/api/v1/food/commands"
 	FoodOperationRoute                  = "/api/v1/food/operations/{operation}"
+	FoodOperationOutcomeRoute           = "/api/v1/food/operations/{operation}/outcome"
 	AccountMembershipRoute              = "/api/v1/account/memberships/{user_id}"
 	SearchAccountMembershipsRoute       = "/api/v1/account/memberships/search"
 	AccountMembershipGrantsRoute        = "/api/v1/account/memberships/{user_id}/grants"
 	AccountMembershipRevocationsRoute   = "/api/v1/account/memberships/{user_id}/revocations"
 	AccountPointAdjustmentsRoute        = "/api/v1/account/points/adjustments"
+	AccountOperationRoute               = "/api/v1/account/operations/{operation}/{idempotency_key}"
+	AccountTicketFactsRoute             = "/api/v1/account/tickets/facts"
 	AccountTicketsRoute                 = "/api/v1/account/tickets"
 	AccountTicketRoute                  = "/api/v1/account/tickets/{ticket_id}"
 	AccountTicketRepliesRoute           = "/api/v1/account/tickets/{ticket_id}/replies"
@@ -39,7 +45,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "f2ee851d04c317355fc0a9f2cecb535552031ae936fbb3d881d8e9cec00eceba"
+	SourceSHA256                        = "2be12229a7c0b411c9364b1df7b1488cb9cf688b9c68defd13d5db33f2efe0db"
 )
 
 type ConsoleAccessContext struct {
@@ -64,6 +70,14 @@ type ConsoleAccountMembership struct {
 
 type ConsoleAccountMembershipEnvelope struct {
 	Membership ConsoleAccountMembership `json:"membership"`
+}
+
+type ConsoleAccountOperationKind string
+
+type ConsoleAccountOperationResult struct {
+	Operation ConsoleAccountOperationKind `json:"operation"`
+	Result    *any                        `json:"result,omitempty"`
+	Status    string                      `json:"status"`
 }
 
 type ConsoleAccountPointAdjustmentResult struct {
@@ -102,6 +116,19 @@ type ConsoleAccountTicketEvent struct {
 	ToStatus   string    `json:"to_status"`
 }
 
+type ConsoleAccountTicketFacts struct {
+	AsOf   time.Time `json:"as_of"`
+	Counts struct {
+		InProgress int64 `json:"in_progress"`
+		Open       int64 `json:"open"`
+		Resolved   int64 `json:"resolved"`
+		Unresolved int64 `json:"unresolved"`
+	} `json:"counts"`
+	Scope  string                  `json:"scope"`
+	Stale  bool                    `json:"stale"`
+	Window ConsoleTicketFactWindow `json:"window"`
+}
+
 type ConsoleAccountTicketMessage struct {
 	AuthorKind string    `json:"author_kind"`
 	Body       string    `json:"body"`
@@ -111,6 +138,100 @@ type ConsoleAccountTicketMessage struct {
 
 type ConsoleAccountTicketQueue struct {
 	Tickets []ConsoleAccountTicket `json:"tickets"`
+}
+
+type ConsoleLibraryContributionSeason struct {
+	ClaimGuidance string                                 `json:"claim_guidance"`
+	CreatedAt     time.Time                              `json:"created_at"`
+	EndsAt        time.Time                              `json:"ends_at"`
+	ID            string                                 `json:"id"`
+	Name          string                                 `json:"name"`
+	PrizeSummary  string                                 `json:"prize_summary"`
+	Slug          string                                 `json:"slug"`
+	StartsAt      time.Time                              `json:"starts_at"`
+	Status        ConsoleLibraryContributionSeasonStatus `json:"status"`
+	UpdatedAt     time.Time                              `json:"updated_at"`
+	Version       int64                                  `json:"version"`
+}
+
+type ConsoleLibraryContributionSeasonList struct {
+	Seasons []ConsoleLibraryContributionSeason `json:"seasons"`
+}
+
+type ConsoleLibraryContributionSeasonStatus string
+
+type ConsoleLibrarySubmission struct {
+	AttributionMode     LibrarySubmissionAttributionMode `json:"attribution_mode"`
+	AttributionRole     LibrarySubmissionAttributionRole `json:"attribution_role"`
+	ByteSize            int64                            `json:"byte_size"`
+	College             *string                          `json:"college,omitempty"`
+	ContentType         string                           `json:"content_type"`
+	CopyrightConfirmed  bool                             `json:"copyright_confirmed"`
+	CreatedAt           time.Time                        `json:"created_at"`
+	GithubBranch        *any                             `json:"github_branch,omitempty"`
+	GithubPrNumber      *any                             `json:"github_pr_number,omitempty"`
+	GithubPrUrl         *any                             `json:"github_pr_url,omitempty"`
+	ID                  string                           `json:"id"`
+	LicenseStatus       LibrarySubmissionLicenseStatus   `json:"license_status"`
+	MaterialType        LibraryCanonicalMaterialType     `json:"material_type"`
+	NoPiiConfirmed      bool                             `json:"no_pii_confirmed"`
+	OriginalFilename    string                           `json:"original_filename"`
+	OssObjectKey        string                           `json:"oss_object_key"`
+	PrError             *any                             `json:"pr_error,omitempty"`
+	ProposedFilename    string                           `json:"proposed_filename"`
+	PublicDisplayName   string                           `json:"public_display_name"`
+	PublishedAt         *any                             `json:"published_at,omitempty"`
+	PublishedMaterialID *any                             `json:"published_material_id,omitempty"`
+	PublishedReleaseID  *any                             `json:"published_release_id,omitempty"`
+	ReviewNote          *any                             `json:"review_note,omitempty"`
+	ReviewStatus        *any                             `json:"review_status,omitempty"`
+	ReviewedAt          *any                             `json:"reviewed_at,omitempty"`
+	ReviewerUserID      *any                             `json:"reviewer_user_id,omitempty"`
+	SeasonID            *any                             `json:"season_id,omitempty"`
+	Sha256              string                           `json:"sha256"`
+	SourceNote          string                           `json:"source_note"`
+	SourceType          LibrarySubmissionSourceType      `json:"source_type"`
+	Status              LibrarySubmissionStatus          `json:"status"`
+	Subject             string                           `json:"subject"`
+	SubmitterUserID     string                           `json:"submitter_user_id"`
+	Title               string                           `json:"title"`
+	UpdatedAt           time.Time                        `json:"updated_at"`
+	Version             int64                            `json:"version"`
+	Year                *string                          `json:"year,omitempty"`
+}
+
+type ConsoleLibrarySubmissionApproveRequest struct {
+	College          *string                         `json:"college,omitempty"`
+	LicenseStatus    *LibrarySubmissionLicenseStatus `json:"license_status,omitempty"`
+	MaterialType     *LibraryCanonicalMaterialType   `json:"material_type,omitempty"`
+	ProposedFilename *string                         `json:"proposed_filename,omitempty"`
+	ReviewNote       *string                         `json:"review_note,omitempty"`
+	ReviewStatus     *LibrarySubmissionReviewStatus  `json:"review_status,omitempty"`
+	SourceNote       *string                         `json:"source_note,omitempty"`
+	SourceType       *LibrarySubmissionSourceType    `json:"source_type,omitempty"`
+	Subject          *string                         `json:"subject,omitempty"`
+	Title            *string                         `json:"title,omitempty"`
+	Version          int64                           `json:"version"`
+	Year             *string                         `json:"year,omitempty"`
+}
+
+type ConsoleLibrarySubmissionDownloadGrant struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Location  string    `json:"location"`
+	Method    string    `json:"method"`
+}
+
+type ConsoleLibrarySubmissionList struct {
+	Submissions []ConsoleLibrarySubmission `json:"submissions"`
+}
+
+type ConsoleLibrarySubmissionRejectRequest struct {
+	ReviewNote string `json:"review_note"`
+	Version    int64  `json:"version"`
+}
+
+type ConsoleLibrarySubmissionRetryPRRequest struct {
+	Version int64 `json:"version"`
 }
 
 type ConsoleLookedUpAccount struct {
@@ -228,6 +349,26 @@ type ConsoleSession struct {
 	} `json:"user"`
 }
 
+type ConsoleTicketFactReference struct {
+	ID        string    `json:"id"`
+	Reference string    `json:"reference"`
+	Status    string    `json:"status"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Version   int64     `json:"version"`
+}
+
+type ConsoleTicketFactWindow struct {
+	Filter       ConsoleTicketFactsFilter     `json:"filter"`
+	HasMore      bool                         `json:"has_more"`
+	Items        []ConsoleTicketFactReference `json:"items"`
+	Limit        int64                        `json:"limit"`
+	MatchedTotal int64                        `json:"matched_total"`
+	Returned     int64                        `json:"returned"`
+}
+
+type ConsoleTicketFactsFilter string
+
 type ConsoleTicketTransitionRequest struct {
 	ExpectedVersion int64  `json:"expected_version"`
 	Status          string `json:"status"`
@@ -281,6 +422,16 @@ type CourseUpdateCommand struct {
 	Kind            string                `json:"kind"`
 	Payload         CourseMutationPayload `json:"payload"`
 	ResourceID      string                `json:"resource_id"`
+}
+
+type CreateConsoleLibraryContributionSeasonRequest struct {
+	ClaimGuidance *string                                `json:"claim_guidance,omitempty"`
+	EndsAt        time.Time                              `json:"ends_at"`
+	Name          string                                 `json:"name"`
+	PrizeSummary  *string                                `json:"prize_summary,omitempty"`
+	Slug          string                                 `json:"slug"`
+	StartsAt      time.Time                              `json:"starts_at"`
+	Status        ConsoleLibraryContributionSeasonStatus `json:"status"`
 }
 
 type CreateNoticeSourceRequest struct {
@@ -345,6 +496,46 @@ type FoodCommandPayload struct {
 	VenueName      *string       `json:"venue_name,omitempty"`
 }
 
+type FoodFactReference struct {
+	ID        string    `json:"id"`
+	Status    string    `json:"status"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Version   int64     `json:"version"`
+}
+
+type FoodFactWindow struct {
+	Filter   string              `json:"filter"`
+	HasMore  bool                `json:"has_more"`
+	Items    []FoodFactReference `json:"items"`
+	Limit    int64               `json:"limit"`
+	Returned int64               `json:"returned"`
+}
+
+type FoodFacts struct {
+	AsOf   time.Time `json:"as_of"`
+	Counts struct {
+		OpenAnomalies          int64 `json:"open_anomalies"`
+		PendingSubmissions     int64 `json:"pending_submissions"`
+		PendingTierAdjustments int64 `json:"pending_tier_adjustments"`
+	} `json:"counts"`
+	Scope   string `json:"scope"`
+	Stale   bool   `json:"stale"`
+	Windows struct {
+		Anomalies       FoodFactWindow `json:"anomalies"`
+		Submissions     FoodFactWindow `json:"submissions"`
+		TierAdjustments FoodFactWindow `json:"tier_adjustments"`
+	} `json:"windows"`
+}
+
+type FoodFailedOperation struct {
+	ErrorCode  string          `json:"error_code"`
+	Operation  FoodCommandKind `json:"operation"`
+	ResourceID string          `json:"resource_id"`
+	State      string          `json:"state"`
+}
+
+type FoodOperationOutcome any
+
 type FoodOperationResult struct {
 	Operation  FoodCommandKind `json:"operation"`
 	ResourceID *string         `json:"resource_id,omitempty"`
@@ -404,6 +595,8 @@ type FoodWorkspace struct {
 	TierAdjustments []FoodTierAdjustment `json:"tier_adjustments"`
 }
 
+type LibraryCanonicalMaterialType string
+
 type LibraryCommand any
 
 type LibraryCommandKind string
@@ -452,6 +645,29 @@ type LibraryOperationResult struct {
 	ResourceID *string            `json:"resource_id,omitempty"`
 	State      string             `json:"state"`
 }
+
+type LibraryReadiness struct {
+	Capabilities struct {
+		Commands         bool `json:"commands"`
+		OperationResults bool `json:"operation_results"`
+		Workspace        bool `json:"workspace"`
+	} `json:"capabilities"`
+	CheckedAt  time.Time `json:"checked_at"`
+	Management string    `json:"management"`
+	Reason     string    `json:"reason"`
+}
+
+type LibrarySubmissionAttributionMode string
+
+type LibrarySubmissionAttributionRole string
+
+type LibrarySubmissionLicenseStatus string
+
+type LibrarySubmissionReviewStatus string
+
+type LibrarySubmissionSourceType string
+
+type LibrarySubmissionStatus string
 
 type LibraryWorkspace struct {
 	Corrections   []LibraryCorrection `json:"corrections"`
@@ -574,6 +790,19 @@ type PlatformOperationsAccount struct {
 	Status                string                     `json:"status"`
 }
 
+type PlatformOperationsAccountPage struct {
+	Accounts   []PlatformOperationsAccount `json:"accounts"`
+	NextCursor any                         `json:"next_cursor"`
+	NextPage   any                         `json:"next_page"`
+}
+
+type PlatformOperationsAccountSearchRequest struct {
+	Cursor     *string   `json:"cursor,omitempty"`
+	Page       int64     `json:"page"`
+	Query      string    `json:"query"`
+	SnapshotAt time.Time `json:"snapshot_at"`
+}
+
 type PlatformOperationsAuditEvent struct {
 	ActorUserID        string    `json:"actor_user_id"`
 	CreatedAt          time.Time `json:"created_at"`
@@ -619,6 +848,19 @@ type PlatformOperationsMailStatus struct {
 	RetryDue    int64 `json:"retry_due"`
 }
 
+type PlatformOperationsPageState struct {
+	NextCursor any   `json:"next_cursor"`
+	NextPage   any   `json:"next_page"`
+	Page       int64 `json:"page"`
+}
+
+type PlatformOperationsPagination struct {
+	Accounts   PlatformOperationsPageState `json:"accounts"`
+	Audit      PlatformOperationsPageState `json:"audit"`
+	InboxItems PlatformOperationsPageState `json:"inbox_items"`
+	Sessions   PlatformOperationsPageState `json:"sessions"`
+}
+
 type PlatformOperationsSession struct {
 	ClientID    *string    `json:"client_id,omitempty"`
 	DisplayName *string    `json:"display_name,omitempty"`
@@ -639,6 +881,7 @@ type PlatformOperationsSnapshot struct {
 	GeneratedAt   time.Time                      `json:"generated_at"`
 	InboxItems    []PlatformOperationsInboxItem  `json:"inbox_items"`
 	Mail          PlatformOperationsMailStatus   `json:"mail"`
+	Pagination    PlatformOperationsPagination   `json:"pagination"`
 	Sessions      []PlatformOperationsSession    `json:"sessions"`
 }
 
@@ -667,6 +910,16 @@ type SubmissionReviewCommand struct {
 type SuccessEnvelope struct {
 	Data      any    `json:"data"`
 	RequestID string `json:"request_id"`
+}
+
+type UpdateConsoleLibraryContributionSeasonRequest struct {
+	ClaimGuidance *string                                 `json:"claim_guidance,omitempty"`
+	EndsAt        *time.Time                              `json:"ends_at,omitempty"`
+	Name          *string                                 `json:"name,omitempty"`
+	PrizeSummary  *string                                 `json:"prize_summary,omitempty"`
+	StartsAt      *time.Time                              `json:"starts_at,omitempty"`
+	Status        *ConsoleLibraryContributionSeasonStatus `json:"status,omitempty"`
+	Version       int64                                   `json:"version"`
 }
 
 type UpdatePlatformAccessRequest struct {

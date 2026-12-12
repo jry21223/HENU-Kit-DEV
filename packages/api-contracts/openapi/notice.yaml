@@ -105,6 +105,7 @@ paths:
   /api/v1/operations/{operation}:
     get:
       summary: Resolve a Notice write by idempotency key
+      description: Requires the write permission corresponding to the operation and returns only history owned by X-Actor-User-Id.
       operationId: getNoticeOperation
       parameters:
         - name: operation
@@ -202,10 +203,10 @@ components:
       additionalProperties: false
       required: [channel, audience, expected_revision]
       properties:
-        channel: { type: string, enum: [in_app, email] }
+        channel: { type: string, enum: [in_app, email, qq_group] }
         audience: { $ref: "#/components/schemas/Audience" }
         expected_revision: { type: integer, minimum: 1 }
-      example: { channel: in_app, audience: { kind: all_students }, expected_revision: 2 }
+      example: { channel: qq_group, audience: { kind: all_students }, expected_revision: 3 }
       x-invalid-examples:
         - { channel: sms, audience: { kind: college }, expected_revision: 0 }
     NoticeSource:

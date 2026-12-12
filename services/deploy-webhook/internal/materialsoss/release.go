@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+const maxReviewedMaterials = 1000
+
 type ReleaseRequest struct {
 	ReleaseID     string
 	ReceiptSHA256 string
@@ -281,6 +283,9 @@ func validateCompleteRelease(cfg Config, req ReleaseRequest) ([]validatedRelease
 	}
 	if rec.Version != 1 || rec.ReleaseID != req.ReleaseID || rec.Source.SHA != req.ReleaseID[:40] || rec.Source.Repository != approvedSourceRepository || rec.Source.Ref != "refs/heads/main" {
 		return nil, receipt{}, errors.New("sealed receipt does not match the release identity")
+	}
+	if rec.ReviewedAssets > maxReviewedMaterials {
+		return nil, receipt{}, fmt.Errorf("complete OSS release supports at most %d reviewed materials", maxReviewedMaterials)
 	}
 	manifestBytes, err := readFixed(releaseDir, "manifest.json")
 	if err != nil {

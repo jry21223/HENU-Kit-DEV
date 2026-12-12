@@ -8,6 +8,9 @@ import (
 )
 
 type Config struct {
+	QuizcraftManagementEnabled  bool
+	QuizcraftAPIURL             string
+	QuizcraftCredentials        SummaryCredentials
 	ListenAddr                  string
 	PlatformCoreURL             string
 	PlatformAuthorize           string
@@ -27,6 +30,10 @@ type Config struct {
 	FoodCredentials             SummaryCredentials
 	AccountPortfolioAPIURL      string
 	AccountPortfolioCredentials SummaryCredentials
+	CareerAPIURL                string
+	CareerCredentials           SummaryCredentials
+	CampusAPIURL                string
+	CampusCredentials           SummaryCredentials
 }
 
 type SummaryCredentials struct{ ClientID, ClientSecret, KeyID string }
@@ -53,6 +60,12 @@ func FromEnv() (Config, error) {
 		LibraryAPIURL: strings.TrimRight(os.Getenv("LIBRARY_API_URL"), "/"), LibraryCredentials: summaryCredentials("LIBRARY"),
 		FoodAPIURL: strings.TrimRight(os.Getenv("FOOD_API_URL"), "/"), FoodCredentials: summaryCredentials("FOOD"),
 		AccountPortfolioAPIURL: strings.TrimRight(os.Getenv("ACCOUNT_PORTFOLIO_API_URL"), "/"), AccountPortfolioCredentials: accountPortfolioConsoleCredentials(),
+		CareerAPIURL: strings.TrimRight(os.Getenv("CAREER_API_URL"), "/"), CareerCredentials: SummaryCredentials{
+			ClientID: os.Getenv("CAREER_CONSOLE_CLIENT_ID"), ClientSecret: os.Getenv("CAREER_CONSOLE_SECRET"), KeyID: os.Getenv("CAREER_CONSOLE_KEY_ID"),
+		},
+		CampusAPIURL: strings.TrimRight(os.Getenv("CAMPUS_API_URL"), "/"), CampusCredentials: SummaryCredentials{
+			ClientID: os.Getenv("CAMPUS_CONSOLE_CLIENT_ID"), ClientSecret: os.Getenv("CAMPUS_CONSOLE_SECRET"), KeyID: os.Getenv("CAMPUS_CONSOLE_KEY_ID"),
+		},
 	}
 	if config.ListenAddr == "" {
 		config.ListenAddr = ":8082"
@@ -81,6 +94,12 @@ func FromEnv() (Config, error) {
 	}
 	if len(missing) > 0 {
 		return Config{}, errors.New("console gateway configuration is incomplete; set " + strings.Join(missing, ", "))
+	}
+	config.QuizcraftManagementEnabled = os.Getenv("QUIZCRAFT_CONSOLE_ENABLED") == "1"
+	config.QuizcraftAPIURL = os.Getenv("QUIZCRAFT_CONSOLE_API_URL")
+	config.QuizcraftCredentials = SummaryCredentials{ClientID: os.Getenv("QUIZCRAFT_CONSOLE_CLIENT_ID"), ClientSecret: os.Getenv("QUIZCRAFT_CONSOLE_SECRET"), KeyID: os.Getenv("QUIZCRAFT_CONSOLE_KEY_ID")}
+	if config.QuizcraftManagementEnabled && (config.QuizcraftAPIURL == "" || config.QuizcraftCredentials.ClientID == "" || config.QuizcraftCredentials.KeyID == "" || len(config.QuizcraftCredentials.ClientSecret) < 32 || isPlaceholderSecret(config.QuizcraftCredentials.ClientSecret)) {
+		return Config{}, errors.New("QuizCraft Console management configuration is incomplete or placeholder")
 	}
 	accountConfigured := config.AccountPortfolioAPIURL != "" || config.AccountPortfolioCredentials.ClientID != "" || config.AccountPortfolioCredentials.ClientSecret != "" || config.AccountPortfolioCredentials.KeyID != ""
 	if accountConfigured {

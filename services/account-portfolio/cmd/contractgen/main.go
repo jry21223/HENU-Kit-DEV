@@ -27,6 +27,7 @@ func main() {
 		}
 	}
 	required := map[string]string{
+		"BotMembershipRoute":                  "getBotMembershipEntitlement",
 		"HealthRoute":                         "getAccountPortfolioHealth",
 		"SummaryRoute":                        "getAccountSummary",
 		"PointsRoute":                         "getAccountPoints",
@@ -43,6 +44,8 @@ func main() {
 		"ConsoleMembershipGrantsRoute":        "grantConsoleAccountMembership",
 		"ConsoleMembershipRevocationsRoute":   "revokeConsoleAccountMembership",
 		"ConsolePointAdjustmentsRoute":        "adjustConsoleAccountPoints",
+		"ConsoleOperationRoute":               "getConsoleAccountOperation",
+		"ConsoleTicketFactsRoute":             "getConsoleAccountTicketFacts",
 		"ConsoleTicketsRoute":                 "getConsoleAccountTickets",
 		"ConsoleTicketRoute":                  "getConsoleAccountTicket",
 		"ConsoleTicketRepliesRoute":           "replyConsoleAccountTicket",
@@ -50,6 +53,7 @@ func main() {
 		"ConsoleMembershipOrderClosuresRoute": "closeConsoleMembershipOrder",
 		"ConsoleMembershipOrderRefundsRoute":  "refundConsoleMembershipOrder",
 		"ConsoleMembershipOrderRefundRoute":   "getConsoleMembershipOrderRefund",
+		"InternalNotificationsRoute":          "createInternalServiceNotification",
 	}
 	for name, operationID := range required {
 		if routes[operationID] == "" {
@@ -61,6 +65,7 @@ func main() {
 package contract
 
 const (
+ BotMembershipRoute = %q
 	HealthRoute = %q
 	SummaryRoute = %q
 	PointsRoute = %q
@@ -77,6 +82,8 @@ const (
 	ConsoleMembershipGrantsRoute = %q
 	ConsoleMembershipRevocationsRoute = %q
 	ConsolePointAdjustmentsRoute = %q
+	ConsoleOperationRoute = %q
+	ConsoleTicketFactsRoute = %q
 	ConsoleTicketsRoute = %q
 	ConsoleTicketRoute = %q
 	ConsoleTicketRepliesRoute = %q
@@ -84,8 +91,9 @@ const (
 	ConsoleMembershipOrderClosuresRoute = %q
 	ConsoleMembershipOrderRefundsRoute = %q
 	ConsoleMembershipOrderRefundRoute = %q
+	InternalNotificationsRoute = %q
 )
-	`, digest, routes["getAccountPortfolioHealth"], routes["getAccountSummary"], routes["getAccountPoints"], routes["getAccountMembership"], routes["getAccountNotifications"], routes["markAccountNotificationRead"], routes["getAccountTickets"], routes["getAccountTicket"], routes["createAccountTicketFollowUp"], routes["getAccountMembershipOrders"], routes["createAccountMembershipOrder"], routes["recordAccountPaymentProviderNotification"], routes["getConsoleAccountMembership"], routes["grantConsoleAccountMembership"], routes["revokeConsoleAccountMembership"], routes["adjustConsoleAccountPoints"], routes["getConsoleAccountTickets"], routes["getConsoleAccountTicket"], routes["replyConsoleAccountTicket"], routes["transitionConsoleAccountTicket"], routes["closeConsoleMembershipOrder"], routes["refundConsoleMembershipOrder"], routes["getConsoleMembershipOrderRefund"])
+	`, digest, routes["getBotMembershipEntitlement"], routes["getAccountPortfolioHealth"], routes["getAccountSummary"], routes["getAccountPoints"], routes["getAccountMembership"], routes["getAccountNotifications"], routes["markAccountNotificationRead"], routes["getAccountTickets"], routes["getAccountTicket"], routes["createAccountTicketFollowUp"], routes["getAccountMembershipOrders"], routes["createAccountMembershipOrder"], routes["recordAccountPaymentProviderNotification"], routes["getConsoleAccountMembership"], routes["grantConsoleAccountMembership"], routes["revokeConsoleAccountMembership"], routes["adjustConsoleAccountPoints"], routes["getConsoleAccountOperation"], routes["getConsoleAccountTicketFacts"], routes["getConsoleAccountTickets"], routes["getConsoleAccountTicket"], routes["replyConsoleAccountTicket"], routes["transitionConsoleAccountTicket"], routes["closeConsoleMembershipOrder"], routes["refundConsoleMembershipOrder"], routes["getConsoleMembershipOrderRefund"], routes["createInternalServiceNotification"])
 	formatted, err := format.Source([]byte(generated))
 	fail(err)
 	fail(os.MkdirAll("internal/contract", 0o755))

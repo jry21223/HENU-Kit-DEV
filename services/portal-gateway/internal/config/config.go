@@ -30,6 +30,12 @@ type Config struct {
 	LibraryDownloadURL  string
 	LibraryDownloadAuth ServiceAuth
 
+	HenuBotPortalMCPURL     string
+	HenuBotPortalMCPSecret  string
+	LibraryCompanionEnabled bool
+	LibraryMCPPublicURL     string
+	KBMCPPublicURL          string
+
 	PracticeURL string
 	// QuizCraftCatalogEnabled controls only the catalog read client's
 	// existence, not the route: /api/v1/practice/catalog is registered
@@ -75,6 +81,10 @@ type Config struct {
 	CareerURL  string
 	CareerAuth ServiceAuth
 
+	// CampusPortalAuth signs authenticated Campus writes and private Contact
+	// Book requests to portal-api. Unset leaves those routes fail-closed (503).
+	CampusPortalAuth ServiceAuth
+
 	PortalOrigin           string
 	LocalOAuthCookieName   string
 	LocalSessionCookieName string
@@ -100,6 +110,13 @@ func FromEnv() (Config, error) {
 		PortalAPIURL:          envOrDefault("PORTAL_API_URL", "http://127.0.0.1:8085"),
 		LibraryDownloadURL:    strings.TrimSpace(os.Getenv("LIBRARY_DOWNLOAD_URL")),
 		PracticeURL:           mustEnv("PRACTICE_SERVICE_URL"),
+
+		HenuBotPortalMCPURL:     strings.TrimSpace(os.Getenv("HENUBOT_PORTAL_MCP_URL")),
+		HenuBotPortalMCPSecret:  os.Getenv("HENUBOT_PORTAL_MCP_SECRET"),
+		LibraryCompanionEnabled: os.Getenv("PORTAL_LIBRARY_COMPANION_ENABLED") == "1",
+		LibraryMCPPublicURL:     strings.TrimSpace(os.Getenv("PORTAL_LIBRARY_MCP_PUBLIC_URL")),
+		KBMCPPublicURL:          strings.TrimSpace(os.Getenv("PORTAL_KB_MCP_PUBLIC_URL")),
+
 		// This remains dark by default and is aligned with the Portal build's
 		// NEXT_PUBLIC_PORTAL_ENABLE_QUIZCRAFT_CATALOG flag: both default to 0
 		// and both are set to 1 together in the #166 cutover bundle (see
@@ -153,6 +170,11 @@ func FromEnv() (Config, error) {
 			ClientID:     strings.TrimSpace(os.Getenv("CAREER_CLIENT_ID")),
 			ClientSecret: os.Getenv("CAREER_CLIENT_SECRET"),
 			KeyID:        strings.TrimSpace(os.Getenv("CAREER_KEY_ID")),
+		},
+		CampusPortalAuth: ServiceAuth{
+			ClientID:     strings.TrimSpace(os.Getenv("CAMPUS_PORTAL_CLIENT_ID")),
+			ClientSecret: os.Getenv("CAMPUS_PORTAL_SECRET"),
+			KeyID:        strings.TrimSpace(os.Getenv("CAMPUS_PORTAL_KEY_ID")),
 		},
 		PortalOrigin:           mustEnv("PORTAL_ORIGIN"),
 		LocalOAuthCookieName:   envOrDefault("PORTAL_LOCAL_OAUTH_COOKIE_NAME", "henukit_portal_oauth_local"),

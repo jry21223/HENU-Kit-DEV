@@ -1,4 +1,4 @@
-FROM docker.m.daocloud.io/library/golang:1.26.6-alpine AS build
+FROM docker.m.daocloud.io/library/golang:1.26.12-alpine AS build
 RUN apk add --no-cache git ca-certificates
 ENV GOPROXY=https://goproxy.cn,direct
 WORKDIR /src
@@ -9,7 +9,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 /usr/local/go/bin/go build -trimpath -ldflags="-s -w" -o /out/grant-account-operator-role ./cmd/grant-account-operator-role
 
 FROM docker.m.daocloud.io/library/alpine:3.22
-RUN addgroup -S platform && adduser -S -G platform platform
+RUN apk upgrade --no-cache && addgroup -S platform && adduser -S -G platform platform
 COPY --from=build /out/platform-core /usr/local/bin/platform-core
 COPY --from=build /out/grant-account-operator-role /usr/local/bin/grant-account-operator-role
 USER platform

@@ -31,6 +31,7 @@ const expected = [
   ["food", "henukit-food", "food", "conditional"],
   ["food-mcp", "henukit-food-mcp", "food-mcp", "conditional"],
   ["library", "henukit-library", "library", "conditional"],
+  ["library-mcp", "henukit-library-mcp", "library-mcp", "conditional"],
   ["career-opportunities", "henukit-career-opportunities", "career-opportunities", "conditional"],
   ["getwork-mcp", "henukit-getwork-mcp", "getwork-mcp", "conditional"],
   ["career-mcp", "henukit-career-mcp", "career-mcp", "conditional"],

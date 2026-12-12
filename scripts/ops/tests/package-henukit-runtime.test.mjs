@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -30,6 +30,21 @@ function createCleanSourceCheckout() {
       encoding: "utf8",
     });
     assert.equal(applied.status, 0, applied.stderr);
+  }
+  // A staged addition is already in the patch. Only copy helpers still absent
+  // after applying it, so untracked and staged working trees both work.
+  const newHelpers = [
+    "scripts/ops/deploy-henukit-practice-scoped.py",
+    "scripts/ops/deploy-henukit-portal-successor.py",
+    "scripts/ops/deploy-henukit-account-membership.py",
+    "scripts/ops/deploy-henukit-stack-transition.py",
+    "scripts/ops/henukit-notice-url-transaction.py",
+  ].filter((path) => existsSync(join(repoRoot, path)) && !existsSync(join(checkout, path)));
+  for (const helper of newHelpers) {
+    copyFileSync(join(repoRoot, helper), join(checkout, helper));
+    execFileSync("git", ["add", helper], { cwd: checkout });
+  }
+  if (diff.byteLength > 0 || newHelpers.length > 0) {
     execFileSync(
       "git",
       [
@@ -73,20 +88,91 @@ test("the materials mount stays an explicit bind when runtime packaging disables
   );
 });
 
-test("the no-interpolate production contract removes every profiled crawler service", () => {
+const composeEnv = {
+  PATH: process.env.PATH,
+  HOME: process.env.HOME,
+  COMPOSE_DISABLE_ENV_FILE: "1",
+};
+
+function productionContract() {
   const rendered = execFileSync(
     "bash",
     [
-      "-ceu",
+      "--noprofile", "--norc", "-euo", "pipefail", "-c",
       `docker compose -f docker-compose.henukit.yml -f docker-compose.henukit.prebuilt.yml \
         config --format json --no-interpolate --no-path-resolution \
-        | jq 'del(.services[] | select(((.profiles // []) | length) > 0))'`,
+        | jq 'del(.services[] | select(((.profiles // []) | length) > 0))' \
+        | docker compose -f - config --format json --no-interpolate --no-path-resolution`,
     ],
-    { cwd: repoRoot, encoding: "utf8" },
+    { cwd: repoRoot, encoding: "utf8", env: composeEnv },
   );
-  const contract = JSON.parse(rendered);
+  return JSON.parse(rendered);
+}
+
+function serviceEnvironment({ environment: rawEnvironment = {} }) {
+  return Array.isArray(rawEnvironment)
+    ? Object.fromEntries(rawEnvironment.map(line => {
+      const index = line.indexOf("=");
+      return index < 0 ? [line, null] : [line.slice(0, index), line.slice(index + 1)];
+    }))
+    : rawEnvironment;
+}
+
+test("release environment checks retain unassigned keys and complete expressions", () => {
+  const environment = serviceEnvironment({ environment: ["UNASSIGNED", "EMPTY=", "EXPRESSION=a=b"] });
+  assert.deepEqual(environment, { UNASSIGNED: null, EMPTY: "", EXPRESSION: "a=b" });
+});
+
+test("only the Portal Gateway receives the default-off Library submission companion switch", () => {
+  const contract = productionContract();
+  const { services } = contract;
+  const key = "PORTAL_LIBRARY_COMPANION_ENABLED";
+  const bindings = Object.entries(services)
+    .map(([name, service]) => [name, serviceEnvironment(service)[key]])
+    .filter(([, value]) => value !== undefined);
+  assert.deepEqual(bindings, [["portal-gateway", "${PORTAL_LIBRARY_COMPANION_ENABLED:-0}"]]);
+  // Re-render the whole release with synthetic inputs. A second consumer,
+  // even under a different environment key, must fail the comparison.
+  const input = JSON.stringify(contract);
+  const required = Object.fromEntries(
+    Array.from(input.matchAll(/\$\{([A-Z_0-9]+):?\?/g), ([, name]) => [name, "test-required-value"]),
+  );
+  for (const publicReadOnly of ["0", "1"]) {
+    let baseline;
+    for (const value of [undefined, "", "0", "1"]) {
+      const env = {
+        ...composeEnv,
+        ...required,
+        RELEASE_SHA: "a".repeat(40),
+        LIBRARY_MCP_PUBLIC_READONLY: publicReadOnly,
+      };
+      if (value !== undefined) env[key] = value;
+      const rendered = execFileSync(
+        "docker",
+        ["compose", "-p", "test", "-f", "-", "config", "--format", "json", "--no-path-resolution"],
+        { cwd: repoRoot, encoding: "utf8", input, env },
+      );
+      const runtime = JSON.parse(rendered);
+      const gateway = runtime.services["portal-gateway"].environment;
+      const reader = runtime.services["library-mcp"].environment;
+      assert.equal(gateway[key], value || "0");
+      assert.equal(reader.LIBRARY_MCP_PUBLIC_READONLY, publicReadOnly);
+      assert.equal(reader.LIBRARY_MCP_SUBMISSIONS_ENABLED, undefined);
+      delete gateway[key];
+      baseline ??= runtime;
+      assert.deepEqual(runtime, baseline);
+    }
+  }
+});
+
+test("the no-interpolate production contract removes every profiled crawler service", () => {
+  const contract = productionContract();
   assert.equal(contract.services["getwork-mcp"], undefined);
-  assert.equal(contract.services["getwork-mcp-relay"].profiles, undefined);
+  assert.equal(contract.services["getwork-mcp-relay"], undefined);
+  assert.equal(contract.services["career-opportunities"].depends_on["getwork-mcp-relay"], undefined);
+  assert.equal(contract.services["career-opportunities"].depends_on["getwork-mcp"], undefined);
+  const environment = serviceEnvironment(contract.services["career-opportunities"]);
+  assert.equal(environment.CAREER_GETWORK_ENABLED, "${CAREER_GETWORK_ENABLED:-0}");
 });
 
 test("runtime binaries omit VCS metadata so unchanged materials remain rollback-compatible", () => {
@@ -213,13 +299,27 @@ test("the shared runtime packager produces the same fixed-SHA operator payload f
   for (const file of [
     "./RELEASE_SHA",
     "./bin/deploy-henukit-artifact.sh",
+    "./bin/deploy-henukit-food-scoped.py",
+    "./bin/deploy-henukit-practice-scoped.py",
+    "./bin/deploy-henukit-portal-successor.py",
+    "./bin/deploy-henukit-account-membership.py",
+    "./bin/deploy-henukit-stack-transition.py",
+    "./bin/henukit-notice-url-transaction.py",
+    "./migrations/quizcraft/000001_quizcraft_content.up.sql",
+    "./migrations/quizcraft/000001_quizcraft_content.down.sql",
     "./bin/watch-henukit-actions.sh",
+    "./bin/auto-deploy-henukit-actions.sh",
+    "./infra/systemd/henukit-actions-auto-deploy.service",
+    "./infra/systemd/henukit-actions-webhook-receiver.service",
+    "./infra/systemd/henukit-actions-webhook.path",
+    "./infra/systemd/henukit-actions-webhook.service",
     "./bin/adopt-henukit-degraded-baseline.sh",
     "./bin/rotate-henukit-release-signers.sh",
     "./bin/henukit-release-images.sh",
     "./bin/verify-henukit-local-release.sh",
     "./bin/food-sanitize-post-image",
     "./bin/import-legacy-portal-food-images.mjs",
+    "./bin/provision-qq-binding-client.sh",
     "./docker-compose.henukit.release.yml",
     "./getwork-node-deploy/install_node.sh",
     "./getwork-node-deploy/install_production_tunnel_account.sh",
@@ -232,6 +332,8 @@ test("the shared runtime packager produces the same fixed-SHA operator payload f
     "./materials-runtime/bin/materials-oss-canary",
     "./materials-runtime/bin/materials-oss-release",
     "./materials-runtime/bin/library-activate-public-release",
+    "./materials-runtime/libexec/henukit-materials-control",
+    "./materials-runtime/libexec/resync-henukit-materials.mjs",
     "./materials-runtime/libexec/henukit-materials-activate",
     "./materials-runtime/libexec/activate-henukit-materials.mjs",
     "./materials-runtime/systemd/henukit-materials-webhook.service",
@@ -252,6 +354,26 @@ test("the shared runtime packager produces the same fixed-SHA operator payload f
     "-rwxr-xr-x",
     "the root installer must not inherit Git archive's group-writable default",
   );
+  const qqProvisionerPath = "./bin/provision-qq-binding-client.sh";
+  const qqProvisionerSource = execFileSync(
+    "git",
+    ["show", `${releaseSha}:services/platform-core/scripts/provision-qq-binding-client.sh`],
+    { cwd: checkout, encoding: "buffer" },
+  );
+  const packagedQqProvisioner = execFileSync(
+    "tar",
+    ["-xOzf", runtimeArchive, qqProvisionerPath],
+    { encoding: "buffer" },
+  );
+  assert.deepEqual(packagedQqProvisioner, qqProvisionerSource);
+  const qqProvisionerMode = execFileSync(
+    "tar",
+    ["-tvzf", runtimeArchive, qqProvisionerPath],
+    { encoding: "utf8" },
+  )
+    .trim()
+    .split(/\s+/)[0];
+  assert.equal(qqProvisionerMode, "-r-xr-xr-x");
   assert.doesNotMatch(files, /convert-henukit-slides|import-henukit-materials|migrations\/study/);
   const materialsChecksums = execFileSync(
     "tar",

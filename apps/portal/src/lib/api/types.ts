@@ -13,6 +13,8 @@ export type {
 
 export interface ErrorEnvelope {
   error: string | { code: string; message: string };
+  /** Gateway envelopes: the user-facing text for `error` (see gateway-errors.ts). */
+  message?: string;
   detail?: string;
   request_id?: string;
 }
@@ -106,6 +108,7 @@ export interface AccountNotification {
   kind: string;
   ticket_id?: string;
   ticket_reference?: string;
+  action_href?: string | null;
   read_at?: string;
   created_at: string;
 }
@@ -206,6 +209,11 @@ export interface Slide {
   blocks?: string[];
 }
 
+export interface MaterialAttribution {
+  authors?: string[];
+  collectors?: string[];
+}
+
 export interface Material {
   id: string;
   type: MaterialType;
@@ -223,6 +231,7 @@ export interface Material {
   /** 是否展示唯一 owner 下载入口；最终资格由点击后的 Library 请求重验 */
   downloadAvailable: boolean;
   fileSize?: number;
+  attribution?: MaterialAttribution;
   /** 已转换的 PPT 页(详情接口返回) */
   slides?: Slide[];
 }
@@ -239,8 +248,172 @@ export interface MaterialListResponse {
   request_id: string;
 }
 
+/** 首页资料库区块只读各类型数量（#555）：与 /library 目录同一口径，不含目录本身。 */
+export interface LibraryMaterialCountsResponse {
+  counts: {
+    releaseId: string | null;
+    materialCount: number;
+    byType: Record<MaterialType, number>;
+    asOf: string;
+  };
+  request_id: string;
+}
+
 export interface MaterialDetailResponse {
   material: Material;
+  request_id: string;
+}
+
+export type LibraryLeaderboardSeasonStatus = "draft" | "active" | "ended";
+
+export interface PublicLibraryLeaderboardSeason {
+  id: string;
+  slug: string;
+  name: string;
+  starts_at: string;
+  ends_at: string;
+  prize_summary: string;
+  claim_guidance: string;
+  status: LibraryLeaderboardSeasonStatus;
+}
+
+export interface PublicLibraryLeaderboardEntry {
+  rank: number;
+  display_name: string;
+  is_anonymous: boolean;
+  count: number;
+  last_credited_at: string;
+}
+
+export interface PublicLibraryHistoricalAcknowledgement {
+  name: string;
+  role: "collector" | "author";
+  count: number;
+}
+
+export interface PublicLibraryLeaderboardData {
+  season: PublicLibraryLeaderboardSeason | null;
+  season_rankings: PublicLibraryLeaderboardEntry[];
+  my_rank: PublicLibraryLeaderboardEntry | null;
+  all_time_rankings: PublicLibraryLeaderboardEntry[];
+  historical_acknowledgements: PublicLibraryHistoricalAcknowledgement[];
+  as_of: string;
+}
+
+export interface PublicLibraryLeaderboardResponse {
+  data: PublicLibraryLeaderboardData;
+  request_id: string;
+}
+
+export type LibrarySubmissionStatus =
+  | "uploading"
+  | "pending_review"
+  | "pr_creating"
+  | "pr_open"
+  | "published"
+  | "rejected"
+  | "withdrawn"
+  | "pr_failed";
+
+export type LibrarySubmissionAttributionMode = "named" | "anonymous";
+export type LibrarySubmissionAttributionRole = "collector" | "author";
+export type LibrarySubmissionSourceType =
+  | "teacher-courseware"
+  | "teacher-handout"
+  | "course-group"
+  | "student-recall"
+  | "community-note"
+  | "personal-note"
+  | "doc-converted"
+  | "other";
+export type LibrarySubmissionLicenseStatus =
+  | "learning-reference"
+  | "public-review-only"
+  | "authorized-redistribution";
+
+export interface PortalLibrarySubmission {
+  id: string;
+  status: LibrarySubmissionStatus;
+  subject: string;
+  material_type: MaterialType;
+  title: string;
+  proposed_filename: string;
+  original_filename: string;
+  year?: string;
+  college?: string;
+  byte_size: number;
+  sha256: string;
+  attribution_mode: LibrarySubmissionAttributionMode;
+  attribution_role: LibrarySubmissionAttributionRole;
+  public_display_name: string;
+  source_type: LibrarySubmissionSourceType;
+  source_note: string;
+  license_status: LibrarySubmissionLicenseStatus;
+  no_pii_confirmed: boolean;
+  copyright_confirmed: boolean;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+  github_pr_number?: number | null;
+  github_pr_url?: string | null;
+  published_material_id?: string | null;
+  published_at?: string | null;
+  season_id?: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PortalLibrarySubmissionUploadIntentInput {
+  subject: string;
+  material_type: MaterialType;
+  title: string;
+  original_filename: string;
+  content_type: string;
+  byte_size: number;
+  sha256: string;
+  year?: string;
+  college?: string;
+  attribution_mode: LibrarySubmissionAttributionMode;
+  attribution_role: LibrarySubmissionAttributionRole;
+  public_display_name?: string;
+  source_type: LibrarySubmissionSourceType;
+  source_note: string;
+  license_status: LibrarySubmissionLicenseStatus;
+  no_pii_confirmed: true;
+  copyright_confirmed: true;
+}
+
+export interface PortalLibrarySubmissionUploadIntentData {
+  submission: PortalLibrarySubmission;
+  upload_url: string;
+  upload_method: "PUT";
+  upload_headers: Record<string, string>;
+  expires_at: string;
+}
+
+export interface PortalLibrarySubmissionUploadIntentResponse {
+  data: PortalLibrarySubmissionUploadIntentData;
+  request_id: string;
+}
+
+export interface PortalLibrarySubmissionFinalizeInput {
+  sha256: string;
+  byte_size: number;
+}
+
+export interface PortalLibrarySubmissionWithdrawInput {
+  version: number;
+}
+
+export interface PortalLibrarySubmissionResponse {
+  data: PortalLibrarySubmission;
+  request_id: string;
+}
+
+export interface PortalLibrarySubmissionsResponse {
+  data: {
+    submissions: PortalLibrarySubmission[];
+  };
   request_id: string;
 }
 
@@ -310,13 +483,6 @@ export interface FoodPostDetailResponse {
 }
 
 // ---- Practice ----
-
-export interface BankSummary {
-  id: string;
-  name: string;
-  subject: string;
-  question_count: number;
-}
 
 /** Browser input for one real QuizCraft session. The API selects questions. */
 export interface PortalPracticeSessionInput {
@@ -444,7 +610,7 @@ export interface PortalPracticeAnswerResponse {
 
 /**
  * Dark-until-cutover QuizCraft catalog data. This intentionally stays
- * separate from the legacy Portal API BankSummary shape, which cannot carry
+ * separate from the legacy Portal API bank summary shape, which cannot carry
  * the immutable QuizCraft bank-version identifier required to start V2 work.
  */
 export type {
@@ -469,16 +635,6 @@ export interface QuizCraftRankingResponse {
       correct_answer_count: number;
     }>;
   };
-}
-
-export interface QuizListMeta {
-  id: string;
-  name: string;
-  creator: string;
-  tags: string[];
-  poolKey: string;
-  count: number;
-  completion: number;
 }
 
 // ---- Campus ----
@@ -654,7 +810,7 @@ export interface CareerProfileResponse {
 export type CareerExtractionStatus = "queued" | "running" | "completed" | "failed";
 
 /**
- * 简历提取任务。文件字节在任务完成或失败后删除，只保留提取字段；
+ * 简历提取任务。文件字节在任务完成或失败后删除，保留文件名、文件校验值和提取字段；
  * completed 时 extracted 为可回填表单的画像草稿。
  */
 export interface CareerResumeExtraction {
