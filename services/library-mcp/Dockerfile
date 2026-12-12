@@ -2,7 +2,7 @@
 # exposes read-only public catalog search, material metadata/download links,
 # subject summary, and contributor leaderboard over Streamable HTTP. Fails
 # closed without LIBRARY_MCP_ACCESS_TOKEN; Library remains the sole data owner.
-FROM golang:1.26.11-alpine AS build
+FROM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
