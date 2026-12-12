@@ -511,7 +511,9 @@ func TestTrainingQuestionAudioImportFallbackAndValidation(t *testing.T) {
 		Data struct {
 			Training struct {
 				Unit struct {
-					Segments      []struct{ SegmentID string `json:"segment_id"` } `json:"segments"`
+					Segments []struct {
+						SegmentID string `json:"segment_id"`
+					} `json:"segments"`
 					QuestionAudio []struct {
 						QuestionID string   `json:"question_id"`
 						SegmentIDs []string `json:"segment_ids"`
