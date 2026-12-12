@@ -33,7 +33,9 @@ repository change does not itself upload or activate a production release.
 3. Run the root activation wrapper with the same two identity arguments. It
    regenerates and pins the Library bundle, verifies derived slides/index for
    the same release, and keeps the maintenance fence until the Library catalog,
-   static tree and active marker converge.
+   static tree and active marker converge. Activation reads every sealed asset
+   once and hard-links it into the installed tree, so the sealed and public
+   roots must share one filesystem mount; it never writes a second copy.
 4. Do not remove `activation-journal.json` or `.maintenance` by hand. A
    `library_running` or later failure is uncertain. Restart only the same
    release identity; the Library CLI replays the exact package. A different

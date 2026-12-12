@@ -90,6 +90,15 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 围栏并人工核对；历史 `database_committed` 只允许完成 marker。不要手工删除 fence、journal 或修改
 `current`，否则会丢失恢复依据。
 
+围栏之前的安装步骤不复制资料字节：激活脚本把 sealed 资产流式读取并校验一遍，再硬链接到
+`public/releases/<release-id>`，安装树与 sealed release 共用同一份文件。因此：
+
+- `sealed` 与 `public` 必须位于同一个文件系统挂载点。分开挂载时激活在围栏之前失败，不会退回整份复制。
+- 不要直接修改或 chmod `public/releases` 下的文件，这会同时改动 sealed release。
+- 回退到旧版脚本安装的 release（整份副本）时，脚本会逐个换成已校验 sealed 文件的硬链接，不再重读副本。
+- 上次激活在安装途中被杀留下的 `public/releases/.incoming.*`，由下一次激活在持有激活锁且没有 journal
+  时自动清理；存在 journal 时保留。
+
 在 `ACTIVE_RELEASE` 写入且 `activation-journal.json` 与 `.maintenance` 均已删除后，激活脚本会
 自动执行旧 release 轮转清理（keep-2 保留策略）：
 
@@ -104,8 +113,8 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 - **单步回退约束与排障前置动作**：系统最多只保留一个可回退版本；更早的 release 一旦被删除即无法再次
   激活，且 `admin resync` 只接受当前上游 `main` 的最新 SHA。因此，在触发任何其他激活之前，必须先
   保存待重试发布或 canary sealed release 的诊断证据。
-- **权限与安全边界**：删除只读安装树（`0555`/`0444`/`0400`）前会递归恢复真实目录与文件的属主
-  写/执行权限（不跟随符号链接）。绝不触碰或删除 `.audit`、`ACTIVE_RELEASE`、`current`、`retired/`、
+- **权限与安全边界**：删除只读安装树前只递归恢复真实目录的属主写/执行权限，不改文件权限（安装树与
+  sealed release 共用文件），也不跟随符号链接。绝不触碰或删除 `.audit`、`ACTIVE_RELEASE`、`current`、`retired/`、
   任何非 release 命名条目或符号链接（遇到匹配命名的符号链接会向 `stderr` 输出警告并跳过）。
 - **失败行为**：清理属于 best-effort；任何权限或 I/O 失败只向 `stderr` 输出结构化警告并保持退出码
   `0`，不会回滚已提交的激活、不会重新创建 `.maintenance` 围栏，也不会导致上线失败。
