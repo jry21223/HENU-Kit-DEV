@@ -32,6 +32,9 @@ const STAGE_PREFIX = ".incoming.";
 const STAGE_PATTERN = /^\.incoming\.[A-Za-z0-9]{6}$/;
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
 const HASH_CHUNK_BYTES = 1024 * 1024;
+const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
+const LIBRARY_PRECHECK_LINE = /^Library public release precheck: part=(bundle|database|objects) outcome=(passed|mismatch|unknown) stage=([a-z_]{1,64}) category=([a-z_]{1,64}) write_access=not_proven$/;
+const PRECHECK_OPTION = "--precheck-database-fingerprint";
 
 function fail(message) {
   throw new Error(message);
@@ -56,8 +59,9 @@ function parseOptions(argv) {
     ["--activation-staging-root", "activationStagingRoot"],
     ["--bundle-builder", "bundleBuilder"],
     ["--library-activator", "libraryActivator"],
+    [PRECHECK_OPTION, "precheckFingerprint"],
   ]);
-  if (argv.length !== names.size * 2) fail("expected exactly nine fixed activation options");
+  if (argv.length !== 18 && argv.length !== 20) fail("expected exactly nine fixed activation options");
   const options = {};
   for (let index = 0; index < argv.length; index += 2) {
     const name = names.get(argv[index]);
@@ -67,12 +71,16 @@ function parseOptions(argv) {
     }
     options[name] = value;
   }
+  for (const [option, name] of names) {
+    if (name !== "precheckFingerprint" && !Object.hasOwn(options, name)) fail(`missing activation option: ${option}`);
+  }
   return options;
 }
 
 function validateOptions(options) {
   if (!RELEASE_PATTERN.test(options.releaseID || "")) fail("release ID is invalid");
   if (!HASH_PATTERN.test(options.receiptSha256 || "")) fail("receipt SHA-256 is invalid");
+  if (Object.hasOwn(options, "precheckFingerprint") && !HASH_PATTERN.test(options.precheckFingerprint)) fail("precheck database fingerprint is invalid");
   for (const key of ["sealedRoot", "publicRoot", "ossAuditRoot", "activationStagingRoot", "bundleBuilder", "libraryActivator"]) {
     if (!isAbsolute(options[key] || "") || resolve(options[key]) === sep || options[key].includes("\0")) {
       fail(`${key} must be a non-root absolute path`);
@@ -632,6 +640,125 @@ function pruneOldReleases(sealedRoot, releasesRoot, activeRelease, previousRelea
   pruneReleaseRoot(releasesRoot, "public_releases_root", keepReleases);
 }
 
+// The precheck reads the pending recovery records and asks the Library CLI for
+// its read-only checks. It never creates, writes, renames or removes anything,
+// and it prints fixed identifiers only.
+function recoveryLine(outcome, category) {
+  return `Materials activation precheck: part=recovery outcome=${outcome} category=${category}`;
+}
+
+function precheckRecovery(options) {
+  let local;
+  try {
+    local = pendingRecoveryRecords(options);
+  } catch {
+    local = { finding: "local_state_unreadable", outcome: "unknown" };
+  }
+  if (local.finding) {
+    process.stdout.write(`${recoveryLine(local.outcome ?? "mismatch", local.finding)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const result = spawnSync(options.libraryActivator, [
+    "--precheck",
+    "--bundle", local.bundle,
+    "--expect-previous-release", local.previousRelease ?? "none",
+    "--expect-previous-receipt", local.previousReceipt ?? "none",
+    "--expect-database-fingerprint", options.precheckFingerprint,
+  ], {
+    encoding: "utf8",
+    env: { PATH: "/usr/bin:/bin", LIBRARY_DATABASE_URL: process.env.LIBRARY_DATABASE_URL, LIBRARY_OSS_ECS_RAM_ROLE: process.env.LIBRARY_OSS_ECS_RAM_ROLE },
+  });
+  const lines = typeof result.stdout === "string" && result.stdout.endsWith("\n") ? result.stdout.slice(0, -1).split("\n") : [];
+  const parts = lines.map((line) => LIBRARY_PRECHECK_LINE.exec(line));
+  const shape = parts.map((part) => part?.[1]).join(",");
+  const passed = parts.every((part) => part?.[2] === "passed");
+  // Only a passed part may claim completion, and a bundle part never passes.
+  const consistent = parts.every((part) => part !== null && !(part[1] === "bundle" && part[2] === "passed") &&
+    (part[2] === "passed") === (part[3] === "complete") && (part[3] === "complete") === (part[4] === "matched"));
+  const recognized = consistent && (shape === "bundle" || shape === "database,objects") &&
+    (result.status === 0) === (passed && shape === "database,objects") && (result.status === 0 || result.status === 1);
+  const report = recognized ? lines : [recoveryLine("unknown", "library_output_unrecognized")];
+  process.stdout.write(`${[recoveryLine("passed", "matched"), ...report].join("\n")}\n`);
+  if (!recognized || result.status !== 0) process.exitCode = 1;
+}
+
+// pendingRecoveryRecords checks, read-only, that the fence, journal, pointer,
+// marker, sealed receipt, OSS commit and pinned bundle all describe the
+// approved same-release recovery.
+function pendingRecoveryRecords(options) {
+  const journal = readJournal(options.publicRoot);
+  if (!journal) return { finding: "no_pending_recovery" };
+  if (journal.target_release !== options.releaseID) return { finding: "journal_target_mismatch" };
+  if (journal.receipt_sha256 !== options.receiptSha256) return { finding: "journal_receipt_mismatch" };
+  if (journal.phase !== "library_running") return { finding: "journal_phase_unsupported" };
+  const fence = lstatIfExists(join(options.publicRoot, ".maintenance"));
+  if (!fence) return { finding: "fence_missing" };
+  if (fence.isSymbolicLink() || !fence.isFile()) return { finding: "fence_invalid" };
+  if (readActiveRelease(options.publicRoot) !== journal.previous_release) return { finding: "active_marker_mismatch" };
+  const finalRelease = join(options.publicRoot, "releases", options.releaseID);
+  const current = currentTarget(options.publicRoot);
+  const installedPublic = lstatIfExists(join(finalRelease, "public"));
+  // Activation writes exactly this relative link (replaceCurrent), so the text
+  // must match; a lexically equivalent path may not resolve on disk.
+  if (current !== relative(options.publicRoot, join(finalRelease, "public")) ||
+    !installedPublic || installedPublic.isSymbolicLink() || !installedPublic.isDirectory()) {
+    return { finding: "current_pointer_mismatch" };
+  }
+  const receiptBytes = readMetadata(join(options.sealedRoot, options.releaseID, "sealed-release.json"), "sealed receipt", options.activationOwner);
+  if (digest(receiptBytes) !== options.receiptSha256) return { finding: "sealed_receipt_mismatch" };
+  const commitBytes = readMetadata(join(options.ossAuditRoot, options.releaseID, "release-commit.json"), "OSS release commit", options.activationOwner);
+  if (digest(commitBytes) !== journal.oss_commit_sha256) return { finding: "oss_commit_mismatch" };
+  const bundleDirectory = join(options.activationStagingRoot, options.releaseID);
+  if (!lstatIfExists(bundleDirectory)) return { finding: "bundle_missing" };
+  try {
+    assertDirectory(bundleDirectory, "release activation staging directory", options.activationOwner);
+  } catch {
+    return { finding: "bundle_mismatch" };
+  }
+  const bundle = join(bundleDirectory, `${options.receiptSha256}.json`);
+  const metadata = lstatIfExists(bundle);
+  if (!metadata) return { finding: "bundle_missing" };
+  if (metadata.isSymbolicLink() || !metadata.isFile() || metadata.size > MAX_BUNDLE_BYTES ||
+    (metadata.uid !== options.activationOwner && metadata.uid !== 0) || (metadata.mode & 0o022) !== 0) {
+    return { finding: "bundle_mismatch" };
+  }
+  const bundleBytes = readFileSync(bundle);
+  if (digest(bundleBytes) !== journal.library_bundle_sha256) return { finding: "bundle_mismatch" };
+  const pinned = parseJSON(bundleBytes, "activation bundle");
+  if (pinned?.release_id !== options.releaseID || pinned.sealed_receipt_json !== receiptBytes.toString("base64") ||
+    pinned.release_commit_json !== commitBytes.toString("base64")) {
+    return { finding: "bundle_mismatch" };
+  }
+  let previousReceipt = null;
+  if (journal.previous_release !== null) {
+    const previousPath = join(options.sealedRoot, journal.previous_release, "sealed-release.json");
+    if (!lstatIfExists(previousPath)) return { finding: "previous_release_unavailable", outcome: "unknown" };
+    previousReceipt = digest(readMetadata(previousPath, "previous sealed receipt", options.activationOwner));
+  }
+  // The same read-only checks the replay runs before its fence: every sealed
+  // asset is hashed once and the installed tree must still match it.
+  let sealed;
+  try {
+    sealed = verifySealedRelease(options);
+  } catch {
+    return { finding: "sealed_release_unverified", outcome: "unknown" };
+  }
+  try {
+    verifyInstalledRelease(finalRelease, sealed, options.activationOwner, options.releaseID);
+  } catch {
+    return { finding: "installed_release_unverified", outcome: "unknown" };
+  }
+  // The replay rebuilds the bundle from these exact bytes and an empty slides
+  // directory, so both must still match what the bundle pinned.
+  const derivedInventory = readMetadata(join(finalRelease, "derived-inventory.json"), "installed derived inventory", options.activationOwner);
+  if (digest(derivedInventory) !== pinned.derived?.index_sha256 || pinned.derived?.slides_sha256 !== digest(canonicalJSON([])) ||
+    readdirSync(join(finalRelease, "slides")).length !== 0) {
+    return { finding: "derived_inventory_mismatch" };
+  }
+  return { bundle, previousRelease: journal.previous_release, previousReceipt };
+}
+
 function main() {
   const options = parseOptions(process.argv.slice(2));
   validateOptions(options);
@@ -643,6 +770,10 @@ function main() {
     if (metadata.isSymbolicLink() || !metadata.isFile()) fail(`${label} must be a regular file`);
     if (metadata.uid !== options.activationOwner && metadata.uid !== 0) fail(`${label} has an unexpected owner`);
     if ((metadata.mode & 0o022) !== 0) fail(`${label} must not be writable by group or other`);
+  }
+  if (Object.hasOwn(options, "precheckFingerprint")) {
+    precheckRecovery(options);
+    return;
   }
   const sealed = verifySealedRelease(options);
   // Recovery of another release must finish before this one touches any installed tree.
@@ -764,6 +895,8 @@ function main() {
 try {
   main();
 } catch (error) {
-  console.error(`activate-henukit-materials: ${error.message}`);
+  // A precheck reports only fixed identifiers, even when it cannot start.
+  if (process.argv.includes(PRECHECK_OPTION)) process.stdout.write(`${recoveryLine("unknown", "precheck_unavailable")}\n`);
+  else console.error(`activate-henukit-materials: ${error.message}`);
   process.exit(1);
 }

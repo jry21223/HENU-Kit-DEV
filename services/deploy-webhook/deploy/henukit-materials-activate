@@ -94,9 +94,24 @@ require_directory() {
 }
 
 [ "$("$id_bin" -u)" = "$runtime_owner" ] || fail "must run as root"
-[ "$#" -eq 4 ] || fail "expected --release-id ID --receipt-sha256 SHA256"
-[ "$1" = "--release-id" ] || fail "expected --release-id ID --receipt-sha256 SHA256"
-[ "$3" = "--receipt-sha256" ] || fail "expected --release-id ID --receipt-sha256 SHA256"
+readonly usage="expected [--precheck-database-fingerprint SHA256] --release-id ID --receipt-sha256 SHA256"
+# A leading fingerprint selects the read-only recovery precheck; see
+# docs/operations/henukit-materials-sync.md. It comes first so that a command
+# cut off before its end can never fall back to an activation.
+precheck_fingerprint=""
+if [ "$#" -eq 6 ]; then
+  [ "$1" = "--precheck-database-fingerprint" ] || fail "$usage"
+  precheck_fingerprint="$2"
+  [ "${#precheck_fingerprint}" -eq 64 ] || fail "precheck database fingerprint is invalid"
+  case "$precheck_fingerprint" in
+    *[!0123456789abcdef]*) fail "precheck database fingerprint is invalid" ;;
+  esac
+  shift 2
+fi
+readonly precheck_fingerprint
+[ "$#" -eq 4 ] || fail "$usage"
+[ "$1" = "--release-id" ] || fail "$usage"
+[ "$3" = "--receipt-sha256" ] || fail "$usage"
 readonly release_id="$2"
 readonly receipt_sha256="$4"
 case "$release_id" in
@@ -163,7 +178,7 @@ for candidate in /usr/bin/node /usr/local/bin/node; do
 done
 [ -n "$node_bin" ] || fail "fixed Node runtime is unavailable"
 
-exec "$flock_bin" -n "$lock_path" "$env_bin" -i \
+set -- "$env_bin" -i \
   HOME=/root \
   PATH=/usr/bin:/bin \
   LIBRARY_DATABASE_URL="$library_database_url" \
@@ -178,3 +193,21 @@ exec "$flock_bin" -n "$lock_path" "$env_bin" -i \
   --bundle-builder "$bundle_builder" \
   --library-activator "$library_activator" \
   --activation-owner "$runtime_owner"
+
+if [ -z "$precheck_fingerprint" ]; then
+  exec "$flock_bin" -n "$lock_path" "$@"
+fi
+
+# The precheck takes the same lock through a read-only descriptor on the
+# existing lock file, which it never creates, and reports a missing or busy lock
+# as a fixed line.
+precheck_stop() {
+  echo "Materials activation precheck: part=recovery outcome=unknown category=$1"
+  exit 1
+}
+if [ -L "$lock_path" ] || [ ! -f "$lock_path" ] || [ ! -r "$lock_path" ]; then
+  precheck_stop activation_lock_unavailable
+fi
+command exec 9<"$lock_path" || precheck_stop activation_lock_unavailable
+"$flock_bin" -n 9 || precheck_stop activation_lock_busy
+exec "$@" --precheck-database-fingerprint "$precheck_fingerprint"

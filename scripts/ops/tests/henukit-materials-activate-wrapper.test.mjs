@@ -42,7 +42,8 @@ function createFixture() {
   const libraryActivator = join(root, "library-activate-public-release");
   executable(libraryActivator, "#!/bin/sh\nexit 0\n");
   const flock = join(root, "flock");
-  executable(flock, "#!/bin/sh\nshift 2\nexec \"$@\"\n");
+  // Stands in for flock: `-n FILE COMMAND...` runs the command, `-n FD` succeeds.
+  executable(flock, "#!/bin/sh\n[ \"$#\" -le 2 ] && exit 0\nshift 2\nexec \"$@\"\n");
   const config = join(root, "materials-activate.env");
   writeFileSync(
     config,
@@ -69,7 +70,7 @@ function createFixture() {
   const wrapper = join(root, "henukit-materials-activate");
   writeFileSync(wrapper, template, { mode: 0o700 });
   chmodSync(wrapper, 0o700);
-  return { root, wrapper, output, config, activation, sealedRoot, publicRoot, ossAuditRoot, activationStagingRoot, bundleBuilder, libraryActivator };
+  return { root, wrapper, output, config, activation, sealedRoot, publicRoot, ossAuditRoot, activationStagingRoot, bundleBuilder, libraryActivator, lock: join(root, "activation.lock") };
 }
 
 test("root activation wrapper accepts only one approved release identity and fixes every authority-bearing input", () => {
@@ -175,6 +176,73 @@ test("root activation wrapper rejects caller authority injection and unsafe conf
   }
 });
 
+test("root activation wrapper takes the precheck fingerprint first and passes it through the same fixed path", () => {
+  const releaseID = `${"a".repeat(40)}-${"b".repeat(16)}`;
+  const receipt = "c".repeat(64);
+  const fingerprint = "d".repeat(64);
+  const fixture = createFixture();
+  try {
+    writeFileSync(fixture.lock, "");
+    const result = spawnSync(fixture.wrapper, ["--precheck-database-fingerprint", fingerprint, "--release-id", releaseID, "--receipt-sha256", receipt], {
+      encoding: "utf8",
+      env: { ...process.env, PGOPTIONS: "-c default_transaction_read_only=off", LIBRARY_DATABASE_URL: "postgres://attacker.example/library" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const invocation = JSON.parse(readFileSync(fixture.output, "utf8"));
+    assert.deepEqual(invocation.argv, [
+      "--release-id", releaseID,
+      "--receipt-sha256", receipt,
+      "--sealed-root", fixture.sealedRoot,
+      "--public-root", fixture.publicRoot,
+      "--oss-audit-root", fixture.ossAuditRoot,
+      "--activation-staging-root", fixture.activationStagingRoot,
+      "--bundle-builder", fixture.bundleBuilder,
+      "--library-activator", fixture.libraryActivator,
+      "--activation-owner", String(process.getuid()),
+      "--precheck-database-fingerprint", fingerprint,
+    ]);
+    assert.equal(invocation.env.PGOPTIONS, undefined);
+    assert.equal(invocation.env.LIBRARY_DATABASE_URL, "postgres://fixed.example/library");
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+
+  // A command cut off at any line boundary must not fall back to activation.
+  for (const args of [
+    ["--precheck-database-fingerprint", fingerprint],
+    ["--precheck-database-fingerprint", fingerprint, "--release-id", releaseID],
+    ["--release-id", releaseID, "--receipt-sha256", receipt, "--precheck-database-fingerprint", fingerprint],
+    ["--precheck-database-fingerprint", "D".repeat(64), "--release-id", releaseID, "--receipt-sha256", receipt],
+    ["--precheck-database-fingerprint", "d".repeat(63), "--release-id", releaseID, "--receipt-sha256", receipt],
+    ["--precheck-database-fingerprint", `${"d".repeat(63)};`, "--release-id", releaseID, "--receipt-sha256", receipt],
+    ["--precheck-database-fingerprint", "", "--release-id", releaseID, "--receipt-sha256", receipt],
+    ["--expect-previous-release", "none", "--release-id", releaseID, "--receipt-sha256", receipt],
+    ["--precheck-database-fingerprint", fingerprint, "--precheck-database-fingerprint", fingerprint, "--release-id", releaseID, "--receipt-sha256", receipt],
+  ]) {
+    const rejected = createFixture();
+    try {
+      const result = spawnSync(rejected.wrapper, args, { encoding: "utf8" });
+      assert.notEqual(result.status, 0, args.join(" "));
+      assert.equal(existsSync(rejected.output), false, args.join(" "));
+    } finally {
+      rmSync(rejected.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("root activation wrapper never creates the activation lock for a precheck", () => {
+  const fixture = createFixture();
+  try {
+    const result = spawnSync(fixture.wrapper, ["--precheck-database-fingerprint", "d".repeat(64), "--release-id", `${"a".repeat(40)}-${"b".repeat(16)}`, "--receipt-sha256", "c".repeat(64)], { encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "Materials activation precheck: part=recovery outcome=unknown category=activation_lock_unavailable\n");
+    assert.equal(existsSync(fixture.lock), false);
+    assert.equal(existsSync(fixture.output), false);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test("root activation wrapper holds one kernel lock across the activation process", async (t) => {
   const docker = spawnSync("docker", ["info"], { encoding: "utf8" });
   if (docker.status !== 0) {
@@ -267,4 +335,75 @@ test("materials installation keeps the activation program root-readable only", (
   assert.doesNotMatch(installer, /materials-activate\.env\.example.*materials-activate\.env/);
   assert.match(installer, /retire_root_file "\/usr\/local\/libexec\/henukit\/import-henukit-materials\.mjs"/);
   assert.doesNotMatch(installer, /HENUKIT_MATERIALS_DATABASE_URL=/);
+});
+
+test("a precheck and an activation exclude each other through the existing kernel lock", async (t) => {
+  const docker = spawnSync("docker", ["info"], { encoding: "utf8" });
+  if (docker.status !== 0) {
+    t.skip("Docker is required to verify Linux flock behavior");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "henukit-materials-precheck-lock-"));
+  const container = `henukit-materials-precheck-lock-${process.pid}-${Date.now()}`;
+  try {
+    for (const directory of ["sealed", "public", "oss-audit", "activation-staging"]) mkdirSync(join(root, directory), { mode: 0o700 });
+    writeFileSync(join(root, "materials-activate.env"), [
+      "HENUKIT_MATERIALS_SEALED_ROOT=/fixture/sealed",
+      "HENUKIT_MATERIALS_PUBLIC_ROOT=/fixture/public",
+      "HENUKIT_MATERIALS_OSS_AUDIT_ROOT=/fixture/oss-audit",
+      "HENUKIT_MATERIALS_ACTIVATION_STAGING_ROOT=/fixture/activation-staging",
+      "LIBRARY_DATABASE_URL=postgres://fixed.example/library",
+      "LIBRARY_OSS_ECS_RAM_ROLE=henukit-library-activation",
+      "",
+    ].join("\n"), { mode: 0o600 });
+    chmodSync(join(root, "materials-activate.env"), 0o600);
+    // Records which mode started, then holds whatever lock it inherited.
+    writeFileSync(join(root, "activate-henukit-materials.mjs"),
+      'import { writeFileSync } from "node:fs";\nconst mode = process.argv.includes("--precheck-database-fingerprint") ? "precheck" : "activation";\nwriteFileSync(`/fixture/started-${mode}`, "started\\n");\nprocess.stdout.write(`${mode} ran\\n`);\nAtomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);\n',
+      { mode: 0o600 });
+    chmodSync(join(root, "activate-henukit-materials.mjs"), 0o600);
+    writeFileSync(join(root, "build-henukit-library-activation-bundle.mjs"), "// fixed bundle builder\n", { mode: 0o600 });
+    chmodSync(join(root, "build-henukit-library-activation-bundle.mjs"), 0o600);
+    executable(join(root, "library-activate-public-release"), "#!/bin/sh\nexit 0\n");
+    const ownerProbe = spawnSync("docker", ["run", "--rm", "-v", `${root}:/fixture`, "node:22-alpine", "stat", "-c", "%u", "/fixture/materials-activate.env"], { encoding: "utf8" });
+    assert.equal(ownerProbe.status, 0, ownerProbe.stderr);
+    const wrapper = readFileSync(templatePath, "utf8")
+      .replace('readonly config_path="/etc/henukit-deploy/materials-activate.env"', 'readonly config_path="/fixture/materials-activate.env"')
+      // Inside the container's own filesystem: Docker Desktop's file sharing
+      // does not show one container process's flock to another.
+      .replace('readonly lock_path="/run/henukit-materials-activate.lock"', 'readonly lock_path="/tmp/activation.lock"')
+      .replace('readonly config_owner="0"', `readonly config_owner="${ownerProbe.stdout.trim()}"`);
+    writeFileSync(join(root, "henukit-materials-activate"), wrapper, { mode: 0o700 });
+    chmodSync(join(root, "henukit-materials-activate"), 0o700);
+    const identity = ["--release-id", `${"a".repeat(40)}-${"b".repeat(16)}`, "--receipt-sha256", "c".repeat(64)];
+    const precheck = ["/fixture/henukit-materials-activate", "--precheck-database-fingerprint", "d".repeat(64), ...identity];
+    const activation = ["/fixture/henukit-materials-activate", ...identity];
+    const waitFor = async (name) => {
+      const deadline = Date.now() + 15000;
+      while (!existsSync(join(root, name)) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 25));
+      assert.equal(existsSync(join(root, name)), true, `${name} never appeared`);
+    };
+    const finish = (child) => new Promise((done) => child.on("close", (status) => done(status)));
+
+    const first = spawn("docker", ["run", "--name", container, "--rm", "-v", `${root}:/fixture`, "node:22-alpine", ...activation], { stdio: "ignore" });
+    await waitFor("started-activation");
+    const busy = spawnSync("docker", ["exec", container, ...precheck], { encoding: "utf8" });
+    assert.equal(busy.status, 1);
+    assert.equal(busy.stdout, "Materials activation precheck: part=recovery outcome=unknown category=activation_lock_busy\n");
+    assert.equal(existsSync(join(root, "started-precheck")), false);
+    assert.equal(await finish(first), 0);
+    rmSync(join(root, "started-activation"));
+
+    // A fresh container has no lock file yet; activation would create it.
+    const second = spawn("docker", ["run", "--name", `${container}-2`, "--rm", "-v", `${root}:/fixture`, "node:22-alpine",
+      "sh", "-c", 'touch /tmp/activation.lock && exec "$@"', "precheck", ...precheck], { stdio: "ignore" });
+    await waitFor("started-precheck");
+    const blocked = spawnSync("docker", ["exec", `${container}-2`, ...activation], { encoding: "utf8" });
+    assert.equal(blocked.status, 1);
+    assert.equal(existsSync(join(root, "started-activation")), false, "an activation started while the precheck held the lock");
+    assert.equal(await finish(second), 0);
+  } finally {
+    spawnSync("docker", ["rm", "-f", container, `${container}-2`], { encoding: "utf8" });
+    rmSync(root, { recursive: true, force: true });
+  }
 });

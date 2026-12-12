@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,18 +18,57 @@ import (
 
 const maxBundleBytes = 32 << 20
 
-// activatePublicRelease is the Library activation entry point. Tests replace it
-// to drive main's real error paths with a fake object store.
-var activatePublicRelease = library.ActivatePublicRelease
+// activatePublicRelease and precheckPublicRelease are the Library entry points.
+// Tests replace them to drive main's real paths with a fake object store.
+var (
+	activatePublicRelease = library.ActivatePublicRelease
+	precheckPublicRelease = library.PrecheckPublicRelease
+)
+
+const usage = "usage: library-activate-public-release --bundle PATH | --precheck --bundle PATH --expect-previous-release RELEASE_ID|none --expect-previous-receipt SHA256|none --expect-database-fingerprint SHA256"
+
+var (
+	releaseIDArgument = regexp.MustCompile(`^[a-f0-9]{40}-[a-f0-9]{16}$`)
+	digestArgument    = regexp.MustCompile(`^[a-f0-9]{64}$`)
+)
+
+type invocation struct {
+	bundlePath string
+	precheck   bool
+	expect     library.PublicReleasePrecheckExpectation
+}
+
+// parseInvocation accepts the activation form or the precheck form, each with
+// its options in a fixed order.
+func parseInvocation(args []string) (invocation, bool) {
+	if len(args) == 2 && args[0] == "--bundle" {
+		return invocation{bundlePath: args[1]}, true
+	}
+	if len(args) != 9 || args[0] != "--precheck" || args[1] != "--bundle" || args[3] != "--expect-previous-release" || args[5] != "--expect-previous-receipt" || args[7] != "--expect-database-fingerprint" {
+		return invocation{}, false
+	}
+	previous, receipt := args[4], args[6]
+	switch {
+	case previous == "none" && receipt == "none":
+		previous, receipt = "", ""
+	case !releaseIDArgument.MatchString(previous) || !digestArgument.MatchString(receipt):
+		return invocation{}, false
+	}
+	if !digestArgument.MatchString(args[8]) {
+		return invocation{}, false
+	}
+	return invocation{bundlePath: args[2], precheck: true, expect: library.PublicReleasePrecheckExpectation{PreviousReleaseID: previous, PreviousReceiptSHA256: receipt, DatabaseFingerprint: args[8]}}, true
+}
 
 func main() {
-	if len(os.Args) != 3 || os.Args[1] != "--bundle" {
-		fail("usage: library-activate-public-release --bundle PATH")
+	call, ok := parseInvocation(os.Args[1:])
+	if !ok {
+		fail(usage)
 	}
 	if unsupportedEnvironment() != "" {
 		fail("caller-supplied OSS credentials, authority, or proxy configuration is unsupported")
 	}
-	bundle, err := readBundle(os.Args[2])
+	bundle, err := readBundle(call.bundlePath)
 	if err != nil {
 		fail("activation bundle is invalid")
 	}
@@ -53,6 +93,15 @@ func main() {
 		fail("Library activation database is unavailable")
 	}
 	defer database.Close()
+	if call.precheck {
+		lines, passed := precheckReport(precheckPublicRelease(ctx, database, store, bundle, call.expect))
+		_, _ = fmt.Fprintln(os.Stdout, strings.Join(lines, "\n"))
+		if !passed {
+			database.Close()
+			os.Exit(1)
+		}
+		return
+	}
 	result, err := activatePublicRelease(ctx, database, store, bundle, time.Now)
 	if err != nil {
 		fail(activationFailureMessage(err))
@@ -113,6 +162,27 @@ func activationFailureMessage(err error) string {
 		stage, category, outcome = failure.Stage, failure.Category, failure.CommitOutcome()
 	}
 	return fmt.Sprintf("Library public release activation failed: stage=%s category=%s commit_outcome=%s", stage, category, outcome)
+}
+
+// precheckReport prints one line per part, made of fixed identifiers only, and
+// passes only when every part matched.
+func precheckReport(result library.PublicReleasePrecheckResult, err error) ([]string, bool) {
+	if err != nil {
+		return []string{precheckLine("bundle", err)}, false
+	}
+	return []string{precheckLine("database", result.Database), precheckLine("objects", result.Objects)}, result.Database == nil && result.Objects == nil
+}
+
+func precheckLine(part string, err error) string {
+	stage, category := "complete", "matched"
+	if err != nil {
+		stage, category = "unknown", "unclassified"
+		var failure *library.ActivationFailure
+		if errors.As(err, &failure) && activationIdentifierPattern.MatchString(failure.Stage) && activationIdentifierPattern.MatchString(failure.Category) {
+			stage, category = failure.Stage, failure.Category
+		}
+	}
+	return fmt.Sprintf("Library public release precheck: part=%s outcome=%s stage=%s category=%s write_access=not_proven", part, library.PrecheckOutcome(err), stage, category)
 }
 
 func fail(message string) {

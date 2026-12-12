@@ -125,3 +125,37 @@ Never delete an Object version to perform rollback.
   - The `database_begin` stage means the attempt never reached the catalog
     transaction. Before a replay, check that the activation host can reach the
     Library database named in the activation configuration.
+- The read-only precheck before a same-release replay is described in the
+  [materials sync runbook](henukit-materials-sync.md). Each line reports
+  `outcome=passed`, `mismatch` (a contradiction was observed) or `unknown`
+  (the check could not decide). Any line other than `passed` stops the
+  precheck and goes to the owner; it does not change the same-release replay
+  rule above.
+  - `part=recovery` lines come from the activator and carry only `outcome`
+    and `category`: `matched`, `no_pending_recovery`,
+    `journal_target_mismatch`, `journal_receipt_mismatch`,
+    `journal_phase_unsupported`, `fence_missing`, `fence_invalid`,
+    `active_marker_mismatch`, `current_pointer_mismatch`,
+    `sealed_receipt_mismatch`, `oss_commit_mismatch`, `bundle_missing`,
+    `bundle_mismatch`, `previous_release_unavailable`,
+    `sealed_release_unverified`, `installed_release_unverified`,
+    `derived_inventory_mismatch`, `activation_lock_unavailable`,
+    `activation_lock_busy`,
+    `local_state_unreadable`, `library_output_unrecognized` or
+    `precheck_unavailable`.
+  - The Library CLI's lines add `stage` and end with
+    `write_access=not_proven`. `part=bundle` reports `prepare` /
+    `bundle_rejected`. `part=objects` uses the `object_verification`
+    categories above.
+  - `part=database` uses `database_begin` with the database categories above
+    or `database_route_ambiguous`, and `database_inspection` with
+    `read_only_not_effective`, `database_in_recovery`,
+    `transaction_id_assigned`, `database_identity_unavailable`,
+    `database_identity_mismatch`, `activation_lock_held`, `schema_missing`,
+    `schema_resolution_mismatch`, `schema_column_missing`,
+    `write_privilege_missing`, `target_release_active`,
+    `target_release_retained`, `active_release_mismatch`,
+    `active_receipt_mismatch` or a database error category with the fallback
+    `inspection_failed`.
+  - A passed precheck does not show that the activation role can write,
+    explain an earlier failure or authorise the replay.

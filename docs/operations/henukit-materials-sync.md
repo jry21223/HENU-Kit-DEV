@@ -104,6 +104,92 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 - `database_begin` 阶段表示本次没有进入 catalog 事务；重放前先确认激活主机能连到激活配置里的
   Library 数据库。
 
+### 同版本重放前的只读预检
+
+预检是诊断，不是重放的门槛，也不授权重放。它通过与重放相同的入口、配置和 Library CLI，只读地核对
+现在的记录是否与待重放的 release 一致，并分别报告对象和数据库两部分。结果交给负责人；是否以及何时
+重放，仍按上面的恢复规则另行批准。目标 release 已有记录（例如上次的提交其实已经生效）时预检也会停止；
+这不改变同版本重放可以收敛的既有规则，只是交由负责人决定。
+
+**前置：独占窗口。** 从读取指纹到负责人作出重放决定，期间不得有任何安装、发布、回滚或管理员恢复：
+
+1. `henukit-materials-runner.service` 的 `MainPID` 为 `0`，`henukit-materials-webhook.path` 已停用且不在运行。
+2. 不存在未决的 `/opt/henukit-materials/admin-resync/active`；存在时先上报负责人，不做预检。
+3. 按[自动发布手册](henukit-actions-auto-deploy.md)让正在使用的自动发布调度器在安全边界停下，不得中止
+   正在进行的发布。
+4. 记录三个已安装工具的哈希，重放前再核对一次：
+
+   ```bash
+   sudo sha256sum /usr/local/libexec/henukit/henukit-materials-activate \
+     /usr/local/libexec/henukit/activate-henukit-materials.mjs \
+     /usr/local/libexec/henukit/library-activate-public-release
+   ```
+
+**步骤：**
+
+1. 按[生产核验手册](PRODUCTION_VERIFY_RUNBOOK.md) §0 初始化（含 `set -o pipefail` 和只读 `DBQ`），在同一个
+   shell 里读取正式库指纹。`DBQ` 还会打印 `BEGIN` 和 `COMMIT`，`grep` 只保留指纹。最后一行不是
+   `fingerprint read` 时停止；读取失败会清空 `fingerprint`：
+
+   ```bash
+   fingerprint="$(DBQ library "$(cat <<'SQL'
+   SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws(E'\n', 'henukit-library-database-v1', (SELECT system_identifier FROM pg_catalog.pg_control_system())::text, (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())::text, pg_catalog.current_database(), (EXTRACT(EPOCH FROM pg_catalog.pg_postmaster_start_time()) * 1000000)::bigint::text), 'UTF8')), 'hex');
+   SQL
+   )" | grep -xE '[0-9a-f]{64}')" && [[ $fingerprint =~ ^[0-9a-f]{64}$ ]] && echo "fingerprint read" || { fingerprint=; echo "STOP: fingerprint not read"; }
+   ```
+
+   读到后立即保存这次的值，第 4 步要用它比较：
+
+   ```bash
+   precheck_fingerprint="$fingerprint"
+   ```
+
+   指纹由集群标识、数据库 OID、库名和本次 PostgreSQL 启动时间计算，库重启后就会变化。
+2. 在同一个 shell 里填入已批准的 release ID 和 receipt，运行预检。命令写在一行里，指纹参数在最前面：
+   命令被截断或指纹为空时，入口会拒绝运行。**不得删除 `--precheck-database-fingerprint` 及其值**：
+   删掉这两项后就是真正的激活命令，会执行重放。
+
+   ```bash
+   release_id='<approved-release-id>'; receipt='<approved-raw-sealed-receipt-sha256>'
+   sudo /usr/local/libexec/henukit/henukit-materials-activate --precheck-database-fingerprint "$fingerprint" --release-id "$release_id" --receipt-sha256 "$receipt"; echo "exit=$?"
+   ```
+
+   预检持有激活锁，重新哈希一遍全部 sealed 资产，并对每个固定版本对象各做一次 HEAD 和一次匿名 GET
+   （本次事故为 509 个，上限为 1000 个），期间可能长时间没有输出。安排在低负载时段，只运行一次，并观察
+   内存和服务健康。
+3. 读结果。只有退出码为 `0`，且恰好输出依次为 `part=recovery`、`part=database`、`part=objects` 的三行、
+   全部是 `outcome=passed`，预检才算通过。其他任何情况都是预检停止，包括没有输出、入口直接报错、行数或
+   顺序不对。停止时不重放，把输出原样交给负责人。
+   - 第一行 `Materials activation precheck: part=recovery outcome=<结果> category=<分类>` 核对本机记录：
+     围栏、journal、`current` 及其目标、`ACTIVE_RELEASE`、sealed receipt 和全部 sealed 资产、已安装的
+     发布树、OSS release commit、已固定的 Library bundle，以及上一版的 sealed receipt。任一不符就只输出
+     这一行，不调用 Library。
+   - 其后两行由 Library CLI 给出，以 `write_access=not_proven` 结尾。`part=objects` 核对固定版本对象；
+     `part=database` 在对象之后运行，在一个只读事务里核对指纹、本库的激活锁、表、列和目录记录的列权限、
+     目标 release、当前 release 及其 receipt。bundle 本身被拒绝时只输出一行 `part=bundle`。
+   - `outcome=mismatch` 表示观察到矛盾，`unknown` 表示无法判定。分类见
+     [OSS 发布运行手册](henukit-materials-oss-release.md#failure-evidence)。
+4. 负责人决定重放时，在同一窗口内先重新运行第 1 步的读取命令（不要重新运行保存那一行），再比较。
+   输出不是 `fingerprint unchanged`，或三个工具的哈希与预检前不同，都要重新预检：
+
+   ```bash
+   [[ -n $precheck_fingerprint && $fingerprint == "$precheck_fingerprint" ]] && echo "fingerprint unchanged" || echo "STOP: fingerprint changed or not read"
+   ```
+
+预检以只读方式打开 `/run` 下已有的激活锁文件并加锁，借此与激活互斥，但从不创建这个文件：文件不存在时
+输出 `category=activation_lock_unavailable`，锁被占用时输出 `category=activation_lock_busy`，两者都要
+停止并上报负责人。它不创建、修改或删除任何文件：不动围栏、journal、`current` 和 `ACTIVE_RELEASE`，不生成
+bundle，不进入激活事务，不取数据库咨询锁，也不提交。Library 只开一个 `READ ONLY` 事务，执行 SELECT 后
+回滚。它不能证明：
+
+- 激活配置里的连接路径是经批准的路径。它证明的是：重放将使用的同一份配置和驱动，连到的就是读取指纹的
+  那个库（同一集群、同一库、同一次启动），且不是只读备库、不是多主机配置；仓库里没有可供比对的
+  “批准路径”记录。
+- 激活账号能写入。权限一项只核对目录记录。
+- 列类型和约束兼容。它只核对列存在；约束、触发器和投稿积分结算只有真正的事务才会执行。
+- 上次失败的原因。它只描述现在的状态。
+- 重放一定成功，或预检之后状态不变。
+
 围栏之前的安装步骤不复制资料字节：激活脚本把 sealed 资产流式读取并校验一遍，再硬链接到
 `public/releases/<release-id>`，安装树与 sealed release 共用同一份文件。因此：
 
