@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,6 +16,10 @@ import (
 )
 
 const maxBundleBytes = 32 << 20
+
+// activatePublicRelease is the Library activation entry point. Tests replace it
+// to drive main's real error paths with a fake object store.
+var activatePublicRelease = library.ActivatePublicRelease
 
 func main() {
 	if len(os.Args) != 3 || os.Args[1] != "--bundle" {
@@ -48,9 +53,9 @@ func main() {
 		fail("Library activation database is unavailable")
 	}
 	defer database.Close()
-	result, err := library.ActivatePublicRelease(ctx, database, store, bundle, time.Now)
+	result, err := activatePublicRelease(ctx, database, store, bundle, time.Now)
 	if err != nil {
-		fail("Library public release activation failed")
+		fail(activationFailureMessage(err))
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		fail("Library activation result could not be encoded")
@@ -94,6 +99,20 @@ func readBundle(name string) (library.PublicReleaseActivation, error) {
 		return library.PublicReleaseActivation{}, errors.New("activation bundle has trailing content")
 	}
 	return bundle, nil
+}
+
+var activationIdentifierPattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// activationFailureMessage reports only fixed identifiers. The orchestration
+// wrapper reprints this line, so storage, driver, bundle and configuration text
+// never reach it.
+func activationFailureMessage(err error) string {
+	stage, category, outcome := "unknown", "unclassified", "unknown"
+	var failure *library.ActivationFailure
+	if errors.As(err, &failure) && activationIdentifierPattern.MatchString(failure.Stage) && activationIdentifierPattern.MatchString(failure.Category) {
+		stage, category, outcome = failure.Stage, failure.Category, failure.CommitOutcome()
+	}
+	return fmt.Sprintf("Library public release activation failed: stage=%s category=%s commit_outcome=%s", stage, category, outcome)
 }
 
 func fail(message string) {
