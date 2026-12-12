@@ -5,6 +5,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -107,7 +108,7 @@ function createFixture({ psqlExit = 0, libraryExit = 0, sourceCharacter = "a", m
   if (!emptyReviewed) {
     for (const asset of assets) {
       mkdirSync(join(release, "public", dirname(asset.path)), { recursive: true });
-      writeFileSync(join(release, "public", asset.path), asset.bytes);
+      writeFileSync(join(release, "public", asset.path), asset.bytes, { mode: 0o400 });
     }
   }
   writeFileSync(join(release, "manifest.json"), manifest);
@@ -289,6 +290,339 @@ test("activates all 509 reviewed materials in a complete OSS release", () => {
   assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
   assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
   assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
+});
+
+function publicFiles(releaseDirectory) {
+  const files = new Map();
+  function visit(directory, prefix) {
+    for (const name of readdirSync(directory)) {
+      const path = join(directory, name);
+      const metadata = lstatSync(path);
+      if (metadata.isDirectory()) visit(path, `${prefix}${name}/`);
+      else files.set(`${prefix}${name}`, { path, ino: metadata.ino, mode: metadata.mode & 0o777 });
+    }
+  }
+  visit(join(releaseDirectory, "public"), "");
+  return files;
+}
+
+function assertSharesSealedFiles(fixture, releaseID, expectedCount) {
+  const sealed = publicFiles(join(fixture.sealedRoot, releaseID));
+  const installed = publicFiles(join(fixture.publicRoot, "releases", releaseID));
+  assert.equal(installed.size, expectedCount);
+  assert.deepEqual([...installed.keys()].sort(), [...sealed.keys()].sort());
+  for (const [path, file] of installed) {
+    assert.equal(file.ino, sealed.get(path).ino, `installed asset holds its own copy: ${path}`);
+    assert.equal(sealed.get(path).mode, 0o400, `activation changed the sealed file mode: ${path}`);
+  }
+}
+
+function incomingStages(fixture) {
+  return readdirSync(join(fixture.publicRoot, "releases")).filter((name) => name.startsWith(".incoming."));
+}
+
+test("installs 509 materials without writing a second copy or changing sealed modes", () => {
+  const fixture = createFixture({ reviewedCount: 509 });
+  try {
+    execFileSync(process.execPath, activationArgs(fixture), { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) });
+
+    assertSharesSealedFiles(fixture, fixture.releaseID, 509);
+    assert.deepEqual(incomingStages(fixture), []);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+function assertPreviousReleaseUntouched(fixture) {
+  assert.equal(resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current"))), fixture.previousRelease);
+  assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.previousReleaseID}\n`);
+  assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+  assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
+  assert.equal(existsSync(fixture.libraryLog), false);
+}
+
+function rewriteReadOnly(path, text) {
+  chmodSync(path, 0o600);
+  writeFileSync(path, text);
+  chmodSync(path, 0o400);
+}
+
+test("rejects a sealed file tampered before activation or after its inode was installed", () => {
+  const fixture = createFixture();
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
+    const sealedFile = join(fixture.sealedRoot, fixture.releaseID, "public", fixture.publicPath);
+
+    rewriteReadOnly(sealedFile, "tampered material\n");
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), options), /sealed asset does not match inventory/);
+    assertPreviousReleaseUntouched(fixture);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", fixture.releaseID)), false);
+
+    rewriteReadOnly(sealedFile, "reviewed material\n");
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    rewriteReadOnly(sealedFile, "tampered material\n");
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), options), /sealed asset does not match inventory/);
+    assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("rejects an installed tree with an entry outside the sealed inventory", () => {
+  const fixture = createFixture();
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    const installedPublic = join(fixture.publicRoot, "releases", fixture.releaseID, "public");
+    chmodSync(installedPublic, 0o755);
+    writeFileSync(join(installedPublic, "unexpected.pdf"), "unexpected\n", { mode: 0o444 });
+
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), options), /installed public tree does not match the sealed inventory/);
+    assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("an activation killed before the fence leaves the previous release live and converges on replay", () => {
+  const fixture = createFixture({ reviewedCount: 509 });
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
+    const killer = join(fixture.root, "kill-activation.mjs");
+    writeFileSync(killer, 'process.kill(process.ppid, "SIGKILL");\n', { mode: 0o600 });
+    const args = activationArgs(fixture);
+    const killed = spawnSync(process.execPath, args.map((value) => (value === bundleBuilder ? killer : value)), options);
+    assert.equal(killed.signal, "SIGKILL");
+    assertPreviousReleaseUntouched(fixture);
+
+    execFileSync(process.execPath, args, options);
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+    assertSharesSealedFiles(fixture, fixture.releaseID, 509);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+function leaveInterruptedStage(fixture, name) {
+  const stage = join(fixture.publicRoot, "releases", name);
+  const target = join(stage, "public", fixture.publicPath);
+  mkdirSync(dirname(target), { recursive: true });
+  linkSync(join(fixture.sealedRoot, fixture.releaseID, "public", fixture.publicPath), target);
+  chmodSync(dirname(target), 0o555);
+  chmodSync(join(stage, "public"), 0o555);
+  return stage;
+}
+
+test("removes stages left by an activation killed while installing, without touching sealed files", () => {
+  const fixture = createFixture();
+  try {
+    leaveInterruptedStage(fixture, ".incoming.a1B2c3");
+    const releasesRoot = join(fixture.publicRoot, "releases");
+    mkdirSync(join(releasesRoot, ".incoming.operator-notes"));
+    const outside = join(fixture.root, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "keep\n");
+    symlinkSync(outside, join(releasesRoot, ".incoming.Zz9Yy8"));
+
+    execFileSync(process.execPath, activationArgs(fixture), { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) });
+
+    assert.deepEqual(incomingStages(fixture).sort(), [".incoming.Zz9Yy8", ".incoming.operator-notes"]);
+    assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "keep\n");
+    assertSharesSealedFiles(fixture, fixture.releaseID, 1);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("keeps an interrupted stage while a recovery journal is pending", () => {
+  const fixture = createFixture({ libraryExit: 37 });
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), options));
+    assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), true);
+    const stage = leaveInterruptedStage(fixture, ".incoming.d4E5f6");
+
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), options));
+    assert.equal(existsSync(stage), true);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+// Kills the activation right after the count-th call to one fs function, which
+// lands the kill at a precise step of installing or relinking.
+function killAfter(fixture, name, count) {
+  const preload = join(fixture.root, `kill-after-${name}-${count}.mjs`);
+  writeFileSync(preload, `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const original = fs.${name};
+let calls = 0;
+fs.${name} = (...args) => {
+  const result = original(...args);
+  if (++calls === ${count}) process.kill(process.pid, "SIGKILL");
+  return result;
+};
+syncBuiltinESMExports();
+`, { mode: 0o600 });
+  return ["--import", preload];
+}
+
+test("an activation killed while linking assets leaves the previous release live and converges on replay", () => {
+  const fixture = createFixture({ reviewedCount: 509 });
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
+    const killed = spawnSync(process.execPath, [...killAfter(fixture, "linkSync", 200), ...activationArgs(fixture)], options);
+    assert.equal(killed.signal, "SIGKILL");
+    assertPreviousReleaseUntouched(fixture);
+    assert.equal(incomingStages(fixture).length, 1);
+    assert.equal(existsSync(join(fixture.publicRoot, "releases", fixture.releaseID)), false);
+
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+    assertSharesSealedFiles(fixture, fixture.releaseID, 509);
+    assert.deepEqual(incomingStages(fixture), []);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+function copySealedReleaseInto(fixture, release) {
+  cpSync(join(release.sealedRoot, release.releaseID), join(fixture.sealedRoot, release.releaseID), { recursive: true });
+  cpSync(join(release.ossAuditRoot, release.releaseID), join(fixture.ossAuditRoot, release.releaseID), { recursive: true });
+}
+
+// Releases installed before hard links hold their own 0444 copy of every asset.
+function makeLegacyCopies(fixture, releaseID) {
+  const release = join(fixture.publicRoot, "releases", releaseID);
+  for (const { path } of publicFiles(release).values()) {
+    const bytes = readFileSync(path);
+    chmodSync(dirname(path), 0o755);
+    rmSync(path);
+    writeFileSync(path, bytes, { mode: 0o444 });
+    chmodSync(dirname(path), 0o555);
+  }
+}
+
+test("rolls back to a retained release that was installed as full copies", () => {
+  const fixture = createFixture({ reviewedCount: 500 });
+  const next = createFixture({ sourceCharacter: "d", reviewedCount: 509 });
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    makeLegacyCopies(fixture, fixture.releaseID);
+    copySealedReleaseInto(fixture, next);
+    execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options);
+    assertSharesSealedFiles(fixture, next.releaseID, 509);
+
+    execFileSync(process.execPath, activationArgs(fixture), options);
+
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+    assert.equal(resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current"))), join(fixture.publicRoot, "releases", fixture.releaseID, "public"));
+    assertSharesSealedFiles(fixture, fixture.releaseID, 500);
+    assertSharesSealedFiles(fixture, next.releaseID, 509);
+    assert.deepEqual(incomingStages(fixture), []);
+    const installedPublic = join(fixture.publicRoot, "releases", fixture.releaseID, "public");
+    assert.equal(lstatSync(join(installedPublic, dirname(fixture.publicPath))).mode & 0o777, 0o555);
+  } finally {
+    cleanupFixture(next.root);
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("a rollback killed while relinking full copies converges with read-only directories", () => {
+  const fixture = createFixture({ reviewedCount: 500 });
+  const next = createFixture({ sourceCharacter: "d", reviewedCount: 509 });
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) };
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    makeLegacyCopies(fixture, fixture.releaseID);
+    copySealedReleaseInto(fixture, next);
+    execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options);
+    const sealedFiles = publicFiles(join(fixture.sealedRoot, fixture.releaseID));
+    const installed = join(fixture.publicRoot, "releases", fixture.releaseID);
+    const assetDirectory = join(installed, "public", dirname(fixture.publicPath));
+    const shared = () => [...publicFiles(installed)].filter(([path, file]) => file.ino === sealedFiles.get(path).ino).length;
+
+    // The second kill lands right after the last rename, before directories are made read-only again.
+    for (const [renames, expectedShared] of [[250, 250], [250, 500]]) {
+      const killed = spawnSync(process.execPath, [...killAfter(fixture, "renameSync", renames), ...activationArgs(fixture)], options);
+      assert.equal(killed.signal, "SIGKILL");
+      assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${next.releaseID}\n`);
+      assert.equal(shared(), expectedShared);
+    }
+    assert.equal(lstatSync(assetDirectory).mode & 0o777, 0o755);
+
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
+    assertSharesSealedFiles(fixture, fixture.releaseID, 500);
+    assert.equal(lstatSync(assetDirectory).mode & 0o777, 0o555);
+    assert.deepEqual(incomingStages(fixture), []);
+  } finally {
+    cleanupFixture(next.root);
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("a pending journal for another release stops activation before relinking full copies", () => {
+  const fixture = createFixture();
+  const next = createFixture({ sourceCharacter: "d" });
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    makeLegacyCopies(fixture, fixture.releaseID);
+    copySealedReleaseInto(fixture, next);
+    writeExecutable(fixture.libraryActivator, "#!/bin/sh\nexit 37\n");
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options));
+    assert.equal(JSON.parse(readFileSync(join(fixture.publicRoot, "activation-journal.json"), "utf8")).target_release, next.releaseID);
+    const installed = join(fixture.publicRoot, "releases", fixture.releaseID);
+    const before = [...publicFiles(installed)].map(([path, file]) => [path, file.ino]);
+
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), options), new RegExp(`activation recovery requires release ${next.releaseID}`));
+    assert.deepEqual([...publicFiles(installed)].map(([path, file]) => [path, file.ino]), before);
+    assert.deepEqual(incomingStages(fixture), []);
+  } finally {
+    cleanupFixture(next.root);
+    cleanupFixture(fixture.root);
+  }
+});
+
+test("rejects a full-copy release whose file size differs from the sealed inventory", () => {
+  const fixture = createFixture();
+  try {
+    const options = { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) };
+    execFileSync(process.execPath, activationArgs(fixture), options);
+    makeLegacyCopies(fixture, fixture.releaseID);
+    const installed = join(fixture.publicRoot, "releases", fixture.releaseID, "public", fixture.publicPath);
+    chmodSync(installed, 0o600);
+    writeFileSync(installed, "truncated\n");
+    chmodSync(installed, 0o444);
+
+    assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), options), /installed asset does not match the sealed release/);
+    assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
+const otherFilesystem = existsSync("/dev/shm") && lstatSync("/dev/shm").dev !== lstatSync(tmpdir()).dev;
+
+test("fails before the fence instead of copying when the roots are on different filesystems", { skip: !otherFilesystem }, () => {
+  const fixture = createFixture();
+  const sealedElsewhere = mkdtempSync("/dev/shm/henukit-materials-sealed-");
+  try {
+    cpSync(fixture.sealedRoot, sealedElsewhere, { recursive: true });
+    const args = activationArgs({ ...fixture, sealedRoot: sealedElsewhere });
+
+    assert.throws(
+      () => execFileSync(process.execPath, args, { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) }),
+      /sealed and public roots must share one filesystem mount/,
+    );
+    assertPreviousReleaseUntouched(fixture);
+    assert.deepEqual(incomingStages(fixture), []);
+  } finally {
+    cleanupFixture(sealedElsewhere);
+    cleanupFixture(fixture.root);
+  }
 });
 
 test("rejects 1001 reviewed materials before maintenance, static switching, journaling, or Library activation", () => {
