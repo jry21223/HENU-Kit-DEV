@@ -39,8 +39,10 @@ export default function MaterialCard({ material }: { material: Material }) {
 
       <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-3 md:gap-2.5 md:p-4">
         <div className="min-w-0">
-          <p className="truncate font-mono text-xs text-ink/60">
-            {t.name} · {material.subject}
+          <p className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-ink/60">
+            <span className="shrink-0">{t.name}</span>
+            <span aria-hidden>·</span>
+            <span className="truncate">{material.subject}</span>
           </p>
           <h2 className="mt-1 line-clamp-2 break-words font-display text-base font-bold leading-snug transition-colors group-hover:text-accent-text">
             {title}

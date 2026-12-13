@@ -57,18 +57,23 @@ export default function ItemDetail({ id }: { id: string }) {
   const title = readableMaterialTitle(material);
   const free = material.price === 0;
   const hasRichBody = Boolean(material.intro) || material.toc.length > 0;
-  const sameSubjectItems = catalog
-    .filter((item) => item.subject === material.subject && item.id !== material.id)
-    .slice(0, 4);
-  const seriesIds = new Set(
-    !hasRichBody ? sameSubjectItems.map((item) => item.id) : []
-  );
-  const related = relatedMaterials(
+  const rawRelated = relatedMaterials(catalog, material);
+  const sameSubjectPool = !hasRichBody
+    ? catalog
+        .filter((item) => item.subject === material.subject && item.id !== material.id)
+        .slice(0, 4)
+    : [];
+  const seriesIds = new Set(sameSubjectPool.map((item) => item.id));
+  const dedupedRelated =
     seriesIds.size > 0
-      ? catalog.filter((item) => !seriesIds.has(item.id))
-      : catalog,
-    material
-  );
+      ? relatedMaterials(
+          catalog.filter((item) => !seriesIds.has(item.id)),
+          material
+        )
+      : rawRelated;
+  const showSeries = sameSubjectPool.length > 0 && dedupedRelated.length > 0;
+  const sameSubjectItems = showSeries ? sameSubjectPool : [];
+  const related = showSeries ? dedupedRelated : rawRelated;
   const tocHead = material.toc.slice(0, 6);
   const tocRest = material.toc.slice(6);
   const formatDetail = formatFileDetail(material.fileFormat);
