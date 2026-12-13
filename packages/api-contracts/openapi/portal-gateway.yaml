@@ -213,6 +213,54 @@ paths:
         "404": { $ref: "#/components/responses/MaterialNotAvailable" }
         "503": { $ref: "#/components/responses/DownloadTemporarilyUnavailable" }
 
+  /api/v1/library/materials/{material_id}/cover:
+    get:
+      operationId: getPublicMaterialCover
+      summary: Proxy the derived page-1 cover thumbnail for a public material from private OSS
+      description: >
+        Reads the pre-generated page-1 cover image from the private OSS covers/
+        prefix via Library's cover-grant endpoint, enforcing image Content-Type,
+        2 MiB size limit, nosniff, and cache headers without exposing raw OSS URLs
+        or original downloadable files.
+      security: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+      responses:
+        "200":
+          description: Validated cover thumbnail image bytes
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "304":
+          description: Cached cover matches If-None-Match ETag
+        "400":
+          description: Invalid cover query parameters
+        "404":
+          description: Material or cover thumbnail is unavailable
+        "503":
+          description: Cover proxy is temporarily unavailable
+
   /api/v1/library/leaderboard:
     get:
       operationId: getPublicLibraryLeaderboard
