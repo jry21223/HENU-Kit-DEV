@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { QqGroupTrigger } from "@/components/qq-group-dialog";
 import { cn } from "@/lib/cn";
 import {
   ICP_FILING,
@@ -24,6 +25,7 @@ export default function LegalNotice({ className }: { className?: string }) {
     >
       <p className="py-2 md:py-0">{SITE_DISCLAIMER_SHORT}</p>
       <nav aria-label="法律信息" className="flex flex-wrap items-center gap-x-6">
+        <QqGroupTrigger className={cn(LINK_CLASS, "min-w-11 cursor-pointer justify-center")} />
         {LEGAL_LINKS.map((link) => (
           <Link key={link.href} href={link.href} className={LINK_CLASS}>
             {link.label}
