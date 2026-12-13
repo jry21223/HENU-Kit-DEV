@@ -20,38 +20,40 @@ const (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
-		fail(err.Error())
-	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout io.Writer) error {
+func run(args []string, stdout, stderr io.Writer) int {
+	failWith := func(message string) int {
+		_, _ = fmt.Fprintln(stderr, message)
+		return 1
+	}
 	checkDBOnly := len(args) == 1 && args[0] == "--check-db"
 	if !checkDBOnly && (len(args) != 2 || args[0] != "--bundle") {
-		return errors.New("usage: library-activate-public-release --bundle PATH | --check-db")
+		return failWith("usage: library-activate-public-release --bundle PATH | --check-db")
 	}
 	if unsupportedEnvironment() != "" {
-		return errors.New("caller-supplied OSS credentials, authority, or proxy configuration is unsupported")
+		return failWith("caller-supplied OSS credentials, authority, or proxy configuration is unsupported")
 	}
 	databaseURL := os.Getenv("LIBRARY_DATABASE_URL")
 	if checkDBOnly {
 		if databaseURL == "" {
-			return errors.New("Library activation configuration is incomplete")
+			return failWith("Library activation configuration is incomplete")
 		}
 		database, err := openVerifiedDatabase(context.Background(), databaseURL)
 		if err != nil {
-			return errors.New("Library activation database is unavailable")
+			return failWith("Library activation database is unavailable")
 		}
 		database.Close()
-		return nil
+		return 0
 	}
 	bundle, err := readBundle(args[1])
 	if err != nil {
-		return errors.New("activation bundle is invalid")
+		return failWith("activation bundle is invalid")
 	}
 	role := os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
 	if databaseURL == "" || role == "" {
-		return errors.New("Library activation configuration is incomplete")
+		return failWith("Library activation configuration is incomplete")
 	}
 	store, err := library.NewAliyunDownloadStore(library.DownloadOSSConfig{
 		Bucket: "henukit", Region: "cn-beijing",
@@ -60,23 +62,23 @@ func run(args []string, stdout io.Writer) error {
 		ECSRAMRole:       role,
 	})
 	if err != nil {
-		return errors.New("Library activation OSS configuration is invalid")
+		return failWith("Library activation OSS configuration is invalid")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	database, err := openVerifiedDatabase(ctx, databaseURL)
 	if err != nil {
-		return errors.New("Library activation database is unavailable")
+		return failWith("Library activation database is unavailable")
 	}
 	defer database.Close()
 	result, err := library.ActivatePublicRelease(ctx, database, store, bundle, time.Now)
 	if err != nil {
-		return errors.New("Library public release activation failed")
+		return failWith("Library public release activation failed")
 	}
 	if err := json.NewEncoder(stdout).Encode(result); err != nil {
-		return errors.New("Library activation result could not be encoded")
+		return failWith("Library activation result could not be encoded")
 	}
-	return nil
+	return 0
 }
 
 func openVerifiedDatabase(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
@@ -130,9 +132,4 @@ func readBundle(name string) (library.PublicReleaseActivation, error) {
 		return library.PublicReleaseActivation{}, errors.New("activation bundle has trailing content")
 	}
 	return bundle, nil
-}
-
-func fail(message string) {
-	_, _ = fmt.Fprintln(os.Stderr, message)
-	os.Exit(1)
 }

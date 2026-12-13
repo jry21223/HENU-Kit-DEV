@@ -99,16 +99,17 @@ func TestCheckDBModeFailsFastWhenDatabasePortIsUnreachable(t *testing.T) {
 	t.Setenv("LIBRARY_DATABASE_URL", "postgres://library:secret@"+closedAddr+"/library?sslmode=disable")
 	t.Setenv("LIBRARY_OSS_ECS_RAM_ROLE", "")
 
-	var stdout bytes.Buffer
-	err := run([]string{"--check-db"}, &stdout)
-	if err == nil {
-		t.Fatal("run(--check-db) succeeded against a closed port, want error")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--check-db"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("run(--check-db) exited 0 against a closed port, want non-zero")
 	}
-	if err.Error() != "Library activation database is unavailable" {
-		t.Fatalf("run(--check-db) error = %q, want %q", err.Error(), "Library activation database is unavailable")
+	got := strings.TrimSpace(stderr.String())
+	if got != "Library activation database is unavailable" {
+		t.Fatalf("run(--check-db) stderr = %q, want %q", got, "Library activation database is unavailable")
 	}
-	if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), closedAddr) {
-		t.Fatalf("run(--check-db) leaked connection details: %q", err.Error())
+	if strings.Contains(got, "secret") || strings.Contains(got, closedAddr) {
+		t.Fatalf("run(--check-db) leaked connection details: %q", got)
 	}
 }
 
@@ -116,12 +117,13 @@ func TestCheckDBModeRejectsMissingDatabaseURLAndExtraArgs(t *testing.T) {
 	clearUnsupportedEnvironment(t)
 	t.Setenv("LIBRARY_DATABASE_URL", "")
 
-	var stdout bytes.Buffer
-	if err := run([]string{"--check-db"}, &stdout); err == nil || err.Error() != "Library activation configuration is incomplete" {
-		t.Fatalf("run(--check-db) without LIBRARY_DATABASE_URL = %v, want incomplete configuration error", err)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--check-db"}, &stdout, &stderr); code == 0 || strings.TrimSpace(stderr.String()) != "Library activation configuration is incomplete" {
+		t.Fatalf("run(--check-db) without LIBRARY_DATABASE_URL = (%d, %q), want incomplete configuration error", code, stderr.String())
 	}
-	if err := run([]string{"--check-db", "extra"}, &stdout); err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
-		t.Fatalf("run(--check-db extra) = %v, want usage error", err)
+	stderr.Reset()
+	if code := run([]string{"--check-db", "extra"}, &stdout, &stderr); code == 0 || !strings.HasPrefix(strings.TrimSpace(stderr.String()), "usage: ") {
+		t.Fatalf("run(--check-db extra) = (%d, %q), want usage error", code, stderr.String())
 	}
 }
 
@@ -153,12 +155,13 @@ func TestBundleModeFailsFastWhenDatabasePortIsUnreachable(t *testing.T) {
 	t.Setenv("LIBRARY_DATABASE_URL", "postgres://library:secret@"+closedAddr+"/library?sslmode=disable")
 	t.Setenv("LIBRARY_OSS_ECS_RAM_ROLE", "henukit-oss-runtime")
 
-	var stdout bytes.Buffer
-	err = run([]string{"--bundle", bundlePath}, &stdout)
-	if err == nil {
-		t.Fatal("run(--bundle) succeeded against a closed port, want error")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--bundle", bundlePath}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("run(--bundle) exited 0 against a closed port, want non-zero")
 	}
-	if err.Error() != "Library activation database is unavailable" {
-		t.Fatalf("run(--bundle) error = %q, want %q", err.Error(), "Library activation database is unavailable")
+	got := strings.TrimSpace(stderr.String())
+	if got != "Library activation database is unavailable" {
+		t.Fatalf("run(--bundle) stderr = %q, want %q", got, "Library activation database is unavailable")
 	}
 }
