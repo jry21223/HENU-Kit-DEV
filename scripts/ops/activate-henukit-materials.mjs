@@ -33,7 +33,11 @@ const STAGE_PATTERN = /^\.incoming\.[A-Za-z0-9]{6}$/;
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
 const HASH_CHUNK_BYTES = 1024 * 1024;
 const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
-const LIBRARY_PRECHECK_LINE = /^Library public release precheck: part=(bundle|database|objects) outcome=(passed|mismatch|unknown) stage=([a-z_]{1,64}) category=([a-z_]{1,64}) write_access=not_proven$/;
+const LIBRARY_PRECHECK_LINE = /^Library public release precheck: part=(bundle|database_identity|database_route|catalog|write_capability|objects) outcome=(passed|mismatch|unknown) stage=([a-z_]{1,64}) category=([a-z_]{1,64})$/;
+const LIBRARY_PRECHECK_PARTS = "database_identity,database_route,catalog,write_capability,objects";
+// Parts the Library CLI can never confirm: no reviewed route exists to compare
+// with, and a read cannot prove a write.
+const UNCONFIRMABLE_PRECHECK_PARTS = new Set(["bundle", "database_route", "write_capability"]);
 const PRECHECK_OPTION = "--precheck-database-fingerprint";
 
 function fail(message) {
@@ -647,6 +651,13 @@ function recoveryLine(outcome, category) {
   return `Materials activation precheck: part=recovery outcome=${outcome} category=${category}`;
 }
 
+// The precheck never says a replay may proceed. It ends with stop (a
+// contradiction, or the precheck could not complete) or not_verified (nothing
+// contradicted, but the route and the write capability remain unconfirmed).
+function verdictLine(verdict) {
+  return `Materials activation precheck: verdict=${verdict}`;
+}
+
 function precheckRecovery(options) {
   let local;
   try {
@@ -655,7 +666,7 @@ function precheckRecovery(options) {
     local = { finding: "local_state_unreadable", outcome: "unknown" };
   }
   if (local.finding) {
-    process.stdout.write(`${recoveryLine(local.outcome ?? "mismatch", local.finding)}\n`);
+    process.stdout.write(`${recoveryLine(local.outcome ?? "mismatch", local.finding)}\n${verdictLine("stop")}\n`);
     process.exitCode = 1;
     return;
   }
@@ -672,15 +683,18 @@ function precheckRecovery(options) {
   const lines = typeof result.stdout === "string" && result.stdout.endsWith("\n") ? result.stdout.slice(0, -1).split("\n") : [];
   const parts = lines.map((line) => LIBRARY_PRECHECK_LINE.exec(line));
   const shape = parts.map((part) => part?.[1]).join(",");
-  const passed = parts.every((part) => part?.[2] === "passed");
-  // Only a passed part may claim completion, and a bundle part never passes.
-  const consistent = parts.every((part) => part !== null && !(part[1] === "bundle" && part[2] === "passed") &&
+  const contradicted = parts.some((part) => part?.[2] === "mismatch");
+  // Only a passed part may claim completion, and parts that can never be
+  // confirmed never pass.
+  const consistent = parts.every((part) => part !== null && !(UNCONFIRMABLE_PRECHECK_PARTS.has(part[1]) && part[2] === "passed") &&
     (part[2] === "passed") === (part[3] === "complete") && (part[3] === "complete") === (part[4] === "matched"));
-  const recognized = consistent && (shape === "bundle" || shape === "database,objects") &&
-    (result.status === 0) === (passed && shape === "database,objects") && (result.status === 0 || result.status === 1);
+  const recognized = consistent && (
+    (shape === "bundle" && result.status === 1) ||
+    (shape === LIBRARY_PRECHECK_PARTS && result.status === (contradicted ? 1 : 2)));
   const report = recognized ? lines : [recoveryLine("unknown", "library_output_unrecognized")];
-  process.stdout.write(`${[recoveryLine("passed", "matched"), ...report].join("\n")}\n`);
-  if (!recognized || result.status !== 0) process.exitCode = 1;
+  const verdict = recognized && shape === LIBRARY_PRECHECK_PARTS && !contradicted ? "not_verified" : "stop";
+  process.stdout.write(`${[recoveryLine("passed", "matched"), ...report, verdictLine(verdict)].join("\n")}\n`);
+  process.exitCode = verdict === "stop" ? 1 : 2;
 }
 
 // pendingRecoveryRecords checks, read-only, that the fence, journal, pointer,
@@ -896,7 +910,7 @@ try {
   main();
 } catch (error) {
   // A precheck reports only fixed identifiers, even when it cannot start.
-  if (process.argv.includes(PRECHECK_OPTION)) process.stdout.write(`${recoveryLine("unknown", "precheck_unavailable")}\n`);
+  if (process.argv.includes(PRECHECK_OPTION)) process.stdout.write(`${recoveryLine("unknown", "precheck_unavailable")}\n${verdictLine("stop")}\n`);
   else console.error(`activate-henukit-materials: ${error.message}`);
   process.exit(1);
 }

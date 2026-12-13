@@ -9,9 +9,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ActivationStageDatabaseInspection is the precheck's read-only catalog
-// inspection. Activation never reports it.
-const ActivationStageDatabaseInspection = "database_inspection"
+// Precheck-only stages; activation never reports them.
+const (
+	// ActivationStageDatabaseInspection is the read-only catalog inspection.
+	ActivationStageDatabaseInspection = "database_inspection"
+	// ActivationStageDatabaseRoute is the check of the configured connection route.
+	ActivationStageDatabaseRoute = "database_route"
+	// ActivationStageSkipped marks a part that an earlier finding left unchecked.
+	ActivationStageSkipped = "skipped"
+)
 
 // DatabaseFingerprintSQL identifies the running PostgreSQL cluster and the
 // database a session reached. Operators read it through the formal read-only
@@ -34,17 +40,26 @@ type PublicReleasePrecheckExpectation struct {
 }
 
 // PublicReleasePrecheckResult holds one finding per independent part. A nil
-// finding means every check in that part matched.
+// finding means every check in that part matched. Route and Write are never nil:
+// this release has no reviewed route to compare the connection with, and a
+// read cannot prove a write.
 type PublicReleasePrecheckResult struct {
-	Database error
-	Objects  error
+	// Identity is whether the session reached the fingerprinted formal database.
+	Identity error
+	// Route is whether the connection took the reviewed route to it.
+	Route error
+	// Catalog is whether the catalog is in the state a same-release replay expects.
+	Catalog error
+	// Write is whether the activation role could perform the replay's writes.
+	Write error
+	// Objects is whether every pinned OSS object version matches.
+	Objects error
 }
 
 // PrecheckPublicRelease runs activation's bundle preparation and object checks
-// and inspects the catalog in one read-only transaction. It never writes,
-// takes the activation lock or commits. Passing proves neither write access
-// nor that a replay will succeed. The error reports a bundle that cannot be
-// checked at all.
+// and inspects the database in one read-only transaction. It never writes,
+// takes the activation lock or commits, and never reports every part passed.
+// The error reports a bundle that cannot be checked at all.
 func PrecheckPublicRelease(ctx context.Context, database *pgxpool.Pool, store DownloadObjectStore, bundle PublicReleaseActivation, expect PublicReleasePrecheckExpectation) (PublicReleasePrecheckResult, error) {
 	if database == nil || store == nil {
 		return PublicReleasePrecheckResult{}, errors.New("public release precheck dependencies are required")
@@ -62,14 +77,38 @@ func PrecheckPublicRelease(ctx context.Context, database *pgxpool.Pool, store Do
 	// the catalog inspection should be the newest observation.
 	var result PublicReleasePrecheckResult
 	result.Objects = verifyPublicReleaseObjects(ctx, store, prepared.materials)
-	result.Database = inspectPublicReleaseCatalog(ctx, database, prepared.releaseID, expect)
+	result.Route = checkPublicReleaseRoute(database.Config())
+	if PrecheckOutcome(result.Route) == "mismatch" {
+		result.Identity, result.Catalog, result.Write = precheckNotChecked(), precheckNotChecked(), precheckNotChecked()
+		return result, nil
+	}
+	result.Identity, result.Catalog, result.Write = inspectPublicReleaseDatabase(ctx, database, prepared.releaseID, expect)
 	return result, nil
+}
+
+// checkPublicReleaseRoute never confirms the route. A database identity match
+// shows which database the connection reached, not how: a proxy or another
+// address that reaches the same database looks identical from here. Confirming
+// the route needs a reviewed reference for the route from the activation host
+// to the formal database, and this release has none, so the route stays
+// unverified. Several hosts in one URL are rejected outright, because the
+// precheck and a later replay could reach different servers.
+func checkPublicReleaseRoute(config *pgxpool.Config) error {
+	if !singleDatabaseRoute(config) {
+		return activationFailure(ActivationStageDatabaseRoute, "route_ambiguous", errors.New("database URL names more than one server"))
+	}
+	return activationFailure(ActivationStageDatabaseRoute, "route_reference_unavailable", errors.New("no reviewed activation route to compare with"))
+}
+
+func precheckNotChecked() error {
+	return activationFailure(ActivationStageSkipped, "not_checked", errors.New("an earlier finding left this part unchecked"))
 }
 
 // Precheck categories that observed a contradiction. Every other finding,
 // including any category added later, means the check could not be decided.
 var precheckMismatchCategories = map[string]bool{
 	"bundle_rejected":            true,
+	"route_ambiguous":            true,
 	"object_missing":             true,
 	"object_metadata_mismatch":   true,
 	"read_only_not_effective":    true,
@@ -136,13 +175,15 @@ const precheckSchemaSQL = `SELECT pg_catalog.bool_and(pg_catalog.to_regclass('pu
 // needs on it according to the catalog.
 const precheckColumnSQL = `SELECT COALESCE(pg_catalog.bool_and(a.attnum IS NOT NULL), false), COALESCE(pg_catalog.bool_and(CASE WHEN a.attnum IS NULL THEN NULL ELSE pg_catalog.has_column_privilege(a.attrelid, a.attnum, required.privilege) END), false) FROM ROWS FROM (pg_catalog.unnest($1::text[]), pg_catalog.unnest($2::text[]), pg_catalog.unnest($3::text[])) AS required(table_name, column_name, privilege) LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = pg_catalog.to_regclass('public.' || required.table_name) AND a.attname = required.column_name AND a.attnum > 0 AND NOT a.attisdropped`
 
-func inspectPublicReleaseCatalog(ctx context.Context, database *pgxpool.Pool, target string, expect PublicReleasePrecheckExpectation) error {
-	if !singleDatabaseRoute(database.Config()) {
-		return activationFailure(ActivationStageDatabaseBegin, "database_route_ambiguous", errors.New("database URL names more than one server"))
-	}
+// inspectPublicReleaseDatabase reports the identity, catalog and write
+// capability parts from one read-only transaction. A part that cannot be
+// trusted after an earlier finding reports not_checked.
+func inspectPublicReleaseDatabase(ctx context.Context, database *pgxpool.Pool, target string, expect PublicReleasePrecheckExpectation) (identity, catalog, write error) {
+	identity, catalog, write = precheckNotChecked(), precheckNotChecked(), precheckNotChecked()
 	tx, err := database.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return activationFailure(ActivationStageDatabaseBegin, databaseFailureCategory(err, "database_unavailable"), err)
+		identity = activationFailure(ActivationStageDatabaseBegin, databaseFailureCategory(err, "database_unavailable"), err)
+		return identity, catalog, write
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	finding := func(category string) error {
@@ -152,32 +193,39 @@ func inspectPublicReleaseCatalog(ctx context.Context, database *pgxpool.Pool, ta
 		return activationFailure(ActivationStageDatabaseInspection, databaseFailureCategory(err, "inspection_failed"), err)
 	}
 
+	// Identity: the session must be read-only, on a primary, and on the
+	// fingerprinted database. Nothing else is inspected on any other database.
 	var readOnly, inRecovery, noTransactionID, lockHeld bool
 	if err := tx.QueryRow(ctx, precheckSessionSQL).Scan(&readOnly, &inRecovery, &noTransactionID, &lockHeld); err != nil {
-		return failed(err)
+		identity = failed(err)
+		return identity, catalog, write
 	}
 	switch {
 	case !readOnly:
-		return finding("read_only_not_effective")
+		return finding("read_only_not_effective"), catalog, write
 	case inRecovery:
-		return finding("database_in_recovery")
+		return finding("database_in_recovery"), catalog, write
 	case !noTransactionID:
-		return finding("transaction_id_assigned")
+		return finding("transaction_id_assigned"), catalog, write
 	}
 	var fingerprint string
 	if err := tx.QueryRow(ctx, DatabaseFingerprintSQL).Scan(&fingerprint); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "42501" {
-			return activationFailure(ActivationStageDatabaseInspection, "database_identity_unavailable", err)
+			identity = activationFailure(ActivationStageDatabaseInspection, "database_identity_unavailable", err)
+		} else {
+			identity = failed(err)
 		}
-		return failed(err)
+		return identity, catalog, write
 	}
 	if fingerprint != expect.DatabaseFingerprint {
-		return finding("database_identity_mismatch")
+		identity = finding("database_identity_mismatch")
+		return identity, catalog, write
 	}
-	if lockHeld {
-		return finding("activation_lock_held")
-	}
+	identity = nil
+
+	// Catalog and write capability. The first catalog finding is reported; the
+	// write capability part needs the schema the catalog part checks first.
 	var tables, columnTables, columns, privileges []string
 	for _, required := range activationColumnPrivileges {
 		if len(tables) == 0 || tables[len(tables)-1] != required.table {
@@ -189,26 +237,67 @@ func inspectPublicReleaseCatalog(ctx context.Context, database *pgxpool.Pool, ta
 	}
 	var schemaPresent, schemaResolved bool
 	if err := tx.QueryRow(ctx, precheckSchemaSQL, tables).Scan(&schemaPresent, &schemaResolved); err != nil {
-		return failed(err)
-	}
-	if !schemaPresent {
-		return finding("schema_missing")
-	}
-	if !schemaResolved {
-		return finding("schema_resolution_mismatch")
+		catalog = failed(err)
+		return identity, catalog, write
 	}
 	var columnsPresent, privileged bool
-	if err := tx.QueryRow(ctx, precheckColumnSQL, columnTables, columns, privileges).Scan(&columnsPresent, &privileged); err != nil {
-		return failed(err)
+	if schemaPresent && schemaResolved {
+		if err := tx.QueryRow(ctx, precheckColumnSQL, columnTables, columns, privileges).Scan(&columnsPresent, &privileged); err != nil {
+			catalog = failed(err)
+			return identity, catalog, write
+		}
 	}
-	if !columnsPresent {
-		return finding("schema_column_missing")
+	switch {
+	case !schemaPresent || !schemaResolved || !columnsPresent:
+		// Leave write capability unchecked: its privileges are per column.
+	case !privileged:
+		write = finding("write_privilege_missing")
+	default:
+		write = finding("write_not_proven")
 	}
-	if !privileged {
-		return finding("write_privilege_missing")
+	catalog = nil
+	switch {
+	case lockHeld:
+		catalog = finding("activation_lock_held")
+	case !schemaPresent:
+		catalog = finding("schema_missing")
+	case !schemaResolved:
+		catalog = finding("schema_resolution_mismatch")
+	case !columnsPresent:
+		catalog = finding("schema_column_missing")
 	}
+	if catalog == nil {
+		catalog = inspectReleaseState(ctx, tx, target, expect, finding, failed)
+	}
+
+	// The transaction must still hold no transaction ID and end in a confirmed
+	// ROLLBACK; otherwise neither identity nor catalog is reported as matched.
+	closing := func() error {
+		if err := tx.QueryRow(ctx, `SELECT pg_catalog.pg_current_xact_id_if_assigned() IS NULL`).Scan(&noTransactionID); err != nil {
+			return failed(err)
+		}
+		if !noTransactionID {
+			return finding("transaction_id_assigned")
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			return failed(err)
+		}
+		return nil
+	}()
+	if closing != nil {
+		identity = closing
+		if catalog == nil {
+			catalog = closing
+		}
+	}
+	return identity, catalog, write
+}
+
+// inspectReleaseState requires the target release to be absent and the active
+// release to be the journal's previous release with its retained receipt.
+func inspectReleaseState(ctx context.Context, tx pgx.Tx, target string, expect PublicReleasePrecheckExpectation, finding func(string) error, failed func(error) error) error {
 	var targetState string
-	err = tx.QueryRow(ctx, `SELECT state FROM public.library_public_releases WHERE release_id = $1`, target).Scan(&targetState)
+	err := tx.QueryRow(ctx, `SELECT state FROM public.library_public_releases WHERE release_id = $1`, target).Scan(&targetState)
 	switch {
 	case err == nil && targetState == "active":
 		return finding("target_release_active")
@@ -237,17 +326,6 @@ func inspectPublicReleaseCatalog(ctx context.Context, database *pgxpool.Pool, ta
 		return finding("active_release_mismatch")
 	case expect.PreviousReleaseID != "" && active[0].receipt != expect.PreviousReceiptSHA256:
 		return finding("active_receipt_mismatch")
-	}
-	if err := tx.QueryRow(ctx, `SELECT pg_catalog.pg_current_xact_id_if_assigned() IS NULL`).Scan(&noTransactionID); err != nil {
-		return failed(err)
-	}
-	if !noTransactionID {
-		return finding("transaction_id_assigned")
-	}
-	// The read-only transaction must end in a confirmed ROLLBACK before the
-	// precheck reports a match.
-	if err := tx.Rollback(ctx); err != nil {
-		return failed(err)
 	}
 	return nil
 }

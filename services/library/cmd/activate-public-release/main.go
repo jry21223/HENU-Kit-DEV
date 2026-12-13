@@ -94,13 +94,10 @@ func main() {
 	}
 	defer database.Close()
 	if call.precheck {
-		lines, passed := precheckReport(precheckPublicRelease(ctx, database, store, bundle, call.expect))
+		lines, status := precheckReport(precheckPublicRelease(ctx, database, store, bundle, call.expect))
 		_, _ = fmt.Fprintln(os.Stdout, strings.Join(lines, "\n"))
-		if !passed {
-			database.Close()
-			os.Exit(1)
-		}
-		return
+		database.Close()
+		os.Exit(status)
 	}
 	result, err := activatePublicRelease(ctx, database, store, bundle, time.Now)
 	if err != nil {
@@ -164,13 +161,31 @@ func activationFailureMessage(err error) string {
 	return fmt.Sprintf("Library public release activation failed: stage=%s category=%s commit_outcome=%s", stage, category, outcome)
 }
 
-// precheckReport prints one line per part, made of fixed identifiers only, and
-// passes only when every part matched.
-func precheckReport(result library.PublicReleasePrecheckResult, err error) ([]string, bool) {
+// precheckReport prints one line per part, made of fixed identifiers only. It
+// exits 1 when a part found a contradiction and 2 otherwise: the route and the
+// write capability are never confirmed, so a precheck never exits 0.
+func precheckReport(result library.PublicReleasePrecheckResult, err error) ([]string, int) {
 	if err != nil {
-		return []string{precheckLine("bundle", err)}, false
+		return []string{precheckLine("bundle", err)}, 1
 	}
-	return []string{precheckLine("database", result.Database), precheckLine("objects", result.Objects)}, result.Database == nil && result.Objects == nil
+	parts := []struct {
+		name string
+		err  error
+	}{
+		{"database_identity", result.Identity},
+		{"database_route", result.Route},
+		{"catalog", result.Catalog},
+		{"write_capability", result.Write},
+		{"objects", result.Objects},
+	}
+	lines, status := make([]string, 0, len(parts)), 2
+	for _, part := range parts {
+		lines = append(lines, precheckLine(part.name, part.err))
+		if library.PrecheckOutcome(part.err) == "mismatch" {
+			status = 1
+		}
+	}
+	return lines, status
 }
 
 func precheckLine(part string, err error) string {
@@ -182,7 +197,7 @@ func precheckLine(part string, err error) string {
 			stage, category = failure.Stage, failure.Category
 		}
 	}
-	return fmt.Sprintf("Library public release precheck: part=%s outcome=%s stage=%s category=%s write_access=not_proven", part, library.PrecheckOutcome(err), stage, category)
+	return fmt.Sprintf("Library public release precheck: part=%s outcome=%s stage=%s category=%s", part, library.PrecheckOutcome(err), stage, category)
 }
 
 func fail(message string) {

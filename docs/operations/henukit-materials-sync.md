@@ -107,9 +107,11 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 ### 同版本重放前的只读预检
 
 预检是诊断，不是重放的门槛，也不授权重放。它通过与重放相同的入口、配置和 Library CLI，只读地核对
-现在的记录是否与待重放的 release 一致，并分别报告对象和数据库两部分。结果交给负责人；是否以及何时
-重放，仍按上面的恢复规则另行批准。目标 release 已有记录（例如上次的提交其实已经生效）时预检也会停止；
-这不改变同版本重放可以收敛的既有规则，只是交由负责人决定。
+现在的记录是否与待重放的 release 一致，并分别报告数据库身份、连接路径、catalog、写入能力和对象五个部分。
+**它永远不会给出“可以继续”的结论**：连接路径和写入能力在本版本中都无法确认（见本节末尾），所以最好的
+结果也只是 `verdict=not_verified`。结果交给负责人；是否以及何时重放，仍按上面的恢复规则另行批准。目标
+release 已有记录（例如上次的提交其实已经生效）时预检会停止；这不改变同版本重放可以收敛的既有规则，只是
+交由负责人决定。
 
 **前置：独占窗口。** 从读取指纹到负责人作出重放决定，期间不得有任何安装、发布、回滚或管理员恢复：
 
@@ -157,19 +159,33 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
    预检持有激活锁，重新哈希一遍全部 sealed 资产，并对每个固定版本对象各做一次 HEAD 和一次匿名 GET
    （本次事故为 509 个，上限为 1000 个），期间可能长时间没有输出。安排在低负载时段，只运行一次，并观察
    内存和服务健康。
-3. 读结果。只有退出码为 `0`，且恰好输出依次为 `part=recovery`、`part=database`、`part=objects` 的三行、
-   全部是 `outcome=passed`，预检才算通过。其他任何情况都是预检停止，包括没有输出、入口直接报错、行数或
-   顺序不对。停止时不重放，把输出原样交给负责人。
+3. 读结果。输出只有固定标识，最后一行是总结论，退出码与它对应：
+   - `Materials activation precheck: verdict=stop`，退出码 `1`：观察到矛盾，或预检没能完成（包括入口
+     直接报错、锁不可用、输出无法识别）。
+   - `Materials activation precheck: verdict=not_verified`，退出码 `2`：没有观察到矛盾，但连接路径和写入
+     能力没有被确认。**这不是“可以继续”。**
+   - 预检永远不会以 `0` 退出。没有输出、行数或顺序不对，都按 `verdict=stop` 处理。两种结论都不重放，把
+     输出原样交给负责人。
+
+   各行含义：
    - 第一行 `Materials activation precheck: part=recovery outcome=<结果> category=<分类>` 核对本机记录：
      围栏、journal、`current` 及其目标、`ACTIVE_RELEASE`、sealed receipt 和全部 sealed 资产、已安装的
      发布树、OSS release commit、已固定的 Library bundle，以及上一版的 sealed receipt。任一不符就只输出
-     这一行，不调用 Library。
-   - 其后两行由 Library CLI 给出，以 `write_access=not_proven` 结尾。`part=objects` 核对固定版本对象；
-     `part=database` 在对象之后运行，在一个只读事务里核对指纹、本库的激活锁、表、列和目录记录的列权限、
-     目标 release、当前 release 及其 receipt。bundle 本身被拒绝时只输出一行 `part=bundle`。
+     这一行和结论，不调用 Library。
+   - 其后依次是 Library CLI 给出的五行（bundle 本身被拒绝时只有一行 `part=bundle`）：
+     - `part=database_identity`：会话是否只读、是否在主库上，以及指纹是否与第 1 步读到的一致。
+     - `part=database_route`：连接是否走了经评审的路径。本版本中永远是
+       `outcome=unknown category=route_reference_unavailable`；URL 里写了多个主机时是 `route_ambiguous`。
+     - `part=catalog`：本库的激活锁、表和列、目标 release 不存在任何记录、当前 release 及其 receipt 等于
+       journal 记录的上一版。
+     - `part=write_capability`：目录记录的列权限是否齐全。权限齐全时也只是
+       `outcome=unknown category=write_not_proven`，因为只读预检无法证明写入。
+     - `part=objects`：每个固定版本对象的 HEAD 和匿名 GET。
+   - 身份不一致或无法确认时，catalog 和写入能力不再检查，报 `stage=skipped category=not_checked`。
    - `outcome=mismatch` 表示观察到矛盾，`unknown` 表示无法判定。分类见
      [OSS 发布运行手册](henukit-materials-oss-release.md#failure-evidence)。
-4. 负责人决定重放时，在同一窗口内先重新运行第 1 步的读取命令（不要重新运行保存那一行），再比较。
+4. 如果负责人依据预检之外的正式依据决定重放，在同一窗口内先重新运行第 1 步的读取命令（不要重新运行
+   保存那一行），再比较。
    输出不是 `fingerprint unchanged`，或三个工具的哈希与预检前不同，都要重新预检：
 
    ```bash
@@ -182,10 +198,12 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 bundle，不进入激活事务，不取数据库咨询锁，也不提交。Library 只开一个 `READ ONLY` 事务，执行 SELECT 后
 回滚。它不能证明：
 
-- 激活配置里的连接路径是经批准的路径。它证明的是：重放将使用的同一份配置和驱动，连到的就是读取指纹的
-  那个库（同一集群、同一库、同一次启动），且不是只读备库、不是多主机配置；仓库里没有可供比对的
-  “批准路径”记录。
-- 激活账号能写入。权限一项只核对目录记录。
+- 激活配置里的连接路径是经批准的路径。指纹一致只说明连到了哪个库，不说明经过哪条路径：经代理或另一个
+  地址连到同一个库，结果完全一样。确认路径需要一份经评审、可核对的“激活主机到正式 Library 库”的路径
+  定义，而仓库里没有：生产 Compose 不发布数据库端口，`materials-activate.env` 中的数据库地址也没有任何
+  文档规定应取什么值。在这样的定义经评审并随签名发布交付之前，预检始终报路径未验证；需要“路径已确认”的
+  验收要求，靠本工具无法满足。不要把激活配置里现有的地址当作期望值。
+- 激活账号能写入。写入能力一项只核对目录记录，因此永远不会通过。
 - 列类型和约束兼容。它只核对列存在；约束、触发器和投稿积分结算只有真正的事务才会执行。
 - 上次失败的原因。它只描述现在的状态。
 - 重放一定成功，或预检之后状态不变。

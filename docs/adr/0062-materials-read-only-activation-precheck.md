@@ -35,27 +35,38 @@ database or whether the pinned OSS objects are intact.
   SELECTs and ends in ROLLBACK. It takes no advisory lock and never commits.
   It compares a database fingerprint the operator reads through the formal
   read-only path, so a copy, another server or a restart does not match.
-- Output is fixed identifiers only. Each part reports `passed`, `mismatch` or
-  `unknown`; anything not on a closed list of contradictions reports
-  `unknown`. Every Library line carries `write_access=not_proven`.
+- Output is fixed identifiers only, in separate parts: database identity,
+  connection route, catalog, write capability and objects. Each reports
+  `passed`, `mismatch` or `unknown`; anything not on a closed list of
+  contradictions reports `unknown`.
+- The route part never passes. A database identity match shows which
+  database a connection reached, not which route it took, and the repository
+  has no reviewed reference for the route from the activation host to the
+  formal Library database. The write capability part never passes either: a
+  read cannot prove a write.
+- The activator ends with `verdict=stop` (a contradiction, or the precheck
+  could not complete) or `verdict=not_verified` (nothing contradicted). There
+  is no verdict that lets a replay proceed.
 - The signed Library CLI, shipped in the same runtime from the same SHA, is the
   only classification source. The activator checks each line's shape, accepts
-  a pass only as `stage=complete category=matched` with exit status 0, and
-  stops on any other line without keeping a second category list. An
+  a pass only as `stage=complete category=matched`, never accepts a passed
+  route or write capability part, requires the exit status to match the
+  report, and stops on any other line without keeping a second category list. An
   incompatible or malformed CLI therefore stops the precheck rather than
   passing it.
 
 ## Consequences
 
-- A non-passing precheck stops the precheck and goes to the owner. It does not
-  change ADR-0025's recovery contract: a release whose earlier commit landed
-  still converges on a same-release replay, but the owner decides.
-- A pass proves neither write access, column types and constraints, the cause
-  of the earlier failure, nor that a replay will succeed, and it does not
-  authorise the replay.
-- Route assurance is limited to identity: the configuration and driver the
-  replay will use reach the fingerprinted database, which is neither a standby
-  nor behind a multi-host URL. The repository holds no approved network route
-  to compare against.
+- Every result goes to the owner. The precheck does not change ADR-0025's
+  recovery contract: a release whose earlier commit landed still converges on
+  a same-release replay, but the owner decides.
+- `not_verified` proves neither the route, write access, column types and
+  constraints, the cause of the earlier failure, nor that a replay will
+  succeed, and it does not authorise the replay.
+- Confirming the route needs a separate, reviewed decision that defines the
+  route from the activation host to the formal Library database and ships it
+  in the signed release, so the precheck can compare the connection with it.
+  The activation configuration's current address must not serve as that
+  reference.
 - The tools reach the host only in a normal signed full release. No install
   target is added.

@@ -203,6 +203,7 @@ fi
 # as a fixed line.
 precheck_stop() {
   echo "Materials activation precheck: part=recovery outcome=unknown category=$1"
+  echo "Materials activation precheck: verdict=stop"
   exit 1
 }
 if [ -L "$lock_path" ] || [ ! -f "$lock_path" ] || [ ! -r "$lock_path" ]; then

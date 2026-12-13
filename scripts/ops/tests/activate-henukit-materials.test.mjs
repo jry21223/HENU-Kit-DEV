@@ -1163,11 +1163,18 @@ test("logs warning to stderr on pruning failure without failing, rolling back, o
 // Read-only precheck of a pending same-release recovery.
 
 const precheckFingerprint = "f".repeat(64);
-const libraryPassed = [
-  "Library public release precheck: part=database outcome=passed stage=complete category=matched write_access=not_proven",
-  "Library public release precheck: part=objects outcome=passed stage=complete category=matched write_access=not_proven",
+const libraryLine = (part, outcome, stage, category) => `Library public release precheck: part=${part} outcome=${outcome} stage=${stage} category=${category}`;
+// The best report the Library CLI can give: the route and the write capability
+// are never confirmed.
+const libraryComplete = [
+  libraryLine("database_identity", "passed", "complete", "matched"),
+  libraryLine("database_route", "unknown", "database_route", "route_reference_unavailable"),
+  libraryLine("catalog", "passed", "complete", "matched"),
+  libraryLine("write_capability", "unknown", "database_inspection", "write_not_proven"),
+  libraryLine("objects", "passed", "complete", "matched"),
 ];
 const recoveryLine = (outcome, category) => `Materials activation precheck: part=recovery outcome=${outcome} category=${category}`;
+const verdictLine = (verdict) => `Materials activation precheck: verdict=${verdict}`;
 
 // A pending recovery whose previous release is still retained under the sealed
 // root, as the keep-2 policy leaves it.
@@ -1186,7 +1193,7 @@ function pendingRecovery(t) {
 }
 
 // A stand-in for the Library CLI's precheck that records how it was called.
-function libraryPrecheck(fixture, { lines = libraryPassed, exit = 0 } = {}) {
+function libraryPrecheck(fixture, { lines = libraryComplete, exit = 2 } = {}) {
   writeExecutable(fixture.libraryActivator, `#!${process.execPath}
 import { writeFileSync } from "node:fs";
 writeFileSync(${JSON.stringify(fixture.precheckLog)}, JSON.stringify({ args: process.argv.slice(2), env: Object.keys(process.env).sort() }));
@@ -1224,7 +1231,7 @@ function rewrite(path, bytes) {
   chmodSync(path, 0o400);
 }
 
-test("prechecks a pending same-release recovery through the Library CLI without changing any recovery state", (t) => {
+test("prechecks a pending same-release recovery through the Library CLI, never lets it proceed and changes no recovery state", (t) => {
   const fixture = pendingRecovery(t);
   libraryPrecheck(fixture);
   const before = recoveryState(fixture);
@@ -1232,8 +1239,8 @@ test("prechecks a pending same-release recovery through the Library CLI without 
   const result = runPrecheck(fixture);
 
   assert.equal(result.stderr, "");
-  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...libraryPassed].join("\n")}\n`);
-  assert.equal(result.status, 0);
+  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...libraryComplete, verdictLine("not_verified")].join("\n")}\n`);
+  assert.equal(result.status, 2);
   assert.deepEqual(recoveryState(fixture), before);
   const call = JSON.parse(readFileSync(fixture.precheckLog, "utf8"));
   assert.deepEqual(call.args, [
@@ -1249,8 +1256,11 @@ test("prechecks a pending same-release recovery through the Library CLI without 
 test("reprints a Library precheck finding and stops without changing recovery state", (t) => {
   const fixture = pendingRecovery(t);
   const finding = [
-    "Library public release precheck: part=database outcome=mismatch stage=database_inspection category=database_identity_mismatch write_access=not_proven",
-    "Library public release precheck: part=objects outcome=unknown stage=object_verification category=object_lookup_failed write_access=not_proven",
+    libraryLine("database_identity", "mismatch", "database_inspection", "database_identity_mismatch"),
+    libraryComplete[1],
+    libraryLine("catalog", "unknown", "skipped", "not_checked"),
+    libraryLine("write_capability", "unknown", "skipped", "not_checked"),
+    libraryLine("objects", "unknown", "object_verification", "object_lookup_failed"),
   ];
   libraryPrecheck(fixture, { lines: finding, exit: 1 });
   const before = recoveryState(fixture);
@@ -1258,26 +1268,34 @@ test("reprints a Library precheck finding and stops without changing recovery st
   const result = runPrecheck(fixture);
 
   assert.equal(result.status, 1);
-  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...finding].join("\n")}\n`);
+  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...finding, verdictLine("stop")].join("\n")}\n`);
   assert.deepEqual(recoveryState(fixture), before);
 });
 
 test("reports unrecognized Library precheck output as unknown instead of reprinting it", (t) => {
-  const line = (part, outcome, stage, category) => `Library public release precheck: part=${part} outcome=${outcome} stage=${stage} category=${category} write_access=not_proven`;
+  const replace = (index, line) => libraryComplete.map((current, at) => (at === index ? line : current));
   for (const [name, lines, exit] of [
-    ["free text", ["SYNTHETIC-SECRET-PLACEHOLDER\nLibrary public release precheck: part=database outcome=passed"], 0],
-    ["a passed exit with a finding", [libraryPassed[0], line("objects", "mismatch", "object_verification", "object_missing")], 0],
-    ["only one part", [libraryPassed[0]], 0],
-    ["a failed exit with every part passed", libraryPassed, 1],
-    ["passed with a finding's category", [line("database", "passed", "database_inspection", "target_release_active"), libraryPassed[1]], 0],
-    ["a finding that claims completion", [line("database", "mismatch", "complete", "matched"), libraryPassed[1]], 1],
-    ["a passed bundle part", [line("bundle", "passed", "complete", "matched")], 0],
+    ["free text", ["SYNTHETIC-SECRET-PLACEHOLDER\nLibrary public release precheck: part=database_identity outcome=passed"], 2],
+    ["a complete report with exit 0", libraryComplete, 0],
+    ["a complete report with exit 1 and no contradiction", libraryComplete, 1],
+    ["a contradiction with exit 2", replace(2, libraryLine("catalog", "mismatch", "database_inspection", "target_release_active")), 2],
+    ["a route that claims to be confirmed", replace(1, libraryLine("database_route", "passed", "complete", "matched")), 2],
+    ["a write capability that claims to be confirmed", replace(3, libraryLine("write_capability", "passed", "complete", "matched")), 2],
+    ["passed with a finding's category", replace(0, libraryLine("database_identity", "passed", "database_inspection", "database_identity_mismatch")), 2],
+    ["a finding that claims completion", replace(2, libraryLine("catalog", "mismatch", "complete", "matched")), 1],
+    ["parts out of order", [libraryComplete[1], libraryComplete[0], ...libraryComplete.slice(2)], 2],
+    ["a missing part", libraryComplete.slice(0, 4), 2],
+    ["the earlier two-part report", [
+      "Library public release precheck: part=database outcome=passed stage=complete category=matched write_access=not_proven",
+      "Library public release precheck: part=objects outcome=passed stage=complete category=matched write_access=not_proven",
+    ], 0],
+    ["a passed bundle part", [libraryLine("bundle", "passed", "complete", "matched")], 1],
   ]) {
     const fixture = pendingRecovery(t);
     libraryPrecheck(fixture, { lines, exit });
     const result = runPrecheck(fixture);
     assert.equal(result.status, 1, name);
-    assert.equal(result.stdout, `${recoveryLine("passed", "matched")}\n${recoveryLine("unknown", "library_output_unrecognized")}\n`, name);
+    assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), recoveryLine("unknown", "library_output_unrecognized"), verdictLine("stop")].join("\n")}\n`, name);
   }
 });
 
@@ -1376,7 +1394,7 @@ test("precheck stops on recovery records that do not belong to the approved rele
     const result = runPrecheck(fixture);
     assert.equal(result.status, 1, name);
     assert.equal(result.stderr, "", name);
-    assert.equal(result.stdout, `${recoveryLine(outcome, category)}\n`, name);
+    assert.equal(result.stdout, `${recoveryLine(outcome, category)}\n${verdictLine("stop")}\n`, name);
     assert.equal(existsSync(fixture.precheckLog), false, `${name}: Library was called`);
     assert.deepEqual(recoveryState(fixture), before, name);
   }
@@ -1394,7 +1412,7 @@ test("rejects a malformed precheck fingerprint before reading any recovery state
     });
     assert.equal(result.status, 1, value);
     assert.equal(result.stderr, "", value);
-    assert.equal(result.stdout, `${recoveryLine("unknown", "precheck_unavailable")}\n`, value);
+    assert.equal(result.stdout, `${recoveryLine("unknown", "precheck_unavailable")}\n${verdictLine("stop")}\n`, value);
   }
   assert.equal(existsSync(fixture.precheckLog), false);
   assert.deepEqual(recoveryState(fixture), before);
@@ -1410,6 +1428,6 @@ test("reports a precheck that cannot start with a fixed line instead of its erro
 
   assert.equal(result.status, 1);
   assert.equal(result.stderr, "");
-  assert.equal(result.stdout, `${recoveryLine("unknown", "precheck_unavailable")}\n`);
+  assert.equal(result.stdout, `${recoveryLine("unknown", "precheck_unavailable")}\n${verdictLine("stop")}\n`);
   assert.deepEqual(recoveryState(fixture), before);
 });

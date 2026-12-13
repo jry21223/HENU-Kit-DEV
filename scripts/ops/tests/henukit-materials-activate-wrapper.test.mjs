@@ -235,7 +235,7 @@ test("root activation wrapper never creates the activation lock for a precheck",
   try {
     const result = spawnSync(fixture.wrapper, ["--precheck-database-fingerprint", "d".repeat(64), "--release-id", `${"a".repeat(40)}-${"b".repeat(16)}`, "--receipt-sha256", "c".repeat(64)], { encoding: "utf8" });
     assert.equal(result.status, 1);
-    assert.equal(result.stdout, "Materials activation precheck: part=recovery outcome=unknown category=activation_lock_unavailable\n");
+    assert.equal(result.stdout, "Materials activation precheck: part=recovery outcome=unknown category=activation_lock_unavailable\nMaterials activation precheck: verdict=stop\n");
     assert.equal(existsSync(fixture.lock), false);
     assert.equal(existsSync(fixture.output), false);
   } finally {
@@ -389,7 +389,7 @@ test("a precheck and an activation exclude each other through the existing kerne
     await waitFor("started-activation");
     const busy = spawnSync("docker", ["exec", container, ...precheck], { encoding: "utf8" });
     assert.equal(busy.status, 1);
-    assert.equal(busy.stdout, "Materials activation precheck: part=recovery outcome=unknown category=activation_lock_busy\n");
+    assert.equal(busy.stdout, "Materials activation precheck: part=recovery outcome=unknown category=activation_lock_busy\nMaterials activation precheck: verdict=stop\n");
     assert.equal(existsSync(join(root, "started-precheck")), false);
     assert.equal(await finish(first), 0);
     rmSync(join(root, "started-activation"));

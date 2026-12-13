@@ -23,11 +23,31 @@ import (
 const precheckPrefix = "Library public release precheck: "
 
 func wantLine(part, outcome, stage, category string) string {
-	return fmt.Sprintf("%spart=%s outcome=%s stage=%s category=%s write_access=not_proven", precheckPrefix, part, outcome, stage, category)
+	return fmt.Sprintf("%spart=%s outcome=%s stage=%s category=%s", precheckPrefix, part, outcome, stage, category)
 }
 
 func passedLine(part string) string {
 	return wantLine(part, "passed", "complete", "matched")
+}
+
+func notChecked(part string) string {
+	return wantLine(part, "unknown", "skipped", "not_checked")
+}
+
+// Lines this release prints whenever the route and the write capability are
+// reached: neither can be confirmed.
+var (
+	routeUnverified = wantLine("database_route", "unknown", "database_route", "route_reference_unavailable")
+	writeNotProven  = wantLine("write_capability", "unknown", "database_inspection", "write_not_proven")
+)
+
+// report lists a complete report in its fixed part order.
+func report(identity, route, catalog, write, objects string) []string {
+	return []string{identity, route, catalog, write, objects}
+}
+
+func catalogFinding(category string) string {
+	return wantLine("catalog", "mismatch", "database_inspection", category)
 }
 
 // runPrecheck expects previous to be the active release, or none when it is
@@ -49,13 +69,14 @@ func receiptDigest(bundle library.PublicReleaseActivation) string {
 }
 
 // assertPrecheck requires the exact stdout lines, so no driver, storage or
-// bundle text can reach them, and the matching exit status.
-func assertPrecheck(t *testing.T, result cliResult, lines ...string) {
+// bundle text can reach them, and the matching exit status: 1 when a part
+// found a contradiction, otherwise 2. A precheck never exits 0.
+func assertPrecheck(t *testing.T, result cliResult, lines []string) {
 	t.Helper()
 	want := strings.Join(lines, "\n") + "\n"
-	wantExit := 0
+	wantExit := 2
 	for _, line := range lines {
-		if !strings.Contains(line, " outcome=passed ") {
+		if strings.Contains(line, " outcome=mismatch ") {
 			wantExit = 1
 		}
 	}
@@ -245,7 +266,7 @@ func TestPrecheckReportsAMatchedCatalogThroughReadOnlyStatementsOnly(t *testing.
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, proxiedURL(t, base, proxy.address), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, passedLine("database"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, passedLine("catalog"), writeNotProven, passedLine("objects")))
 	proxy.assertReadOnlyStatements(t)
 	if after := catalogFacts(t, base.String()); after != before {
 		t.Fatalf("catalog changed during precheck: %s -> %s", before, after)
@@ -262,13 +283,13 @@ func TestPrecheckStopsWhenTheTargetReleaseIsAlreadyRecorded(t *testing.T) {
 	unknownPrevious, _ := syntheticReleaseNamed(t, t.Name()+"/unknown", 0, "复习讲义")
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), previous, fingerprint)
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "target_release_active"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("target_release_active"), writeNotProven, passedLine("objects")))
 
 	if result := runCLI(t, previous, fakeStore{Objects: previousObjects}, base.String()); result.exitCode != 0 {
 		t.Fatalf("rollback activation exit=%d stderr=%q", result.exitCode, result.stderr)
 	}
 	result = runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), unknownPrevious, fingerprint)
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "target_release_retained"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("target_release_retained"), writeNotProven, passedLine("objects")))
 }
 
 func TestPrecheckStopsWhenTheActiveReleaseIsNotTheRecordedPrevious(t *testing.T) {
@@ -278,7 +299,7 @@ func TestPrecheckStopsWhenTheActiveReleaseIsNotTheRecordedPrevious(t *testing.T)
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), other, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "active_release_mismatch"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("active_release_mismatch"), writeNotProven, passedLine("objects")))
 }
 
 func TestPrecheckStopsOnACopyOfTheFormalDatabase(t *testing.T) {
@@ -297,7 +318,7 @@ func TestPrecheckStopsOnACopyOfTheFormalDatabase(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, copied.String(), previous, fingerprint)
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "database_identity_mismatch"), passedLine("objects"))
+	assertPrecheck(t, result, report(wantLine("database_identity", "mismatch", "database_inspection", "database_identity_mismatch"), routeUnverified, notChecked("catalog"), notChecked("write_capability"), passedLine("objects")))
 }
 
 func TestPrecheckStopsWhileTheActivationLockIsHeld(t *testing.T) {
@@ -315,7 +336,7 @@ func TestPrecheckStopsWhileTheActivationLockIsHeld(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "activation_lock_held"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("activation_lock_held"), writeNotProven, passedLine("objects")))
 }
 
 func TestPrecheckStopsWhenTheRoleLacksActivationPrivileges(t *testing.T) {
@@ -337,7 +358,7 @@ func TestPrecheckStopsWhenTheRoleLacksActivationPrivileges(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, reader.String(), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "write_privilege_missing"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, passedLine("catalog"), wantLine("write_capability", "mismatch", "database_inspection", "write_privilege_missing"), passedLine("objects")))
 }
 
 func TestPrecheckStopsWhenUnqualifiedTablesResolveOutsidePublic(t *testing.T) {
@@ -351,7 +372,7 @@ func TestPrecheckStopsWhenUnqualifiedTablesResolveOutsidePublic(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, shadowed.String(), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "schema_resolution_mismatch"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("schema_resolution_mismatch"), notChecked("write_capability"), passedLine("objects")))
 }
 
 func TestPrecheckStopsOnADatabaseWithoutTheLibrarySchema(t *testing.T) {
@@ -369,7 +390,7 @@ func TestPrecheckStopsOnADatabaseWithoutTheLibrarySchema(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, emptyURL.String(), library.PublicReleaseActivation{}, formalFingerprint(t, emptyURL.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "schema_missing"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("schema_missing"), notChecked("write_capability"), passedLine("objects")))
 }
 
 // The checks below need no PostgreSQL: the database part reports an unreachable
@@ -400,9 +421,8 @@ func TestPrecheckReportsObjectFaultsIndependentlyOfTheDatabase(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			bundle, objects := syntheticRelease(t, 0)
 			result := runPrecheck(t, bundle, tc.store(bundle, objects), closedDatabaseURL(t), library.PublicReleaseActivation{}, fingerprint)
-			assertPrecheck(t, result,
-				wantLine("database", "unknown", "database_begin", "database_unreachable"),
-				wantLine("objects", tc.outcome, "object_verification", tc.category))
+			assertPrecheck(t, result, report(wantLine("database_identity", "unknown", "database_begin", "database_unreachable"), routeUnverified,
+				notChecked("catalog"), notChecked("write_capability"), wantLine("objects", tc.outcome, "object_verification", tc.category)))
 		})
 	}
 }
@@ -413,7 +433,7 @@ func TestPrecheckStopsBeforeConnectingWhenTheDatabaseURLNamesSeveralHosts(t *tes
 
 	result := runPrecheck(t, bundle, fakeStore{Objects: objects}, twoHosts, library.PublicReleaseActivation{}, strings.Repeat("e", 64))
 
-	assertPrecheck(t, result, wantLine("database", "unknown", "database_begin", "database_route_ambiguous"), passedLine("objects"))
+	assertPrecheck(t, result, report(notChecked("database_identity"), wantLine("database_route", "mismatch", "database_route", "route_ambiguous"), notChecked("catalog"), notChecked("write_capability"), passedLine("objects")))
 }
 
 func TestPrecheckRejectsABundleWithoutCheckingAnythingElse(t *testing.T) {
@@ -421,7 +441,7 @@ func TestPrecheckRejectsABundleWithoutCheckingAnythingElse(t *testing.T) {
 
 	result := runPrecheck(t, bundle, fakeStore{Objects: objects}, closedDatabaseURL(t), library.PublicReleaseActivation{}, strings.Repeat("e", 64))
 
-	assertPrecheck(t, result, wantLine("bundle", "mismatch", "prepare", "bundle_rejected"))
+	assertPrecheck(t, result, []string{wantLine("bundle", "mismatch", "prepare", "bundle_rejected")})
 }
 
 func TestPrecheckRequiresEveryExpectation(t *testing.T) {
@@ -441,6 +461,10 @@ func TestPrecheckRequiresEveryExpectation(t *testing.T) {
 		"release without receipt": func(p string) []string { return precheck(p, bundle.ReleaseID, "none", digest) },
 		"options out of order":    func(p string) []string { a := precheck(p, "none", "none", digest); a[0], a[1] = a[1], a[0]; return a },
 		"activation with extra":   func(p string) []string { return []string{"--bundle", p, "--expect-previous-release", "none"} },
+		// The route cannot be supplied: the live configuration is not a reference.
+		"route expectation": func(p string) []string {
+			return append(precheck(p, "none", "none", digest), "--expect-database-route", "db.internal:5432")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result := runCLIArgs(t, bundle, fakeStore{Objects: objects}, closedDatabaseURL(t), args)
@@ -458,7 +482,7 @@ func TestPrecheckStopsWhenThePreviousReleaseRecordHasAnotherReceipt(t *testing.T
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "active_receipt_mismatch"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("active_receipt_mismatch"), writeNotProven, passedLine("objects")))
 }
 
 func TestPrecheckIgnoresTheActivationLockKeyInAnotherDatabase(t *testing.T) {
@@ -476,7 +500,7 @@ func TestPrecheckIgnoresTheActivationLockKeyInAnotherDatabase(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, passedLine("database"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, passedLine("catalog"), writeNotProven, passedLine("objects")))
 }
 
 func TestPrecheckStopsWhenAColumnActivationWritesIsMissing(t *testing.T) {
@@ -486,7 +510,7 @@ func TestPrecheckStopsWhenAColumnActivationWritesIsMissing(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "schema_column_missing"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, catalogFinding("schema_column_missing"), notChecked("write_capability"), passedLine("objects")))
 }
 
 // The notification outbox insert uses ON CONFLICT, which also needs SELECT on
@@ -510,5 +534,45 @@ func TestPrecheckStopsWithoutTheOutboxConflictColumnPrivilege(t *testing.T) {
 
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, writer.String(), previous, formalFingerprint(t, base.String()))
 
-	assertPrecheck(t, result, wantLine("database", "mismatch", "database_inspection", "write_privilege_missing"), passedLine("objects"))
+	assertPrecheck(t, result, report(passedLine("database_identity"), routeUnverified, passedLine("catalog"), wantLine("write_capability", "mismatch", "database_inspection", "write_privilege_missing"), passedLine("objects")))
+}
+
+// A different route that reaches the same formal database produces exactly the
+// same report as the direct one: the identity matches either way, so it cannot
+// confirm the route, and the route stays unverified.
+func TestPrecheckDoesNotConfirmTheRouteWhenAnotherPathReachesTheFormalDatabase(t *testing.T) {
+	base := testDatabaseURL(t)
+	previous, _, target, objects := activatedPair(t, base)
+	fingerprint := formalFingerprint(t, base.String())
+	proxy := newRecordingProxy(t, base.Host)
+
+	direct := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), previous, fingerprint)
+	proxied := runPrecheck(t, target, fakeStore{Objects: objects}, proxiedURL(t, base, proxy.address), previous, fingerprint)
+
+	want := report(passedLine("database_identity"), routeUnverified, passedLine("catalog"), writeNotProven, passedLine("objects"))
+	assertPrecheck(t, direct, want)
+	assertPrecheck(t, proxied, want)
+}
+
+// A fingerprint read before the formal database restarted no longer matches.
+func TestPrecheckTreatsARestartedDatabaseAsUnconfirmed(t *testing.T) {
+	base := testDatabaseURL(t)
+	previous, _, target, objects := activatedPair(t, base)
+	ctx := context.Background()
+	connection, err := pgx.Connect(ctx, base.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close(ctx)
+	// The same identity with an earlier server start, as read before a restart.
+	beforeRestart := strings.Replace(library.DatabaseFingerprintSQL, "pg_catalog.pg_postmaster_start_time()", "(pg_catalog.pg_postmaster_start_time() - interval '1 hour')", 1)
+	var fingerprint string
+	if err := connection.QueryRow(ctx, beforeRestart).Scan(&fingerprint); err != nil {
+		t.Fatal(err)
+	}
+
+	result := runPrecheck(t, target, fakeStore{Objects: objects}, base.String(), previous, fingerprint)
+
+	assertPrecheck(t, result, report(wantLine("database_identity", "mismatch", "database_inspection", "database_identity_mismatch"), routeUnverified,
+		notChecked("catalog"), notChecked("write_capability"), passedLine("objects")))
 }

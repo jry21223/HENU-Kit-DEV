@@ -23,6 +23,10 @@ func TestPrecheckOutcomeTreatsAnythingUnlistedAsUnknown(t *testing.T) {
 		{activationFailure(ActivationStageDatabaseInspection, "database_identity_unavailable", nil), "unknown"},
 		{activationFailure(ActivationStageDatabaseBegin, "database_authentication_rejected", nil), "unknown"},
 		{activationFailure(ActivationStageDatabaseInspection, "category_added_later", nil), "unknown"},
+		{activationFailure(ActivationStageDatabaseRoute, "route_ambiguous", nil), "mismatch"},
+		{activationFailure(ActivationStageDatabaseRoute, "route_reference_unavailable", nil), "unknown"},
+		{activationFailure(ActivationStageDatabaseInspection, "write_not_proven", nil), "unknown"},
+		{activationFailure(ActivationStageSkipped, "not_checked", nil), "unknown"},
 		{errors.New("target_release_active"), "unknown"},
 	} {
 		if got := PrecheckOutcome(tc.err); got != tc.want {
