@@ -35,7 +35,7 @@ function writeExecutable(path, body) {
   chmodSync(path, 0o755);
 }
 
-function createFixture({ psqlExit = 0, libraryExit = 0, sourceCharacter = "a", material = "reviewed material\n", emptyReviewed = false, reviewedCount = 1, attribution, activeMarker = true } = {}) {
+function createFixture({ psqlExit = 0, libraryExit = 0, libraryCheckDbExit = 0, sourceCharacter = "a", material = "reviewed material\n", emptyReviewed = false, reviewedCount = 1, attribution, activeMarker = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "henukit-materials-activate-"));
   const sealedRoot = join(root, "sealed");
   const publicRoot = join(root, "served");
@@ -156,6 +156,9 @@ function createFixture({ psqlExit = 0, libraryExit = 0, sourceCharacter = "a", m
   const libraryState = join(root, "library-active-release");
   writeExecutable(libraryActivator, `#!${process.execPath}
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+if (process.argv.includes("--check-db")) {
+  ${libraryCheckDbExit === 0 ? `process.exit(0);` : `process.stderr.write("Library activation database is unavailable\\n"); process.exit(${libraryCheckDbExit});`}
+}
 const bundlePath = process.argv[process.argv.indexOf("--bundle") + 1];
 const bundle = JSON.parse(readFileSync(bundlePath, "utf8"));
 const release = bundle.release_id;
@@ -571,7 +574,7 @@ test("a pending journal for another release stops activation before relinking fu
     execFileSync(process.execPath, activationArgs(fixture), options);
     makeLegacyCopies(fixture, fixture.releaseID);
     copySealedReleaseInto(fixture, next);
-    writeExecutable(fixture.libraryActivator, "#!/bin/sh\nexit 37\n");
+    writeExecutable(fixture.libraryActivator, "#!/bin/sh\nif [ \"${1:-}\" = \"--check-db\" ]; then exit 0; fi\nexit 37\n");
     assert.throws(() => execFileSync(process.execPath, activationArgs(fixture, next.releaseID, next.receiptSha256), options));
     assert.equal(JSON.parse(readFileSync(join(fixture.publicRoot, "activation-journal.json"), "utf8")).target_release, next.releaseID);
     const installed = join(fixture.publicRoot, "releases", fixture.releaseID);
@@ -707,6 +710,31 @@ for (const scenario of [
   });
 }
 
+test("fails before fencing when Library database preflight check fails", () => {
+  const fixture = createFixture({ libraryCheckDbExit: 1 });
+  try {
+    assert.throws(
+      () => execFileSync(process.execPath, activationArgs(fixture), {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: activationEnvironment(fixture),
+        stdio: "pipe",
+      }),
+      /Library activation database is unavailable/,
+    );
+    assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
+    assert.equal(existsSync(join(fixture.publicRoot, "activation-journal.json")), false);
+    assert.equal(existsSync(fixture.libraryLog), false);
+    assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.previousReleaseID}\n`);
+    assert.equal(
+      resolve(fixture.publicRoot, readlinkSync(join(fixture.publicRoot, "current"))),
+      fixture.previousRelease,
+    );
+  } finally {
+    cleanupFixture(fixture.root);
+  }
+});
+
 test("keeps a historical uncertain Study journal fenced instead of resuming the retired importer", () => {
   const fixture = createFixture({ libraryExit: 37 });
   const args = activationArgs(fixture);
@@ -748,7 +776,7 @@ test("Library commit-then-exit remains fenced and same-release replay recovers w
   assert.throws(() => execFileSync(process.execPath, args, { cwd: repoRoot, encoding: "utf8", stdio: "pipe", env: activationEnvironment(fixture) }));
   assert.equal(JSON.parse(readFileSync(journalPath, "utf8")).phase, "library_running", "restart regressed the uncertain phase");
 
-  writeExecutable(fixture.libraryActivator, `#!/bin/sh\nset -eu\nprintf '%s\\n' '${JSON.stringify({ release_id: fixture.releaseID, previous_release_id: "", material_count: 1, replayed: true })}'\n`);
+  writeExecutable(fixture.libraryActivator, `#!/bin/sh\nset -eu\nif [ "\${1:-}" = "--check-db" ]; then exit 99; fi\nprintf '%s\\n' '${JSON.stringify({ release_id: fixture.releaseID, previous_release_id: "", material_count: 1, replayed: true })}'\n`);
   execFileSync(process.execPath, args, { cwd: repoRoot, encoding: "utf8", env: activationEnvironment(fixture) });
   assert.equal(readFileSync(join(fixture.publicRoot, "ACTIVE_RELEASE"), "utf8"), `${fixture.releaseID}\n`);
   assert.equal(existsSync(join(fixture.publicRoot, ".maintenance")), false);
