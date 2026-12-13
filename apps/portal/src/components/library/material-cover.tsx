@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   formatBytes,
   formatFileBadge,
@@ -216,13 +216,41 @@ export function MaterialCoverThumb({
   className?: string;
 }) {
   const [imgFailed, setImgFailed] = useState<{ url: string } | null>(null);
+  const [intentReady, setIntentReady] = useState(false);
+  const hoverTimerRef = useRef<number | null>(null);
   const formatBadge = formatFileBadge(fileFormat);
   const showImage = Boolean(coverUrl) && imgFailed?.url !== coverUrl;
   const theme = getCoverTheme(materialType);
 
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handlePointerEnter = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!showImage || e.pointerType !== "mouse") return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => setIntentReady(true), 140);
+  };
+
+  const handlePointerLeave = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setIntentReady(false);
+  };
+
   return (
     <div
       data-library-thumb={showImage ? "hover-preview" : "binding"}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      onFocus={() => { if (showImage) setIntentReady(true); }}
+      onBlur={handlePointerLeave}
       className={`relative flex overflow-hidden ${theme.bg} ${className}`}
     >
       <div
@@ -236,7 +264,7 @@ export function MaterialCoverThumb({
             <div className="h-1 w-1/2 bg-ink/8" />
           </div>
           {showImage && (
-            <span className="hidden shrink-0 border border-ink/20 bg-paper/90 px-1.5 py-0.5 font-mono text-xs text-ink/65 [@media(hover:hover)]:inline-block">
+            <span className="hidden shrink-0 border border-ink/20 bg-paper/90 px-1.5 py-0.5 font-mono text-xs text-ink/65 opacity-0 transition-opacity duration-150 group-hover:opacity-100 [@media(hover:hover)]:inline-block">
               悬停看第1页
             </span>
           )}
@@ -252,7 +280,9 @@ export function MaterialCoverThumb({
       {showImage && coverUrl && (
         <div
           aria-hidden
-          className={`pointer-events-none absolute inset-0 hidden items-center justify-center p-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:hover)]:flex ${theme.bg}`}
+          className={`pointer-events-none absolute inset-0 hidden items-center justify-center p-2.5 transition-opacity duration-200 [@media(hover:hover)]:flex ${
+            intentReady ? "opacity-100" : "opacity-0"
+          } ${theme.bg}`}
         >
           <div className="relative h-full w-full overflow-hidden border border-ink/20 bg-paper p-1 shadow-[0_6px_16px_rgba(24,24,27,0.16)]">
             {/* eslint-disable-next-line @next/next/no-img-element */}
