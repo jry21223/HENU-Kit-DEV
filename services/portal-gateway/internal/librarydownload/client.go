@@ -72,6 +72,7 @@ type PublicMaterial struct {
 	FileSize          int64                `json:"file_size"`
 	Downloads         int64                `json:"downloads"`
 	DownloadAvailable bool                 `json:"download_available"`
+	CoverURL          string               `json:"cover_url,omitempty"`
 	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 

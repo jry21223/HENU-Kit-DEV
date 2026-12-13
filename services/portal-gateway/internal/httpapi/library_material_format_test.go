@@ -34,8 +34,18 @@ func TestExtractFileFormatAndBrowserMaterial(t *testing.T) {
 		FileSize:          55808,
 		Downloads:         1,
 		DownloadAvailable: true,
+		CoverURL:          "https://cdn.henukit.cn/covers/abc123.webp",
 	})
 	if mapped.FileFormat != "pdf" {
 		t.Fatalf("toBrowserLibraryMaterial.FileFormat = %q, want %q", mapped.FileFormat, "pdf")
+	}
+	if mapped.CoverURL != "https://cdn.henukit.cn/covers/abc123.webp" {
+		t.Fatalf("toBrowserLibraryMaterial.CoverURL = %q", mapped.CoverURL)
+	}
+	if got := sanitizeCoverURL("javascript:alert(1)"); got != "" {
+		t.Fatalf("sanitizeCoverURL allowed unsafe scheme: %q", got)
+	}
+	if got := sanitizeCoverURL("http://insecure.example/a.png"); got != "" {
+		t.Fatalf("sanitizeCoverURL allowed http scheme: %q", got)
 	}
 }

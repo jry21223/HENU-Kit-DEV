@@ -31,12 +31,10 @@ export default function MaterialCard({ material }: { material: Material }) {
     >
       <MaterialCoverThumb
         title={title}
-        typeName={t.name}
         materialType={material.type}
-        subject={material.subject}
         fileFormat={material.fileFormat}
         coverUrl={material.coverUrl}
-        className="w-24 shrink-0 border-r border-line md:h-28 md:w-full md:border-b md:border-r-0"
+        className="w-20 shrink-0 border-r border-line md:h-36 md:w-full md:border-b md:border-r-0"
       />
 
       <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-3 md:gap-2.5 md:p-4">

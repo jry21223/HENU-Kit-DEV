@@ -53,62 +53,69 @@ export function MaterialCover({
     imgStatus?.status === "loaded";
   const hasRealCover = Boolean(coverUrl) && !isError;
 
+  const theme = getCoverTheme(materialType);
+
   if (hasRealCover && coverUrl) {
     return (
       <div
         data-enter
         data-library-cover="image"
-        className="group relative aspect-[3/4] w-full shrink-0 overflow-hidden border border-ink bg-paper shadow-[4px_4px_0_0_rgba(24,24,27,0.08)] md:w-72"
+        className="group relative flex aspect-[3/4] w-full shrink-0 overflow-hidden border border-ink bg-paper shadow-[4px_4px_0_0_rgba(24,24,27,0.08)] md:w-72"
       >
-        {!isLoaded && (
-          <div
-            aria-hidden
-            className="bg-blueprint absolute inset-0 flex items-center justify-center"
-          >
-            <span className="border border-ink/20 bg-paper/90 px-2.5 py-1 font-mono text-xs text-ink/60">
-              封面加载中…
-            </span>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={onOpenPreview}
-          disabled={!onOpenPreview}
-          aria-label={`放大预览 ${title} 封面`}
-          className="relative block h-full w-full cursor-zoom-in text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={coverUrl}
-            alt={`${title} 封面预览`}
-            loading="eager"
-            decoding="async"
-            onLoad={() => setImgStatus({ url: coverUrl, status: "loaded" })}
-            onError={() => setImgStatus({ url: coverUrl, status: "error" })}
-            className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
-          />
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-3">
-            <span className="border border-ink bg-ink px-2 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
-              {formatBadge || typeName}
-            </span>
-            {pageCount !== undefined && pageCount > 0 && (
-              <span className="border border-ink/30 bg-paper/95 px-2 py-0.5 font-mono text-xs text-ink">
-                {pageCount} 页
+        <div
+          aria-hidden
+          className={`w-2.5 shrink-0 border-r ${theme.spine} ${theme.rule}`}
+        />
+        <div className="relative min-w-0 flex-1 bg-paper">
+          {!isLoaded && (
+            <div
+              aria-hidden
+              className={`absolute inset-0 flex items-center justify-center ${theme.bg}`}
+            >
+              <span className="border border-ink/20 bg-paper/90 px-2.5 py-1 font-mono text-xs text-ink/60">
+                封面加载中…
               </span>
-            )}
-          </div>
-          {onOpenPreview && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between border-t border-ink/15 bg-paper/92 px-3 py-2 font-mono text-xs text-ink/75 backdrop-blur-xs">
-              <span className="truncate">{typeName} · {subject}</span>
-              <span className="shrink-0 text-ink group-hover:text-accent-text">放大 ↗</span>
             </div>
           )}
-        </button>
+          <button
+            type="button"
+            onClick={onOpenPreview}
+            disabled={!onOpenPreview}
+            aria-label={`放大预览 ${title} 封面`}
+            className="relative block h-full w-full cursor-zoom-in text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={coverUrl}
+              alt={`${title} 封面预览`}
+              loading="eager"
+              decoding="async"
+              onLoad={() => setImgStatus({ url: coverUrl, status: "loaded" })}
+              onError={() => setImgStatus({ url: coverUrl, status: "error" })}
+              className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+            />
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-2.5">
+              <span className="border border-ink bg-ink/90 px-2 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
+                {formatBadge || typeName}
+              </span>
+              {pageCount !== undefined && pageCount > 0 && (
+                <span className="border border-ink/30 bg-paper/95 px-2 py-0.5 font-mono text-xs text-ink">
+                  {pageCount} 页
+                </span>
+              )}
+            </div>
+            {onOpenPreview && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between border-t border-ink/15 bg-paper/92 px-3 py-2 font-mono text-xs text-ink/75 backdrop-blur-xs">
+                <span className="truncate">{typeName} · {subject}</span>
+                <span className="shrink-0 text-ink group-hover:text-accent-text">放大 ↗</span>
+              </div>
+            )}
+          </button>
+        </div>
       </div>
     );
   }
 
-  const theme = getCoverTheme(materialType);
   const tocPreview = toc.slice(0, 3);
   const stampItems = [
     formatBadge,
@@ -192,21 +199,19 @@ export function MaterialCover({
 
 /**
  * 列表与推荐卡片统一的缩略封面组件：
- * 有真实 coverUrl 时展示图片；无封面时展示同套学术装帧风格的微型书封。
+ * - 有真实 coverUrl 时展示真实文档第一页图片（保留左侧淡色分类书脊与格式角标）；
+ * - 无封面时展示纯粹的淡色分类装帧视觉区（书脊 + 极简文档线条 + 弱化格式水印），
+ *   绝不在缩略区重复印标题、科目或分类文字。
  */
 export function MaterialCoverThumb({
   title,
-  typeName,
   materialType,
-  subject,
   fileFormat,
   coverUrl,
   className = "",
 }: {
   title: string;
-  typeName: string;
   materialType: string;
-  subject: string;
   fileFormat?: string;
   coverUrl?: string;
   className?: string;
@@ -218,47 +223,49 @@ export function MaterialCoverThumb({
 
   if (showImage && coverUrl) {
     return (
-      <div className={`relative overflow-hidden bg-paper ${className}`}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={coverUrl}
-          alt={`${title} 封面`}
-          loading="lazy"
-          decoding="async"
-          onError={() => setImgFailed({ url: coverUrl })}
-          className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+      <div className={`relative flex overflow-hidden bg-paper ${className}`}>
+        <div
+          aria-hidden
+          className={`w-2 shrink-0 border-r ${theme.spine} ${theme.rule}`}
         />
-        {formatBadge && (
-          <span className="absolute left-2.5 top-2 border border-ink bg-ink px-1.5 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
-            {formatBadge}
-          </span>
-        )}
+        <div className="relative min-w-0 flex-1 overflow-hidden bg-paper">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={coverUrl}
+            alt={`${title} 封面`}
+            loading="lazy"
+            decoding="async"
+            onError={() => setImgFailed({ url: coverUrl })}
+            className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+          />
+          {formatBadge && (
+            <span className="absolute right-2 top-2 border border-ink bg-ink/90 px-1.5 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
+              {formatBadge}
+            </span>
+          )}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className={`relative flex overflow-hidden ${theme.bg} ${className}`}>
+    <div
+      aria-hidden
+      className={`relative flex overflow-hidden ${theme.bg} ${className}`}
+    >
       <div
-        aria-hidden
         className={`w-2 shrink-0 border-r ${theme.spine} ${theme.rule}`}
       />
-      <div className="flex min-w-0 flex-1 flex-col justify-between p-2.5 md:p-3">
-        <div className="flex flex-col items-start gap-1 md:flex-row md:items-center md:justify-between md:gap-2">
-          <span className={`font-mono text-xs font-medium ${theme.accentText}`}>
-            {typeName}
-          </span>
-          {formatBadge && (
-            <span className="shrink-0 border border-ink/20 bg-paper/80 px-1.5 py-0.5 font-mono text-xs text-ink/75">
-              {formatBadge}
-            </span>
-          )}
+      <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
+        <div className="space-y-1.5">
+          <div className="h-1 w-2/3 bg-ink/10" />
+          <div className="h-1 w-1/2 bg-ink/8" />
         </div>
-        <div className="min-w-0">
-          <p className="truncate font-mono text-xs text-ink/55">{subject}</p>
-          <p className="mt-0.5 line-clamp-2 break-words font-display text-xs font-bold leading-snug text-ink md:text-sm">
-            {title}
-          </p>
+        <div className="flex items-end justify-between">
+          <div className="h-1 w-1/3 bg-ink/8" />
+          <span className="font-display text-lg font-bold tracking-widest text-ink/18 md:text-xl">
+            {formatBadge || "DOC"}
+          </span>
         </div>
       </div>
     </div>

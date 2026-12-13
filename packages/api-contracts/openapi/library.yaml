@@ -962,6 +962,7 @@ components:
         file_size: { type: integer, format: int64, minimum: 0 }
         downloads: { type: integer, format: int64, minimum: 0 }
         download_available: { type: boolean, const: true }
+        cover_url: { type: string, format: uri, maxLength: 512 }
         attribution: { $ref: "#/components/schemas/MaterialAttribution" }
     MaterialAttribution:
       type: object
