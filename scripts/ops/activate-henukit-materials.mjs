@@ -38,6 +38,12 @@ const LIBRARY_PRECHECK_PARTS = "database_identity,database_route,catalog,write_c
 // Parts the Library CLI can never confirm: no reviewed route exists to compare
 // with, and a read cannot prove a write.
 const UNCONFIRMABLE_PRECHECK_PARTS = new Set(["bundle", "database_route", "write_capability"]);
+// The only route and write capability findings the best report may carry, as
+// part, outcome, stage and category.
+const UNCONFIRMABLE_PRECHECK_FINDINGS = new Set([
+  "database_route,unknown,database_route,route_reference_unavailable",
+  "write_capability,unknown,database_inspection,write_not_proven",
+]);
 const PRECHECK_OPTION = "--precheck-database-fingerprint";
 
 function fail(message) {
@@ -686,9 +692,7 @@ function precheckRecovery(options) {
   // The best report: identity, catalog and objects matched, and the route and
   // write capability carry only the findings no read-only precheck can avoid.
   const onlyUnconfirmable = shape === LIBRARY_PRECHECK_PARTS && parts.every((part) =>
-    part[2] === "passed" ||
-    (part[1] === "database_route" && part[4] === "route_reference_unavailable") ||
-    (part[1] === "write_capability" && part[4] === "write_not_proven"));
+    part[2] === "passed" || UNCONFIRMABLE_PRECHECK_FINDINGS.has(part.slice(1).join(",")));
   // Only a passed part may claim completion, and parts that can never be
   // confirmed never pass.
   const consistent = parts.every((part) => part !== null && !(UNCONFIRMABLE_PRECHECK_PARTS.has(part[1]) && part[2] === "passed") &&

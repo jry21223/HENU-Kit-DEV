@@ -184,8 +184,9 @@ release 已有记录（例如上次的提交其实已经生效）时预检会停
        `outcome=unknown category=write_not_proven`，因为只读预检无法证明写入。
      - `part=objects`：每个固定版本对象的 HEAD 和匿名 GET。
    - 身份在 catalog 检查之前就不一致或无法确认时，catalog 和写入能力不再检查，报
-     `stage=skipped category=not_checked`。catalog 检查中途查询失败时，失败报在 catalog 上；只读事务最终
-     没能确认回滚时，身份和 catalog 都报无法判定。
+     `stage=skipped category=not_checked`。catalog 检查中途查询失败时，失败报在 catalog 上；此前已看到激活锁
+     被占用时，仍报 `activation_lock_held`。只读事务最终没能确认回滚时，身份报无法判定；catalog 已发现的矛盾
+     仍会保留，原本一致的结果改报无法判定。
    - `outcome=mismatch` 表示观察到矛盾，`unknown` 表示无法判定。分类见
      [OSS 发布运行手册](henukit-materials-oss-release.md#failure-evidence)。
 4. 如果负责人依据预检之外的正式依据决定重放，在同一窗口内先重新运行第 1 步的读取命令（不要重新运行

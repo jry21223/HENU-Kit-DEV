@@ -51,7 +51,9 @@ database or whether the pinned OSS objects are intact.
 - The signed Library CLI, shipped in the same runtime from the same SHA, is the
   only classification source. The activator checks each line's shape, accepts
   a pass only as `stage=complete category=matched`, never accepts a passed
-  route or write capability part, requires the exit status to match the
+  route or write capability part, gives `not_verified` only when those two
+  parts carry their fixed findings with the exact outcome and stage, requires
+  the exit status to match the
   report, and stops on any other line without keeping a second category list. An
   incompatible or malformed CLI therefore stops the precheck rather than
   passing it.

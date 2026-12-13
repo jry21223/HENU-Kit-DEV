@@ -591,9 +591,34 @@ func TestPrecheckDoesNotConfirmTheIdentityWhenTheCatalogInspectionFails(t *testi
 	}
 }
 
-// A catalog read the role may not perform is reported on the catalog part; the
-// identity it already confirmed stays confirmed, and a held activation lock
-// seen earlier is not hidden by the later failure.
+// A held activation lock seen before a later catalog query failed is still
+// reported: the failure does not hide the contradiction.
+func TestPrecheckKeepsAHeldLockWhenALaterCatalogQueryFails(t *testing.T) {
+	base := testDatabaseURL(t)
+	previous, _, target, objects := activatedPair(t, base)
+	fingerprint := formalFingerprint(t, base.String())
+	ctx := context.Background()
+	holder, err := pgx.Connect(ctx, base.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close(ctx)
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock(484821409, 334)"); err != nil {
+		t.Fatal(err)
+	}
+	// The schema check runs right after the lock query and is the first to use unnest.
+	proxy := cutProxy(t, base.Host, []byte("unnest"), false)
+
+	result := runPrecheck(t, target, fakeStore{Objects: objects}, throughProxy(base, proxy), previous, fingerprint)
+
+	if result.exitCode != 1 || result.stderr != "" || strings.Contains(result.stdout, "part=database_identity outcome=passed") ||
+		!strings.Contains(result.stdout, catalogFinding("activation_lock_held")+"\n") || !strings.Contains(result.stdout, notChecked("write_capability")+"\n") {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
+	}
+}
+
+// A catalog read the role may not perform is reported on the catalog part, and
+// the identity and write capability it already decided stay as they were.
 func TestPrecheckKeepsEarlierFindingsWhenACatalogReadIsDenied(t *testing.T) {
 	base := testDatabaseURL(t)
 	previous, _, target, objects := activatedPair(t, base)
@@ -616,16 +641,4 @@ func TestPrecheckKeepsEarlierFindingsWhenACatalogReadIsDenied(t *testing.T) {
 	denied := runPrecheck(t, target, fakeStore{Objects: objects}, partial.String(), previous, fingerprint)
 	assertPrecheck(t, denied, report(passedLine("database_identity"), routeUnverified,
 		wantLine("catalog", "unknown", "database_inspection", "database_schema_mismatch"), writeMissing, passedLine("objects")))
-
-	ctx := context.Background()
-	holder, err := pgx.Connect(ctx, base.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Close(ctx)
-	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock(484821409, 334)"); err != nil {
-		t.Fatal(err)
-	}
-	locked := runPrecheck(t, target, fakeStore{Objects: objects}, partial.String(), previous, fingerprint)
-	assertPrecheck(t, locked, report(passedLine("database_identity"), routeUnverified, catalogFinding("activation_lock_held"), writeMissing, passedLine("objects")))
 }
