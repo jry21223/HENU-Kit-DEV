@@ -46,9 +46,10 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 	materials := make([]publicCatalogMaterial, 0)
 	if releaseID != "" {
 		rows, queryErr := tx.Query(r.Context(), `
-			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,COALESCE(m.cover_url,''),m.attribution,
+			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,COALESCE(c.cover_url,''),m.attribution,
 				(SELECT count(*) FROM library_download_start_events e JOIN library_public_releases er ON er.release_id=e.release_id WHERE e.material_id=m.material_id AND er.activation_digest IS NOT NULL)
 			FROM library_public_material_snapshots m
+			LEFT JOIN library_material_covers c ON c.sha256=m.sha256
 			WHERE `+publicCatalogRows+`
 			ORDER BY m.public_path,m.material_id`, releaseID)
 		if queryErr != nil {

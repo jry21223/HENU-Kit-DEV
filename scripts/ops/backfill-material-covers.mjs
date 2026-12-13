@@ -120,10 +120,10 @@ function main() {
       }
     }
 
-    if (opts.baseUrl && item.id) {
+    if (opts.baseUrl) {
       const coverUrl = `${opts.baseUrl}/${outFileName}`;
       sqlLines.push(
-        `UPDATE library_public_material_snapshots SET cover_url = '${escapeSql(coverUrl)}' WHERE material_id = '${escapeSql(item.id)}' AND cover_url IS NULL;`
+        `INSERT INTO library_material_covers (sha256, cover_url) VALUES ('${escapeSql(digest)}', '${escapeSql(coverUrl)}') ON CONFLICT (sha256) DO NOTHING;`
       );
     }
   }
