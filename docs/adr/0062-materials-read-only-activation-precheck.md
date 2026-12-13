@@ -49,12 +49,16 @@ database or whether the pinned OSS objects are intact.
   has no reviewed reference for the route from the activation host to the
   formal Library database. The signed runtime's Compose is built only from
   `docker-compose.henukit.yml` and `docker-compose.henukit.prebuilt.yml`
-  (`scripts/ops/package-henukit-runtime.sh`), which publishes no database
-  port; `docker-compose.henukit.prod-host.yml` is not part of it. The only
-  Library connection binding is the Library container's `postgres:5432` on the
-  Compose network, which the stack transition checks before its backups and
-  which the activation host cannot resolve. No document defines the database
-  address in the activation configuration. The write capability part never
+  (`scripts/ops/package-henukit-runtime.sh`); the prebuilt file clears the base
+  file's database port with `ports: !override []`, so the runtime publishes
+  none, and `docker-compose.henukit.prod-host.yml` is not part of it. The
+  existing Library database connections are not for the activation host: the
+  Library container uses `postgres:5432` on the Compose network, which the
+  stack transition checks before its backups and the host cannot resolve, and
+  the signed deployment runs migrations through `docker compose exec` into the
+  postgres container, an administrative path the activation's database
+  connection cannot use. No document defines the database address in the
+  activation configuration. The write capability part never
   passes either: a read cannot prove a write.
 - The activator ends with `verdict=not_verified` only when identity, catalog
   and objects matched and the route and write capability carry their fixed
@@ -80,8 +84,8 @@ database or whether the pinned OSS objects are intact.
 - Confirming the route needs a separate, reviewed decision that defines the
   route from the activation host to the formal Library database and ships it
   in the signed release, so the precheck can compare the connection with it.
-  The Library container's Compose route is a starting point for that
-  decision. The activation configuration's current address must not serve as
+  The Library container's Compose route and the deployment's administrative
+  path are starting points for that decision. The activation configuration's current address must not serve as
   that reference.
 - After a host restart the precheck stops with `activation_lock_unavailable`
   until the next activation. There is no supported way to create the lock file
