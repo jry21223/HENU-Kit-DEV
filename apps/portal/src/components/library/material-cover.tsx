@@ -243,9 +243,9 @@ export function MaterialCoverThumb({
         aria-hidden
         className={`w-2 shrink-0 border-r ${theme.spine} ${theme.rule}`}
       />
-      <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className={`truncate font-mono text-xs font-medium ${theme.accentText}`}>
+      <div className="flex min-w-0 flex-1 flex-col justify-between p-2.5 md:p-3">
+        <div className="flex flex-col items-start gap-1 md:flex-row md:items-center md:justify-between md:gap-2">
+          <span className={`font-mono text-xs font-medium ${theme.accentText}`}>
             {typeName}
           </span>
           {formatBadge && (
@@ -256,7 +256,7 @@ export function MaterialCoverThumb({
         </div>
         <div className="min-w-0">
           <p className="truncate font-mono text-xs text-ink/55">{subject}</p>
-          <p className="mt-0.5 line-clamp-1 font-display text-sm font-bold text-ink">
+          <p className="mt-0.5 line-clamp-2 break-words font-display text-xs font-bold leading-snug text-ink md:text-sm">
             {title}
           </p>
         </div>

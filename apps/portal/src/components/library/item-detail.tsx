@@ -56,16 +56,24 @@ export default function ItemDetail({ id }: { id: string }) {
   const t = MATERIAL_TYPES[material.type];
   const title = readableMaterialTitle(material);
   const free = material.price === 0;
-  const related = relatedMaterials(catalog, material);
+  const hasRichBody = Boolean(material.intro) || material.toc.length > 0;
   const sameSubjectItems = catalog
     .filter((item) => item.subject === material.subject && item.id !== material.id)
     .slice(0, 4);
+  const seriesIds = new Set(
+    !hasRichBody ? sameSubjectItems.map((item) => item.id) : []
+  );
+  const related = relatedMaterials(
+    seriesIds.size > 0
+      ? catalog.filter((item) => !seriesIds.has(item.id))
+      : catalog,
+    material
+  );
   const tocHead = material.toc.slice(0, 6);
   const tocRest = material.toc.slice(6);
   const formatDetail = formatFileDetail(material.fileFormat);
   const sizeLabel = formatBytes(material.fileSize);
   const sourceLabel = formatCollectionSource(material.author);
-  const hasRichBody = Boolean(material.intro) || material.toc.length > 0;
 
   const metaPills = [
     formatDetail,
@@ -254,13 +262,13 @@ export default function ItemDetail({ id }: { id: string }) {
                         <li key={item.id}>
                           <Link
                             href={`/library/item/${item.id}`}
-                            className="group flex min-h-11 items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-ink/[0.03]"
+                            className="group flex min-h-11 flex-col justify-center gap-1 px-3.5 py-2.5 transition-colors hover:bg-ink/[0.03] sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                           >
                             <span className="flex min-w-0 items-center gap-2.5">
                               <span className="shrink-0 border border-line bg-paper px-1.5 py-0.5 font-mono text-xs text-ink/70">
                                 {itemType.name}
                               </span>
-                              <span className="truncate text-sm font-medium text-ink group-hover:text-accent-text">
+                              <span className="line-clamp-1 text-sm font-medium text-ink group-hover:text-accent-text sm:truncate">
                                 {readableMaterialTitle(item)}
                               </span>
                             </span>
