@@ -134,16 +134,16 @@ Never delete an Object version to perform rollback.
   otherwise. The wrapper may exit 64 without a verdict when it rejects its
   arguments or configuration. The precheck never reports that a replay may
   proceed, and it does not change the same-release replay rule above.
-  - `part=recovery` lines come from the activator and carry only `outcome`
-    and `category`: `matched`, `no_pending_recovery`,
+  - `part=recovery` lines carry only `outcome` and `category`. The wrapper
+    prints `activation_lock_unavailable` and `activation_lock_busy`; the
+    activator prints the others: `matched`, `no_pending_recovery`,
     `journal_target_mismatch`, `journal_receipt_mismatch`,
     `journal_phase_unsupported`, `fence_missing`, `fence_invalid`,
     `active_marker_mismatch`, `current_pointer_mismatch`,
     `sealed_receipt_mismatch`, `oss_commit_mismatch`, `bundle_missing`,
     `bundle_mismatch`, `previous_release_unavailable`,
     `sealed_release_unverified`, `installed_release_unverified`,
-    `derived_inventory_mismatch`, `activation_lock_unavailable`,
-    `activation_lock_busy`, `local_state_unreadable`,
+    `derived_inventory_mismatch`, `local_state_unreadable`,
     `library_output_unrecognized` or `precheck_unavailable`.
   - The Library CLI's lines add `stage`. `part=bundle` reports `prepare` /
     `bundle_rejected`. `part=objects` uses the `object_verification`

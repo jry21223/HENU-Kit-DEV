@@ -20,11 +20,14 @@ database or whether the pinned OSS objects are intact.
   so that a command cut off before its end is rejected instead of activating.
 - With the fingerprint, the activator only reads. The wrapper takes the same
   activation lock through a read-only descriptor on the existing lock file and
-  never creates it; a missing or busy lock stops the precheck. It checks that the fence, journal, `current` and its target,
-  `ACTIVE_RELEASE`, sealed release, installed tree, OSS release commit, pinned
-  bundle and previous sealed receipt describe the approved recovery, and then
-  runs the Library CLI's precheck form. It never creates, writes, renames or
-  removes a release, fence, journal, pointer, marker or bundle.
+  never creates it; a missing or busy lock stops the precheck. Only an
+  activation creates that file, so after a host restart it is missing until
+  the next activation. The activator then checks that the fence, journal,
+  `current` and its target, `ACTIVE_RELEASE`, sealed release, installed tree,
+  OSS release commit, pinned bundle and previous sealed receipt describe the
+  approved recovery, and runs the Library CLI's precheck form. It never
+  creates, writes, renames or removes a release, fence, journal, pointer,
+  marker or bundle.
 - This amends ADR-0028: besides `--bundle`, the Library activation CLI accepts
   `--precheck --bundle PATH --expect-previous-release ID|none
   --expect-previous-receipt SHA256|none --expect-database-fingerprint SHA256`.
@@ -34,7 +37,9 @@ database or whether the pinned OSS objects are intact.
   then inspects the catalog in one `READ ONLY` transaction that sends only
   SELECTs and ends in ROLLBACK. It takes no advisory lock and never commits.
   It compares a database fingerprint the operator reads through the formal
-  read-only path, so a copy, another server or a restart does not match.
+  read-only path, so a copy, another server or a full PostgreSQL stop and
+  start does not match. A crash-recovery reinitialization keeps the
+  postmaster, so it keeps the fingerprint.
 - Output is fixed identifiers only, in separate parts: database identity,
   connection route, catalog, write capability and objects. Each reports
   `passed`, `mismatch` or `unknown`; anything not on a closed list of
@@ -42,8 +47,15 @@ database or whether the pinned OSS objects are intact.
 - The route part never passes. A database identity match shows which
   database a connection reached, not which route it took, and the repository
   has no reviewed reference for the route from the activation host to the
-  formal Library database. The write capability part never passes either: a
-  read cannot prove a write.
+  formal Library database. The signed runtime's Compose is built only from
+  `docker-compose.henukit.yml` and `docker-compose.henukit.prebuilt.yml`
+  (`scripts/ops/package-henukit-runtime.sh`), which publishes no database
+  port; `docker-compose.henukit.prod-host.yml` is not part of it. The only
+  Library connection binding is the Library container's `postgres:5432` on the
+  Compose network, which the stack transition checks before its backups and
+  which the activation host cannot resolve. No document defines the database
+  address in the activation configuration. The write capability part never
+  passes either: a read cannot prove a write.
 - The activator ends with `verdict=not_verified` only when identity, catalog
   and objects matched and the route and write capability carry their fixed
   findings, and with `verdict=stop` otherwise, including any part that could
@@ -53,10 +65,9 @@ database or whether the pinned OSS objects are intact.
   a pass only as `stage=complete category=matched`, never accepts a passed
   route or write capability part, gives `not_verified` only when those two
   parts carry their fixed findings with the exact outcome and stage, requires
-  the exit status to match the
-  report, and stops on any other line without keeping a second category list. An
-  incompatible or malformed CLI therefore stops the precheck rather than
-  passing it.
+  the exit status to match the report, and stops on any other line without
+  keeping a second category list. An incompatible or malformed CLI therefore
+  stops the precheck rather than passing it.
 
 ## Consequences
 
@@ -69,7 +80,12 @@ database or whether the pinned OSS objects are intact.
 - Confirming the route needs a separate, reviewed decision that defines the
   route from the activation host to the formal Library database and ships it
   in the signed release, so the precheck can compare the connection with it.
-  The activation configuration's current address must not serve as that
-  reference.
+  The Library container's Compose route is a starting point for that
+  decision. The activation configuration's current address must not serve as
+  that reference.
+- After a host restart the precheck stops with `activation_lock_unavailable`
+  until the next activation. There is no supported way to create the lock file
+  outside an activation; whether to decide without a precheck or to review a
+  formal step that creates it is the owner's decision.
 - The tools reach the host only in a normal signed full release. No install
   target is added.

@@ -22,8 +22,9 @@ const (
 // DatabaseFingerprintSQL identifies the running PostgreSQL cluster and the
 // database a session reached. Operators read it through the formal read-only
 // path and pass it to the precheck, so a copy, a restored cluster or another
-// database on the same server does not match. A restart changes it too, so read
-// it just before the precheck.
+// database on the same server does not match. A full PostgreSQL stop and start
+// changes it too, so read it just before the precheck; a crash-recovery
+// reinitialization keeps the postmaster and the value.
 const DatabaseFingerprintSQL = `SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws(E'\n', 'henukit-library-database-v1', (SELECT system_identifier FROM pg_catalog.pg_control_system())::text, (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database())::text, pg_catalog.current_database(), (EXTRACT(EPOCH FROM pg_catalog.pg_postmaster_start_time()) * 1000000)::bigint::text), 'UTF8')), 'hex')`
 
 // PublicReleasePrecheckExpectation is what the formal records say the catalog
@@ -182,7 +183,7 @@ var activationColumnPrivileges = []struct {
 const precheckSessionSQL = `SELECT pg_catalog.current_setting('transaction_read_only') = 'on', pg_catalog.pg_is_in_recovery(), pg_catalog.pg_current_xact_id_if_assigned() IS NULL`
 
 // The advisory lock activation takes in this database. It is only looked up.
-const precheckLockSQL = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AND classid = 484821409 AND objid = 334 AND objsubid = 2)`
+const precheckLockSQL = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AND classid = ` + activationLockClassID + ` AND objid = ` + activationLockObjectID + ` AND objsubid = 2)`
 
 // Every table must exist in public, and its unqualified name, as activation
 // writes it, must resolve to that same table.

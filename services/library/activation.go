@@ -582,13 +582,20 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 	}, nil
 }
 
+// The transaction-level advisory lock that keeps activations apart. The
+// precheck looks the same key up in pg_locks.
+const (
+	activationLockClassID  = "484821409"
+	activationLockObjectID = "334"
+)
+
 func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, prepared preparedActivation, activatedAt time.Time) (PublicReleaseActivationResult, error) {
 	tx, err := database.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return PublicReleaseActivationResult{}, activationFailure(ActivationStageDatabaseBegin, databaseFailureCategory(err, "database_unavailable"), err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(484821409, 334)`); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+activationLockClassID+", "+activationLockObjectID+")"); err != nil {
 		return PublicReleaseActivationResult{}, err
 	}
 	var currentRelease string

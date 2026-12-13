@@ -553,6 +553,8 @@ func TestPrecheckDoesNotConfirmTheRouteWhenAnotherPathReachesTheFormalDatabase(t
 }
 
 // A fingerprint read before the formal database restarted no longer matches.
+// The restart is simulated: the fingerprint is computed with an earlier server
+// start time.
 func TestPrecheckTreatsARestartedDatabaseAsUnconfirmed(t *testing.T) {
 	base := testDatabaseURL(t)
 	previous, _, target, objects := activatedPair(t, base)
@@ -575,9 +577,9 @@ func TestPrecheckTreatsARestartedDatabaseAsUnconfirmed(t *testing.T) {
 		notChecked("catalog"), notChecked("write_capability"), passedLine("objects")))
 }
 
-// A catalog query that fails after the fingerprint matched also leaves the
-// identity unconfirmed: the session never reached its confirmed ROLLBACK.
-func TestPrecheckDoesNotConfirmTheIdentityWhenTheCatalogInspectionFails(t *testing.T) {
+// A connection lost during the catalog inspection leaves the identity
+// unconfirmed: the ROLLBACK that ends the session cannot be confirmed.
+func TestPrecheckDoesNotConfirmTheIdentityWhenTheConnectionIsLostDuringTheCatalogInspection(t *testing.T) {
 	base := testDatabaseURL(t)
 	previous, _, target, objects := activatedPair(t, base)
 	fingerprint := formalFingerprint(t, base.String())
@@ -587,6 +589,22 @@ func TestPrecheckDoesNotConfirmTheIdentityWhenTheCatalogInspectionFails(t *testi
 	result := runPrecheck(t, target, fakeStore{Objects: objects}, throughProxy(base, proxy), previous, fingerprint)
 
 	if result.exitCode != 1 || result.stderr != "" || strings.Contains(result.stdout, "part=database_identity outcome=passed") || !strings.Contains(result.stdout, "part=catalog outcome=unknown stage=database_inspection") {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
+	}
+}
+
+// A ROLLBACK that cannot be confirmed leaves a catalog that matched undecided,
+// alongside the identity.
+func TestPrecheckDoesNotConfirmTheCatalogWhenTheRollbackIsUnconfirmed(t *testing.T) {
+	base := testDatabaseURL(t)
+	previous, _, target, objects := activatedPair(t, base)
+	fingerprint := formalFingerprint(t, base.String())
+	proxy := cutProxy(t, base.Host, []byte("rollback"), false)
+
+	result := runPrecheck(t, target, fakeStore{Objects: objects}, throughProxy(base, proxy), previous, fingerprint)
+
+	if result.exitCode != 1 || result.stderr != "" || strings.Contains(result.stdout, "part=catalog outcome=passed") ||
+		!strings.Contains(result.stdout, "part=database_identity outcome=unknown stage=database_inspection") || !strings.Contains(result.stdout, "part=catalog outcome=unknown stage=database_inspection") {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
 	}
 }

@@ -113,18 +113,20 @@ identity 幂等收敛。历史 `database_running` journal 不会恢复已退役 
 release 已有记录（例如上次的提交其实已经生效）时预检会停止；这不改变同版本重放可以收敛的既有规则，只是
 交由负责人决定。
 
-**前置：独占窗口。** 从读取指纹到负责人作出重放决定，期间不得有任何安装、发布、回滚或管理员恢复：
+**前置：独占窗口。** 从读取指纹开始，到重放结束或负责人决定不重放为止，期间不得有任何安装、发布、回滚、
+管理员恢复或对激活配置的修改。以下命令和后面各步都在同一个 shell 里运行：
 
 1. `henukit-materials-runner.service` 的 `MainPID` 为 `0`，`henukit-materials-webhook.path` 已停用且不在运行。
 2. 不存在未决的 `/opt/henukit-materials/admin-resync/active`；存在时先上报负责人，不做预检。
 3. 按[自动发布手册](henukit-actions-auto-deploy.md)让正在使用的自动发布调度器在安全边界停下，不得中止
    正在进行的发布。
-4. 记录三个已安装工具的哈希，重放前再核对一次：
+4. 记录三个已安装工具的哈希，以及激活配置文件的身份（只取 inode、大小和时间，不读内容）。第 4 步会再核对
+   一次：
 
    ```bash
-   sudo sha256sum /usr/local/libexec/henukit/henukit-materials-activate \
-     /usr/local/libexec/henukit/activate-henukit-materials.mjs \
-     /usr/local/libexec/henukit/library-activate-public-release
+   precheck_tools() { sudo sha256sum /usr/local/libexec/henukit/henukit-materials-activate /usr/local/libexec/henukit/activate-henukit-materials.mjs /usr/local/libexec/henukit/library-activate-public-release; }
+   precheck_config() { sudo stat -c '%i %s %Y %Z' /etc/henukit-deploy/materials-activate.env; }
+   tools_before="$(precheck_tools)" && config_before="$(precheck_config)" && echo "tools and config recorded" || echo "STOP: tools or config not recorded"
    ```
 
 **步骤：**
@@ -140,24 +142,19 @@ release 已有记录（例如上次的提交其实已经生效）时预检会停
    )" | grep -xE '[0-9a-f]{64}')" && [[ $fingerprint =~ ^[0-9a-f]{64}$ ]] && echo "fingerprint read" || { fingerprint=; echo "STOP: fingerprint not read"; }
    ```
 
-   读到后立即保存这次的值，第 4 步要用它比较：
-
-   ```bash
-   precheck_fingerprint="$fingerprint"
-   ```
-
-   指纹由集群标识、数据库 OID、库名和本次 PostgreSQL 启动时间计算，库重启后就会变化。
-2. 在同一个 shell 里填入已批准的 release ID 和 receipt，运行预检。命令写在一行里，指纹参数在最前面：
-   命令被截断或指纹为空时，入口会拒绝运行。**不得删除 `--precheck-database-fingerprint` 及其值**：
-   删掉这两项后就是真正的激活命令，会执行重放。
+   指纹由集群标识、数据库 OID、库名和 PostgreSQL 主进程的启动时间计算。PostgreSQL 完整停止再启动后指纹
+   就会变化；崩溃后的自动重新初始化不重启主进程，指纹不变。
+2. 在同一个 shell 里填入已批准的 release ID 和 receipt，运行预检。命令写在一行里，先保存这次预检用的指纹
+   （第 4 步要用它比较），指纹参数在最前面：命令被截断或指纹为空时，入口会拒绝运行。
+   **不得删除 `--precheck-database-fingerprint` 及其值**：删掉这两项后就是真正的激活命令，会执行重放。
 
    ```bash
    release_id='<approved-release-id>'; receipt='<approved-raw-sealed-receipt-sha256>'
-   sudo /usr/local/libexec/henukit/henukit-materials-activate --precheck-database-fingerprint "$fingerprint" --release-id "$release_id" --receipt-sha256 "$receipt"; echo "exit=$?"
+   precheck_fingerprint="$fingerprint"; sudo /usr/local/libexec/henukit/henukit-materials-activate --precheck-database-fingerprint "$precheck_fingerprint" --release-id "$release_id" --receipt-sha256 "$receipt"; echo "exit=$?"
    ```
 
    预检持有激活锁，重新哈希一遍全部 sealed 资产，并对每个固定版本对象各做一次 HEAD 和一次匿名 GET
-   （本次事故为 509 个，上限为 1000 个），期间可能长时间没有输出。安排在低负载时段，只运行一次，并观察
+   （对象数等于该 release 固定的资料数，上限 1000 个），期间可能长时间没有输出。安排在低负载时段，只运行一次，并观察
    内存和服务健康。
 3. 读结果。输出只有固定标识，最后一行是总结论，退出码与它对应：
    - `Materials activation precheck: verdict=not_verified`，退出码 `2`：身份、catalog 和对象都一致，只有
@@ -189,24 +186,36 @@ release 已有记录（例如上次的提交其实已经生效）时预检会停
      仍会保留，原本一致的结果改报无法判定。
    - `outcome=mismatch` 表示观察到矛盾，`unknown` 表示无法判定。分类见
      [OSS 发布运行手册](henukit-materials-oss-release.md#failure-evidence)。
-4. 如果负责人依据预检之外的正式依据决定重放，在同一窗口内先重新运行第 1 步的读取命令（不要重新运行
-   保存那一行），再比较。
-   输出不是 `fingerprint unchanged`，或三个工具的哈希与预检前不同，都要重新预检：
+4. 如果负责人依据预检之外的正式依据决定重放，在同一窗口内先重新运行第 1 步的读取命令，再比较。输出不是
+   `tools, config and fingerprint unchanged` 时都要重新预检，从前置第 4 项重新开始：
 
    ```bash
-   [[ -n $precheck_fingerprint && $fingerprint == "$precheck_fingerprint" ]] && echo "fingerprint unchanged" || echo "STOP: fingerprint changed or not read"
+   [[ -n $precheck_fingerprint && $fingerprint == "$precheck_fingerprint" && -n $tools_before && "$(precheck_tools)" == "$tools_before" && -n $config_before && "$(precheck_config)" == "$config_before" ]] && echo "tools, config and fingerprint unchanged" || echo "STOP: tools, config or fingerprint changed or not read"
    ```
+
+5. 窗口结束时（重放结束，或负责人决定不重放或推迟），核对 journal 和围栏的状态并上报，再按负责人的批准恢复
+   此前的 `henukit-materials-webhook.path` 和自动发布调度器状态。
 
 预检以只读方式打开 `/run` 下已有的激活锁文件并加锁，借此与激活互斥，但从不创建这个文件：文件不存在时
 输出 `category=activation_lock_unavailable`，锁被占用时输出 `category=activation_lock_busy`，两者都要
-停止并上报负责人。它不创建、修改或删除任何文件：不动围栏、journal、`current` 和 `ACTIVE_RELEASE`，不生成
+停止并上报负责人。这个文件只由激活创建，`/run` 在主机重启后清空：主机在上次激活之后重启过，文件就不存在。
+上报时附上开机时间（`uptime -s`）和围栏 `/opt/henukit-materials/public/.maintenance` 的修改时间；开机晚于
+围栏建立，说明缺失由重启造成，否则按异常处理。目前没有受支持的方式在激活之外创建这个文件：是否不经预检
+直接决定，或另行评审一个创建它的正式步骤，由负责人决定。它不创建、修改或删除任何文件：不动围栏、journal、`current` 和 `ACTIVE_RELEASE`，不生成
 bundle，不进入激活事务，不取数据库咨询锁，也不提交。Library 只开一个 `READ ONLY` 事务，执行 SELECT 后
 回滚。它不能证明：
 
 - 激活配置里的连接路径是经批准的路径。指纹一致只说明连到了哪个库，不说明经过哪条路径：经代理或另一个
   地址连到同一个库，结果完全一样。确认路径需要一份经评审、可核对的“激活主机到正式 Library 库”的路径
-  定义，而仓库里没有：生产 Compose 不发布数据库端口，`materials-activate.env` 中的数据库地址也没有任何
-  文档规定应取什么值。在这样的定义经评审并随签名发布交付之前，预检始终报路径未验证；需要“路径已确认”的
+  定义，而仓库里没有：
+  - 签名运行时的 Compose 只由 `docker-compose.henukit.yml` 和 `docker-compose.henukit.prebuilt.yml` 生成
+    （见 `scripts/ops/package-henukit-runtime.sh`），后者不发布数据库端口。
+    `docker-compose.henukit.prod-host.yml` 不在签名运行时里，它发布的回环端口不是经评审的激活路径。
+  - 仓库里唯一的 Library 连接绑定是 Library 容器在 Compose 网络内使用的 `postgres:5432/library`，栈切换
+    脚本在备份前核对它。激活主机无法解析这个名字，但它可以作为负责人定义激活路径的起点。
+  - `materials-activate.env` 中的数据库地址没有任何文档规定应取什么值。
+
+  在这样的定义经评审并随签名发布交付之前，预检始终报路径未验证；需要“路径已确认”的
   验收要求，靠本工具无法满足。不要把激活配置里现有的地址当作期望值。
 - 激活账号能写入。写入能力一项只核对目录记录，因此永远不会通过。
 - 列类型和约束兼容。它只核对列存在；约束、触发器和投稿积分结算只有真正的事务才会执行。
