@@ -131,10 +131,10 @@ for (const viewport of [
 
     await page.goto("/library/item/mat-fallback-01", { waitUntil: "domcontentloaded" });
 
-    const placeholder = page.locator('[data-library-cover="placeholder"]');
-    await expect(placeholder).toBeVisible();
-    await expect(placeholder).toContainText("DOCX");
-    await expect(placeholder).toContainText("暂无封面预览");
+    const cover = page.locator('[data-library-cover="typeset"]');
+    await expect(cover).toBeVisible();
+    await expect(cover).toContainText("DOCX");
+    await expect(cover).toContainText("比较文学真题集");
     await expect(page.getByRole("button", { name: "预览封面" })).toHaveCount(0);
 
     const overflow = await page.evaluate(() => ({

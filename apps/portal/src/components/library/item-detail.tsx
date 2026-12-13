@@ -57,12 +57,25 @@ export default function ItemDetail({ id }: { id: string }) {
   const title = readableMaterialTitle(material);
   const free = material.price === 0;
   const related = relatedMaterials(catalog, material);
+  const sameSubjectItems = catalog
+    .filter((item) => item.subject === material.subject && item.id !== material.id)
+    .slice(0, 4);
   const tocHead = material.toc.slice(0, 6);
   const tocRest = material.toc.slice(6);
   const formatDetail = formatFileDetail(material.fileFormat);
-  const formatBadge = formatFileBadge(material.fileFormat);
   const sizeLabel = formatBytes(material.fileSize);
   const sourceLabel = formatCollectionSource(material.author);
+  const hasRichBody = Boolean(material.intro) || material.toc.length > 0;
+
+  const metaPills = [
+    formatDetail,
+    sizeLabel,
+    material.pageCount && material.pageCount > 0 ? `共 ${material.pageCount} 页` : "",
+    `${sourceLabel} · ↓ ${material.downloads}`,
+    material.rating !== undefined ? `★ ${material.rating.toFixed(1)}` : "",
+    material.favs !== undefined ? `收藏 ${material.favs}` : "",
+    material.updatedAt ? `更新于 ${material.updatedAt}` : "",
+  ].filter(Boolean);
 
   return (
     <main className="mx-auto max-w-site px-5 py-8 md:px-8 md:py-10">
@@ -71,22 +84,24 @@ export default function ItemDetail({ id }: { id: string }) {
         aria-label="面包屑"
         className="mb-6 flex min-w-0 items-center gap-2 font-mono text-xs text-ink/60"
       >
-        <Link href="/library" className="shrink-0 transition-colors hover:text-ink">
+        <Link
+          href="/library"
+          className="-my-3 inline-flex min-h-11 min-w-11 shrink-0 items-center transition-colors hover:text-ink"
+        >
           书库
         </Link>
         <span aria-hidden className="text-ink/35">/</span>
         <span className="shrink-0">{t.name}</span>
         <span aria-hidden className="text-ink/35">/</span>
-        <span className="shrink-0">{material.subject}</span>
-        <span aria-hidden className="text-ink/35">/</span>
-        <span className="truncate text-ink">{title}</span>
+        <span className="truncate text-ink">{material.subject}</span>
       </nav>
 
-      <div className="gap-8 md:flex md:items-start lg:gap-10">
-        {/* 左侧：封面预览 / 优雅文档占位兜底 */}
+      <div className="gap-8 md:flex md:items-start lg:gap-12">
+        {/* 左侧：真实封面预览 / 学术讲义装帧排版封面 */}
         <MaterialCover
           title={title}
           typeName={t.name}
+          materialType={material.type}
           subject={material.subject}
           fileFormat={material.fileFormat}
           fileSize={material.fileSize}
@@ -96,74 +111,33 @@ export default function ItemDetail({ id }: { id: string }) {
           onOpenPreview={material.coverUrl ? () => setPreviewOpen(true) : undefined}
         />
 
-        {/* 右侧：结构化元信息 + 操作区 */}
-        <div className="mt-6 min-w-0 flex-1 md:mt-0">
-          <div data-enter className="flex flex-wrap items-center gap-2 font-mono text-xs text-ink/60">
-            <span>{t.name}</span>
-            <span aria-hidden>·</span>
-            <span>{material.subject}</span>
-            {formatBadge && (
-              <>
-                <span aria-hidden>·</span>
-                <span className="border border-ink/25 bg-paper px-1.5 py-0.5 text-xs font-medium text-ink">
-                  {formatBadge}
-                </span>
-              </>
-            )}
-          </div>
+        {/* 右侧：精炼信息层级 + 缺省态补实 + 主次操作区 */}
+        <div className="mt-6 min-w-0 max-w-2xl flex-1 md:mt-0">
+          <p data-enter className="font-mono text-xs text-ink/60">
+            {t.name} · {material.subject}
+          </p>
 
-          <h1 data-enter className="mt-2.5 break-words font-display text-3xl font-bold tracking-tight md:text-4xl">
+          <h1 data-enter className="mt-2 break-words font-display text-3xl font-bold tracking-tight md:text-4xl">
             {title}
           </h1>
 
-          {/* 结构化元信息网格 */}
-          <dl
-            data-enter
-            className="mt-5 grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-4"
-          >
-            <div className="bg-paper px-3.5 py-2.5">
-              <dt className="font-mono text-xs text-ink/55">文件格式</dt>
-              <dd className="mt-1 truncate font-mono text-xs font-medium text-ink">
-                {formatDetail}
-              </dd>
-            </div>
-            <div className="bg-paper px-3.5 py-2.5">
-              <dt className="font-mono text-xs text-ink/55">文件大小</dt>
-              <dd className="mt-1 truncate font-mono text-xs font-medium tabular-nums text-ink">
-                {sizeLabel || "—"}
-              </dd>
-            </div>
-            <div className="bg-paper px-3.5 py-2.5">
-              <dt className="font-mono text-xs text-ink/55">所属科目</dt>
-              <dd className="mt-1 truncate font-mono text-xs font-medium text-ink">
-                {material.subject}
-              </dd>
-            </div>
-            <div className="bg-paper px-3.5 py-2.5">
-              <dt className="font-mono text-xs text-ink/55">来源与热度</dt>
-              <dd className="mt-1 truncate font-mono text-xs font-medium tabular-nums text-ink">
-                {sourceLabel} · ↓ {material.downloads}
-              </dd>
-            </div>
-          </dl>
-
-          {(material.rating !== undefined || material.favs !== undefined || material.updatedAt) && (
-            <p data-enter className="mt-3 font-mono text-xs text-ink/60">
-              {[
-                material.rating !== undefined ? `★ ${material.rating.toFixed(1)}` : "",
-                material.favs !== undefined ? `收藏 ${material.favs}` : "",
-                material.updatedAt ? `更新于 ${material.updatedAt}` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          )}
+          {/* 精炼元信息胶囊条 */}
+          <div data-enter className="mt-4 flex flex-wrap items-center gap-2">
+            {metaPills.map((item, idx) => (
+              <span
+                key={idx}
+                className="border border-line bg-paper px-2.5 py-1 font-mono text-xs tabular-nums text-ink/75"
+              >
+                {item}
+              </span>
+            ))}
+          </div>
 
           {hasNonEmptyAttribution(material.attribution) && (
             <div
               data-enter
               data-library-attribution
-              className="mt-4 max-w-xl border-l-2 border-ink/40 pl-3.5 font-mono text-xs leading-6 text-ink/75"
+              className="mt-4 border-l-2 border-ink/40 pl-3.5 font-mono text-xs leading-6 text-ink/75"
             >
               {material.attribution?.authors && material.attribution.authors.length > 0 ? (
                 <p>原创署名：{material.attribution.authors.join("、")}</p>
@@ -175,7 +149,7 @@ export default function ItemDetail({ id }: { id: string }) {
           )}
 
           {material.intro && (
-            <div data-enter className="mt-5 max-w-2xl">
+            <div data-enter className="mt-5">
               <p className="font-mono text-xs text-ink/55">
                 <span className="tracking-[0.2em]">SUMMARY</span> / 资料简介
               </p>
@@ -187,7 +161,7 @@ export default function ItemDetail({ id }: { id: string }) {
 
           {/* 目录 */}
           {material.toc.length > 0 && (
-            <div data-enter className="mt-6 max-w-2xl">
+            <div data-enter className="mt-6">
               <p className="font-mono text-xs text-ink/60">
                 <span className="tracking-[0.25em]">CONTENTS</span> / 目录
               </p>
@@ -259,6 +233,55 @@ export default function ItemDetail({ id }: { id: string }) {
               </button>
             )}
           </div>
+
+          {/* 真实缺省态补实：同科目快速目录 + 收录与格式说明，避免按钮下方大面积留白 */}
+          {!hasRichBody && (
+            <div data-enter className="mt-7 space-y-5 border-t border-line pt-5">
+              {sameSubjectItems.length > 0 && (
+                <div>
+                  <p className="font-mono text-xs text-ink/60">
+                    <span className="tracking-[0.2em]">SERIES</span> / {material.subject} · 同科资料快速切换
+                  </p>
+                  <ul className="mt-2.5 divide-y divide-line border border-line bg-paper">
+                    {sameSubjectItems.map((item) => {
+                      const itemType = MATERIAL_TYPES[item.type];
+                      const itemFormat = formatFileBadge(item.fileFormat);
+                      const itemSize = formatBytes(item.fileSize);
+                      const itemMeta = [itemFormat, itemSize, `↓ ${item.downloads}`]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return (
+                        <li key={item.id}>
+                          <Link
+                            href={`/library/item/${item.id}`}
+                            className="group flex min-h-11 items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-ink/[0.03]"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span className="shrink-0 border border-line bg-paper px-1.5 py-0.5 font-mono text-xs text-ink/70">
+                                {itemType.name}
+                              </span>
+                              <span className="truncate text-sm font-medium text-ink group-hover:text-accent-text">
+                                {readableMaterialTitle(item)}
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-mono text-xs tabular-nums text-ink/55">
+                              {itemMeta} →
+                            </span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              <div className="border-l-2 border-ink/20 pl-3.5 font-mono text-xs leading-6 text-ink/65">
+                <p>
+                  文件说明：当前提供已校验的 {formatDetail} 原件下载{sizeLabel ? `（${sizeLabel}）` : ""}，下载后可使用系统或常用阅读器打开。
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

@@ -4,6 +4,7 @@ import {
   formatCollectionSource,
   formatFileBadge,
   formatFileDetail,
+  getCoverTheme,
   isImageFormat,
   normalizeFileFormat,
 } from "./material-format";
@@ -27,5 +28,7 @@ describe("material-format", () => {
     expect(formatBytes(2 * 1024 * 1024)).toBe("2.0 MB");
     expect(formatCollectionSource("资料库收录")).toBe("公开资料库");
     expect(formatCollectionSource("21 级-李学长")).toBe("21 级-李学长");
+    expect(getCoverTheme("handout").bg).toContain("bg-");
+    expect(getCoverTheme("unknown-type").bg).toContain("bg-");
   });
 });

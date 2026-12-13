@@ -1,11 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatBytes, formatFileBadge } from "@/lib/library/material-format";
+import {
+  formatBytes,
+  formatFileBadge,
+  getCoverTheme,
+} from "@/lib/library/material-format";
 
 export interface MaterialCoverProps {
   title: string;
   typeName: string;
+  materialType: string;
   subject: string;
   fileFormat?: string;
   fileSize?: number;
@@ -16,14 +21,15 @@ export interface MaterialCoverProps {
 }
 
 /**
- * 资料封面预览块：
- * - 有可用 coverUrl 时渲染真实封面图，支持加载态与点击放大预览；
- * - 无封面或图片加载失败时，回退为带格式/大小/目录摘要的纸张文档占位封面，
- *   保留网格底纹但避免纯文字重复与破损。
+ * 资料详情页左侧封面：
+ * - 有可用 coverUrl 时渲染真实封面图，支持加载态与点击放大灯箱预览；
+ * - 无真实封面图时渲染学术讲义/出版物装帧风格的动态排版封面（左侧书脊 + 分类配色 + 标题/科目/格式印章），
+ *   不展示灰色骨架或“暂无封面预览”。
  */
 export function MaterialCover({
   title,
   typeName,
+  materialType,
   subject,
   fileFormat,
   fileSize,
@@ -52,7 +58,7 @@ export function MaterialCover({
       <div
         data-enter
         data-library-cover="image"
-        className="group relative aspect-[3/4] w-full shrink-0 overflow-hidden border border-ink bg-paper md:w-64"
+        className="group relative aspect-[3/4] w-full shrink-0 overflow-hidden border border-ink bg-paper shadow-[4px_4px_0_0_rgba(24,24,27,0.08)] md:w-72"
       >
         {!isLoaded && (
           <div
@@ -81,12 +87,12 @@ export function MaterialCover({
             onError={() => setImgStatus({ url: coverUrl, status: "error" })}
             className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
           />
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-2.5">
-            <span className="border border-ink bg-ink px-1.5 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-3">
+            <span className="border border-ink bg-ink px-2 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
               {formatBadge || typeName}
             </span>
             {pageCount !== undefined && pageCount > 0 && (
-              <span className="border border-ink/30 bg-paper/95 px-1.5 py-0.5 font-mono text-xs text-ink">
+              <span className="border border-ink/30 bg-paper/95 px-2 py-0.5 font-mono text-xs text-ink">
                 {pageCount} 页
               </span>
             )}
@@ -102,38 +108,58 @@ export function MaterialCover({
     );
   }
 
-  const tocPreview = toc.slice(0, 4);
+  const theme = getCoverTheme(materialType);
+  const tocPreview = toc.slice(0, 3);
+  const stampItems = [
+    formatBadge,
+    pageCount && pageCount > 0 ? `${pageCount} 页` : "",
+    sizeLabel,
+  ].filter(Boolean);
 
   return (
     <div
       data-enter
-      data-library-cover="placeholder"
-      className="bg-blueprint relative aspect-[3/4] w-full shrink-0 border border-ink p-3.5 md:w-64"
+      data-library-cover="typeset"
+      className={`relative flex aspect-[3/4] w-full shrink-0 overflow-hidden border border-ink shadow-[4px_4px_0_0_rgba(24,24,27,0.08)] md:w-72 ${theme.bg}`}
     >
-      <div className="flex h-full flex-col justify-between border border-ink/25 bg-paper p-4">
-        {/* 顶部格式与大小标识 */}
-        <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
-          <span className="bg-ink px-1.5 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
-            {formatBadge || typeName}
+      {/* 左侧装订书脊 */}
+      <div
+        aria-hidden
+        className={`flex w-3.5 shrink-0 flex-col justify-between border-r py-4 ${theme.spine} ${theme.rule}`}
+      >
+        <span className="mx-auto h-3 w-px bg-ink/25" />
+        <span className="mx-auto h-3 w-px bg-ink/25" />
+      </div>
+
+      {/* 封面排版主体 */}
+      <div className="flex min-w-0 flex-1 flex-col justify-between p-5">
+        {/* 顶栏：类型与格式印章 */}
+        <div className={`flex items-center justify-between gap-2 border-b pb-3 ${theme.rule}`}>
+          <span className={`font-mono text-xs font-medium ${theme.accentText}`}>
+            {typeName}
           </span>
-          <span className="truncate font-mono text-xs text-ink/60">
-            {[pageCount && pageCount > 0 ? `${pageCount} 页` : "", sizeLabel]
-              .filter(Boolean)
-              .join(" · ") || "电子原件"}
-          </span>
+          {stampItems.length > 0 && (
+            <span className="truncate border border-ink/20 bg-paper/80 px-1.5 py-0.5 font-mono text-xs text-ink/75">
+              {stampItems[0]}
+            </span>
+          )}
         </div>
 
-        {/* 中部：有目录时展示微型目录摘要，无目录时展示文档轮廓与兜底提示 */}
-        {tocPreview.length > 0 ? (
-          <div className="my-auto py-3">
-            <p className="font-mono text-xs tracking-[0.2em] text-ink/45">
-              CONTENTS
-            </p>
-            <ul className="mt-2 space-y-1.5">
+        {/* 中部：科目与讲义主标题 */}
+        <div className="my-auto py-4">
+          <p className="truncate font-mono text-xs text-ink/60">
+            {subject}
+          </p>
+          <p className="mt-2 line-clamp-4 break-words font-display text-2xl font-bold leading-snug tracking-tight text-ink">
+            {title}
+          </p>
+
+          {tocPreview.length > 0 ? (
+            <ul className={`mt-4 space-y-1 border-t pt-3 ${theme.rule}`}>
               {tocPreview.map((item, idx) => (
                 <li
                   key={idx}
-                  className="flex items-baseline gap-2 truncate font-mono text-xs text-ink/70"
+                  className="flex items-baseline gap-2 truncate font-mono text-xs text-ink/65"
                 >
                   <span className="shrink-0 text-ink/40">
                     {String(idx + 1).padStart(2, "0")}
@@ -142,28 +168,97 @@ export function MaterialCover({
                 </li>
               ))}
             </ul>
-          </div>
-        ) : (
-          <div className="my-auto flex flex-col items-center justify-center py-4 text-center">
-            <div aria-hidden className="w-full space-y-2 px-3">
-              <div className="h-1.5 w-2/3 bg-ink/12" />
-              <div className="h-1.5 w-full bg-ink/8" />
-              <div className="h-1.5 w-5/6 bg-ink/8" />
-              <div className="h-1.5 w-3/4 bg-ink/8" />
+          ) : (
+            <div className={`mt-5 flex items-center gap-2 border-t pt-3 ${theme.rule}`}>
+              <span className="h-1.5 w-1.5 shrink-0 bg-ink/40" aria-hidden />
+              <span className="font-mono text-xs text-ink/55">
+                {sizeLabel ? `原件体积 ${sizeLabel}` : "公开存档原件"}
+              </span>
             </div>
-            <p className="mt-4 font-display text-2xl font-bold tracking-widest text-ink/20">
-              {formatBadge || "DOC"}
-            </p>
-            <p className="mt-1 font-mono text-xs text-ink/55">
-              暂无封面预览
-            </p>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* 底部类型与科目 */}
-        <div className="border-t border-line pt-2.5 font-mono text-xs text-ink/70">
-          <p className="truncate font-medium text-ink">{typeName}</p>
-          <p className="mt-0.5 truncate text-xs text-ink/60">{subject}</p>
+        {/* 底部出版印记 */}
+        <div className={`flex items-center justify-between gap-2 border-t pt-3 font-mono text-xs text-ink/55 ${theme.rule}`}>
+          <span className="truncate">HENU KIT LIBRARY</span>
+          {pageCount && pageCount > 0 ? (
+            <span className="shrink-0 tabular-nums">{pageCount}P</span>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 列表与推荐卡片统一的缩略封面组件：
+ * 有真实 coverUrl 时展示图片；无封面时展示同套学术装帧风格的微型书封。
+ */
+export function MaterialCoverThumb({
+  title,
+  typeName,
+  materialType,
+  subject,
+  fileFormat,
+  coverUrl,
+  className = "",
+}: {
+  title: string;
+  typeName: string;
+  materialType: string;
+  subject: string;
+  fileFormat?: string;
+  coverUrl?: string;
+  className?: string;
+}) {
+  const [imgFailed, setImgFailed] = useState<{ url: string } | null>(null);
+  const formatBadge = formatFileBadge(fileFormat);
+  const showImage = Boolean(coverUrl) && imgFailed?.url !== coverUrl;
+  const theme = getCoverTheme(materialType);
+
+  if (showImage && coverUrl) {
+    return (
+      <div className={`relative overflow-hidden bg-paper ${className}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={coverUrl}
+          alt={`${title} 封面`}
+          loading="lazy"
+          decoding="async"
+          onError={() => setImgFailed({ url: coverUrl })}
+          className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+        />
+        {formatBadge && (
+          <span className="absolute left-2.5 top-2 border border-ink bg-ink px-1.5 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
+            {formatBadge}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`relative flex overflow-hidden ${theme.bg} ${className}`}>
+      <div
+        aria-hidden
+        className={`w-2 shrink-0 border-r ${theme.spine} ${theme.rule}`}
+      />
+      <div className="flex min-w-0 flex-1 flex-col justify-between p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className={`truncate font-mono text-xs font-medium ${theme.accentText}`}>
+            {typeName}
+          </span>
+          {formatBadge && (
+            <span className="shrink-0 border border-ink/20 bg-paper/80 px-1.5 py-0.5 font-mono text-xs text-ink/75">
+              {formatBadge}
+            </span>
+          )}
+        </div>
+        <div className="min-w-0">
+          <p className="truncate font-mono text-xs text-ink/55">{subject}</p>
+          <p className="mt-0.5 line-clamp-1 font-display text-sm font-bold text-ink">
+            {title}
+          </p>
         </div>
       </div>
     </div>
