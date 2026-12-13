@@ -335,7 +335,21 @@ func ActivatePublicRelease(ctx context.Context, database *pgxpool.Pool, store Do
 	if err != nil {
 		return PublicReleaseActivationResult{}, activationFailure(ActivationStagePrepare, "bundle_rejected", err)
 	}
-	for _, material := range prepared.materials {
+	if err := verifyPublicReleaseObjects(ctx, store, prepared.materials); err != nil {
+		return PublicReleaseActivationResult{}, err
+	}
+	result, err := commitPublicReleaseActivation(ctx, database, prepared, now().UTC())
+	var failure *ActivationFailure
+	if err != nil && !errors.As(err, &failure) {
+		err = activationFailure(ActivationStageDatabaseTransaction, databaseFailureCategory(err, "transaction_failed"), err)
+	}
+	return result, err
+}
+
+// verifyPublicReleaseObjects checks each pinned object version and that
+// anonymous reads are denied, stopping at the first fault. It only reads.
+func verifyPublicReleaseObjects(ctx context.Context, store DownloadObjectStore, materials []activatedMaterial) error {
+	for _, material := range materials {
 		state, found, headErr := store.Head(ctx, material.ObjectKey, material.ObjectVersionID)
 		if headErr != nil || !found || state.Bytes != material.ByteSize || state.SHA256 != material.SHA256 || state.Encryption != "AES256" || state.VersionID != material.ObjectVersionID {
 			category := "object_metadata_mismatch"
@@ -344,18 +358,13 @@ func ActivatePublicRelease(ctx context.Context, database *pgxpool.Pool, store Do
 			} else if !found {
 				category = "object_missing"
 			}
-			return PublicReleaseActivationResult{}, activationFailure(ActivationStageObjectVerification, category, fmt.Errorf("public release object verification failed for %s", material.PublicPath))
+			return activationFailure(ActivationStageObjectVerification, category, fmt.Errorf("public release object verification failed for %s", material.PublicPath))
 		}
 		if err := store.AnonymousDenied(ctx, material.ObjectKey, material.ObjectVersionID); err != nil {
-			return PublicReleaseActivationResult{}, activationFailure(ActivationStageObjectVerification, "object_privacy_check_failed", fmt.Errorf("public release object is not private for %s", material.PublicPath))
+			return activationFailure(ActivationStageObjectVerification, "object_privacy_check_failed", fmt.Errorf("public release object is not private for %s", material.PublicPath))
 		}
 	}
-	result, err := commitPublicReleaseActivation(ctx, database, prepared, now().UTC())
-	var failure *ActivationFailure
-	if err != nil && !errors.As(err, &failure) {
-		err = activationFailure(ActivationStageDatabaseTransaction, databaseFailureCategory(err, "transaction_failed"), err)
-	}
-	return result, err
+	return nil
 }
 
 // Fixed public release activation stages. The activation CLI reports these
@@ -573,13 +582,20 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 	}, nil
 }
 
+// The transaction-level advisory lock that keeps activations apart. The
+// precheck looks the same key up in pg_locks.
+const (
+	activationLockClassID  = "484821409"
+	activationLockObjectID = "334"
+)
+
 func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, prepared preparedActivation, activatedAt time.Time) (PublicReleaseActivationResult, error) {
 	tx, err := database.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return PublicReleaseActivationResult{}, activationFailure(ActivationStageDatabaseBegin, databaseFailureCategory(err, "database_unavailable"), err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(484821409, 334)`); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+activationLockClassID+", "+activationLockObjectID+")"); err != nil {
 		return PublicReleaseActivationResult{}, err
 	}
 	var currentRelease string

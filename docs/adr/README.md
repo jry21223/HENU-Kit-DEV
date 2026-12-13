@@ -51,6 +51,7 @@
 
 48. [`0048-materials-admin-resync.md`](./0048-materials-admin-resync.md) — 过期资料投递的 root 管理员恢复、共同锁与持久收敛边界。
 61. [`0061-library-material-submissions-and-contributor-leaderboard.md`](./0061-library-material-submissions-and-contributor-leaderboard.md) — 资料库学生投稿（OSS 暂存 + Git PR 闭环）、赛季制贡献排行榜、激活自动记分/冲销与跨服务独立密钥环通知边界（amends 0029, 0031, 0039）。
+62. [`0062-materials-read-only-activation-precheck.md`](./0062-materials-read-only-activation-precheck.md) — 同版本重放前的只读预检：同一激活入口、只读事务、固定标识输出，不授权重放（amends 0025, 0028）。
 
 ## 使用规则
 

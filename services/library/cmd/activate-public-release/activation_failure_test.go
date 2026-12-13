@@ -45,6 +45,13 @@ func TestMain(m *testing.M) {
 			}
 			return library.ActivatePublicRelease(ctx, database, store, bundle, now)
 		}
+		precheckPublicRelease = func(ctx context.Context, database *pgxpool.Pool, _ library.DownloadObjectStore, bundle library.PublicReleaseActivation, expect library.PublicReleasePrecheckExpectation) (library.PublicReleasePrecheckResult, error) {
+			store, err := loadFakeStore(path)
+			if err != nil {
+				return library.PublicReleasePrecheckResult{}, err
+			}
+			return library.PrecheckPublicRelease(ctx, database, store, bundle, expect)
+		}
 		main()
 		os.Exit(0)
 	}
@@ -97,7 +104,14 @@ func syntheticRelease(t *testing.T, variant int) (library.PublicReleaseActivatio
 
 func syntheticReleaseWithRole(t *testing.T, variant int, role string) (library.PublicReleaseActivation, map[string]library.DownloadObjectState) {
 	t.Helper()
-	nameDigest := sha256.Sum256([]byte(t.Name()))
+	return syntheticReleaseNamed(t, t.Name(), variant, role)
+}
+
+// syntheticReleaseNamed derives the release identity from name, so one test can
+// build several distinct releases.
+func syntheticReleaseNamed(t *testing.T, name string, variant int, role string) (library.PublicReleaseActivation, map[string]library.DownloadObjectState) {
+	t.Helper()
+	nameDigest := sha256.Sum256([]byte(name))
 	label := hex.EncodeToString(nameDigest[:6])
 	type asset struct{ subject, role, title, path, body string }
 	assets := []asset{
@@ -168,6 +182,11 @@ type cliResult struct {
 
 func runCLI(t *testing.T, bundle library.PublicReleaseActivation, store fakeStore, databaseURL string) cliResult {
 	t.Helper()
+	return runCLIArgs(t, bundle, store, databaseURL, func(bundlePath string) []string { return []string{"--bundle", bundlePath} })
+}
+
+func runCLIArgs(t *testing.T, bundle library.PublicReleaseActivation, store fakeStore, databaseURL string, args func(bundlePath string) []string) cliResult {
+	t.Helper()
 	directory := t.TempDir()
 	bundlePath := filepath.Join(directory, "bundle.json")
 	storePath := filepath.Join(directory, "store.json")
@@ -177,7 +196,7 @@ func runCLI(t *testing.T, bundle library.PublicReleaseActivation, store fakeStor
 	if err := os.WriteFile(storePath, mustJSON(t, store), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(os.Args[0], "--bundle", bundlePath)
+	command := exec.Command(os.Args[0], args(bundlePath)...)
 	command.Env = []string{
 		fakeStoreEnvironment + "=" + storePath,
 		"LIBRARY_DATABASE_URL=" + databaseURL,

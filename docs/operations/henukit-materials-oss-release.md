@@ -125,3 +125,45 @@ Never delete an Object version to perform rollback.
   - The `database_begin` stage means the attempt never reached the catalog
     transaction. Before a replay, check that the activation host can reach the
     Library database named in the activation configuration.
+- The read-only precheck before a same-release replay is described in the
+  [materials sync runbook](henukit-materials-sync.md). Each line reports
+  `outcome=passed`, `mismatch` (a contradiction was observed) or `unknown`
+  (the check could not decide). The last line is `verdict=not_verified`
+  (exit 2) only when identity, catalog and objects matched and the route and
+  write capability carry their fixed findings, and `verdict=stop` (exit 1)
+  otherwise. The wrapper may exit 64 without a verdict when it rejects its
+  arguments or configuration. The precheck never reports that a replay may
+  proceed, and it does not change the same-release replay rule above.
+  - `part=recovery` lines carry only `outcome` and `category`. The wrapper
+    prints `activation_lock_unavailable` and `activation_lock_busy`; the
+    activator prints the others: `matched`, `no_pending_recovery`,
+    `journal_target_mismatch`, `journal_receipt_mismatch`,
+    `journal_phase_unsupported`, `fence_missing`, `fence_invalid`,
+    `active_marker_mismatch`, `current_pointer_mismatch`,
+    `sealed_receipt_mismatch`, `oss_commit_mismatch`, `bundle_missing`,
+    `bundle_mismatch`, `previous_release_unavailable`,
+    `sealed_release_unverified`, `installed_release_unverified`,
+    `derived_inventory_mismatch`, `local_state_unreadable`,
+    `library_output_unrecognized` or `precheck_unavailable`.
+  - The Library CLI's lines add `stage`. `part=bundle` reports `prepare` /
+    `bundle_rejected`. `part=objects` uses the `object_verification`
+    categories above. A part left unchecked after an earlier finding reports
+    `stage=skipped category=not_checked`.
+  - `part=database_identity` uses `database_begin` with the database
+    categories above, and `database_inspection` with
+    `read_only_not_effective`, `database_in_recovery`,
+    `transaction_id_assigned`, `database_identity_unavailable`,
+    `database_identity_mismatch` or a database error category with the
+    fallback `inspection_failed`.
+  - `part=database_route` is always `route_reference_unavailable` (no
+    reviewed route reference exists to compare with), or `route_ambiguous`
+    when the URL names several distinct host/port pairs.
+  - `part=catalog` uses `database_inspection` with `activation_lock_held`,
+    `schema_missing`, `schema_resolution_mismatch`, `schema_column_missing`,
+    `target_release_active`, `target_release_retained`,
+    `active_release_mismatch`, `active_receipt_mismatch`,
+    `transaction_id_assigned` or a database error category with the fallback
+    `inspection_failed`.
+  - `part=write_capability` is `write_privilege_missing`, or
+    `write_not_proven` when the catalog records every privilege: a read
+    cannot prove a write.

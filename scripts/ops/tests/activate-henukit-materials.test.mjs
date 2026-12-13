@@ -1159,3 +1159,297 @@ test("logs warning to stderr on pruning failure without failing, rolling back, o
     cleanupFixture(fixture.root);
   }
 });
+
+// Read-only precheck of a pending same-release recovery.
+
+const precheckFingerprint = "f".repeat(64);
+const libraryLine = (part, outcome, stage, category) => `Library public release precheck: part=${part} outcome=${outcome} stage=${stage} category=${category}`;
+// The best report the Library CLI can give: the route and the write capability
+// are never confirmed.
+const libraryComplete = [
+  libraryLine("database_identity", "passed", "complete", "matched"),
+  libraryLine("database_route", "unknown", "database_route", "route_reference_unavailable"),
+  libraryLine("catalog", "passed", "complete", "matched"),
+  libraryLine("write_capability", "unknown", "database_inspection", "write_not_proven"),
+  libraryLine("objects", "passed", "complete", "matched"),
+];
+const recoveryLine = (outcome, category) => `Materials activation precheck: part=recovery outcome=${outcome} category=${category}`;
+const verdictLine = (verdict) => `Materials activation precheck: verdict=${verdict}`;
+
+// A pending recovery whose previous release is still retained under the sealed
+// root, as the keep-2 policy leaves it.
+function pendingRecovery(t) {
+  const fixture = createFixture({ libraryExit: 37 });
+  t.after(() => cleanupFixture(fixture.root));
+  assert.throws(() => execFileSync(process.execPath, activationArgs(fixture), { cwd: repoRoot, stdio: "pipe", env: activationEnvironment(fixture) }));
+  assert.equal(JSON.parse(readFileSync(join(fixture.publicRoot, "activation-journal.json"), "utf8")).phase, "library_running");
+  const previousSealed = join(fixture.sealedRoot, fixture.previousReleaseID);
+  mkdirSync(previousSealed, { mode: 0o700 });
+  const previousReceipt = Buffer.from(`{"release_id":"${fixture.previousReleaseID}"}\n`);
+  writeFileSync(join(previousSealed, "sealed-release.json"), previousReceipt, { mode: 0o400 });
+  fixture.previousReceiptSha256 = digest(previousReceipt);
+  fixture.precheckLog = join(fixture.root, "precheck-call.json");
+  return fixture;
+}
+
+// A stand-in for the Library CLI's precheck that records how it was called.
+function libraryPrecheck(fixture, { lines = libraryComplete, exit = 2 } = {}) {
+  writeExecutable(fixture.libraryActivator, `#!${process.execPath}
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(fixture.precheckLog)}, JSON.stringify({ args: process.argv.slice(2), env: Object.keys(process.env).sort() }));
+process.stdout.write(${JSON.stringify(lines.map((line) => `${line}\n`).join(""))});
+process.exit(${exit});
+`);
+}
+
+// Every entry under the recovery roots, with content, mode, owner and times.
+function recoveryState(fixture) {
+  const entries = [];
+  const walk = (path) => {
+    const metadata = lstatSync(path, { bigint: true });
+    const entry = [relative(fixture.root, path), metadata.mode, metadata.uid, metadata.size, metadata.mtimeNs, metadata.ctimeNs];
+    if (metadata.isSymbolicLink()) entry.push(readlinkSync(path));
+    else if (metadata.isFile()) entry.push(digest(readFileSync(path)));
+    entries.push(entry.map(String).join(" "));
+    if (metadata.isDirectory()) for (const name of readdirSync(path).sort()) walk(join(path, name));
+  };
+  for (const root of [fixture.sealedRoot, fixture.publicRoot, fixture.ossAuditRoot, fixture.activationStagingRoot]) walk(root);
+  return entries;
+}
+
+function runPrecheck(fixture, args = activationArgs(fixture)) {
+  return spawnSync(process.execPath, [...args, "--precheck-database-fingerprint", precheckFingerprint], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    env: activationEnvironment(fixture),
+  });
+}
+
+function rewrite(path, bytes) {
+  chmodSync(path, 0o600);
+  writeFileSync(path, bytes);
+  chmodSync(path, 0o400);
+}
+
+test("prechecks a pending same-release recovery through the Library CLI, never lets it proceed and changes no recovery state", (t) => {
+  const fixture = pendingRecovery(t);
+  libraryPrecheck(fixture);
+  const before = recoveryState(fixture);
+
+  const result = runPrecheck(fixture);
+
+  assert.equal(result.stderr, "");
+  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...libraryComplete, verdictLine("not_verified")].join("\n")}\n`);
+  assert.equal(result.status, 2);
+  assert.deepEqual(recoveryState(fixture), before);
+  const call = JSON.parse(readFileSync(fixture.precheckLog, "utf8"));
+  assert.deepEqual(call.args, [
+    "--precheck",
+    "--bundle", join(fixture.activationStagingRoot, fixture.releaseID, `${fixture.receiptSha256}.json`),
+    "--expect-previous-release", fixture.previousReleaseID,
+    "--expect-previous-receipt", fixture.previousReceiptSha256,
+    "--expect-database-fingerprint", precheckFingerprint,
+  ]);
+  assert.deepEqual(call.env.filter((name) => name.startsWith("LIBRARY_")), ["LIBRARY_DATABASE_URL", "LIBRARY_OSS_ECS_RAM_ROLE"]);
+});
+
+test("reprints a Library precheck finding and stops without changing recovery state", (t) => {
+  const fixture = pendingRecovery(t);
+  const finding = [
+    libraryLine("database_identity", "mismatch", "database_inspection", "database_identity_mismatch"),
+    libraryComplete[1],
+    libraryLine("catalog", "unknown", "skipped", "not_checked"),
+    libraryLine("write_capability", "unknown", "skipped", "not_checked"),
+    libraryLine("objects", "unknown", "object_verification", "object_lookup_failed"),
+  ];
+  libraryPrecheck(fixture, { lines: finding, exit: 1 });
+  const before = recoveryState(fixture);
+
+  const result = runPrecheck(fixture);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...finding, verdictLine("stop")].join("\n")}\n`);
+  assert.deepEqual(recoveryState(fixture), before);
+});
+
+test("stops when a Library part could not be decided, even without a contradiction", (t) => {
+  const fixture = pendingRecovery(t);
+  const undecided = [
+    libraryLine("database_identity", "unknown", "database_begin", "database_unreachable"),
+    libraryComplete[1],
+    libraryLine("catalog", "unknown", "skipped", "not_checked"),
+    libraryLine("write_capability", "unknown", "skipped", "not_checked"),
+    libraryLine("objects", "unknown", "object_verification", "object_lookup_failed"),
+  ];
+  libraryPrecheck(fixture, { lines: undecided, exit: 1 });
+
+  const result = runPrecheck(fixture);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...undecided, verdictLine("stop")].join("\n")}\n`);
+});
+
+test("reports unrecognized Library precheck output as unknown instead of reprinting it", (t) => {
+  const replace = (index, line) => libraryComplete.map((current, at) => (at === index ? line : current));
+  for (const [name, lines, exit] of [
+    ["free text", ["SYNTHETIC-SECRET-PLACEHOLDER\nLibrary public release precheck: part=database_identity outcome=passed"], 2],
+    ["a complete report with exit 0", libraryComplete, 0],
+    ["the cleanest report with exit 1", libraryComplete, 1],
+    ["an undecided part with exit 2", replace(4, libraryLine("objects", "unknown", "object_verification", "object_lookup_failed")), 2],
+    ["a contradiction with exit 2", replace(2, libraryLine("catalog", "mismatch", "database_inspection", "target_release_active")), 2],
+    ["a route that claims to be confirmed", replace(1, libraryLine("database_route", "passed", "complete", "matched")), 2],
+    ["a write capability that claims to be confirmed", replace(3, libraryLine("write_capability", "passed", "complete", "matched")), 2],
+    ["a route finding reported as a contradiction", replace(1, libraryLine("database_route", "mismatch", "database_route", "route_reference_unavailable")), 2],
+    ["a route finding from another stage", replace(1, libraryLine("database_route", "unknown", "skipped", "route_reference_unavailable")), 2],
+    ["a write finding reported as a contradiction", replace(3, libraryLine("write_capability", "mismatch", "database_inspection", "write_not_proven")), 2],
+    ["a write finding from another stage", replace(3, libraryLine("write_capability", "unknown", "skipped", "write_not_proven")), 2],
+    ["passed with a finding's category", replace(0, libraryLine("database_identity", "passed", "database_inspection", "database_identity_mismatch")), 2],
+    ["a finding that claims completion", replace(2, libraryLine("catalog", "mismatch", "complete", "matched")), 1],
+    ["parts out of order", [libraryComplete[1], libraryComplete[0], ...libraryComplete.slice(2)], 2],
+    ["a missing part", libraryComplete.slice(0, 4), 2],
+    ["the earlier two-part report", [
+      "Library public release precheck: part=database outcome=passed stage=complete category=matched write_access=not_proven",
+      "Library public release precheck: part=objects outcome=passed stage=complete category=matched write_access=not_proven",
+    ], 0],
+    ["a passed bundle part", [libraryLine("bundle", "passed", "complete", "matched")], 1],
+  ]) {
+    const fixture = pendingRecovery(t);
+    libraryPrecheck(fixture, { lines, exit });
+    const result = runPrecheck(fixture);
+    assert.equal(result.status, 1, name);
+    assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), recoveryLine("unknown", "library_output_unrecognized"), verdictLine("stop")].join("\n")}\n`, name);
+  }
+});
+
+test("precheck stops on recovery records that do not belong to the approved release, before calling Library", (t) => {
+  const cases = [
+    ["no pending recovery", "mismatch", "no_pending_recovery", (fixture) => {
+      rmSync(join(fixture.publicRoot, "activation-journal.json"));
+    }],
+    ["another approved release", "mismatch", "journal_target_mismatch", (fixture) => {
+      const journalPath = join(fixture.publicRoot, "activation-journal.json");
+      rewrite(journalPath, canonicalJSON({ ...JSON.parse(readFileSync(journalPath, "utf8")), target_release: `${"d".repeat(40)}-${"e".repeat(16)}` }));
+    }],
+    ["another approved receipt", "mismatch", "journal_receipt_mismatch", (fixture) => {
+      const journalPath = join(fixture.publicRoot, "activation-journal.json");
+      rewrite(journalPath, canonicalJSON({ ...JSON.parse(readFileSync(journalPath, "utf8")), receipt_sha256: "0".repeat(64) }));
+    }],
+    ["a journal in another phase", "mismatch", "journal_phase_unsupported", (fixture) => {
+      const journalPath = join(fixture.publicRoot, "activation-journal.json");
+      rewrite(journalPath, canonicalJSON({ ...JSON.parse(readFileSync(journalPath, "utf8")), phase: "static_switched" }));
+    }],
+    ["no maintenance fence", "mismatch", "fence_missing", (fixture) => {
+      rmSync(join(fixture.publicRoot, ".maintenance"));
+    }],
+    ["an active marker other than the recorded previous release", "mismatch", "active_marker_mismatch", (fixture) => {
+      rewrite(join(fixture.publicRoot, "ACTIVE_RELEASE"), `${"d".repeat(40)}-${"e".repeat(16)}\n`);
+    }],
+    ["a current pointer away from the target", "mismatch", "current_pointer_mismatch", (fixture) => {
+      rmSync(join(fixture.publicRoot, "current"));
+      symlinkSync("releases/previous/public", join(fixture.publicRoot, "current"));
+    }],
+    ["a current pointer through a missing directory", "mismatch", "current_pointer_mismatch", (fixture) => {
+      rmSync(join(fixture.publicRoot, "current"));
+      symlinkSync(`releases/missing/../${fixture.releaseID}/public`, join(fixture.publicRoot, "current"));
+    }],
+    ["a current pointer whose target is gone", "mismatch", "current_pointer_mismatch", (fixture) => {
+      const installed = join(fixture.publicRoot, "releases", fixture.releaseID);
+      chmodSync(installed, 0o755);
+      cpSync(installed, `${installed}.moved`, { recursive: true });
+      cleanupFixture(installed);
+    }],
+    ["a changed sealed manifest", "unknown", "sealed_release_unverified", (fixture) => {
+      const manifestPath = join(fixture.sealedRoot, fixture.releaseID, "manifest.json");
+      rewrite(manifestPath, Buffer.concat([readFileSync(manifestPath), Buffer.from(" ")]));
+    }],
+    ["an installed tree with an extra file", "unknown", "installed_release_unverified", (fixture) => {
+      const installedPublic = join(fixture.publicRoot, "releases", fixture.releaseID, "public");
+      chmodSync(installedPublic, 0o755);
+      writeFileSync(join(installedPublic, "extra.pdf"), "extra", { mode: 0o444 });
+      chmodSync(installedPublic, 0o555);
+    }],
+    ["installed derived inventory bytes that differ from the pinned bundle", "mismatch", "derived_inventory_mismatch", (fixture) => {
+      const installed = join(fixture.publicRoot, "releases", fixture.releaseID);
+      const inventoryPath = join(installed, "derived-inventory.json");
+      chmodSync(installed, 0o755);
+      const bytes = readFileSync(inventoryPath);
+      rmSync(inventoryPath, { force: true });
+      writeFileSync(inventoryPath, Buffer.concat([bytes, Buffer.from(" ")]), { mode: 0o400 });
+      chmodSync(installed, 0o555);
+    }],
+    ["an empty directory under the disabled slides root", "mismatch", "derived_inventory_mismatch", (fixture) => {
+      const slides = join(fixture.publicRoot, "releases", fixture.releaseID, "slides");
+      chmodSync(slides, 0o755);
+      mkdirSync(join(slides, "unused"), { mode: 0o555 });
+      chmodSync(slides, 0o555);
+    }],
+    ["a staging directory others can write", "mismatch", "bundle_mismatch", (fixture) => {
+      chmodSync(join(fixture.activationStagingRoot, fixture.releaseID), 0o770);
+    }],
+    ["no retained previous release", "unknown", "previous_release_unavailable", (fixture) => {
+      cleanupFixture(join(fixture.sealedRoot, fixture.previousReleaseID));
+    }],
+    ["a changed sealed receipt", "mismatch", "sealed_receipt_mismatch", (fixture) => {
+      const receiptPath = join(fixture.sealedRoot, fixture.releaseID, "sealed-release.json");
+      rewrite(receiptPath, Buffer.concat([readFileSync(receiptPath), Buffer.from(" ")]));
+    }],
+    ["a changed OSS release commit", "mismatch", "oss_commit_mismatch", (fixture) => {
+      const commitPath = join(fixture.ossAuditRoot, fixture.releaseID, "release-commit.json");
+      rewrite(commitPath, Buffer.concat([readFileSync(commitPath), Buffer.from(" ")]));
+    }],
+    ["a missing activation bundle", "mismatch", "bundle_missing", (fixture) => {
+      rmSync(join(fixture.activationStagingRoot, fixture.releaseID, `${fixture.receiptSha256}.json`));
+    }],
+    ["a changed activation bundle", "mismatch", "bundle_mismatch", (fixture) => {
+      const bundlePath = join(fixture.activationStagingRoot, fixture.releaseID, `${fixture.receiptSha256}.json`);
+      rewrite(bundlePath, Buffer.concat([readFileSync(bundlePath), Buffer.from(" ")]));
+    }],
+    ["an unreadable journal", "unknown", "local_state_unreadable", (fixture) => {
+      rewrite(join(fixture.publicRoot, "activation-journal.json"), "SYNTHETIC-SECRET-PLACEHOLDER");
+    }],
+  ];
+  for (const [name, outcome, category, change] of cases) {
+    const fixture = pendingRecovery(t);
+    libraryPrecheck(fixture);
+    change(fixture);
+    const before = recoveryState(fixture);
+    const result = runPrecheck(fixture);
+    assert.equal(result.status, 1, name);
+    assert.equal(result.stderr, "", name);
+    assert.equal(result.stdout, `${recoveryLine(outcome, category)}\n${verdictLine("stop")}\n`, name);
+    assert.equal(existsSync(fixture.precheckLog), false, `${name}: Library was called`);
+    assert.deepEqual(recoveryState(fixture), before, name);
+  }
+});
+
+test("rejects a malformed precheck fingerprint before reading any recovery state", (t) => {
+  const fixture = pendingRecovery(t);
+  libraryPrecheck(fixture);
+  const before = recoveryState(fixture);
+  for (const value of ["F".repeat(64), "f".repeat(63), "--release-id"]) {
+    const result = spawnSync(process.execPath, [...activationArgs(fixture), "--precheck-database-fingerprint", value], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: activationEnvironment(fixture),
+    });
+    assert.equal(result.status, 1, value);
+    assert.equal(result.stderr, "", value);
+    assert.equal(result.stdout, `${recoveryLine("unknown", "precheck_unavailable")}\n${verdictLine("stop")}\n`, value);
+  }
+  assert.equal(existsSync(fixture.precheckLog), false);
+  assert.deepEqual(recoveryState(fixture), before);
+});
+
+test("reports a precheck that cannot start with a fixed line instead of its error text", (t) => {
+  const fixture = pendingRecovery(t);
+  libraryPrecheck(fixture);
+  rmSync(fixture.libraryActivator);
+  const before = recoveryState(fixture);
+
+  const result = runPrecheck(fixture);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, "");
+  assert.equal(result.stdout, `${recoveryLine("unknown", "precheck_unavailable")}\n${verdictLine("stop")}\n`);
+  assert.deepEqual(recoveryState(fixture), before);
+});
