@@ -219,6 +219,32 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/public-materials/{material_id}/cover-grant:
+    get:
+      tags: [Library]
+      operationId: getPublicMaterialCoverGrant
+      summary: Create a bounded read-only grant for a material's derived cover image
+      description: Verifies the active public-free material and its registered covers/ object key, returning a transient GET capability without recording a download-start event.
+      security:
+        - downloadServiceBasic: []
+          downloadServiceSignature: []
+      parameters:
+        - $ref: "#/components/parameters/MaterialID"
+        - $ref: "#/components/parameters/DownloadServiceID"
+        - $ref: "#/components/parameters/DownloadKeyID"
+        - $ref: "#/components/parameters/ServiceTimestamp"
+        - $ref: "#/components/parameters/ServiceNonce"
+      responses:
+        "200":
+          description: Bounded cover GET grant created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessEnvelope"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/public-materials/download-starts/aggregate:
     get:
       tags: [Library]

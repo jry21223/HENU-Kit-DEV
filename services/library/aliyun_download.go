@@ -103,13 +103,18 @@ func (s *AliyunDownloadStore) PresignGet(ctx context.Context, key, versionID, co
 	if ttl <= 0 || ttl > time.Minute {
 		return SignedDownload{}, errors.New("download grant lifetime is invalid")
 	}
-	result, err := s.publicClient.Presign(ctx, &oss.GetObjectRequest{
-		Bucket:                     oss.Ptr(s.bucket),
-		Key:                        oss.Ptr(key),
-		VersionId:                  oss.Ptr(versionID),
-		ResponseContentDisposition: oss.Ptr(contentDisposition),
-		ResponseCacheControl:       oss.Ptr("private, no-store"),
-	}, oss.PresignExpires(ttl))
+	req := &oss.GetObjectRequest{
+		Bucket:               oss.Ptr(s.bucket),
+		Key:                  oss.Ptr(key),
+		ResponseCacheControl: oss.Ptr("private, no-store"),
+	}
+	if versionID != "" {
+		req.VersionId = oss.Ptr(versionID)
+	}
+	if contentDisposition != "" {
+		req.ResponseContentDisposition = oss.Ptr(contentDisposition)
+	}
+	result, err := s.publicClient.Presign(ctx, req, oss.PresignExpires(ttl))
 	if err != nil {
 		return SignedDownload{}, safeDownloadOSSFailure("presign_get_object", err)
 	}

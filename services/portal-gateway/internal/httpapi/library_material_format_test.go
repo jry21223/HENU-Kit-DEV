@@ -34,18 +34,21 @@ func TestExtractFileFormatAndBrowserMaterial(t *testing.T) {
 		FileSize:          55808,
 		Downloads:         1,
 		DownloadAvailable: true,
-		CoverURL:          "https://cdn.henukit.cn/covers/abc123.webp",
+		CoverURL:          "https://henukit.oss-cn-beijing.aliyuncs.com/covers/abc123.webp",
 	})
 	if mapped.FileFormat != "pdf" {
 		t.Fatalf("toBrowserLibraryMaterial.FileFormat = %q, want %q", mapped.FileFormat, "pdf")
 	}
-	if mapped.CoverURL != "https://cdn.henukit.cn/covers/abc123.webp" {
-		t.Fatalf("toBrowserLibraryMaterial.CoverURL = %q", mapped.CoverURL)
+	if mapped.CoverURL != "/api/v1/library/materials/mat-1/cover" {
+		t.Fatalf("toBrowserLibraryMaterial.CoverURL = %q, want same-origin proxy path", mapped.CoverURL)
 	}
-	if got := sanitizeCoverURL("javascript:alert(1)"); got != "" {
-		t.Fatalf("sanitizeCoverURL allowed unsafe scheme: %q", got)
+	if got := browserCoverURL("mat-1", "https://cdn.henukit.cn/covers/abc123.webp"); got != "https://cdn.henukit.cn/covers/abc123.webp" {
+		t.Fatalf("browserCoverURL(external https) = %q", got)
 	}
-	if got := sanitizeCoverURL("http://insecure.example/a.png"); got != "" {
-		t.Fatalf("sanitizeCoverURL allowed http scheme: %q", got)
+	if got := browserCoverURL("mat-1", "javascript:alert(1)"); got != "" {
+		t.Fatalf("browserCoverURL allowed unsafe scheme: %q", got)
+	}
+	if got := browserCoverURL("mat-1", "http://insecure.example/a.png"); got != "" {
+		t.Fatalf("browserCoverURL allowed http scheme: %q", got)
 	}
 }

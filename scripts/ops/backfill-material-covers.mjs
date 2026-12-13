@@ -16,12 +16,15 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RENDERER = join(HERE, "render_first_page_cover.py");
 
+const DEFAULT_PRIVATE_COVER_BASE_URL = "https://henukit.oss-cn-beijing.aliyuncs.com/covers";
+
 function parseArgs(argv) {
   const opts = {
     catalog: "",
     sourceDir: "",
     outDir: "",
-    baseUrl: "",
+    baseUrl: DEFAULT_PRIVATE_COVER_BASE_URL,
+    ossBucketUri: "oss://henukit/covers",
     sqlOut: "",
     format: "webp",
     maxWidth: "640",
@@ -41,6 +44,7 @@ function parseArgs(argv) {
     else if (arg === "--source-dir") opts.sourceDir = next;
     else if (arg === "--out-dir") opts.outDir = next;
     else if (arg === "--base-url") opts.baseUrl = next.replace(/\/+$/, "");
+    else if (arg === "--oss-bucket-uri") opts.ossBucketUri = next.replace(/\/+$/, "");
     else if (arg === "--sql-out") opts.sqlOut = next;
     else if (arg === "--format") opts.format = next;
     else if (arg === "--max-width") opts.maxWidth = next;
@@ -49,7 +53,7 @@ function parseArgs(argv) {
   }
   if (!opts.catalog || !opts.sourceDir || !opts.outDir) {
     throw new Error(
-      "Usage: backfill-material-covers.mjs --catalog <file.json> --source-dir <dir> --out-dir <dir> [--base-url <https://...>] [--sql-out <file.sql>] [--format webp|png] [--dry-run]"
+      "Usage: backfill-material-covers.mjs --catalog <file.json> --source-dir <dir> --out-dir <dir> [--base-url <https://henukit.oss-cn-beijing.aliyuncs.com/covers>] [--oss-bucket-uri <oss://henukit/covers>] [--sql-out <file.sql>] [--format webp|png] [--dry-run]"
     );
   }
   return opts;
@@ -133,7 +137,13 @@ function main() {
     writeFileSync(resolve(opts.sqlOut), `${sqlLines.join("\n")}\n`, "utf8");
   }
 
-  console.log(JSON.stringify({ dryRun: opts.dryRun, stats }, null, 2));
+  console.log(JSON.stringify({
+    dryRun: opts.dryRun,
+    baseUrl: opts.baseUrl,
+    ossBucketUri: opts.ossBucketUri,
+    uploadHint: `ossutil cp -r "${resolve(opts.outDir)}/" "${opts.ossBucketUri}/" --update`,
+    stats,
+  }, null, 2));
 }
 
 main();
