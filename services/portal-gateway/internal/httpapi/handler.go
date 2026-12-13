@@ -385,6 +385,7 @@ type browserLibraryMaterial struct {
 	Downloads         int64                                `json:"downloads"`
 	DownloadAvailable bool                                 `json:"downloadAvailable"`
 	FileSize          int64                                `json:"fileSize"`
+	FileFormat        string                               `json:"fileFormat,omitempty"`
 	Attribution       *librarydownload.MaterialAttribution `json:"attribution,omitempty"`
 }
 
@@ -495,8 +496,26 @@ func toBrowserLibraryMaterial(material librarydownload.PublicMaterial) browserLi
 		ID: material.ID, Type: material.Type, Subject: material.Subject, Title: material.Title,
 		Author: "资料库收录", Intro: "", TOC: []string{}, Pages: [][]string{}, Price: 0,
 		PreviewPages: 0, Downloads: material.Downloads, DownloadAvailable: material.DownloadAvailable,
-		FileSize: material.FileSize, Attribution: attribution,
+		FileSize: material.FileSize, FileFormat: extractFileFormat(material.FileName), Attribution: attribution,
 	}
+}
+
+func extractFileFormat(fileName string) string {
+	trimmed := strings.TrimSpace(fileName)
+	dot := strings.LastIndex(trimmed, ".")
+	if dot <= 0 || dot == len(trimmed)-1 {
+		return ""
+	}
+	ext := strings.ToLower(trimmed[dot+1:])
+	if len(ext) > 12 {
+		return ""
+	}
+	for _, r := range ext {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return ""
+		}
+	}
+	return ext
 }
 
 func (h *Handler) libraryDownload(w http.ResponseWriter, r *http.Request) {

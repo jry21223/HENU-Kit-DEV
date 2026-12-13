@@ -1,12 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Material } from "@/lib/library/mock";
 import { MATERIAL_TYPES } from "@/lib/library/material-types";
 import { readableMaterialTitle } from "@/lib/library/material-title";
+import {
+  formatBytes,
+  formatCollectionSource,
+  formatFileBadge,
+  formatFileDetail,
+} from "@/lib/library/material-format";
 import { relatedMaterials } from "@/lib/library/related-materials";
 import { getMaterials, loadLibraryMaterials } from "@/lib/library/gateway";
 import MaterialCard from "@/components/library/material-card";
+import { MaterialCover, MaterialCoverModal } from "@/components/library/material-cover";
 import Collapse from "@/components/ui/collapse";
 import { useReveal } from "@/components/account/use-reveal";
 import { LibraryLoading, LibraryNotFound, LibraryUnavailable } from "@/components/library/material-states";
@@ -19,6 +27,7 @@ export default function ItemDetail({ id }: { id: string }) {
   const state = useMaterialDetail(id);
   useReveal();
   const [tocOpen, setTocOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [catalog, setCatalog] = useState<Material[]>(getMaterials);
   useDocumentTitle(state.loadState === "ready" ? readableMaterialTitle(state.material) : null, "library");
 
@@ -50,32 +59,106 @@ export default function ItemDetail({ id }: { id: string }) {
   const related = relatedMaterials(catalog, material);
   const tocHead = material.toc.slice(0, 6);
   const tocRest = material.toc.slice(6);
+  const formatDetail = formatFileDetail(material.fileFormat);
+  const formatBadge = formatFileBadge(material.fileFormat);
+  const sizeLabel = formatBytes(material.fileSize);
+  const sourceLabel = formatCollectionSource(material.author);
 
   return (
-    <main className="mx-auto max-w-site px-5 py-10 md:px-8">
-      <div className="gap-10 md:flex">
-        {/* 封面只标类型与科目；标题只在右侧以易读标题 H1 出现；入库时的原始标题不对用户展示。 */}
-        <div data-enter className="bg-blueprint relative flex h-72 w-full shrink-0 flex-col justify-between border border-ink p-5 md:w-64">
-          <div className="mt-auto">
-            <p className="font-display text-2xl font-bold leading-snug">{t.name}</p>
-            <p className="mt-2 break-words font-mono text-xs text-ink/60">{material.subject}</p>
-          </div>
-        </div>
+    <main className="mx-auto max-w-site px-5 py-8 md:px-8 md:py-10">
+      {/* 面包屑导航 */}
+      <nav
+        aria-label="面包屑"
+        className="mb-6 flex min-w-0 items-center gap-2 font-mono text-xs text-ink/60"
+      >
+        <Link href="/library" className="shrink-0 transition-colors hover:text-ink">
+          书库
+        </Link>
+        <span aria-hidden className="text-ink/35">/</span>
+        <span className="shrink-0">{t.name}</span>
+        <span aria-hidden className="text-ink/35">/</span>
+        <span className="shrink-0">{material.subject}</span>
+        <span aria-hidden className="text-ink/35">/</span>
+        <span className="truncate text-ink">{title}</span>
+      </nav>
 
-        {/* 元信息 + 操作 */}
-        <div className="mt-8 min-w-0 flex-1 md:mt-0">
-          <p data-enter className="font-mono text-xs text-ink/60">
-            {t.name} · {material.subject}
-          </p>
-          <h1 data-enter className="mt-3 break-words font-display text-3xl font-bold tracking-tight md:text-4xl">
+      <div className="gap-8 md:flex md:items-start lg:gap-10">
+        {/* 左侧：封面预览 / 优雅文档占位兜底 */}
+        <MaterialCover
+          title={title}
+          typeName={t.name}
+          subject={material.subject}
+          fileFormat={material.fileFormat}
+          fileSize={material.fileSize}
+          pageCount={material.pageCount}
+          coverUrl={material.coverUrl}
+          toc={material.toc}
+          onOpenPreview={material.coverUrl ? () => setPreviewOpen(true) : undefined}
+        />
+
+        {/* 右侧：结构化元信息 + 操作区 */}
+        <div className="mt-6 min-w-0 flex-1 md:mt-0">
+          <div data-enter className="flex flex-wrap items-center gap-2 font-mono text-xs text-ink/60">
+            <span>{t.name}</span>
+            <span aria-hidden>·</span>
+            <span>{material.subject}</span>
+            {formatBadge && (
+              <>
+                <span aria-hidden>·</span>
+                <span className="border border-ink/25 bg-paper px-1.5 py-0.5 text-xs font-medium text-ink">
+                  {formatBadge}
+                </span>
+              </>
+            )}
+          </div>
+
+          <h1 data-enter className="mt-2.5 break-words font-display text-3xl font-bold tracking-tight md:text-4xl">
             {title}
           </h1>
-          <p data-enter className="mt-3 font-mono text-xs text-ink/60">
-            {material.author}
-            {material.rating !== undefined ? ` · ★ ${material.rating.toFixed(1)}` : ""}
-            {` · ↓ ${material.downloads}`}
-            {material.favs !== undefined ? ` · 收藏 ${material.favs}` : ""}
-          </p>
+
+          {/* 结构化元信息网格 */}
+          <dl
+            data-enter
+            className="mt-5 grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-4"
+          >
+            <div className="bg-paper px-3.5 py-2.5">
+              <dt className="font-mono text-xs text-ink/55">文件格式</dt>
+              <dd className="mt-1 truncate font-mono text-xs font-medium text-ink">
+                {formatDetail}
+              </dd>
+            </div>
+            <div className="bg-paper px-3.5 py-2.5">
+              <dt className="font-mono text-xs text-ink/55">文件大小</dt>
+              <dd className="mt-1 truncate font-mono text-xs font-medium tabular-nums text-ink">
+                {sizeLabel || "—"}
+              </dd>
+            </div>
+            <div className="bg-paper px-3.5 py-2.5">
+              <dt className="font-mono text-xs text-ink/55">所属科目</dt>
+              <dd className="mt-1 truncate font-mono text-xs font-medium text-ink">
+                {material.subject}
+              </dd>
+            </div>
+            <div className="bg-paper px-3.5 py-2.5">
+              <dt className="font-mono text-xs text-ink/55">来源与热度</dt>
+              <dd className="mt-1 truncate font-mono text-xs font-medium tabular-nums text-ink">
+                {sourceLabel} · ↓ {material.downloads}
+              </dd>
+            </div>
+          </dl>
+
+          {(material.rating !== undefined || material.favs !== undefined || material.updatedAt) && (
+            <p data-enter className="mt-3 font-mono text-xs text-ink/60">
+              {[
+                material.rating !== undefined ? `★ ${material.rating.toFixed(1)}` : "",
+                material.favs !== undefined ? `收藏 ${material.favs}` : "",
+                material.updatedAt ? `更新于 ${material.updatedAt}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
+
           {hasNonEmptyAttribution(material.attribution) && (
             <div
               data-enter
@@ -90,15 +173,21 @@ export default function ItemDetail({ id }: { id: string }) {
               ) : null}
             </div>
           )}
+
           {material.intro && (
-            <p data-enter className="mt-5 max-w-xl text-sm leading-7 text-ink/75">
-              {material.intro}
-            </p>
+            <div data-enter className="mt-5 max-w-2xl">
+              <p className="font-mono text-xs text-ink/55">
+                <span className="tracking-[0.2em]">SUMMARY</span> / 资料简介
+              </p>
+              <p className="mt-1.5 text-sm leading-7 text-ink/80">
+                {material.intro}
+              </p>
+            </div>
           )}
 
           {/* 目录 */}
           {material.toc.length > 0 && (
-            <div data-enter className="mt-6 max-w-xl">
+            <div data-enter className="mt-6 max-w-2xl">
               <p className="font-mono text-xs text-ink/60">
                 <span className="tracking-[0.25em]">CONTENTS</span> / 目录
               </p>
@@ -138,7 +227,7 @@ export default function ItemDetail({ id }: { id: string }) {
           )}
 
           {/* 操作条 */}
-          <div data-enter className="mt-8 flex flex-wrap items-center gap-3">
+          <div data-enter className="mt-6 flex flex-wrap items-center gap-3">
             {free ? (
               !material.downloadAvailable ? (
                 <p className="border border-ink/30 px-6 py-3 font-mono text-sm text-ink/60">
@@ -146,19 +235,28 @@ export default function ItemDetail({ id }: { id: string }) {
                 </p>
               ) : null
             ) : (
-                <p
-                  data-library-purchase-state="unavailable"
-                  className="border border-ink/30 px-6 py-3 font-mono text-sm text-ink/60"
-                >
-                  积分兑换暂未开放
-                </p>
+              <p
+                data-library-purchase-state="unavailable"
+                className="border border-ink/30 px-6 py-3 font-mono text-sm text-ink/60"
+              >
+                积分兑换暂未开放
+              </p>
             )}
             {free && material.downloadAvailable && (
               <MaterialDownloadButton
                 materialId={material.id}
-                label={`下载资料 ↓${material.fileSize ? `（${formatBytes(material.fileSize)}）` : ""}`}
+                label={`下载资料 ↓${sizeLabel ? `（${sizeLabel}）` : ""}`}
                 className="border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink disabled:cursor-wait disabled:opacity-60"
               />
+            )}
+            {material.coverUrl && (
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(true)}
+                className="border border-ink bg-paper px-5 py-3 font-mono text-sm text-ink transition-colors hover:border-accent hover:text-accent-text"
+              >
+                预览封面
+              </button>
             )}
           </div>
         </div>
@@ -166,23 +264,29 @@ export default function ItemDetail({ id }: { id: string }) {
 
       {/* 相关推荐 */}
       {related.length > 0 && (
-        <section data-enter className="mt-14">
+        <section data-enter className="mt-10 border-t border-line pt-8">
           <p className="font-mono text-xs text-ink/60">
             <span className="tracking-[0.25em]">MORE</span> / 同科目或同类型的资料
           </p>
-          <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {related.map((m: Material) => (
               <MaterialCard key={m.id} material={m} />
             ))}
           </div>
         </section>
       )}
+
+      {material.coverUrl && (
+        <MaterialCoverModal
+          open={previewOpen}
+          onClose={() => setPreviewOpen(false)}
+          title={title}
+          coverUrl={material.coverUrl}
+          formatLabel={formatDetail}
+          sizeLabel={sizeLabel}
+          pageCount={material.pageCount}
+        />
+      )}
     </main>
   );
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
 }

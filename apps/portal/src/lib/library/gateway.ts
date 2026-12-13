@@ -39,6 +39,10 @@ export function toMaterial(m: ApiMaterial): Material {
     favs: m.favs,
     downloadAvailable: m.downloadAvailable,
     fileSize: m.fileSize,
+    fileFormat: m.fileFormat,
+    coverUrl: m.coverUrl,
+    pageCount: m.pageCount,
+    updatedAt: m.updatedAt,
     attribution,
     slides: [],
   };
