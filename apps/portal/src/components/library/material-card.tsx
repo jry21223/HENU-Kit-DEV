@@ -1,38 +1,60 @@
+"use client";
+
 import Link from "next/link";
 import type { Material } from "@/lib/library/mock";
 import { MATERIAL_TYPES } from "@/lib/library/material-types";
 import { readableMaterialTitle } from "@/lib/library/material-title";
+import {
+  formatBytes,
+  formatCollectionSource,
+  formatFileBadge,
+} from "@/lib/library/material-format";
+import { MaterialCoverThumb } from "@/components/library/material-cover";
 
 /**
- * 资料卡：封面块（图纸网格 + 类型名）+ 元信息行。公开目录只收免费资料（契约 price 恒为 0），
- * 所以不逐张标“免费”。
+ * 资料卡：桌面端统一上方封面预览区（真图或同套学术排版缩略书封）+ 底部紧凑标题与单行元信息；
+ * 移动端采用左图右文紧凑横排，兼顾首屏密度与视觉一致。
  */
 export default function MaterialCard({ material }: { material: Material }) {
   const t = MATERIAL_TYPES[material.type];
+  const title = readableMaterialTitle(material);
+  const formatBadge = formatFileBadge(material.fileFormat);
+  const sizeLabel = formatBytes(material.fileSize);
+  const sourceLabel = formatCollectionSource(material.author);
+
+  const metaItems = [formatBadge, sizeLabel, sourceLabel].filter(Boolean);
 
   return (
-    <Link href={`/library/item/${material.id}`} className="group block min-w-0 border border-ink/25 bg-paper transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring">
-      {/* 封面 */}
-      <div className="bg-blueprint relative flex flex-col gap-1.5 p-2.5 md:h-36 md:justify-between md:gap-2 md:border-b md:border-line md:p-3">
-        {/* 类型只写中文名，与资料库的类型筛选同一叫法。 */}
-        <div className="flex min-w-0 gap-3 font-mono text-xs text-ink/60">
-          <span className="shrink-0">{t.name}</span>
-          <span className="truncate">{material.subject}</span>
-        </div>
+    <Link
+      href={`/library/item/${material.id}`}
+      className="group flex min-w-0 flex-row overflow-hidden border border-ink/20 bg-paper transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring md:flex-col"
+    >
+      <MaterialCoverThumb
+        title={title}
+        materialType={material.type}
+        fileFormat={material.fileFormat}
+        coverUrl={material.coverUrl}
+        className="w-20 shrink-0 border-r border-line md:h-36 md:w-full md:border-b md:border-r-0"
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-3 md:gap-2.5 md:p-4">
         <div className="min-w-0">
-          <h2 className="line-clamp-2 break-words font-display text-base font-bold leading-snug md:text-lg">
-            {readableMaterialTitle(material)}
+          <p className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-ink/60">
+            <span className="shrink-0">{t.name}</span>
+            <span aria-hidden>·</span>
+            <span className="truncate">{material.subject}</span>
+          </p>
+          <h2 className="mt-1 line-clamp-2 break-words font-display text-base font-bold leading-snug transition-colors group-hover:text-accent-text">
+            {title}
           </h2>
         </div>
-      </div>
 
-      <div className="px-2.5 pb-2 md:p-4">
-        <div className="flex items-center gap-3 border-t border-line pt-1.5 font-mono text-xs text-ink/60 md:pt-3">
-          <span className="truncate">{material.author}</span>
-          {material.rating !== undefined && (
-            <span className="ml-auto shrink-0">★ {material.rating.toFixed(1)}</span>
-          )}
-          <span className="shrink-0">↓ {material.downloads}</span>
+        <div className="flex items-center justify-between gap-2 border-t border-line pt-2 font-mono text-xs text-ink/60">
+          <span className="truncate">{metaItems.join(" · ")}</span>
+          <span className="shrink-0 tabular-nums">
+            {material.rating !== undefined ? `★ ${material.rating.toFixed(1)} · ` : ""}
+            ↓ {material.downloads}
+          </span>
         </div>
       </div>
     </Link>

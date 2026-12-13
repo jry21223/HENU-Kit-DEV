@@ -19,6 +19,7 @@ type publicCatalogMaterial struct {
 	FileSize          int64                `json:"file_size"`
 	Downloads         int64                `json:"downloads"`
 	DownloadAvailable bool                 `json:"download_available"`
+	CoverURL          string               `json:"cover_url,omitempty"`
 	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 
@@ -45,9 +46,10 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 	materials := make([]publicCatalogMaterial, 0)
 	if releaseID != "" {
 		rows, queryErr := tx.Query(r.Context(), `
-			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,m.attribution,
+			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,COALESCE(c.cover_url,''),m.attribution,
 				(SELECT count(*) FROM library_download_start_events e JOIN library_public_releases er ON er.release_id=e.release_id WHERE e.material_id=m.material_id AND er.activation_digest IS NOT NULL)
 			FROM library_public_material_snapshots m
+			LEFT JOIN library_material_covers c ON c.sha256=m.sha256
 			WHERE `+publicCatalogRows+`
 			ORDER BY m.public_path,m.material_id`, releaseID)
 		if queryErr != nil {
@@ -57,7 +59,7 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 		for rows.Next() {
 			var material publicCatalogMaterial
 			var attrRaw []byte
-			if err := rows.Scan(&material.ID, &material.Type, &material.Subject, &material.Title, &material.Role, &material.FileName, &material.FileSize, &attrRaw, &material.Downloads); err != nil {
+			if err := rows.Scan(&material.ID, &material.Type, &material.Subject, &material.Title, &material.Role, &material.FileName, &material.FileSize, &material.CoverURL, &attrRaw, &material.Downloads); err != nil {
 				rows.Close()
 				writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "public material catalog is temporarily unavailable")
 				return

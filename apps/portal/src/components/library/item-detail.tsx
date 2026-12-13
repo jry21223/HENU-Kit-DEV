@@ -1,12 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Material } from "@/lib/library/mock";
 import { MATERIAL_TYPES } from "@/lib/library/material-types";
 import { readableMaterialTitle } from "@/lib/library/material-title";
+import {
+  formatBytes,
+  formatCollectionSource,
+  formatFileBadge,
+  formatFileDetail,
+} from "@/lib/library/material-format";
 import { relatedMaterials } from "@/lib/library/related-materials";
 import { getMaterials, loadLibraryMaterials } from "@/lib/library/gateway";
 import MaterialCard from "@/components/library/material-card";
+import { MaterialCover, MaterialCoverModal } from "@/components/library/material-cover";
 import Collapse from "@/components/ui/collapse";
 import { useReveal } from "@/components/account/use-reveal";
 import { LibraryLoading, LibraryNotFound, LibraryUnavailable } from "@/components/library/material-states";
@@ -19,6 +27,7 @@ export default function ItemDetail({ id }: { id: string }) {
   const state = useMaterialDetail(id);
   useReveal();
   const [tocOpen, setTocOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [catalog, setCatalog] = useState<Material[]>(getMaterials);
   useDocumentTitle(state.loadState === "ready" ? readableMaterialTitle(state.material) : null, "library");
 
@@ -47,40 +56,101 @@ export default function ItemDetail({ id }: { id: string }) {
   const t = MATERIAL_TYPES[material.type];
   const title = readableMaterialTitle(material);
   const free = material.price === 0;
-  const related = relatedMaterials(catalog, material);
+  const hasRichBody = Boolean(material.intro) || material.toc.length > 0;
+  const rawRelated = relatedMaterials(catalog, material);
+  const sameSubjectPool = !hasRichBody
+    ? catalog
+        .filter((item) => item.subject === material.subject && item.id !== material.id)
+        .slice(0, 4)
+    : [];
+  const seriesIds = new Set(sameSubjectPool.map((item) => item.id));
+  const dedupedRelated =
+    seriesIds.size > 0
+      ? relatedMaterials(
+          catalog.filter((item) => !seriesIds.has(item.id)),
+          material
+        )
+      : rawRelated;
+  const showSeries = sameSubjectPool.length >= 2 && dedupedRelated.length > 0;
+  const sameSubjectItems = showSeries ? sameSubjectPool : [];
+  const related = showSeries ? dedupedRelated : rawRelated;
   const tocHead = material.toc.slice(0, 6);
   const tocRest = material.toc.slice(6);
+  const formatDetail = formatFileDetail(material.fileFormat);
+  const sizeLabel = formatBytes(material.fileSize);
+  const sourceLabel = formatCollectionSource(material.author);
+
+  const metaPills = [
+    formatDetail,
+    sizeLabel,
+    material.pageCount && material.pageCount > 0 ? `共 ${material.pageCount} 页` : "",
+    `${sourceLabel} · ↓ ${material.downloads}`,
+    material.rating !== undefined ? `★ ${material.rating.toFixed(1)}` : "",
+    material.favs !== undefined ? `收藏 ${material.favs}` : "",
+    material.updatedAt ? `更新于 ${material.updatedAt}` : "",
+  ].filter(Boolean);
 
   return (
-    <main className="mx-auto max-w-site px-5 py-10 md:px-8">
-      <div className="gap-10 md:flex">
-        {/* 封面只标类型与科目；标题只在右侧以易读标题 H1 出现；入库时的原始标题不对用户展示。 */}
-        <div data-enter className="bg-blueprint relative flex h-72 w-full shrink-0 flex-col justify-between border border-ink p-5 md:w-64">
-          <div className="mt-auto">
-            <p className="font-display text-2xl font-bold leading-snug">{t.name}</p>
-            <p className="mt-2 break-words font-mono text-xs text-ink/60">{material.subject}</p>
-          </div>
-        </div>
+    <main className="mx-auto max-w-site px-5 py-8 md:px-8 md:py-10">
+      {/* 面包屑导航 */}
+      <nav
+        aria-label="面包屑"
+        className="mb-6 flex min-w-0 items-center gap-2 font-mono text-xs text-ink/60"
+      >
+        <Link
+          href="/library"
+          className="-my-3 inline-flex min-h-11 min-w-11 shrink-0 items-center transition-colors hover:text-ink"
+        >
+          书库
+        </Link>
+        <span aria-hidden className="text-ink/35">/</span>
+        <span className="shrink-0">{t.name}</span>
+        <span aria-hidden className="text-ink/35">/</span>
+        <span className="truncate text-ink">{material.subject}</span>
+      </nav>
 
-        {/* 元信息 + 操作 */}
-        <div className="mt-8 min-w-0 flex-1 md:mt-0">
+      <div className="gap-8 md:flex md:items-start lg:gap-12">
+        {/* 左侧：真实封面预览 / 学术讲义装帧排版封面 */}
+        <MaterialCover
+          title={title}
+          typeName={t.name}
+          materialType={material.type}
+          subject={material.subject}
+          fileFormat={material.fileFormat}
+          fileSize={material.fileSize}
+          pageCount={material.pageCount}
+          coverUrl={material.coverUrl}
+          toc={material.toc}
+          onOpenPreview={material.coverUrl ? () => setPreviewOpen(true) : undefined}
+        />
+
+        {/* 右侧：精炼信息层级 + 缺省态补实 + 主次操作区 */}
+        <div className="mt-6 min-w-0 max-w-2xl flex-1 md:mt-0">
           <p data-enter className="font-mono text-xs text-ink/60">
             {t.name} · {material.subject}
           </p>
-          <h1 data-enter className="mt-3 break-words font-display text-3xl font-bold tracking-tight md:text-4xl">
+
+          <h1 data-enter className="mt-2 break-words font-display text-3xl font-bold tracking-tight md:text-4xl">
             {title}
           </h1>
-          <p data-enter className="mt-3 font-mono text-xs text-ink/60">
-            {material.author}
-            {material.rating !== undefined ? ` · ★ ${material.rating.toFixed(1)}` : ""}
-            {` · ↓ ${material.downloads}`}
-            {material.favs !== undefined ? ` · 收藏 ${material.favs}` : ""}
-          </p>
+
+          {/* 精炼元信息胶囊条 */}
+          <div data-enter className="mt-4 flex flex-wrap items-center gap-2">
+            {metaPills.map((item, idx) => (
+              <span
+                key={idx}
+                className="border border-line bg-paper px-2.5 py-1 font-mono text-xs tabular-nums text-ink/75"
+              >
+                {item}
+              </span>
+            ))}
+          </div>
+
           {hasNonEmptyAttribution(material.attribution) && (
             <div
               data-enter
               data-library-attribution
-              className="mt-4 max-w-xl border-l-2 border-ink/40 pl-3.5 font-mono text-xs leading-6 text-ink/75"
+              className="mt-4 border-l-2 border-ink/40 pl-3.5 font-mono text-xs leading-6 text-ink/75"
             >
               {material.attribution?.authors && material.attribution.authors.length > 0 ? (
                 <p>原创署名：{material.attribution.authors.join("、")}</p>
@@ -90,15 +160,21 @@ export default function ItemDetail({ id }: { id: string }) {
               ) : null}
             </div>
           )}
+
           {material.intro && (
-            <p data-enter className="mt-5 max-w-xl text-sm leading-7 text-ink/75">
-              {material.intro}
-            </p>
+            <div data-enter className="mt-5">
+              <p className="font-mono text-xs text-ink/55">
+                <span className="tracking-[0.2em]">SUMMARY</span> / 资料简介
+              </p>
+              <p className="mt-1.5 text-sm leading-7 text-ink/80">
+                {material.intro}
+              </p>
+            </div>
           )}
 
           {/* 目录 */}
           {material.toc.length > 0 && (
-            <div data-enter className="mt-6 max-w-xl">
+            <div data-enter className="mt-6">
               <p className="font-mono text-xs text-ink/60">
                 <span className="tracking-[0.25em]">CONTENTS</span> / 目录
               </p>
@@ -138,7 +214,7 @@ export default function ItemDetail({ id }: { id: string }) {
           )}
 
           {/* 操作条 */}
-          <div data-enter className="mt-8 flex flex-wrap items-center gap-3">
+          <div data-enter className="mt-6 flex flex-wrap items-center gap-3">
             {free ? (
               !material.downloadAvailable ? (
                 <p className="border border-ink/30 px-6 py-3 font-mono text-sm text-ink/60">
@@ -146,43 +222,107 @@ export default function ItemDetail({ id }: { id: string }) {
                 </p>
               ) : null
             ) : (
-                <p
-                  data-library-purchase-state="unavailable"
-                  className="border border-ink/30 px-6 py-3 font-mono text-sm text-ink/60"
-                >
-                  积分兑换暂未开放
-                </p>
+              <p
+                data-library-purchase-state="unavailable"
+                className="border border-ink/30 px-6 py-3 font-mono text-sm text-ink/60"
+              >
+                积分兑换暂未开放
+              </p>
             )}
             {free && material.downloadAvailable && (
               <MaterialDownloadButton
                 materialId={material.id}
-                label={`下载资料 ↓${material.fileSize ? `（${formatBytes(material.fileSize)}）` : ""}`}
+                label={`下载资料 ↓${sizeLabel ? `（${sizeLabel}）` : ""}`}
                 className="border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink disabled:cursor-wait disabled:opacity-60"
               />
             )}
+            {material.coverUrl && (
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(true)}
+                className="border border-ink bg-paper px-5 py-3 font-mono text-sm text-ink transition-colors hover:border-accent hover:text-accent-text"
+              >
+                预览封面
+              </button>
+            )}
           </div>
+
+          {/* 真实缺省态补实：同科目快速目录 + 收录与格式说明，避免按钮下方大面积留白 */}
+          {!hasRichBody && (
+            <div data-enter className="mt-7 space-y-5 border-t border-line pt-5">
+              {sameSubjectItems.length > 0 && (
+                <div>
+                  <p className="font-mono text-xs text-ink/60">
+                    <span className="tracking-[0.2em]">SERIES</span> / {material.subject} · 同科资料快速切换
+                  </p>
+                  <ul className="mt-2.5 divide-y divide-line border border-line bg-paper">
+                    {sameSubjectItems.map((item) => {
+                      const itemType = MATERIAL_TYPES[item.type];
+                      const itemFormat = formatFileBadge(item.fileFormat);
+                      const itemSize = formatBytes(item.fileSize);
+                      const itemMeta = [itemFormat, itemSize, `↓ ${item.downloads}`]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return (
+                        <li key={item.id}>
+                          <Link
+                            href={`/library/item/${item.id}`}
+                            className="group flex min-h-11 flex-col justify-center gap-1 px-3.5 py-2.5 transition-colors hover:bg-ink/[0.03] sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span className="shrink-0 border border-line bg-paper px-1.5 py-0.5 font-mono text-xs text-ink/70">
+                                {itemType.name}
+                              </span>
+                              <span className="line-clamp-1 text-sm font-medium text-ink group-hover:text-accent-text sm:truncate">
+                                {readableMaterialTitle(item)}
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-mono text-xs tabular-nums text-ink/55">
+                              {itemMeta} →
+                            </span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              <div className="border-l-2 border-ink/20 pl-3.5 font-mono text-xs leading-6 text-ink/65">
+                <p>
+                  文件说明：当前提供已校验的 {formatDetail} 原件下载{sizeLabel ? `（${sizeLabel}）` : ""}，下载后可使用系统或常用阅读器打开。
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {/* 相关推荐 */}
       {related.length > 0 && (
-        <section data-enter className="mt-14">
+        <section data-enter className="mt-10 border-t border-line pt-8">
           <p className="font-mono text-xs text-ink/60">
             <span className="tracking-[0.25em]">MORE</span> / 同科目或同类型的资料
           </p>
-          <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {related.map((m: Material) => (
               <MaterialCard key={m.id} material={m} />
             ))}
           </div>
         </section>
       )}
+
+      {material.coverUrl && (
+        <MaterialCoverModal
+          open={previewOpen}
+          onClose={() => setPreviewOpen(false)}
+          title={title}
+          coverUrl={material.coverUrl}
+          formatLabel={formatDetail}
+          sizeLabel={sizeLabel}
+          pageCount={material.pageCount}
+        />
+      )}
     </main>
   );
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
 }

@@ -1,0 +1,147 @@
+import { expect, test } from "@playwright/test";
+
+const COVER_SVG_DATA_URL =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">' +
+      '<rect width="600" height="800" fill="#fbfaf7"/>' +
+      '<rect x="36" y="36" width="528" height="728" fill="none" stroke="#18181b" stroke-width="2"/>' +
+      '<text x="64" y="120" font-family="monospace" font-size="24" fill="#18181b">HENU KIT LIBRARY</text>' +
+      '<text x="64" y="210" font-family="sans-serif" font-size="40" font-weight="bold" fill="#18181b">5·比较文学大纲</text>' +
+      '<line x1="64" y1="250" x2="536" y2="250" stroke="#d4d4d8" stroke-width="2"/>' +
+      '<rect x="64" y="290" width="440" height="16" fill="#e4e4e7"/>' +
+      '<rect x="64" y="328" width="380" height="16" fill="#e4e4e7"/>' +
+      '<rect x="64" y="366" width="410" height="16" fill="#e4e4e7"/>' +
+      "</svg>"
+  );
+
+const MATERIAL_WITH_COVER = {
+  id: "mat-cover-01",
+  type: "handout",
+  subject: "比较文学",
+  title: "5·比较文学大纲",
+  author: "资料库收录",
+  intro: "比较文学学科基础、核心流派与中西文学比较方法论梳理。",
+  toc: ["学科定义与研究对象", "影响研究与平行研究", "跨文化阐发与译介学"],
+  pages: [],
+  price: 0,
+  previewPages: 0,
+  downloads: 12,
+  fileSize: 55808,
+  fileFormat: "pdf",
+  coverUrl: COVER_SVG_DATA_URL,
+  pageCount: 18,
+  downloadAvailable: true,
+};
+
+const MATERIAL_NO_COVER = {
+  id: "mat-fallback-01",
+  type: "exam",
+  subject: "比较文学",
+  title: "比较文学真题集",
+  author: "资料库收录",
+  intro: "",
+  toc: [],
+  pages: [],
+  price: 0,
+  previewPages: 0,
+  downloads: 3,
+  fileSize: 124928,
+  fileFormat: "docx",
+  downloadAvailable: true,
+};
+
+const RELATED_ITEMS = [
+  MATERIAL_WITH_COVER,
+  MATERIAL_NO_COVER,
+  {
+    id: "mat-rel-02",
+    type: "note",
+    subject: "比较文学",
+    title: "比较文学期末题型提示",
+    author: "资料库收录",
+    intro: "",
+    toc: [],
+    pages: [],
+    price: 0,
+    previewPages: 0,
+    downloads: 5,
+    fileSize: 40960,
+    fileFormat: "pptx",
+    downloadAvailable: true,
+  },
+];
+
+for (const viewport of [
+  { name: "desktop", width: 1440, height: 1000 },
+  { name: "mobile", width: 390, height: 844 },
+]) {
+  test(`${viewport.name} material detail renders cover preview, lightbox, and structured metadata`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.route("**/api/v1/library/materials", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ materials: RELATED_ITEMS, request_id: "req_materials" }),
+      })
+    );
+    await page.route("**/api/v1/library/materials/mat-cover-01", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ material: MATERIAL_WITH_COVER, request_id: "req_detail" }),
+      })
+    );
+
+    await page.goto("/library/item/mat-cover-01", { waitUntil: "domcontentloaded" });
+
+    await expect(page.getByRole("navigation", { name: "面包屑" })).toContainText("书库");
+    await expect(page.locator('[data-library-cover="image"]')).toBeVisible();
+    await expect(page.locator('[data-library-thumb="binding"]').first()).toBeVisible();
+    await expect(page.getByText("PDF 文档")).toBeVisible();
+    await expect(page.getByText("54.5 KB").first()).toBeVisible();
+
+    const previewButton = page.getByRole("button", { name: "预览封面" });
+    await expect(previewButton).toBeVisible();
+    await previewButton.click();
+
+    const dialog = page.getByRole("dialog", { name: /封面大图预览/ });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "关闭封面预览" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const overflow = await page.evaluate(() => ({
+      client: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth,
+    }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 2);
+  });
+
+  test(`${viewport.name} material detail falls back to document placeholder when cover is absent`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.route("**/api/v1/library/materials", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ materials: RELATED_ITEMS, request_id: "req_materials" }),
+      })
+    );
+    await page.route("**/api/v1/library/materials/mat-fallback-01", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ material: MATERIAL_NO_COVER, request_id: "req_detail" }),
+      })
+    );
+
+    await page.goto("/library/item/mat-fallback-01", { waitUntil: "domcontentloaded" });
+
+    const cover = page.locator('[data-library-cover="typeset"]');
+    await expect(cover).toBeVisible();
+    await expect(cover).toContainText("DOCX");
+    await expect(cover).toContainText("比较文学真题集");
+    await expect(page.getByRole("button", { name: "预览封面" })).toHaveCount(0);
+
+    const overflow = await page.evaluate(() => ({
+      client: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth,
+    }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 2);
+  });
+}

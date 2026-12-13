@@ -1759,6 +1759,8 @@ components:
         downloads: { type: integer, format: int64, minimum: 0 }
         downloadAvailable: { type: boolean, const: true }
         fileSize: { type: integer, format: int64, minimum: 0 }
+        fileFormat: { type: string, maxLength: 16 }
+        coverUrl: { type: string, format: uri, maxLength: 512 }
         attribution: { $ref: "#/components/schemas/PublicLibraryMaterialAttribution" }
 
     PublicLibraryMaterialAttribution:

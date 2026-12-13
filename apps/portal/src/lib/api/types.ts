@@ -231,6 +231,10 @@ export interface Material {
   /** 是否展示唯一 owner 下载入口；最终资格由点击后的 Library 请求重验 */
   downloadAvailable: boolean;
   fileSize?: number;
+  fileFormat?: string;
+  coverUrl?: string;
+  pageCount?: number;
+  updatedAt?: string;
   attribution?: MaterialAttribution;
   /** 已转换的 PPT 页(详情接口返回) */
   slides?: Slide[];
