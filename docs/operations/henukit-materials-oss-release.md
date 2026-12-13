@@ -128,9 +128,12 @@ Never delete an Object version to perform rollback.
 - The read-only precheck before a same-release replay is described in the
   [materials sync runbook](henukit-materials-sync.md). Each line reports
   `outcome=passed`, `mismatch` (a contradiction was observed) or `unknown`
-  (the check could not decide). The last line is `verdict=stop` (exit 1) or
-  `verdict=not_verified` (exit 2); the precheck never reports that a replay
-  may proceed, and it does not change the same-release replay rule above.
+  (the check could not decide). The last line is `verdict=not_verified`
+  (exit 2) only when identity, catalog and objects matched and the route and
+  write capability carry their fixed findings, and `verdict=stop` (exit 1)
+  otherwise. The wrapper may exit 64 without a verdict when it rejects its
+  arguments or configuration. The precheck never reports that a replay may
+  proceed, and it does not change the same-release replay rule above.
   - `part=recovery` lines come from the activator and carry only `outcome`
     and `category`: `matched`, `no_pending_recovery`,
     `journal_target_mismatch`, `journal_receipt_mismatch`,
@@ -154,7 +157,7 @@ Never delete an Object version to perform rollback.
     fallback `inspection_failed`.
   - `part=database_route` is always `route_reference_unavailable` (no
     reviewed route reference exists to compare with), or `route_ambiguous`
-    when the URL names several hosts.
+    when the URL names several distinct host/port pairs.
   - `part=catalog` uses `database_inspection` with `activation_lock_held`,
     `schema_missing`, `schema_resolution_mismatch`, `schema_column_missing`,
     `target_release_active`, `target_release_retained`,

@@ -44,9 +44,10 @@ database or whether the pinned OSS objects are intact.
   has no reviewed reference for the route from the activation host to the
   formal Library database. The write capability part never passes either: a
   read cannot prove a write.
-- The activator ends with `verdict=stop` (a contradiction, or the precheck
-  could not complete) or `verdict=not_verified` (nothing contradicted). There
-  is no verdict that lets a replay proceed.
+- The activator ends with `verdict=not_verified` only when identity, catalog
+  and objects matched and the route and write capability carry their fixed
+  findings, and with `verdict=stop` otherwise, including any part that could
+  not be decided. There is no verdict that lets a replay proceed.
 - The signed Library CLI, shipped in the same runtime from the same SHA, is the
   only classification source. The activator checks each line's shape, accepts
   a pass only as `stage=complete category=matched`, never accepts a passed

@@ -160,12 +160,13 @@ release 已有记录（例如上次的提交其实已经生效）时预检会停
    （本次事故为 509 个，上限为 1000 个），期间可能长时间没有输出。安排在低负载时段，只运行一次，并观察
    内存和服务健康。
 3. 读结果。输出只有固定标识，最后一行是总结论，退出码与它对应：
-   - `Materials activation precheck: verdict=stop`，退出码 `1`：观察到矛盾，或预检没能完成（包括入口
-     直接报错、锁不可用、输出无法识别）。
-   - `Materials activation precheck: verdict=not_verified`，退出码 `2`：没有观察到矛盾，但连接路径和写入
-     能力没有被确认。**这不是“可以继续”。**
-   - 预检永远不会以 `0` 退出。没有输出、行数或顺序不对，都按 `verdict=stop` 处理。两种结论都不重放，把
-     输出原样交给负责人。
+   - `Materials activation precheck: verdict=not_verified`，退出码 `2`：身份、catalog 和对象都一致，只有
+     连接路径和写入能力没有被确认。这是预检能给出的最好结果，**但不是“可以继续”。**
+   - `Materials activation precheck: verdict=stop`，退出码 `1`：其他所有情况，包括观察到矛盾、某一部分
+     无法判定（例如连不上数据库、对象查询失败）、锁不可用、输出无法识别。
+   - 入口在参数、配置或权限校验阶段就失败时，可能只在标准错误输出一句固定说明，以其他非零状态（例如
+     `64`）退出，没有结论行。没有输出、行数或顺序不对，也一样：都按 `verdict=stop` 处理。
+   - 预检永远不会以 `0` 退出。两种结论都不重放，把输出原样交给负责人。
 
    各行含义：
    - 第一行 `Materials activation precheck: part=recovery outcome=<结果> category=<分类>` 核对本机记录：
@@ -175,13 +176,16 @@ release 已有记录（例如上次的提交其实已经生效）时预检会停
    - 其后依次是 Library CLI 给出的五行（bundle 本身被拒绝时只有一行 `part=bundle`）：
      - `part=database_identity`：会话是否只读、是否在主库上，以及指纹是否与第 1 步读到的一致。
      - `part=database_route`：连接是否走了经评审的路径。本版本中永远是
-       `outcome=unknown category=route_reference_unavailable`；URL 里写了多个主机时是 `route_ambiguous`。
+       `outcome=unknown category=route_reference_unavailable`；URL 里写了多个不同的主机与端口组合时是
+       `route_ambiguous`。
      - `part=catalog`：本库的激活锁、表和列、目标 release 不存在任何记录、当前 release 及其 receipt 等于
        journal 记录的上一版。
      - `part=write_capability`：目录记录的列权限是否齐全。权限齐全时也只是
        `outcome=unknown category=write_not_proven`，因为只读预检无法证明写入。
      - `part=objects`：每个固定版本对象的 HEAD 和匿名 GET。
-   - 身份不一致或无法确认时，catalog 和写入能力不再检查，报 `stage=skipped category=not_checked`。
+   - 身份在 catalog 检查之前就不一致或无法确认时，catalog 和写入能力不再检查，报
+     `stage=skipped category=not_checked`。catalog 检查中途查询失败时，失败报在 catalog 上；只读事务最终
+     没能确认回滚时，身份和 catalog 都报无法判定。
    - `outcome=mismatch` 表示观察到矛盾，`unknown` 表示无法判定。分类见
      [OSS 发布运行手册](henukit-materials-oss-release.md#failure-evidence)。
 4. 如果负责人依据预检之外的正式依据决定重放，在同一窗口内先重新运行第 1 步的读取命令（不要重新运行

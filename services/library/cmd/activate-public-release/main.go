@@ -162,8 +162,8 @@ func activationFailureMessage(err error) string {
 }
 
 // precheckReport prints one line per part, made of fixed identifiers only. It
-// exits 1 when a part found a contradiction and 2 otherwise: the route and the
-// write capability are never confirmed, so a precheck never exits 0.
+// exits 2 only when every part a precheck can decide matched, and 1 otherwise:
+// the route and the write capability are never confirmed, so it never exits 0.
 func precheckReport(result library.PublicReleasePrecheckResult, err error) ([]string, int) {
 	if err != nil {
 		return []string{precheckLine("bundle", err)}, 1
@@ -178,14 +178,14 @@ func precheckReport(result library.PublicReleasePrecheckResult, err error) ([]st
 		{"write_capability", result.Write},
 		{"objects", result.Objects},
 	}
-	lines, status := make([]string, 0, len(parts)), 2
+	lines := make([]string, 0, len(parts))
 	for _, part := range parts {
 		lines = append(lines, precheckLine(part.name, part.err))
-		if library.PrecheckOutcome(part.err) == "mismatch" {
-			status = 1
-		}
 	}
-	return lines, status
+	if result.OnlyUnconfirmable() {
+		return lines, 2
+	}
+	return lines, 1
 }
 
 func precheckLine(part string, err error) string {

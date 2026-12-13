@@ -651,9 +651,9 @@ function recoveryLine(outcome, category) {
   return `Materials activation precheck: part=recovery outcome=${outcome} category=${category}`;
 }
 
-// The precheck never says a replay may proceed. It ends with stop (a
-// contradiction, or the precheck could not complete) or not_verified (nothing
-// contradicted, but the route and the write capability remain unconfirmed).
+// The precheck never says a replay may proceed. It ends with not_verified when
+// every part it can decide matched and only the route and the write capability
+// remain unconfirmed, and with stop for anything else.
 function verdictLine(verdict) {
   return `Materials activation precheck: verdict=${verdict}`;
 }
@@ -683,16 +683,21 @@ function precheckRecovery(options) {
   const lines = typeof result.stdout === "string" && result.stdout.endsWith("\n") ? result.stdout.slice(0, -1).split("\n") : [];
   const parts = lines.map((line) => LIBRARY_PRECHECK_LINE.exec(line));
   const shape = parts.map((part) => part?.[1]).join(",");
-  const contradicted = parts.some((part) => part?.[2] === "mismatch");
+  // The best report: identity, catalog and objects matched, and the route and
+  // write capability carry only the findings no read-only precheck can avoid.
+  const onlyUnconfirmable = shape === LIBRARY_PRECHECK_PARTS && parts.every((part) =>
+    part[2] === "passed" ||
+    (part[1] === "database_route" && part[4] === "route_reference_unavailable") ||
+    (part[1] === "write_capability" && part[4] === "write_not_proven"));
   // Only a passed part may claim completion, and parts that can never be
   // confirmed never pass.
   const consistent = parts.every((part) => part !== null && !(UNCONFIRMABLE_PRECHECK_PARTS.has(part[1]) && part[2] === "passed") &&
     (part[2] === "passed") === (part[3] === "complete") && (part[3] === "complete") === (part[4] === "matched"));
   const recognized = consistent && (
     (shape === "bundle" && result.status === 1) ||
-    (shape === LIBRARY_PRECHECK_PARTS && result.status === (contradicted ? 1 : 2)));
+    (shape === LIBRARY_PRECHECK_PARTS && result.status === (onlyUnconfirmable ? 2 : 1)));
   const report = recognized ? lines : [recoveryLine("unknown", "library_output_unrecognized")];
-  const verdict = recognized && shape === LIBRARY_PRECHECK_PARTS && !contradicted ? "not_verified" : "stop";
+  const verdict = recognized && onlyUnconfirmable ? "not_verified" : "stop";
   process.stdout.write(`${[recoveryLine("passed", "matched"), ...report, verdictLine(verdict)].join("\n")}\n`);
   process.exitCode = verdict === "stop" ? 1 : 2;
 }

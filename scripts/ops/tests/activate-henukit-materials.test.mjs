@@ -1272,12 +1272,30 @@ test("reprints a Library precheck finding and stops without changing recovery st
   assert.deepEqual(recoveryState(fixture), before);
 });
 
+test("stops when a Library part could not be decided, even without a contradiction", (t) => {
+  const fixture = pendingRecovery(t);
+  const undecided = [
+    libraryLine("database_identity", "unknown", "database_begin", "database_unreachable"),
+    libraryComplete[1],
+    libraryLine("catalog", "unknown", "skipped", "not_checked"),
+    libraryLine("write_capability", "unknown", "skipped", "not_checked"),
+    libraryLine("objects", "unknown", "object_verification", "object_lookup_failed"),
+  ];
+  libraryPrecheck(fixture, { lines: undecided, exit: 1 });
+
+  const result = runPrecheck(fixture);
+
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, `${[recoveryLine("passed", "matched"), ...undecided, verdictLine("stop")].join("\n")}\n`);
+});
+
 test("reports unrecognized Library precheck output as unknown instead of reprinting it", (t) => {
   const replace = (index, line) => libraryComplete.map((current, at) => (at === index ? line : current));
   for (const [name, lines, exit] of [
     ["free text", ["SYNTHETIC-SECRET-PLACEHOLDER\nLibrary public release precheck: part=database_identity outcome=passed"], 2],
     ["a complete report with exit 0", libraryComplete, 0],
-    ["a complete report with exit 1 and no contradiction", libraryComplete, 1],
+    ["the cleanest report with exit 1", libraryComplete, 1],
+    ["an undecided part with exit 2", replace(4, libraryLine("objects", "unknown", "object_verification", "object_lookup_failed")), 2],
     ["a contradiction with exit 2", replace(2, libraryLine("catalog", "mismatch", "database_inspection", "target_release_active")), 2],
     ["a route that claims to be confirmed", replace(1, libraryLine("database_route", "passed", "complete", "matched")), 2],
     ["a write capability that claims to be confirmed", replace(3, libraryLine("write_capability", "passed", "complete", "matched")), 2],

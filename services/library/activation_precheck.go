@@ -100,6 +100,21 @@ func checkPublicReleaseRoute(config *pgxpool.Config) error {
 	return activationFailure(ActivationStageDatabaseRoute, "route_reference_unavailable", errors.New("no reviewed activation route to compare with"))
 }
 
+// OnlyUnconfirmable reports the best result a precheck can give: identity,
+// catalog and objects matched, and the route and write capability carry only
+// the findings no read-only precheck can avoid. It never lets a replay proceed.
+func (r PublicReleasePrecheckResult) OnlyUnconfirmable() bool {
+	category := func(err error) string {
+		var failure *ActivationFailure
+		if errors.As(err, &failure) {
+			return failure.Category
+		}
+		return ""
+	}
+	return r.Identity == nil && r.Catalog == nil && r.Objects == nil &&
+		category(r.Route) == "route_reference_unavailable" && category(r.Write) == "write_not_proven"
+}
+
 func precheckNotChecked() error {
 	return activationFailure(ActivationStageSkipped, "not_checked", errors.New("an earlier finding left this part unchecked"))
 }
@@ -163,9 +178,11 @@ var activationColumnPrivileges = []struct {
 	{"library_notification_outbox", "SELECT", []string{"source_event_id"}},
 }
 
-// The session facts that need no Library table. The advisory lock is the one
-// activation takes; it is only looked up here.
-const precheckSessionSQL = `SELECT pg_catalog.current_setting('transaction_read_only') = 'on', pg_catalog.pg_is_in_recovery(), pg_catalog.pg_current_xact_id_if_assigned() IS NULL, EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AND classid = 484821409 AND objid = 334 AND objsubid = 2)`
+// The session facts that need no Library table.
+const precheckSessionSQL = `SELECT pg_catalog.current_setting('transaction_read_only') = 'on', pg_catalog.pg_is_in_recovery(), pg_catalog.pg_current_xact_id_if_assigned() IS NULL`
+
+// The advisory lock activation takes in this database. It is only looked up.
+const precheckLockSQL = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AND classid = 484821409 AND objid = 334 AND objsubid = 2)`
 
 // Every table must exist in public, and its unqualified name, as activation
 // writes it, must resolve to that same table.
@@ -195,8 +212,8 @@ func inspectPublicReleaseDatabase(ctx context.Context, database *pgxpool.Pool, t
 
 	// Identity: the session must be read-only, on a primary, and on the
 	// fingerprinted database. Nothing else is inspected on any other database.
-	var readOnly, inRecovery, noTransactionID, lockHeld bool
-	if err := tx.QueryRow(ctx, precheckSessionSQL).Scan(&readOnly, &inRecovery, &noTransactionID, &lockHeld); err != nil {
+	var readOnly, inRecovery, noTransactionID bool
+	if err := tx.QueryRow(ctx, precheckSessionSQL).Scan(&readOnly, &inRecovery, &noTransactionID); err != nil {
 		identity = failed(err)
 		return identity, catalog, write
 	}
@@ -223,9 +240,34 @@ func inspectPublicReleaseDatabase(ctx context.Context, database *pgxpool.Pool, t
 		return identity, catalog, write
 	}
 	identity = nil
+	catalog, write, queryErr := inspectCatalogAndWrite(ctx, tx, target, expect, finding, failed)
 
-	// Catalog and write capability. The first catalog finding is reported; the
-	// write capability part needs the schema the catalog part checks first.
+	// End the transaction. A failed query leaves it aborted, so the transaction
+	// ID check runs only after successful queries; a read-only transaction
+	// cannot have assigned one anyway. Identity and catalog are reported as
+	// matched only after a confirmed ROLLBACK.
+	if queryErr == nil {
+		if err := tx.QueryRow(ctx, `SELECT pg_catalog.pg_current_xact_id_if_assigned() IS NULL`).Scan(&noTransactionID); err != nil {
+			identity = failed(err)
+		} else if !noTransactionID {
+			identity = finding("transaction_id_assigned")
+		}
+	}
+	if err := tx.Rollback(ctx); err != nil && identity == nil {
+		identity = failed(err)
+	}
+	if identity != nil && catalog == nil {
+		catalog = identity
+	}
+	return identity, catalog, write
+}
+
+// inspectCatalogAndWrite reports the catalog and write capability parts. The
+// first catalog finding is reported, and a held activation lock is kept even
+// when a later query fails; write capability needs the schema the catalog part
+// checks first. A failed query is returned as queryErr.
+func inspectCatalogAndWrite(ctx context.Context, tx pgx.Tx, target string, expect PublicReleasePrecheckExpectation, finding func(string) error, failed func(error) error) (catalog, write, queryErr error) {
+	write = precheckNotChecked()
 	var tables, columnTables, columns, privileges []string
 	for _, required := range activationColumnPrivileges {
 		if len(tables) == 0 || tables[len(tables)-1] != required.table {
@@ -235,80 +277,68 @@ func inspectPublicReleaseDatabase(ctx context.Context, database *pgxpool.Pool, t
 			columnTables, columns, privileges = append(columnTables, required.table), append(columns, column), append(privileges, required.privilege)
 		}
 	}
+	var lockHeld bool
+	if err := tx.QueryRow(ctx, precheckLockSQL).Scan(&lockHeld); err != nil {
+		return failed(err), write, err
+	}
+	queryFailed := func(err error) (error, error, error) {
+		if lockHeld {
+			return finding("activation_lock_held"), write, err
+		}
+		return failed(err), write, err
+	}
 	var schemaPresent, schemaResolved bool
 	if err := tx.QueryRow(ctx, precheckSchemaSQL, tables).Scan(&schemaPresent, &schemaResolved); err != nil {
-		catalog = failed(err)
-		return identity, catalog, write
+		return queryFailed(err)
 	}
 	var columnsPresent, privileged bool
 	if schemaPresent && schemaResolved {
 		if err := tx.QueryRow(ctx, precheckColumnSQL, columnTables, columns, privileges).Scan(&columnsPresent, &privileged); err != nil {
-			catalog = failed(err)
-			return identity, catalog, write
+			return queryFailed(err)
+		}
+		switch {
+		case !columnsPresent:
+			// Leave write capability unchecked: its privileges are per column.
+		case !privileged:
+			write = finding("write_privilege_missing")
+		default:
+			write = finding("write_not_proven")
 		}
 	}
-	switch {
-	case !schemaPresent || !schemaResolved || !columnsPresent:
-		// Leave write capability unchecked: its privileges are per column.
-	case !privileged:
-		write = finding("write_privilege_missing")
-	default:
-		write = finding("write_not_proven")
-	}
-	catalog = nil
 	switch {
 	case lockHeld:
-		catalog = finding("activation_lock_held")
+		return finding("activation_lock_held"), write, nil
 	case !schemaPresent:
-		catalog = finding("schema_missing")
+		return finding("schema_missing"), write, nil
 	case !schemaResolved:
-		catalog = finding("schema_resolution_mismatch")
+		return finding("schema_resolution_mismatch"), write, nil
 	case !columnsPresent:
-		catalog = finding("schema_column_missing")
+		return finding("schema_column_missing"), write, nil
 	}
-	if catalog == nil {
-		catalog = inspectReleaseState(ctx, tx, target, expect, finding, failed)
+	catalog, err := inspectReleaseState(ctx, tx, target, expect, finding)
+	if err != nil {
+		return failed(err), write, err
 	}
-
-	// The transaction must still hold no transaction ID and end in a confirmed
-	// ROLLBACK; otherwise neither identity nor catalog is reported as matched.
-	closing := func() error {
-		if err := tx.QueryRow(ctx, `SELECT pg_catalog.pg_current_xact_id_if_assigned() IS NULL`).Scan(&noTransactionID); err != nil {
-			return failed(err)
-		}
-		if !noTransactionID {
-			return finding("transaction_id_assigned")
-		}
-		if err := tx.Rollback(ctx); err != nil {
-			return failed(err)
-		}
-		return nil
-	}()
-	if closing != nil {
-		identity = closing
-		if catalog == nil {
-			catalog = closing
-		}
-	}
-	return identity, catalog, write
+	return catalog, write, nil
 }
 
 // inspectReleaseState requires the target release to be absent and the active
-// release to be the journal's previous release with its retained receipt.
-func inspectReleaseState(ctx context.Context, tx pgx.Tx, target string, expect PublicReleasePrecheckExpectation, finding func(string) error, failed func(error) error) error {
+// release to be the journal's previous release with its retained receipt. It
+// returns a finding, or the error of a failed query.
+func inspectReleaseState(ctx context.Context, tx pgx.Tx, target string, expect PublicReleasePrecheckExpectation, finding func(string) error) (error, error) {
 	var targetState string
 	err := tx.QueryRow(ctx, `SELECT state FROM public.library_public_releases WHERE release_id = $1`, target).Scan(&targetState)
 	switch {
 	case err == nil && targetState == "active":
-		return finding("target_release_active")
+		return finding("target_release_active"), nil
 	case err == nil:
-		return finding("target_release_retained")
+		return finding("target_release_retained"), nil
 	case !errors.Is(err, pgx.ErrNoRows):
-		return failed(err)
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `SELECT release_id, COALESCE(receipt_sha256, '') FROM public.library_public_releases WHERE state = 'active' LIMIT 2`)
 	if err != nil {
-		return failed(err)
+		return nil, err
 	}
 	type activeRelease struct{ id, receipt string }
 	active, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (activeRelease, error) {
@@ -317,17 +347,17 @@ func inspectReleaseState(ctx context.Context, tx pgx.Tx, target string, expect P
 		return release, err
 	})
 	if err != nil {
-		return failed(err)
+		return nil, err
 	}
 	switch {
 	case expect.PreviousReleaseID == "" && len(active) != 0:
-		return finding("active_release_mismatch")
+		return finding("active_release_mismatch"), nil
 	case expect.PreviousReleaseID != "" && (len(active) != 1 || active[0].id != expect.PreviousReleaseID):
-		return finding("active_release_mismatch")
+		return finding("active_release_mismatch"), nil
 	case expect.PreviousReleaseID != "" && active[0].receipt != expect.PreviousReceiptSHA256:
-		return finding("active_receipt_mismatch")
+		return finding("active_receipt_mismatch"), nil
 	}
-	return nil
+	return nil, nil
 }
 
 // singleDatabaseRoute reports whether every connection attempt the pool may make

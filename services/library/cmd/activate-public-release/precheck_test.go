@@ -69,16 +69,14 @@ func receiptDigest(bundle library.PublicReleaseActivation) string {
 }
 
 // assertPrecheck requires the exact stdout lines, so no driver, storage or
-// bundle text can reach them, and the matching exit status: 1 when a part
-// found a contradiction, otherwise 2. A precheck never exits 0.
+// bundle text can reach them, and the matching exit status: 2 only for the
+// cleanest report this release can give, otherwise 1. A precheck never exits 0.
 func assertPrecheck(t *testing.T, result cliResult, lines []string) {
 	t.Helper()
 	want := strings.Join(lines, "\n") + "\n"
-	wantExit := 2
-	for _, line := range lines {
-		if strings.Contains(line, " outcome=mismatch ") {
-			wantExit = 1
-		}
+	wantExit := 1
+	if strings.Join(lines, "\n") == strings.Join(report(passedLine("database_identity"), routeUnverified, passedLine("catalog"), writeNotProven, passedLine("objects")), "\n") {
+		wantExit = 2
 	}
 	if result.exitCode != wantExit || result.stderr != "" || result.stdout != want {
 		t.Fatalf("exit=%d stdout=%q stderr=%q\nwant exit=%d stdout=%q", result.exitCode, result.stdout, result.stderr, wantExit, want)
@@ -575,4 +573,59 @@ func TestPrecheckTreatsARestartedDatabaseAsUnconfirmed(t *testing.T) {
 
 	assertPrecheck(t, result, report(wantLine("database_identity", "mismatch", "database_inspection", "database_identity_mismatch"), routeUnverified,
 		notChecked("catalog"), notChecked("write_capability"), passedLine("objects")))
+}
+
+// A catalog query that fails after the fingerprint matched also leaves the
+// identity unconfirmed: the session never reached its confirmed ROLLBACK.
+func TestPrecheckDoesNotConfirmTheIdentityWhenTheCatalogInspectionFails(t *testing.T) {
+	base := testDatabaseURL(t)
+	previous, _, target, objects := activatedPair(t, base)
+	fingerprint := formalFingerprint(t, base.String())
+	// The first catalog query is the schema check, the only one using unnest.
+	proxy := cutProxy(t, base.Host, []byte("unnest"), false)
+
+	result := runPrecheck(t, target, fakeStore{Objects: objects}, throughProxy(base, proxy), previous, fingerprint)
+
+	if result.exitCode != 1 || result.stderr != "" || strings.Contains(result.stdout, "part=database_identity outcome=passed") || !strings.Contains(result.stdout, "part=catalog outcome=unknown stage=database_inspection") {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
+	}
+}
+
+// A catalog read the role may not perform is reported on the catalog part; the
+// identity it already confirmed stays confirmed, and a held activation lock
+// seen earlier is not hidden by the later failure.
+func TestPrecheckKeepsEarlierFindingsWhenACatalogReadIsDenied(t *testing.T) {
+	base := testDatabaseURL(t)
+	previous, _, target, objects := activatedPair(t, base)
+	role := "precheck_partial_" + strings.TrimPrefix(base.Path, "/library_activate_cli_")
+	adminExec(t, base.String(),
+		fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD '%s'", pgx.Identifier{role}.Sanitize(), syntheticPassword),
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "+pgx.Identifier{role}.Sanitize(),
+		"REVOKE SELECT ON library_public_releases FROM "+pgx.Identifier{role}.Sanitize())
+	t.Cleanup(func() {
+		adminExec(t, base.String(), "DROP OWNED BY "+pgx.Identifier{role}.Sanitize())
+		admin := *base
+		admin.Path = "/postgres"
+		adminExec(t, admin.String(), "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize())
+	})
+	partial := *base
+	partial.User = url.UserPassword(role, syntheticPassword)
+	fingerprint := formalFingerprint(t, base.String())
+	writeMissing := wantLine("write_capability", "mismatch", "database_inspection", "write_privilege_missing")
+
+	denied := runPrecheck(t, target, fakeStore{Objects: objects}, partial.String(), previous, fingerprint)
+	assertPrecheck(t, denied, report(passedLine("database_identity"), routeUnverified,
+		wantLine("catalog", "unknown", "database_inspection", "database_schema_mismatch"), writeMissing, passedLine("objects")))
+
+	ctx := context.Background()
+	holder, err := pgx.Connect(ctx, base.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close(ctx)
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock(484821409, 334)"); err != nil {
+		t.Fatal(err)
+	}
+	locked := runPrecheck(t, target, fakeStore{Objects: objects}, partial.String(), previous, fingerprint)
+	assertPrecheck(t, locked, report(passedLine("database_identity"), routeUnverified, catalogFinding("activation_lock_held"), writeMissing, passedLine("objects")))
 }
