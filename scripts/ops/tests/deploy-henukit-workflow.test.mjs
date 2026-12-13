@@ -699,6 +699,11 @@ test("runtime artifact starts HENU images without compiling or replacing Study",
     config.services.nginx.volumes[0].source,
     "./infra/nginx/henukit.conf.example",
   );
+  assert.deepEqual(
+    config.services.postgres.ports,
+    [{ mode: "ingress", host_ip: "127.0.0.1", target: 5432, published: "5433", protocol: "tcp" }],
+    "production Postgres must bind a dedicated loopback port (127.0.0.1:5433) so host materials activation does not depend on ephemeral Docker bridge IPs",
+  );
   assert.equal(
     config.services["console-gateway"].environment.PLATFORM_ACCOUNT_ORIGIN,
     "http://localhost:8088/account-auth",
