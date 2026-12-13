@@ -21,6 +21,14 @@ OFFICE_EXTS = {".docx", ".doc", ".pptx", ".ppt"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
+def is_nearly_blank(img) -> bool:
+    """Return True when < 0.4% of pixels contain visible non-white content."""
+    sample = img.convert("L").resize((120, 160))
+    pixels = sample.getdata()
+    non_white = sum(1 for px in pixels if px < 242)
+    return (non_white / float(len(pixels))) < 0.004
+
+
 def save_pil_image(img, out_path: Path, max_width: int, fmt: str) -> tuple[int, int]:
     from PIL import Image, ImageOps
 
@@ -61,12 +69,16 @@ def render_pdf_first_page(pdf_path: Path, out_path: Path, max_width: int, fmt: s
         page_count = len(doc)
         if page_count == 0:
             raise ValueError("PDF has 0 pages")
-        page = doc.load_page(0)
-        clip_height = min(page.rect.height, page.rect.width * 1.5)
-        clip_rect = fitz.Rect(page.rect.x0, page.rect.y0, page.rect.x1, page.rect.y0 + clip_height)
-        zoom = max(1.5, min(3.0, (max_width * 1.5) / max(1.0, page.rect.width)))
-        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip_rect, alpha=False)
-        img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+        for page_idx in range(min(2, page_count)):
+            page = doc.load_page(page_idx)
+            clip_height = min(page.rect.height, page.rect.width * 1.5)
+            clip_rect = fitz.Rect(page.rect.x0, page.rect.y0, page.rect.x1, page.rect.y0 + clip_height)
+            zoom = max(1.5, min(3.0, (max_width * 1.5) / max(1.0, page.rect.width)))
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip_rect, alpha=False)
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            if page_idx == 0 and page_count > 1 and is_nearly_blank(img):
+                continue
+            break
         doc.close()
         w, h = save_pil_image(img, out_path, max_width, fmt)
         return w, h, page_count

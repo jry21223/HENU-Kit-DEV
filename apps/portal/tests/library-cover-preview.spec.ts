@@ -95,6 +95,7 @@ for (const viewport of [
 
     await expect(page.getByRole("navigation", { name: "面包屑" })).toContainText("书库");
     await expect(page.locator('[data-library-cover="image"]')).toBeVisible();
+    await expect(page.locator('[data-library-thumb="binding"]').first()).toBeVisible();
     await expect(page.getByText("PDF 文档")).toBeVisible();
     await expect(page.getByText("54.5 KB").first()).toBeVisible();
 
