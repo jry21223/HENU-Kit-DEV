@@ -71,7 +71,7 @@ export default function ItemDetail({ id }: { id: string }) {
           material
         )
       : rawRelated;
-  const showSeries = sameSubjectPool.length > 0 && dedupedRelated.length > 0;
+  const showSeries = sameSubjectPool.length >= 2 && dedupedRelated.length > 0;
   const sameSubjectItems = showSeries ? sameSubjectPool : [];
   const related = showSeries ? dedupedRelated : rawRelated;
   const tocHead = material.toc.slice(0, 6);
