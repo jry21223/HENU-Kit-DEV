@@ -143,7 +143,12 @@ func NewHandler(options Options) (*Handler, error) {
 	if options.PublicReadOnly {
 		handler.limiter = newIPRateLimiter(options.RateLimitRPM)
 	}
-	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "henukit-library", Version: "1.0.0"}, nil)
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "henukit-library", Version: "1.0.0"}, &mcpsdk.ServerOptions{
+		Instructions: "河南大学公开课程资料库（仅提供只读检索与下载链接，不提供在线全文预览）。" +
+			"检索时可直接传 subject（支持常见课程简称如高数/大物/计网，以及全半角括号）或 query；不确定精确科目名时可先调用 list_library_subjects。" +
+			"备考推荐优先关注 handout（复习讲义/题型）和 exam（往年真题），slides（课件）与 textbook（电子版教材）通常体积较大，仅作查漏补缺参考。" +
+			"向用户展示链接时，请提供 download_page_url（网页详情页）或 download_api_url（直接下载），并提醒含「回忆版」「待复核」「外部索引」的资料注意核实来源。",
+	})
 	handler.mcpServer = server
 	if err := handler.registerTools(server); err != nil {
 		return nil, err
@@ -244,7 +249,7 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "search_library_materials",
-		Description: "按关键词、科目或资料类型检索当前公开资料库（仅限只读元数据与下载链接，不提供在线全文预览）。支持按 relevance/downloads/title 排序，最多返回 50 条。",
+		Description: "按关键词、科目或资料类型检索当前公开资料库（仅限只读元数据与下载链接，不提供在线全文预览）。支持全半角与常见课程简称（如高数/大物/计网）匹配；默认按相关性与备考优先级排序，也支持 downloads/title 排序，最多返回 50 条。",
 		Annotations: readOnlyAnnotations("检索公开资料"),
 		InputSchema: searchSchema,
 	}, h.searchMaterials)
@@ -300,10 +305,10 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 }
 
 type searchMaterialsInput struct {
-	Query        string `json:"query,omitempty" jsonschema:"搜索关键词（可选，空格分词不区分大小写匹配标题、科目、文件名或贡献者署名）"`
-	Subject      string `json:"subject,omitempty" jsonschema:"科目筛选（可选，不区分大小写包含匹配）"`
+	Query        string `json:"query,omitempty" jsonschema:"搜索关键词（可选，支持空格分词、常见课程简称及资料类型词，不区分大小写与全半角，匹配标题、科目、文件名、类型或贡献者署名）"`
+	Subject      string `json:"subject,omitempty" jsonschema:"科目筛选（可选，支持不区分大小写/全半角及常见课程简称包含匹配）"`
 	MaterialType string `json:"material_type,omitempty" jsonschema:"资料类型筛选（可选）：handout|exam|slides|exercise|answer|note|textbook"`
-	Sort         string `json:"sort,omitempty" jsonschema:"排序方式（可选，默认 relevance）：relevance|downloads|title"`
+	Sort         string `json:"sort,omitempty" jsonschema:"排序方式（可选，默认 relevance）：relevance（相关度与讲义/真题优先）|downloads|title"`
 	Limit        *int   `json:"limit,omitempty" jsonschema:"返回条数上限（可选，1-50，默认 10）"`
 }
 
@@ -314,6 +319,7 @@ type materialResult struct {
 	Type              string                             `json:"type"`
 	Role              string                             `json:"role"`
 	FileName          string                             `json:"file_name"`
+	FileFormat        string                             `json:"file_format,omitempty"`
 	FileSize          int64                              `json:"file_size"`
 	Downloads         int64                              `json:"downloads"`
 	DownloadAvailable bool                               `json:"download_available"`
@@ -323,11 +329,12 @@ type materialResult struct {
 }
 
 type searchMaterialsOutput struct {
-	ReleaseID     *string          `json:"release_id"`
-	TotalMatches  int              `json:"total_matches"`
-	ReturnedCount int              `json:"returned_count"`
-	DownloadOnly  bool             `json:"download_only"`
-	Materials     []materialResult `json:"materials"`
+	ReleaseID         *string          `json:"release_id"`
+	TotalMatches      int              `json:"total_matches"`
+	ReturnedCount     int              `json:"returned_count"`
+	DownloadOnly      bool             `json:"download_only"`
+	MatchedTypeCounts map[string]int64 `json:"matched_type_counts,omitempty"`
+	Materials         []materialResult `json:"materials"`
 }
 
 type getMaterialInput struct {
@@ -394,26 +401,35 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 		return nil, searchMaterialsOutput{}, upstreamMessage(err)
 	}
 
-	subjectFilter := strings.ToLower(strings.TrimSpace(input.Subject))
-	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(input.Query)))
+	subjectVariants := expandNormalizedVariants(normalizeSearchText(input.Subject))
+	tokens := tokenizeQuery(input.Query)
 
 	type scoredMaterial struct {
 		material libraryclient.PublicMaterial
 		score    int
+		priority int
 	}
 	matches := make([]scoredMaterial, 0, len(catalog.Materials))
+	matchedTypeCounts := make(map[string]int64)
 	for _, m := range catalog.Materials {
 		if materialType != "" && strings.ToLower(m.Type) != materialType {
 			continue
 		}
-		if subjectFilter != "" && !strings.Contains(strings.ToLower(m.Subject), subjectFilter) {
+		if !matchesSubjectFilter(m.Subject, subjectVariants) {
 			continue
 		}
 		score, ok := matchScore(m, tokens)
 		if !ok {
 			continue
 		}
-		matches = append(matches, scoredMaterial{material: m, score: score})
+		if typeKey := strings.ToLower(strings.TrimSpace(m.Type)); typeKey != "" {
+			matchedTypeCounts[typeKey]++
+		}
+		matches = append(matches, scoredMaterial{
+			material: m,
+			score:    score,
+			priority: studyPriority(m),
+		})
 	}
 
 	sort.Slice(matches, func(i, j int) bool {
@@ -430,6 +446,9 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 		default: // relevance
 			if a.score != b.score {
 				return a.score > b.score
+			}
+			if a.priority != b.priority {
+				return a.priority > b.priority
 			}
 			if a.material.Downloads != b.material.Downloads {
 				return a.material.Downloads > b.material.Downloads
@@ -451,23 +470,36 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 	for idx, entry := range matches {
 		item := toMaterialResult(h.client, entry.material)
 		results = append(results, item)
-		lines = append(lines, fmt.Sprintf("%d. [%s] %s（%s，%s，下载 %d 次）\n   页面: %s\n   下载链接: %s",
-			idx+1, item.Subject, item.Title, formatMaterialTypeLabel(item.Type), item.FileName, item.Downloads, item.DownloadPageURL, item.DownloadAPIURL))
+		metaParts := []string{formatMaterialTypeLabel(item.Type)}
+		if item.FileFormat != "" {
+			metaParts = append(metaParts, strings.ToUpper(item.FileFormat))
+		}
+		metaParts = append(metaParts, formatFileSize(item.FileSize))
+		lines = append(lines, fmt.Sprintf("%d. [%s] %s（%s，下载 %d 次）\n   页面: %s\n   下载链接: %s",
+			idx+1, item.Subject, item.Title, strings.Join(metaParts, " · "), item.Downloads, item.DownloadPageURL, item.DownloadAPIURL))
 	}
 
 	out := searchMaterialsOutput{
-		ReleaseID:     catalog.ReleaseID,
-		TotalMatches:  totalMatches,
-		ReturnedCount: len(results),
-		DownloadOnly:  true,
-		Materials:     results,
+		ReleaseID:         catalog.ReleaseID,
+		TotalMatches:      totalMatches,
+		ReturnedCount:     len(results),
+		DownloadOnly:      true,
+		MatchedTypeCounts: nonEmptyTypeCounts(matchedTypeCounts),
+		Materials:         results,
 	}
 
-	summary := fmt.Sprintf("共匹配 %d 份公开资料（返回 %d 份；仅支持下载阅读，不提供在线全文预览）：", totalMatches, len(results))
+	var summary string
 	if len(lines) == 0 {
 		summary = "未找到符合条件的公开资料。"
 	} else {
-		summary = summary + "\n" + strings.Join(lines, "\n")
+		header := fmt.Sprintf("共匹配 %d 份公开资料（返回 %d 份；", totalMatches, len(results))
+		if totalMatches > len(results) {
+			if dist := formatMatchedTypeSummary(matchedTypeCounts); dist != "" {
+				header += "全部匹配分布：" + dist + "；"
+			}
+		}
+		header += "仅支持下载阅读，不提供在线全文预览）："
+		summary = header + "\n" + strings.Join(lines, "\n")
 	}
 	return textResult(summary), out, nil
 }
@@ -648,45 +680,21 @@ func parseLimit(raw *int) (int, error) {
 	return *raw, nil
 }
 
-func matchScore(m libraryclient.PublicMaterial, tokens []string) (int, bool) {
-	if len(tokens) == 0 {
-		return 0, true
+func nonEmptyTypeCounts(counts map[string]int64) map[string]int64 {
+	if len(counts) == 0 {
+		return nil
 	}
-	title := strings.ToLower(m.Title)
-	subject := strings.ToLower(m.Subject)
-	fileName := strings.ToLower(m.FileName)
-	var attrParts []string
-	if m.Attribution != nil {
-		attrParts = append(attrParts, m.Attribution.Authors...)
-		attrParts = append(attrParts, m.Attribution.Collectors...)
-	}
-	attrText := strings.ToLower(strings.Join(attrParts, " "))
+	return counts
+}
 
-	score := 0
-	for _, tok := range tokens {
-		tokenScore := 0
-		if title == tok {
-			tokenScore += 100
-		} else if strings.HasPrefix(title, tok) {
-			tokenScore += 60
-		} else if strings.Contains(title, tok) {
-			tokenScore += 40
+func formatMatchedTypeSummary(counts map[string]int64) string {
+	var parts []string
+	for _, t := range validMaterialTypes {
+		if n := counts[t]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", formatMaterialTypeLabel(t), n))
 		}
-		if strings.Contains(subject, tok) {
-			tokenScore += 25
-		}
-		if strings.Contains(fileName, tok) {
-			tokenScore += 15
-		}
-		if strings.Contains(attrText, tok) {
-			tokenScore += 10
-		}
-		if tokenScore == 0 {
-			return 0, false
-		}
-		score += tokenScore
 	}
-	return score, true
+	return strings.Join(parts, "、")
 }
 
 func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMaterial) materialResult {
@@ -697,6 +705,7 @@ func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMateri
 		Type:              m.Type,
 		Role:              m.Role,
 		FileName:          m.FileName,
+		FileFormat:        extractFileFormat(m.FileName),
 		FileSize:          m.FileSize,
 		Downloads:         m.Downloads,
 		DownloadAvailable: m.DownloadAvailable,
