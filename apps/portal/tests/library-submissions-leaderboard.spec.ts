@@ -108,7 +108,7 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
   await expect(strip).toContainText("陈同学");
   await expect(strip).toContainText("匿名同学 #a1b2");
 
-  await strip.getByRole("button", { name: "查看榜单与规则" }).click();
+  await strip.getByRole("button", { name: "查看完整榜单" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("[data-library-my-rank]")).toContainText("#3");
@@ -130,6 +130,86 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
     client: document.documentElement.clientWidth,
   }));
   expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
+});
+
+test("historical acknowledgements default to all-time tab, render banner summary, and keep submit button unclipped across viewports", async ({
+  page,
+}) => {
+  await mockCatalog(page);
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "not authenticated" }) })
+  );
+  await page.route("**/api/v1/library/leaderboard", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          season: null,
+          season_rankings: [],
+          my_rank: null,
+          all_time_rankings: [],
+          historical_acknowledgements: [
+            { name: "李浩宇", role: "collector", count: 177 },
+            { name: "Les Mains négatives", role: "collector", count: 83 },
+            { name: "程芷嘉", role: "collector", count: 23 },
+            { name: "郭麟阁（Floatend）", role: "author", count: 14 },
+            { name: "陈梓俊（Coder-Taylor）", role: "collector", count: 9 },
+            { name: "于子倬", role: "collector", count: 5 },
+            { name: "🌟", role: "collector", count: 4 },
+            { name: "沙仁如麻薯", role: "collector", count: 3 },
+            { name: "折木柯南", role: "author", count: 1 },
+          ],
+          as_of: "2026-12-14T00:00:00Z",
+        },
+        request_id: "req_lb_hist",
+      }),
+    })
+  );
+
+  await page.goto("/library");
+  const strip = page.locator("[data-library-contributor-strip]");
+  await expect(strip).toContainText("已署名贡献 · 319 份资料");
+  await expect(strip).toContainText("李浩宇");
+  await expect(strip).toContainText("Les Mains négatives");
+  await expect(strip).toContainText("程芷嘉");
+  await expect(strip).not.toContainText("虚位以待");
+
+  await strip.getByRole("button", { name: "查看完整榜单" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("tab", { name: "总榜与历史致谢" })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 9 位同学 · 319 份资料");
+  await expect(dialog).toContainText("郭麟阁（Floatend）");
+  await expect(dialog).toContainText("折木柯南");
+
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 1180, height: 720 },
+    { width: 1024, height: 768 },
+    { width: 844, height: 390 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const dialogBox = await dialog.boundingBox();
+    expect(dialogBox).not.toBeNull();
+    expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+    expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(dialogBox!.y).toBeGreaterThanOrEqual(0);
+    expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(viewport.height + 0.5);
+
+    const submitButton = dialog.getByRole("button", { name: "我要投稿 +" });
+    await expect(submitButton).toBeInViewport({ ratio: 1 });
+    const submitBox = await submitButton.boundingBox();
+    expect(submitBox).not.toBeNull();
+    expect(submitBox!.x + submitBox!.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(submitBox!.y + submitBox!.height).toBeLessThanOrEqual(viewport.height + 0.5);
+
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);
+  }
 });
 
 test("375x812 mobile first screen keeps 2nd material card heading above the fold and top-3 entries unclipped across all states", async ({
