@@ -1144,7 +1144,7 @@ func (h *Handler) practiceCommandActor(r *http.Request, guestAllowed bool) (stri
 		return "", nil, http.StatusUnauthorized, errors.New("invalid Portal Session")
 	}
 	if !guestAllowed {
-		return "", nil, http.StatusUnauthorized, errors.New("Portal Session required")
+		return "", nil, http.StatusUnauthorized, errors.New("portal session required")
 	}
 	return "", coreAnonymousCookie(r), 0, nil
 }

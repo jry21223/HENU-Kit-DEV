@@ -128,19 +128,19 @@ func validateLibraryCatalogFacade(paths map[string]pathItem) {
 	} {
 		operation := paths[route].Get
 		if operation == nil {
-			fail(fmt.Errorf("Library owner facade GET %s is missing", route))
+			fail(fmt.Errorf("library owner facade GET %s is missing", route))
 		}
 		if operation.Security == nil || len(operation.Security) != 0 {
-			fail(fmt.Errorf("Library owner facade GET %s must be explicitly anonymous", route))
+			fail(fmt.Errorf("library owner facade GET %s must be explicitly anonymous", route))
 		}
 		for _, status := range []string{"200", "503"} {
 			if _, ok := operation.Responses[status]; !ok {
-				fail(fmt.Errorf("Library owner facade GET %s response %s is missing", route, status))
+				fail(fmt.Errorf("library owner facade GET %s response %s is missing", route, status))
 			}
 		}
 		response := operation.Responses["200"]
 		if response.Content["application/json"].Schema.Ref != responseRef {
-			fail(fmt.Errorf("Library owner facade GET %s must return %s", route, responseRef))
+			fail(fmt.Errorf("library owner facade GET %s must return %s", route, responseRef))
 		}
 	}
 }
@@ -149,18 +149,18 @@ func validateLibraryDownloadFacade(paths map[string]pathItem) {
 	const route = "/api/v1/library/materials/{material_id}/download"
 	operation := paths[route].Get
 	if operation == nil {
-		fail(fmt.Errorf("Library download facade GET %s is missing", route))
+		fail(fmt.Errorf("library download facade GET %s is missing", route))
 	}
 	if operation.Security == nil || len(operation.Security) != 0 {
-		fail(fmt.Errorf("Library download facade must be explicitly anonymous"))
+		fail(fmt.Errorf("library download facade must be explicitly anonymous"))
 	}
 	for _, status := range []string{"303", "404", "503"} {
 		if _, ok := operation.Responses[status]; !ok {
-			fail(fmt.Errorf("Library download facade response %s is missing", status))
+			fail(fmt.Errorf("library download facade response %s is missing", status))
 		}
 	}
 	if operation.Responses["404"].Ref != "#/components/responses/MaterialNotAvailable" || operation.Responses["503"].Ref != "#/components/responses/DownloadTemporarilyUnavailable" {
-		fail(fmt.Errorf("Library download facade must use its frozen 404 and 503 responses"))
+		fail(fmt.Errorf("library download facade must use its frozen 404 and 503 responses"))
 	}
 	redirect := operation.Responses["303"]
 	for name, expected := range map[string]string{
@@ -170,12 +170,12 @@ func validateLibraryDownloadFacade(paths map[string]pathItem) {
 	} {
 		value, ok := redirect.Headers[name]
 		if !ok || !value.Required || value.Schema.Const != expected {
-			fail(fmt.Errorf("Library download facade 303 header %s must be required const %q", name, expected))
+			fail(fmt.Errorf("library download facade 303 header %s must be required const %q", name, expected))
 		}
 	}
 	location, ok := redirect.Headers["Location"]
 	if !ok || !location.Required || !location.Schema.Type.isExactly("string") || location.Schema.Format != "uri" {
-		fail(fmt.Errorf("Library download facade 303 Location must be a required URI string"))
+		fail(fmt.Errorf("library download facade 303 Location must be a required URI string"))
 	}
 }
 

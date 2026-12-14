@@ -33,10 +33,10 @@ const (
 )
 
 var (
-	ErrUnconfigured = errors.New("Food Post client is not configured")
-	ErrUnavailable  = errors.New("Food service is unavailable")
-	ErrInvalid      = errors.New("Food service returned an invalid response")
-	ErrBadRequest   = errors.New("Food Post request was rejected")
+	ErrUnconfigured = errors.New("food post client is not configured")
+	ErrUnavailable  = errors.New("food service is unavailable")
+	ErrInvalid      = errors.New("food service returned an invalid response")
+	ErrBadRequest   = errors.New("food post request was rejected")
 
 	idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,200}$`)
 )
