@@ -818,3 +818,83 @@ func TestBothHTTPModesRejectSubmissionTool(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchNormalizationPriorityAndInstructions(t *testing.T) {
+	upstream := &fakeLibrary{
+		catalogBody: `{
+			"data":{
+				"release_id":"release-norm",
+				"materials":[
+					{"id":"` + matTextbookID + `","type":"textbook","subject":"高等数学A（二）","title":"高等数学下册教材","role":"电子版教材","file_name":"textbook.pdf","file_size":52428800,"downloads":99,"download_available":true},
+					{"id":"` + matHandoutID + `","type":"handout","subject":"高等数学A（二）","title":"高等数学A（二）_复习讲义_25届考试题型","role":"复习讲义","file_name":"outline.txt","file_size":270,"downloads":0,"download_available":true},
+					{"id":"` + matExamID + `","type":"exam","subject":"高等数学A（二）","title":"高等数学A（二）_2024A卷","role":"往年真题","file_name":"2024a.pdf","file_size":204800,"downloads":5,"download_available":true}
+				],
+				"material_count":3,
+				"download_starts":104,
+				"as_of":"2026-12-03T00:00:00Z"
+			},
+			"request_id":"req_norm"
+		}`,
+	}
+	srv := newTestHarness(t, upstream)
+	session := connectMCPClient(t, srv.URL)
+
+	initRes := session.InitializeResult()
+	if initRes == nil || !strings.Contains(initRes.Instructions, "仅提供只读检索与下载链接") {
+		t.Fatalf("expected MCP server instructions, got %+v", initRes)
+	}
+
+	// Half-width parens + Arabic numeral + alias + limit=2 should still return handout & exam ahead of high-download textbook, plus matched_type_counts.
+	res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
+		Name: "search_library_materials",
+		Arguments: map[string]any{
+			"subject": "高数A(2)",
+			"limit":   2,
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("search failed: err=%v res=%+v", err, res)
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out struct {
+		TotalMatches      int              `json:"total_matches"`
+		ReturnedCount     int              `json:"returned_count"`
+		MatchedTypeCounts map[string]int64 `json:"matched_type_counts"`
+		Materials         []struct {
+			ID         string `json:"id"`
+			FileFormat string `json:"file_format"`
+		} `json:"materials"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal search output: %v", err)
+	}
+	if out.TotalMatches != 3 || out.ReturnedCount != 2 {
+		t.Fatalf("unexpected counts: %+v", out)
+	}
+	if out.MatchedTypeCounts["textbook"] != 1 || out.MatchedTypeCounts["handout"] != 1 || out.MatchedTypeCounts["exam"] != 1 {
+		t.Fatalf("unexpected matched_type_counts: %+v", out.MatchedTypeCounts)
+	}
+	if out.Materials[0].ID != matHandoutID || out.Materials[0].FileFormat != "txt" {
+		t.Fatalf("expected 0-download exam-outline handout first with file_format=txt, got %+v", out.Materials[0])
+	}
+	if out.Materials[1].ID != matExamID || out.Materials[1].FileFormat != "pdf" {
+		t.Fatalf("expected exam second with file_format=pdf, got %+v", out.Materials[1])
+	}
+	txt := resultText(res)
+	if !strings.Contains(txt, "全部匹配分布：") || !strings.Contains(txt, "TXT · 270 B") {
+		t.Fatalf("expected distribution summary and format/size in text, got: %s", txt)
+	}
+
+	// Compound query without space ("高数真题") must match exam via alias + role/type.
+	compoundRes, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
+		Name:      "search_library_materials",
+		Arguments: map[string]any{"query": "高数真题"},
+	})
+	if err != nil || compoundRes.IsError {
+		t.Fatalf("compound search failed: err=%v res=%+v", err, compoundRes)
+	}
+	compoundRaw, _ := json.Marshal(compoundRes.StructuredContent)
+	if !strings.Contains(string(compoundRaw), matExamID) || strings.Contains(string(compoundRaw), matTextbookID) {
+		t.Fatalf("unexpected compound search results: %s", string(compoundRaw))
+	}
+}
