@@ -20,10 +20,39 @@ export default function ContributorStrip({
   onOpenMySubmissions,
 }: ContributorStripProps) {
   const activeSeason = leaderboard?.season ?? null;
-  const topEntries = (
-    activeSeason ? leaderboard?.season_rankings : leaderboard?.all_time_rankings
-  )?.slice(0, 3) ?? [];
-  const heading = activeSeason ? activeSeason.name : "长期贡献榜";
+  const seasonRankings = leaderboard?.season_rankings ?? [];
+  const allTimeRankings = leaderboard?.all_time_rankings ?? [];
+  const historicalAcks = leaderboard?.historical_acknowledgements ?? [];
+
+  const hasHistoricalFallback =
+    !activeSeason &&
+    allTimeRankings.length === 0 &&
+    historicalAcks.length > 0;
+
+  const topEntries = activeSeason
+    ? seasonRankings.slice(0, 3)
+    : allTimeRankings.length > 0
+      ? allTimeRankings.slice(0, 3)
+      : [...historicalAcks]
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 3)
+          .map((ack, index) => ({
+            rank: index + 1,
+            display_name: ack.name,
+            is_anonymous: false,
+            count: ack.count,
+            last_credited_at: "",
+          }));
+
+  const historicalTotal = historicalAcks.reduce(
+    (sum, ack) => sum + ack.count,
+    0
+  );
+  const heading = activeSeason
+    ? activeSeason.name
+    : hasHistoricalFallback
+      ? `已署名贡献 · ${historicalTotal} 份资料`
+      : "长期贡献榜";
   const prizeSummary = activeSeason?.prize_summary?.trim() || "";
 
   return (
@@ -89,7 +118,7 @@ export default function ContributorStrip({
             onClick={onOpenLeaderboard}
             className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap border border-line px-2 py-1 font-mono text-xs text-ink/75 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3 md:py-1.5"
           >
-            查看榜单与规则
+            查看完整榜单
           </button>
           {isSignedIn ? (
             <button
