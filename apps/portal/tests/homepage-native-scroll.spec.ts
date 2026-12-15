@@ -45,12 +45,39 @@ async function swipeFinger(page: Page, from: number, to: number, steps = 16, ste
   await cdp.detach();
 }
 
+test("桌面靠近下一模块后轻吸附，小幅反滚可离开并能快滚跳过模块", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openHomepage(page);
+  const tops = await moduleTops(page);
+  await page.evaluate((top) => scrollTo(0, top - 85), tops[1]);
+  await expect.poll(() => readScrollY(page)).toBe(tops[1] - 85);
+  await page.mouse.move(800, 550);
+  await page.mouse.wheel(0, 30);
+  // A 55px correction must travel through the gap rather than jump to the edge.
+  await page.waitForFunction((top) => scrollY > top - 44 && scrollY < top - 7, tops[1], { polling: "raf" });
+  await page.mouse.wheel(0, -12);
+  await page.waitForTimeout(260);
+  expect(await readScrollY(page)).toBeLessThan(tops[1] - 5);
+
+  await page.evaluate((top) => scrollTo(0, top - 85), tops[1]);
+  await expect.poll(() => readScrollY(page)).toBe(tops[1] - 85);
+  await page.mouse.move(802, 550);
+  await page.mouse.wheel(0, 30);
+  await expect.poll(() => readScrollY(page)).toBe(tops[1]);
+  await page.mouse.wheel(0, -10);
+  await expect.poll(() => readScrollY(page)).toBe(tops[1] - 10);
+  await page.waitForTimeout(250);
+  expect(await readScrollY(page)).toBe(tops[1] - 10);
+  await page.mouse.wheel(0, 3100);
+  await expect.poll(() => readScrollY(page)).toBeGreaterThan(tops[3]);
+});
+
 test.describe("首页桌面端原生滚动（1440×900）", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("连续 6 次快速向下滚零吞事件，紧接着立即向上反滚立刻回退", async ({ page }) => {
     await openHomepage(page);
-    await page.mouse.move(720, 450);
+    await page.mouse.move(1400, 450);
 
     let previous = await readScrollY(page);
     expect(previous).toBe(0);
@@ -72,7 +99,7 @@ test.describe("首页桌面端原生滚动（1440×900）", () => {
     await openHomepage(page);
     const tops = await moduleTops(page);
 
-    await page.mouse.move(720, 450);
+    await page.mouse.move(1400, 450);
     await page.mouse.wheel(0, 10);
 
     await expect.poll(() => readScrollY(page)).toBeGreaterThan(0);
@@ -135,6 +162,14 @@ test.describe("首页触摸与偏好设置下的原生滚动", () => {
 
       await page.mouse.wheel(0, -80);
       await expect.poll(() => readScrollY(page)).toBeLessThan(y);
+
+      await page.evaluate((top) => scrollTo(0, top - 85), tops[1]);
+      await expect.poll(() => readScrollY(page)).toBe(tops[1] - 85);
+      await page.mouse.move(800, 550);
+      await page.mouse.wheel(0, 30);
+      await expect.poll(() => readScrollY(page)).toBe(tops[1] - 55);
+      await page.waitForTimeout(460);
+      expect(await readScrollY(page)).toBe(tops[1] - 55);
     });
   });
 });
