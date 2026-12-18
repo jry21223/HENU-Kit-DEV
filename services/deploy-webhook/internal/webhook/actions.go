@@ -58,7 +58,7 @@ func (h *Handler) handleActions(writer http.ResponseWriter, eventType, delivery 
 	}
 	if payload.Action != "completed" || payload.Run.Status != "completed" || payload.Run.Conclusion != "success" ||
 		payload.Run.Event != "push" || payload.Run.Branch != h.config.Branch ||
-		payload.Repository.FullName != h.config.Repository || payload.Run.Repository.FullName != h.config.Repository ||
+		!h.allowedRepository(payload.Repository.FullName) || payload.Run.Repository.FullName != payload.Repository.FullName ||
 		payload.Workflow.Path != releaseWorkflowPath {
 		h.logger.Info("github_actions_ignored", "delivery", delivery, "reason", "release_workflow_mismatch")
 		writeJSON(writer, http.StatusAccepted, map[string]any{"accepted": true, "ignored": "release workflow mismatch"})
