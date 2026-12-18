@@ -99,6 +99,10 @@ func TestDeployScriptAcceptsEveryAllowedRepositoryDuringTransfer(t *testing.T) {
 	if !asExitError(rejected.err, &exitError) || exitError.ExitCode() != 65 {
 		t.Fatalf("unlisted repository was not rejected: %v\n%s", rejected.err, rejected.output)
 	}
+	original := fixture.runDeployAs(t, paths.config, sha, "delivery-original", "jry21223/HENU-Kit-DEV")
+	if original.err != nil {
+		t.Fatalf("old owner was rejected: %v\n%s", original.err, original.output)
+	}
 	moved := fixture.runDeployAs(t, paths.config, sha, "delivery-moved", "example-org/HENU-Kit-DEV")
 	if moved.err != nil {
 		t.Fatalf("new owner was rejected: %v\n%s", moved.err, moved.output)
