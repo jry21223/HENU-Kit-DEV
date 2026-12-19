@@ -49,7 +49,7 @@ func (service *practiceHTTP) registerConsoleManagement(router chi.Router) {
 	const root = "/api/v1/console/workshop"
 	add := func(method, path, permission string, handler http.HandlerFunc) {
 		var next http.Handler = handler
-		if method != "GET" {
+		if method != "GET" && permission != "quizcraft.workshop.read" {
 			next = service.requireWritesEnabled(next)
 		}
 		router.Method(method, root+path, service.authenticateConsoleManagement(permission, next))
@@ -59,6 +59,7 @@ func (service *practiceHTTP) registerConsoleManagement(router chi.Router) {
 	add("POST", "/banks", "quizcraft.workshop.write", service.createWorkshopBank)
 	add("POST", "/banks/{bank_id}/versions", "quizcraft.workshop.write", service.createWorkshopVersion)
 	add("POST", "/banks/{bank_id}/imports", "quizcraft.workshop.write", service.importWorkshopVersion)
+	add("POST", "/banks/{bank_id}/precheck", "quizcraft.workshop.read", service.precheckWorkshopVersion)
 	add("GET", "/banks/{bank_id}/versions/{bank_version_id}", "quizcraft.workshop.read", service.getWorkshopVersion)
 	add("POST", "/banks/{bank_id}/versions/{bank_version_id}/validate", "quizcraft.workshop.write", service.validateWorkshopVersion)
 	add("POST", "/banks/{bank_id}/versions/{bank_version_id}/publish", "quizcraft.workshop.publish", service.publishWorkshopVersion)
@@ -114,7 +115,7 @@ func (service *practiceHTTP) authenticateConsoleManagement(permission string, ne
 		}
 		// The new Console boundary requires an explicit optimistic version. The
 		// frozen legacy Workshop import endpoint retains its omitted-version compatibility.
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/imports") {
+		if r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/imports") || strings.HasSuffix(r.URL.Path, "/precheck")) {
 			var input struct {
 				ExpectedVersion *int64 `json:"expected_version"`
 			}

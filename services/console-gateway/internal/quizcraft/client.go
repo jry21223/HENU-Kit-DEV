@@ -64,6 +64,8 @@ func Match(method, path string) (permission, bank string, ok bool) {
 	bank = id.String()
 	if len(parts) == 3 && method == "POST" {
 		switch parts[2] {
+		case "precheck":
+			return "quizcraft.workshop.read", bank, true
 		case "versions", "imports":
 			return "quizcraft.workshop.write", bank, true
 		case "rollback":

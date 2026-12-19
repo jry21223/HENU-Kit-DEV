@@ -34,6 +34,7 @@ func (h *Handler) quizcraftManagement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, 404, "NOT_FOUND", "未找到此操作")
 		return
 	}
+	readOnly := permission == "quizcraft.workshop.read"
 	if r.Method != "GET" {
 		if !sameOriginAllowed(r) {
 			writeError(w, r, 403, "ORIGIN_DENIED", "请求来源无效，请从控制台重新提交")
@@ -43,9 +44,11 @@ func (h *Handler) quizcraftManagement(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, 400, "INVALID_REQUEST", "请使用有效的题库请求内容")
 			return
 		}
-		if n := len(r.Header.Get("Idempotency-Key")); n < 16 || n > 160 {
-			writeError(w, r, 400, "INVALID_IDEMPOTENCY_KEY", "请求标识无效，请重新提交")
-			return
+		if !readOnly {
+			if n := len(r.Header.Get("Idempotency-Key")); n < 16 || n > 160 {
+				writeError(w, r, 400, "INVALID_IDEMPOTENCY_KEY", "请求标识无效，请重新提交")
+				return
+			}
 		}
 	}
 	authorizer, ok := h.platform.(quizcraftAuthorizer)

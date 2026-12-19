@@ -46,6 +46,7 @@ type ValidationError struct {
 }
 
 type ImportedQuestion struct {
+	Position          int    `json:"position"`
 	SourceQuestionID  string `json:"source_question_id"`
 	QuestionID        string `json:"question_id"`
 	QuestionVersionID string `json:"question_version_id"`
@@ -55,8 +56,12 @@ type ImportedQuestion struct {
 	AnswerSHA256      string `json:"answer_sha256"`
 }
 
+const ImportRulesVersion = "quizcraft-json-v1"
+
 type ImportReport struct {
 	Accepted        bool               `json:"accepted"`
+	Safe            bool               `json:"safe"`
+	RulesVersion    string             `json:"rules_version"`
 	BankID          string             `json:"bank_id,omitempty"`
 	BankVersionID   string             `json:"bank_version_id,omitempty"`
 	SourceSHA256    string             `json:"source_sha256"`
@@ -130,8 +135,15 @@ func (s *Service) ImportJSON(ctx context.Context, bankKey string, source []byte)
 	return s.importJSON(ctx, bankKey, source, importOptions{activate: true})
 }
 
+// PrecheckJSON applies the exact import validation without opening a transaction
+// or writing bank, question, lifecycle, audit, or publication state.
+func (s *Service) PrecheckJSON(ctx context.Context, bankKey string, source []byte, expectedBankID uuid.UUID, sourceSHA256 string) (ImportReport, error) {
+	return s.importJSON(ctx, bankKey, source, importOptions{validateOnly: true, expectedBankID: expectedBankID, sourceSHA256: sourceSHA256})
+}
+
 type importOptions struct {
 	activate       bool
+	validateOnly   bool
 	sourceSHA256   string
 	expectedBankID uuid.UUID
 	beforeCommit   func(pgx.Tx, ImportReport) error
@@ -144,6 +156,7 @@ func (s *Service) importJSON(ctx context.Context, bankKey string, source []byte,
 	}
 	report := ImportReport{
 		SourceSHA256:  sourceSHA256,
+		RulesVersion:  ImportRulesVersion,
 		TypeCounts:    map[string]int{},
 		ChapterCounts: map[string]int{},
 		Questions:     []ImportedQuestion{},
@@ -250,7 +263,7 @@ func (s *Service) importJSON(ctx context.Context, bankKey string, source []byte,
 			ContentHash: contentHash, QuestionID: questionID, VersionID: versionID,
 		})
 		report.Questions = append(report.Questions, ImportedQuestion{
-			SourceQuestionID: sourceID, QuestionID: questionID.String(),
+			Position: index + 1, SourceQuestionID: sourceID, QuestionID: questionID.String(),
 			QuestionVersionID: versionID.String(), Type: kind, ChapterID: chapterID,
 			ContentSHA256: contentHash, AnswerSHA256: answerHash,
 		})
@@ -268,6 +281,10 @@ func (s *Service) importJSON(ctx context.Context, bankKey string, source []byte,
 	report.BankVersionID = bankVersionID.String()
 	if len(report.Errors) > 0 {
 		return report, ImportValidationError{len(report.Errors)}
+	}
+	if options.validateOnly {
+		report.Safe = true
+		return report, nil
 	}
 
 	storedReport := report

@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -68,11 +69,19 @@ func TestConsoleManagementLifecycleAndSignedBoundary(t *testing.T) {
 	payload := map[string]any{"bank_key": "console-management-" + uuid.NewString(), "name": "管理边界验证"}
 	created := call("POST", "/banks", "quizcraft.workshop.write", "", "management-create", payload, 201)
 	bank := operationResourceID(t, created)
+	questions := []map[string]any{{"source_question_id": "source-5", "type": "single", "chapter_id": "ch1", "chapter": "网络基础", "content": "1+1=?", "options": []string{"1", "2"}, "answer": 1, "analysis": "1+1=2"}}
+	precheck := call("POST", "/banks/"+bank+"/precheck", "quizcraft.workshop.read", bank, "", map[string]any{"expected_version": 1, "source_sha256": strings.Repeat("a", 64), "questions": questions}, 200)
+	if !bytes.Contains(precheck, []byte(`"safe":true`)) || !bytes.Contains(precheck, []byte(`"rules_version":"quizcraft-json-v1"`)) || !bytes.Contains(precheck, []byte(`"position":1`)) {
+		t.Fatalf("precheck report = %s", precheck)
+	}
+	var precheckRows int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM quizcraft_bank_versions WHERE bank_id=$1`, bank).Scan(&precheckRows); err != nil || precheckRows != 0 {
+		t.Fatalf("precheck changed versions: %d %v", precheckRows, err)
+	}
 	replay := call("POST", "/banks", "quizcraft.workshop.write", "", "management-create", payload, 201)
 	if !bytes.Equal(created, replay) {
 		t.Fatal("idempotent create changed")
 	}
-	questions := []map[string]any{{"source_question_id": "source-5", "type": "single", "chapter_id": "ch1", "chapter": "网络基础", "content": "1+1=?", "options": []string{"1", "2"}, "answer": 1, "analysis": "1+1=2"}}
 	call("POST", "/banks/"+bank+"/imports", "quizcraft.workshop.write", bank, "management-missing-version", map[string]any{"source_sha256": strings.Repeat("a", 64), "questions": questions}, 400)
 	imported := call("POST", "/banks/"+bank+"/imports", "quizcraft.workshop.write", bank, "management-import", map[string]any{"expected_version": 1, "source_sha256": strings.Repeat("a", 64), "questions": questions}, 201)
 	var env struct {

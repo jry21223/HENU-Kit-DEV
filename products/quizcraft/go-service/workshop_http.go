@@ -378,6 +378,48 @@ func (service *practiceHTTP) createWorkshopVersion(writer http.ResponseWriter, r
 	service.importWorkshopDraft(writer, request, raw, input.ExpectedVersion, "create_bank_version", "create_version", "", input.Questions)
 }
 
+func (service *practiceHTTP) precheckWorkshopVersion(writer http.ResponseWriter, request *http.Request) {
+	bankID, err := uuid.Parse(chi.URLParam(request, "bank_id"))
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid_bank_id", "bank_id must be a UUID")
+		return
+	}
+	if _, _, ok := service.workshopActor(writer, request, "quizcraft.workshop.read", &bankID, false); !ok {
+		return
+	}
+	var input importWorkshopVersionRequest
+	if _, err := decodeBody(request, &input); err != nil || input.ExpectedVersion == nil || *input.ExpectedVersion < 0 || !sha256Pattern.MatchString(input.SourceSHA256) || len(input.Questions) == 0 {
+		writeError(writer, http.StatusBadRequest, "invalid_request", "Workshop precheck body is invalid")
+		return
+	}
+	var bankKey, name string
+	if err := service.database.QueryRow(request.Context(), `SELECT bank_key,name FROM quizcraft_banks WHERE id=$1`, bankID).Scan(&bankKey, &name); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(writer, http.StatusNotFound, "bank_not_found", "Workshop bank was not found")
+		} else {
+			writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft Workshop is temporarily unavailable")
+		}
+		return
+	}
+	documentQuestions := make([]map[string]any, 0, len(input.Questions))
+	for _, question := range input.Questions {
+		documentQuestions = append(documentQuestions, map[string]any{"id": question.SourceQuestionID, "type": question.Type, "chapter_id": question.ChapterID, "chapter": question.Chapter, "content": question.Content, "options": question.Options, "answer": question.Answer, "analysis": question.Analysis})
+	}
+	source, _ := json.Marshal(map[string]any{"meta": map[string]any{"name": name, "version": "workshop"}, "questions": documentQuestions})
+	core := &Service{}
+	report, precheckErr := core.PrecheckJSON(request.Context(), bankKey, source, bankID, input.SourceSHA256)
+	if precheckErr != nil {
+		var validationError ImportValidationError
+		if errors.As(precheckErr, &validationError) {
+			writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: report})
+			return
+		}
+		writeError(writer, http.StatusServiceUnavailable, "precheck_unavailable", "QuizCraft precheck is temporarily unavailable")
+		return
+	}
+	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: report})
+}
+
 func (service *practiceHTTP) importWorkshopVersion(writer http.ResponseWriter, request *http.Request) {
 	var input importWorkshopVersionRequest
 	raw, err := decodeBody(request, &input)

@@ -5,6 +5,11 @@
 import type { ImportedQuestionReport } from './ImportedQuestionReport';
 export type ImportReport = {
     accepted: boolean;
+    /**
+     * True only when the read-only precheck found no import-rule errors.
+     */
+    safe: boolean;
+    rules_version: string;
     bank_id?: string;
     bank_version_id?: string;
     source_sha256: string;

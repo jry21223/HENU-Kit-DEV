@@ -28,6 +28,14 @@ func (p *managementPlatform) CheckQuizcraft(_ context.Context, token, permission
 	p.permission, p.bank, p.token = permission, bank, token
 	return p.denial
 }
+func TestQuizcraftPrecheckUsesReadPermission(t *testing.T) {
+	bank := uuid.NewString()
+	permission, resource, ok := quizcraftapi.Match("POST", "/banks/"+bank+"/precheck")
+	if !ok || permission != "quizcraft.workshop.read" || resource != bank {
+		t.Fatalf("precheck route = %q %q %v", permission, resource, ok)
+	}
+}
+
 func TestQuizcraftManagementRequiresConsoleSessionPermissionAndSameOrigin(t *testing.T) {
 	calls := 0
 	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

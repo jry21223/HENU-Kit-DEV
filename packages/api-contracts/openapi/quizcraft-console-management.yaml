@@ -221,6 +221,45 @@ paths:
         '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
         '422': { description: Import rejected without content writes, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ImportReportEnvelope' } } } }
         '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/quizcraft/workshop/banks/{bank_id}/precheck:
+    post:
+      summary: Read-only JSON import precheck; never creates a draft or lifecycle record
+      tags: [Workshop]
+      operationId: consoleManagementGatewayPrecheckWorkshopBank
+      security: [{ consoleSession: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - $ref: './quizcraft.yaml#/components/parameters/BankID'
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: './quizcraft.yaml#/components/schemas/BankImportRequest' }, { type: object, required: [expected_version] }] } } } }
+      responses:
+        '200': { description: Validation report; safe is false when import-rule errors are present, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ImportReportEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/console/workshop/banks/{bank_id}/precheck:
+    parameters:
+      - { $ref: '#/components/parameters/Actor' }
+      - { $ref: '#/components/parameters/Permission' }
+      - { $ref: '#/components/parameters/BankScope' }
+      - { $ref: '#/components/parameters/Timestamp' }
+      - { $ref: '#/components/parameters/Nonce' }
+      - { $ref: '#/components/parameters/KeyID' }
+      - { $ref: '#/components/parameters/ServiceID' }
+    post:
+      summary: Read-only JSON import precheck; never creates a draft or lifecycle record
+      tags: [Workshop]
+      operationId: consoleManagementOwnerPrecheckWorkshopBank
+      security: [{ managementBasic: [], managementSignature: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: './quizcraft.yaml#/components/schemas/BankImportRequest' }, { type: object, required: [expected_version] }] } } } }
+      responses:
+        '200': { description: Validation report, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ImportReportEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
   /api/v1/quizcraft/workshop/banks/{bank_id}/versions/{bank_version_id}:
     get:
       summary: Read one immutable version with full questions for human validation
