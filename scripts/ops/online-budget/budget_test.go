@@ -6,6 +6,27 @@ import (
 	"time"
 )
 
+func TestProcessUsageIncludesDescendants(t *testing.T) {
+	rows := []processRow{
+		{pid: 10, ppid: 1, rssMiB: 10, cpu: time.Second},
+		{pid: 20, ppid: 10, rssMiB: 20, cpu: 2 * time.Second},
+		{pid: 30, ppid: 20, rssMiB: 30, cpu: 3 * time.Second},
+		{pid: 40, ppid: 1, rssMiB: 40, cpu: 4 * time.Second},
+	}
+	got := aggregateProcessRows(rows, []int{10})
+	if got.rssMiB != 60 || got.cpuSeconds != 6 {
+		t.Fatalf("descendant usage = %+v", got)
+	}
+}
+
+func TestParseCPUTime(t *testing.T) {
+	got, err := parseCPUTime("1-02:03:04.50")
+	want := time.Duration(1*24*60*60+2*60*60+3*60+4)*time.Second + 500*time.Millisecond
+	if err != nil || got != want {
+		t.Fatalf("parsed CPU time = %v, want %v, err %v", got, want, err)
+	}
+}
+
 func TestLatencyIncludesFailures(t *testing.T) {
 	var s samples
 	for i := 1; i <= 19; i++ {

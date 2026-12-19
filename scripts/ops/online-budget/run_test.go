@@ -107,10 +107,110 @@ func freeMiB(dir string) int {
 	return int(uint64(fs.Bavail) * uint64(fs.Bsize) >> 20)
 }
 
-func usage(t *testing.T) syscall.Rusage {
+type processRow struct {
+	pid, ppid int
+	rssMiB    float64
+	cpu       time.Duration
+}
+
+type processUsage struct {
+	rssMiB, cpuSeconds float64
+}
+
+func parentUsage(t *testing.T) syscall.Rusage {
 	var r syscall.Rusage
 	must(t, syscall.Getrusage(syscall.RUSAGE_SELF, &r))
 	return r
+}
+
+func parseCPUTime(value string) (time.Duration, error) {
+	var days int
+	if parts := strings.SplitN(value, "-", 2); len(parts) == 2 {
+		var err error
+		days, err = strconv.Atoi(parts[0])
+		if err != nil {
+			return 0, err
+		}
+		value = parts[1]
+	}
+	parts := strings.Split(value, ":")
+	if len(parts) != 2 && len(parts) != 3 {
+		return 0, fmt.Errorf("invalid process CPU time %q", value)
+	}
+	seconds := 0.0
+	for _, part := range parts {
+		n, err := strconv.ParseFloat(part, 64)
+		if err != nil {
+			return 0, err
+		}
+		seconds = seconds*60 + n
+	}
+	seconds += float64(days * 24 * 60 * 60)
+	return time.Duration(seconds * float64(time.Second)), nil
+}
+
+func aggregateProcessRows(rows []processRow, roots []int) processUsage {
+	children := make(map[int][]int)
+	for _, row := range rows {
+		children[row.ppid] = append(children[row.ppid], row.pid)
+	}
+	seen := make(map[int]bool, len(roots))
+	queue := append([]int(nil), roots...)
+	var total processUsage
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		for _, row := range rows {
+			if row.pid == pid {
+				total.rssMiB += row.rssMiB
+				total.cpuSeconds += row.cpu.Seconds()
+				break
+			}
+		}
+		queue = append(queue, children[pid]...)
+	}
+	return total
+}
+
+func (l *lab) processUsage(t *testing.T) processUsage {
+	out, err := exec.Command("ps", "-axo", "pid=,ppid=,rss=,time=").Output()
+	must(t, err)
+	rows := make([]processRow, 0)
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		ppid, err := strconv.Atoi(fields[1])
+		if err != nil {
+			continue
+		}
+		rss, err := strconv.ParseFloat(fields[2], 64)
+		if err != nil {
+			continue
+		}
+		cpu, err := parseCPUTime(fields[3])
+		if err != nil {
+			continue
+		}
+		rows = append(rows, processRow{pid: pid, ppid: ppid, rssMiB: rss / 1024, cpu: cpu})
+	}
+	roots := []int{os.Getpid()}
+	for _, child := range l.children {
+		if child.Process.Signal(syscall.Signal(0)) != nil {
+			t.Fatal("child unavailable, restart status unknown")
+		}
+		roots = append(roots, child.Process.Pid)
+	}
+	return aggregateProcessRows(rows, roots)
 }
 
 func (l *lab) resources(t *testing.T, w *window) {
@@ -118,16 +218,8 @@ func (l *lab) resources(t *testing.T, w *window) {
 	if w.MinFreeMiB < 4096 {
 		t.Fatal("disk guard stopped measurement")
 	}
-	out, err := exec.Command("ps", "-p", strconv.Itoa(os.Getpid()), "-o", "rss=").Output()
-	must(t, err)
-	rss, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	must(t, err)
-	w.RSSMiB = max(w.RSSMiB, float64(rss)/1024)
-	for _, child := range l.children {
-		if child.Process.Signal(syscall.Signal(0)) != nil {
-			t.Fatal("child unavailable, restart status unknown")
-		}
-	}
+	usage := l.processUsage(t)
+	w.RSSMiB = max(w.RSSMiB, usage.rssMiB)
 }
 
 func runBatches(ctx context.Context, b *batch, start time.Time, seq int) (transfer, error) {
@@ -161,7 +253,8 @@ func (l *lab) observe(t *testing.T, name string, p probe, b *batch, seq int) win
 		t.Fatalf("cold %s failed", name)
 	}
 	w := window{Name: name, Loaded: b != nil, ColdMS: ms(cold), MinFreeMiB: freeMiB(l.dir)}
-	before := usage(t)
+	before := l.processUsage(t)
+	beforeIO := parentUsage(t)
 	read, written := l.wire.read.Load(), l.wire.written.Load()
 	start := time.Now()
 	type outcome struct {
@@ -196,14 +289,15 @@ func (l *lab) observe(t *testing.T, name string, p probe, b *batch, seq int) win
 		w.IO = result.io
 	}
 	elapsed := time.Since(start)
-	after := usage(t)
+	after := l.processUsage(t)
+	afterIO := parentUsage(t)
 	w.ElapsedMS = ms(elapsed)
 	w.Latency = s.result()
 	w.WireRead = l.wire.read.Load() - read
 	w.WireWritten = l.wire.written.Load() - written
-	w.CPUPercent = 100 * float64(after.Utime.Nano()+after.Stime.Nano()-before.Utime.Nano()-before.Stime.Nano()) / float64(elapsed)
-	w.InBlocks = int64(after.Inblock - before.Inblock)
-	w.OutBlocks = int64(after.Oublock - before.Oublock)
+	w.CPUPercent = 100 * (after.cpuSeconds - before.cpuSeconds) / elapsed.Seconds()
+	w.InBlocks = int64(afterIO.Inblock - beforeIO.Inblock)
+	w.OutBlocks = int64(afterIO.Oublock - beforeIO.Oublock)
 	d, ok, _ := attempt(ctx, p)
 	if !ok {
 		t.Fatalf("%s recovery unknown", name)
