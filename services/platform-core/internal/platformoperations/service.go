@@ -27,6 +27,7 @@ import (
 const (
 	membershipAccountPageSize  = 20
 	platformOperationsPageSize = 20
+	heartbeatFreshness         = 30 * time.Second
 )
 
 type Service struct {
@@ -100,6 +101,24 @@ type Node struct {
 	SourceAt        *time.Time      `json:"source_at,omitempty"`
 	DesiredState    string          `json:"desired_state"`
 	Processes       []WorkerProcess `json:"processes"`
+}
+
+type HeartbeatInput struct {
+	NodeID    string
+	Name      string
+	Version   string
+	Source    string
+	SourceAt  time.Time
+	Processes []HeartbeatProcess
+}
+
+type HeartbeatProcess struct {
+	ID         string
+	Name       string
+	Capability string
+	Version    string
+	SlotsUsed  int
+	SlotsTotal int
 }
 
 type Snapshot struct {
@@ -322,6 +341,149 @@ func New(queries *store.Queries, database *pgxpool.Pool, redisClient *redis.Clie
 	return &Service{queries: queries, database: database, redis: redisClient, verificationKey: append([]byte(nil), verificationKey...), allowedDomains: domains, emailCodec: emailCodec}
 }
 
+func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) error {
+	nodeID, err := uuid.Parse(input.NodeID)
+	if err != nil || strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Version) == "" || strings.TrimSpace(input.Source) == "" || len(input.Processes) > 20 {
+		return ErrInvalid
+	}
+	if input.SourceAt.IsZero() || input.SourceAt.After(time.Now().UTC().Add(time.Minute)) || input.SourceAt.Before(time.Now().UTC().Add(-heartbeatFreshness*2)) {
+		return ErrInvalid
+	}
+	seen := make(map[uuid.UUID]struct{}, len(input.Processes))
+	for _, process := range input.Processes {
+		processID, parseErr := uuid.Parse(process.ID)
+		if parseErr != nil || strings.TrimSpace(process.Name) == "" || strings.TrimSpace(process.Capability) == "" || strings.TrimSpace(process.Version) == "" || process.SlotsUsed < 0 || process.SlotsTotal < 0 || process.SlotsUsed > process.SlotsTotal {
+			return ErrInvalid
+		}
+		if _, exists := seen[processID]; exists {
+			return ErrInvalid
+		}
+		seen[processID] = struct{}{}
+	}
+	if s.database == nil {
+		return ErrDependency
+	}
+	now := time.Now().UTC()
+	tx, err := s.database.Begin(ctx)
+	if err != nil {
+		return ErrDependency
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO platform_nodes (id, name, version, source, desired_state, last_heartbeat_at, source_at, updated_at)
+		VALUES ($1, $2, $3, $4, 'running', $5, $6, $5)
+		ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version,
+		  source = EXCLUDED.source, last_heartbeat_at = EXCLUDED.last_heartbeat_at,
+		  source_at = EXCLUDED.source_at, updated_at = EXCLUDED.updated_at`, nodeID, input.Name, input.Version, input.Source, now, input.SourceAt.UTC())
+	if err != nil {
+		return ErrDependency
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM platform_node_processes WHERE node_id = $1`, nodeID); err != nil {
+		return ErrDependency
+	}
+	for _, process := range input.Processes {
+		processID, _ := uuid.Parse(process.ID)
+		if _, err = tx.Exec(ctx, `
+			INSERT INTO platform_node_processes (id, node_id, name, status, capability, version, slots_used, slots_total, last_heartbeat_at, source_at)
+			VALUES ($1, $2, $3, 'online', $4, $5, $6, $7, $8, $9)`, processID, nodeID, process.Name, process.Capability, process.Version, process.SlotsUsed, process.SlotsTotal, now, input.SourceAt.UTC()); err != nil {
+			return ErrDependency
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ErrDependency
+	}
+	return nil
+}
+
+func (s *Service) RevokeNode(ctx context.Context, nodeID string) error {
+	parsed, err := uuid.Parse(nodeID)
+	if err != nil || s.database == nil {
+		return ErrInvalid
+	}
+	result, err := s.database.Exec(ctx, "UPDATE platform_nodes SET desired_state = 'revoked', updated_at = now() WHERE id = $1", parsed)
+	if err != nil {
+		return ErrDependency
+	}
+	if result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func nodeStatus(desired string, processes []WorkerProcess, now, heartbeatAt time.Time) string {
+	if desired == "revoked" {
+		return "unknown"
+	}
+	if heartbeatAt.Before(now.Add(-heartbeatFreshness)) {
+		return "process_disconnected"
+	}
+	if len(processes) == 0 {
+		return "process_disconnected"
+	}
+	for _, process := range processes {
+		if process.DesiredState != "revoked" && process.LastHeartbeatAt != nil && process.LastHeartbeatAt.Before(now.Add(-heartbeatFreshness)) {
+			return "process_disconnected"
+		}
+	}
+	for _, process := range processes {
+		if process.DesiredState != "revoked" && process.SlotsUsed < process.SlotsTotal {
+			return "online"
+		}
+	}
+	return "no_capacity"
+}
+
+func (s *Service) listNodes(ctx context.Context, snapshotAt time.Time) ([]Node, error) {
+	if s.database == nil {
+		return nil, ErrDependency
+	}
+	rows, err := s.database.Query(ctx, `
+		SELECT n.id, n.name, n.version, n.source, n.desired_state, n.last_heartbeat_at, n.source_at,
+			p.id, p.name, p.status, p.capability, p.version, p.slots_used, p.slots_total,
+			p.last_heartbeat_at, p.source_at, p.desired_state
+		FROM platform_nodes n LEFT JOIN platform_node_processes p ON p.node_id = n.id
+		WHERE n.created_at <= $1 ORDER BY n.id, p.id`, snapshotAt)
+	if err != nil {
+		return nil, ErrDependency
+	}
+	defer rows.Close()
+	byID := make(map[string]int)
+	result := make([]Node, 0)
+	now := time.Now().UTC()
+	for rows.Next() {
+		var nodeID, name, version, source, desired string
+		var heartbeatAt, sourceAt time.Time
+		var processID, processName, processStatus, capability, processVersion, processDesired *string
+		var slotsUsed, slotsTotal *int
+		var processHeartbeat, processSourceAt *time.Time
+		if err := rows.Scan(&nodeID, &name, &version, &source, &desired, &heartbeatAt, &sourceAt, &processID, &processName, &processStatus, &capability, &processVersion, &slotsUsed, &slotsTotal, &processHeartbeat, &processSourceAt, &processDesired); err != nil {
+			return nil, ErrDependency
+		}
+		index, exists := byID[nodeID]
+		if !exists {
+			index = len(result)
+			byID[nodeID] = index
+			result = append(result, Node{ID: nodeID, Name: name, Version: version, Source: source, DesiredState: desired, LastHeartbeatAt: &heartbeatAt, SourceAt: &sourceAt, Processes: []WorkerProcess{}})
+		}
+		if processID != nil {
+			result[index].Processes = append(result[index].Processes, WorkerProcess{ID: *processID, Name: *processName, Status: *processStatus, Capability: *capability, Version: *processVersion, SlotsUsed: *slotsUsed, SlotsTotal: *slotsTotal, LastHeartbeatAt: processHeartbeat, SourceAt: processSourceAt, DesiredState: *processDesired})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, ErrDependency
+	}
+	for index := range result {
+		result[index].Status = nodeStatus(result[index].DesiredState, result[index].Processes, now, *result[index].LastHeartbeatAt)
+		for processIndex := range result[index].Processes {
+			process := &result[index].Processes[processIndex]
+			if process.DesiredState == "revoked" || process.LastHeartbeatAt == nil || process.LastHeartbeatAt.Before(now.Add(-heartbeatFreshness)) {
+				process.Status = "disconnected"
+			}
+		}
+	}
+	return result, nil
+}
+
 func (s *Service) Snapshot(ctx context.Context, serviceID, actorUserID string, pages PageRequest) (Snapshot, error) {
 	if !pages.Valid() {
 		return Snapshot{}, ErrInvalid
@@ -416,6 +578,10 @@ func (s *Service) Snapshot(ctx context.Context, serviceID, actorUserID string, p
 	if err != nil {
 		return Snapshot{}, err
 	}
+	nodes, err := s.listNodes(ctx, snapshotAt)
+	if err != nil {
+		return Snapshot{}, err
+	}
 	redisStatus := "ready"
 	if err := s.redis.Ping(ctx).Err(); err != nil {
 		redisStatus = "unavailable"
@@ -423,7 +589,7 @@ func (s *Service) Snapshot(ctx context.Context, serviceID, actorUserID string, p
 
 	result := Snapshot{
 		Accounts: make([]Account, 0, len(accountRows)), Sessions: make([]Session, 0, len(sessionRows)),
-		InboxItems: make([]InboxItem, 0, len(inboxRows)), Nodes: []Node{}, Audit: make([]AuditEvent, 0, len(auditRows)),
+		InboxItems: make([]InboxItem, 0, len(inboxRows)), Nodes: nodes, Audit: make([]AuditEvent, 0, len(auditRows)),
 		Mail: MailStatus{Pending: mail.Pending, Processing: mail.Processing, RetryDue: mail.RetryDue, Accepted: mail.Accepted, Delivered: mail.Delivered, Failed: mail.Failed, DeadLetters: mail.DeadLetters},
 		Pagination: Pagination{
 			Accounts: accountState, Sessions: sessionState, InboxItems: inboxState, Audit: auditState,

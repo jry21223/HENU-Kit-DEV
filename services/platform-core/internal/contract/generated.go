@@ -21,6 +21,8 @@ const (
 	UpdateOperationsInboxRoute                = "/api/v1/operations-inbox/items/{item_id}/updates"
 	OperationsInboxOperationStatusRoute       = "/api/v1/operations-inbox/operations/{operation}"
 	PlatformOperationsRoute                   = "/api/v1/platform-operations"
+	PlatformNodeHeartbeatRoute                = "/api/v1/platform-nodes/heartbeats"
+	PlatformNodeRevokeRoute                   = "/api/v1/platform-nodes/{node_id}/revocations"
 	RevokePlatformOperationSessionRoute       = "/api/v1/platform-operations/sessions/{session_id}/revocations"
 	UpdatePlatformOperationAccessRoute        = "/api/v1/platform-operations/users/{user_id}/access-updates"
 	PlatformOperationStatusRoute              = "/api/v1/platform-operations/operations/{operation}"
