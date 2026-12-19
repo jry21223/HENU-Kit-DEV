@@ -37,6 +37,20 @@ OSS publish 和 Library activation。C0 仍按 authenticated SHA 独立拉取并
 `.audit` 只保留 locator 与 release/receipt 的相关性。因此 runner 空闲时
 `/var/lib/henukit-materials-webhook/candidates` 应为空。
 
+### 资料准备对照（仅证据，不发布）
+
+审核员可以把获准节点产生的 `remote-prepared` evidence 与云端原流程产生的
+`cloud-original` evidence 交给 `scripts/ops/compare-henukit-materials.mjs`。两份证据都必须
+绑定同一 repository、完整 `refs/heads/...`、精确 SHA 和 manifest SHA-256，并记录各自独立拉取
+的网络字节与临时磁盘字节；清单逐项核对路径、字节、SHA-256、资料类型、隐私级别和教材许可。
+ref 漂移、漏项、多项、异常/重复路径、相同内容换路径或摘要变化都会拒绝或列入差异清单。
+
+比较器只读取 JSON 证据并输出 `materials-preparation-comparison`，明确记录云端仍需独立重拉
+和复核，且 `formal_publish_requested`、`activation_requested` 均为 `false`。它不接收候选目录，
+不读产品数据库或发布锁，也不调用 seal、OSS publish、activate；因此云端独立校验、正式发布
+和既有 previous-receipt rollback 边界保持不变。对照结果不是发布凭证，必须由现有云端 prepare →
+seal → complete OSS publish → activate 流程重新核验。
+
 ## 启用前
 
 1. 只使用 `docs/operations/henukit-artifact-deployment.md` 的正式流程部署签名 runtime；生产侧
