@@ -32,6 +32,10 @@ func main() {
 			err = errors.New("isolated database unavailable; verify the probe database and retry")
 		case errors.Is(err, probe.ErrMessageBusUnavailable):
 			err = errors.New("JetStream unavailable; verify the local message service and retry")
+		case errors.Is(err, probe.ErrLeaseHeld):
+			err = errors.New("probe lease held by another worker; wait for expiry before retrying")
+		case errors.Is(err, probe.ErrStaleClaim):
+			err = errors.New("probe claim expired or was superseded; retry the delivery")
 		case err != errDisabled && err != errUsage && err != errEmpty && err != probe.ErrPullTimeout:
 			err = errors.New("probe operation failed; check the isolated database, broker and task status before retrying")
 		}
@@ -114,5 +118,9 @@ func run(ctx context.Context, args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return probe.Consume(ctx, db, key.Namespace, op, msg)
+	worker := os.Getenv("PLATFORM_PROBE_WORKER")
+	if worker == "" {
+		worker = "probe-worker"
+	}
+	return probe.ConsumeAs(ctx, db, key.Namespace, op, worker, msg)
 }
