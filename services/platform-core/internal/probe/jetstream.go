@@ -105,7 +105,7 @@ func publish(ctx context.Context, db *pgx.Conn, js jetstream.JetStream, space, k
 		if err != nil {
 			return err
 		}
-		if _, err = js.CreateStream(ctx, cfg); err != nil {
+		if _, err = js.CreateOrUpdateStream(ctx, cfg); err != nil {
 			return errors.Join(ErrMessageBusUnavailable, err)
 		}
 		body, err := payload(e)

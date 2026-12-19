@@ -100,6 +100,9 @@ func TestOutboxWaitsForPubAckAcrossOutageAndRestart(t *testing.T) {
 	if pending.TaskSequence != 0 || pending.MessageID != initial.MessageID {
 		t.Fatal("lost ack marked sent")
 	}
+	if _, err := lost.JetStream.Stream(ctx, lost.ack.Stream); err != nil {
+		t.Fatalf("initial stream was not retained for retry: %v", err)
+	}
 	seq, err := probe.Publish(ctx, db, lost.JetStream, key.Namespace)
 	check(t, err)
 	if seq != 1 || uint64(seq) != lost.ack.Sequence {
