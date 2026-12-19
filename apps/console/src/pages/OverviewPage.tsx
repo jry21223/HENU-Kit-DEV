@@ -390,6 +390,62 @@ export function OverviewPage() {
         />
       )}
 
+      <Card
+        title="运行监测与受影响入口"
+        extra={
+          canPlatform ? (
+            <Button size="small" onClick={() => navigate("/operations")}>
+              平台运营
+            </Button>
+          ) : undefined
+        }
+        style={{ marginBottom: 24 }}
+        data-overview-monitoring
+        data-state={overviewState}
+      >
+        {overviewState === "loading" ? (
+          <Typography.Text type="secondary">正在读取 Portal Summary 与平台监测结果…</Typography.Text>
+        ) : overviewState !== "ready" || !overview ? (
+          <Typography.Text type="secondary">监测摘要暂不可用；可直接进入已授权入口核对实时状态。</Typography.Text>
+        ) : (
+          <Space orientation="vertical" size={16} style={{ width: "100%" }}>
+            {[portalSummary, summaries.find((item) => item.id === "platform")]
+              .filter((item): item is ModuleSummary => item !== undefined)
+              .map((item) => (
+                <div key={item.id} data-monitoring-source={item.id}>
+                  <Space wrap style={{ marginBottom: 8 }}>
+                    <Typography.Text strong>{item.name}</Typography.Text>
+                    <Tag color={diagnosticTagColor(item.status)}>{diagnosticLabel(item)}</Tag>
+                    {item.asOf && (
+                      <Typography.Text type="secondary">采样于 {localDateTime(item.asOf)}</Typography.Text>
+                    )}
+                  </Space>
+                  <Typography.Text type="secondary" style={{ display: "block", marginBottom: 8 }}>
+                    {item.statusMessage}
+                  </Typography.Text>
+                  {item.metrics.length > 0 ? (
+                    <Descriptions bordered size="small" column={{ xs: 1, sm: 2, lg: 4 }}>
+                      {item.metrics.map((metric) => (
+                        <Descriptions.Item key={`${item.id}-${metric.label}`} label={metric.label}>
+                          <strong>{metric.value}</strong>
+                          {metric.hint ? (
+                            <Typography.Text type="secondary"> · {metric.hint}</Typography.Text>
+                          ) : null}
+                        </Descriptions.Item>
+                      ))}
+                    </Descriptions>
+                  ) : (
+                    <Typography.Text type="secondary">该来源未返回可展示的监测指标。</Typography.Text>
+                  )}
+                </div>
+              ))}
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              以上数据由已授权的 Console Gateway 聚合，采样时间和来源摘要保持原样；探测异常会在对应指标中标明受影响入口。
+            </Typography.Text>
+          </Space>
+        )}
+      </Card>
+
       {/* 核心待办区 */}
       <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
         <Col xs={24} md={8}>
