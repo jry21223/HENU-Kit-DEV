@@ -241,6 +241,50 @@ type PlatformOperationsIdempotency struct {
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
+type ProbeEnvelope struct {
+	Space             pgtype.UUID        `json:"space"`
+	MessageID         pgtype.UUID        `json:"message_id"`
+	TaskID            pgtype.UUID        `json:"task_id"`
+	Kind              string             `json:"kind"`
+	ObjectRef         int32              `json:"object_ref"`
+	InputVersion      int32              `json:"input_version"`
+	ProcessingVersion int32              `json:"processing_version"`
+	SchemaVersion     int32              `json:"schema_version"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	RouteGeneration   int32              `json:"route_generation"`
+}
+
+type ProbeEventInbox struct {
+	TaskID     pgtype.UUID        `json:"task_id"`
+	Subscriber string             `json:"subscriber"`
+	ReceivedAt pgtype.Timestamptz `json:"received_at"`
+}
+
+type ProbeOutbox struct {
+	MessageID       pgtype.UUID        `json:"message_id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	Kind            string             `json:"kind"`
+	SchemaVersion   int32              `json:"schema_version"`
+	RouteGeneration int32              `json:"route_generation"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	StreamSequence  pgtype.Int8        `json:"stream_sequence"`
+}
+
+type ProbeReceipt struct {
+	TaskID      pgtype.UUID        `json:"task_id"`
+	ReceiptID   pgtype.UUID        `json:"receipt_id"`
+	CompletedAt pgtype.Timestamptz `json:"completed_at"`
+}
+
+type ProbeTask struct {
+	ID                pgtype.UUID `json:"id"`
+	Namespace         pgtype.UUID `json:"namespace"`
+	ObjectRef         int32       `json:"object_ref"`
+	InputVersion      int32       `json:"input_version"`
+	ProcessingVersion int32       `json:"processing_version"`
+	RouteGeneration   int32       `json:"route_generation"`
+}
+
 type QqBinding struct {
 	AppID     string             `json:"app_id"`
 	Subject   string             `json:"subject"`
