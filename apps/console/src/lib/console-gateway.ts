@@ -826,6 +826,33 @@ export interface PlatformOperationsSession {
   user_id: string;
 }
 
+export type PlatformNodeStatus = "online" | "process_disconnected" | "no_capacity" | "unknown";
+
+export interface PlatformWorkerProcess {
+  id: string;
+  name: string;
+  status: "online" | "disconnected" | "unknown";
+  capability: string;
+  version: string;
+  slots_used: number;
+  slots_total: number;
+  last_heartbeat_at?: string;
+  source_at?: string;
+  desired_state: "running" | "paused" | "revoked" | "unknown";
+}
+
+export interface PlatformNode {
+  id: string;
+  name: string;
+  status: PlatformNodeStatus;
+  version: string;
+  source: string;
+  last_heartbeat_at?: string;
+  source_at?: string;
+  desired_state: "running" | "paused" | "revoked" | "unknown";
+  processes: Array<PlatformWorkerProcess>;
+}
+
 export interface PlatformOperationsSnapshot {
   access_context: ConsoleAccessContext;
   accounts: Array<PlatformOperationsAccount>;
@@ -834,6 +861,7 @@ export interface PlatformOperationsSnapshot {
   generated_at: string;
   inbox_items: Array<PlatformOperationsInboxItem>;
   mail: PlatformOperationsMailStatus;
+  nodes?: Array<PlatformNode>;
   pagination: PlatformOperationsPagination;
   sessions: Array<PlatformOperationsSession>;
 }
@@ -1352,8 +1380,16 @@ function isPlatformOperationsSession(value: unknown): value is PlatformOperation
   return isRecord(value) && (!("client_id" in value) || typeof value["client_id"] === "string") && (!("display_name" in value) || typeof value["display_name"] === "string" && Array.from(value["display_name"]).length <= 80) && "email" in value && typeof value["email"] === "string" && Array.from(value["email"]).length <= 320 && "expires_at" in value && isDateTime(value["expires_at"]) && "id" in value && isUUID(value["id"]) && "kind" in value && typeof value["kind"] === "string" && ["core","client_exchange"].includes(value["kind"]) && "last_seen_at" in value && isDateTime(value["last_seen_at"]) && (!("revoked_at" in value) || isDateTime(value["revoked_at"])) && "user_id" in value && isUUID(value["user_id"]) && Object.keys(value).every((key) => ["client_id","display_name","email","expires_at","id","kind","last_seen_at","revoked_at","user_id"].includes(key));
 }
 
+function isPlatformWorkerProcess(value: unknown): value is PlatformWorkerProcess {
+  return isRecord(value) && typeof value["id"] === "string" && typeof value["name"] === "string" && typeof value["status"] === "string" && ["online", "disconnected", "unknown"].includes(value["status"] as string) && typeof value["capability"] === "string" && typeof value["version"] === "string" && typeof value["slots_used"] === "number" && Number.isSafeInteger(value["slots_used"]) && typeof value["slots_total"] === "number" && Number.isSafeInteger(value["slots_total"]) && (!(("last_heartbeat_at" in value) && typeof value["last_heartbeat_at"] !== "string")) && (!(("source_at" in value) && typeof value["source_at"] !== "string")) && typeof value["desired_state"] === "string" && ["running", "paused", "revoked", "unknown"].includes(value["desired_state"] as string);
+}
+
+function isPlatformNode(value: unknown): value is PlatformNode {
+  return isRecord(value) && typeof value["id"] === "string" && typeof value["name"] === "string" && typeof value["status"] === "string" && ["online", "process_disconnected", "no_capacity", "unknown"].includes(value["status"] as string) && typeof value["version"] === "string" && typeof value["source"] === "string" && (!(("last_heartbeat_at" in value) && typeof value["last_heartbeat_at"] !== "string")) && (!(("source_at" in value) && typeof value["source_at"] !== "string")) && typeof value["desired_state"] === "string" && ["running", "paused", "revoked", "unknown"].includes(value["desired_state"] as string) && Array.isArray(value["processes"]) && value["processes"].every((item) => isPlatformWorkerProcess(item));
+}
+
 function isPlatformOperationsSnapshot(value: unknown): value is PlatformOperationsSnapshot {
-  return isRecord(value) && "access_context" in value && isConsoleAccessContext(value["access_context"]) && "accounts" in value && Array.isArray(value["accounts"]) && value["accounts"].length <= 20 && value["accounts"].every((item) => isPlatformOperationsAccount(item)) && "audit" in value && Array.isArray(value["audit"]) && value["audit"].length <= 20 && value["audit"].every((item) => isPlatformOperationsAuditEvent(item)) && "dependencies" in value && isPlatformOperationsDependencies(value["dependencies"]) && "generated_at" in value && isDateTime(value["generated_at"]) && "inbox_items" in value && Array.isArray(value["inbox_items"]) && value["inbox_items"].length <= 20 && value["inbox_items"].every((item) => isPlatformOperationsInboxItem(item)) && "mail" in value && isPlatformOperationsMailStatus(value["mail"]) && "pagination" in value && isPlatformOperationsPagination(value["pagination"]) && "sessions" in value && Array.isArray(value["sessions"]) && value["sessions"].length <= 20 && value["sessions"].every((item) => isPlatformOperationsSession(item)) && Object.keys(value).every((key) => ["access_context","accounts","audit","dependencies","generated_at","inbox_items","mail","pagination","sessions"].includes(key));
+  return isRecord(value) && "access_context" in value && isConsoleAccessContext(value["access_context"]) && "accounts" in value && Array.isArray(value["accounts"]) && value["accounts"].length <= 20 && value["accounts"].every((item) => isPlatformOperationsAccount(item)) && "audit" in value && Array.isArray(value["audit"]) && value["audit"].length <= 20 && value["audit"].every((item) => isPlatformOperationsAuditEvent(item)) && "dependencies" in value && isPlatformOperationsDependencies(value["dependencies"]) && "generated_at" in value && isDateTime(value["generated_at"]) && "inbox_items" in value && Array.isArray(value["inbox_items"]) && value["inbox_items"].length <= 20 && value["inbox_items"].every((item) => isPlatformOperationsInboxItem(item)) && "mail" in value && isPlatformOperationsMailStatus(value["mail"]) && "pagination" in value && isPlatformOperationsPagination(value["pagination"]) && "sessions" in value && Array.isArray(value["sessions"]) && value["sessions"].length <= 20 && value["sessions"].every((item) => isPlatformOperationsSession(item)) && (!(("nodes" in value) && (!Array.isArray(value["nodes"]) || value["nodes"].length > 20 || !value["nodes"].every((item) => isPlatformNode(item))))) && Object.keys(value).every((key) => ["access_context","accounts","audit","dependencies","generated_at","inbox_items","mail","nodes","pagination","sessions"].includes(key));
 }
 
 function isPlatformScope(value: unknown): value is PlatformScope {

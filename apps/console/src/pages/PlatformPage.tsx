@@ -165,6 +165,27 @@ function healthTag(value: string) {
   return <Tag>未知</Tag>;
 }
 
+export function platformNodeStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    online: "节点在线",
+    process_disconnected: "进程失联",
+    no_capacity: "没有可用槽位",
+    unknown: "状态未知",
+  };
+  return labels[status] ?? labels.unknown;
+}
+
+function nodeStatusTag(status: string) {
+  const labels: Record<string, { label: string; color: string }> = {
+    online: { label: "节点在线", color: "success" },
+    process_disconnected: { label: "进程失联", color: "warning" },
+    no_capacity: { label: "没有可用槽位", color: "error" },
+    unknown: { label: "状态未知", color: "default" },
+  };
+  const info = labels[status] ?? { label: platformNodeStatusLabel(status), color: "default" };
+  return <Tag color={info.color}>{info.label}</Tag>;
+}
+
 function grantText(grant: PlatformAccessGrantInput): string {
   const scope =
     grant.scope.kind === "platform"
@@ -678,6 +699,46 @@ export function PlatformPage() {
     }
   };
 
+  const nodeColumns: ColumnsType<NonNullable<PlatformOperationsSnapshot["nodes"]>[number]> = [
+    {
+      title: "节点",
+      key: "node",
+      render: (_, node) => (
+        <div>
+          <Typography.Text strong>{node.name}</Typography.Text>
+          <div style={{ fontSize: 12, color: "#64748b" }}>{node.id} · {node.source}</div>
+        </div>
+      ),
+    },
+    { title: "实际状态", dataIndex: "status", width: 140, render: nodeStatusTag },
+    {
+      title: "版本与心跳",
+      key: "heartbeat",
+      render: (_, node) => (
+        <div>
+          <div>{node.version}</div>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {node.last_heartbeat_at ? `最后心跳 ${localDateTime(node.last_heartbeat_at)}` : "最后心跳未知"}
+          </Typography.Text>
+        </div>
+      ),
+    },
+    {
+      title: "进程 / 能力 / 槽位",
+      key: "processes",
+      render: (_, node) => (
+        <Space orientation="vertical" size={2}>
+          {node.processes.length === 0 ? <Typography.Text type="secondary">未接入进程</Typography.Text> : node.processes.map((process) => (
+            <Typography.Text key={process.id}>
+              {process.name} · {process.capability} · {process.slots_used}/{process.slots_total} 槽位 {process.status === "online" ? "在线" : "失联"}
+            </Typography.Text>
+          ))}
+        </Space>
+      ),
+    },
+    { title: "期望状态", dataIndex: "desired_state", width: 110, render: (value: string) => value === "running" ? "运行" : value === "paused" ? "暂停接单" : value === "revoked" ? "已撤权" : "未知" },
+  ];
+
   const auditColumns: ColumnsType<PlatformOperationsAuditEvent> = [
     {
       title: "时间",
@@ -776,6 +837,28 @@ export function PlatformPage() {
             activeKey={activeTab}
             onChange={setActiveTab}
             items={[
+              {
+                key: "nodes",
+                label: `节点与进程 (${operations.nodes?.length ?? 0})`,
+                children: (
+                  <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+                    <Alert
+                      type="info"
+                      showIcon
+                      message="状态来自受控节点接口"
+                      description="节点在线不代表进程可接单；请分别核对进程心跳、版本、能力、槽位和期望状态。未接入与确认没有可用槽位不会沿用过期健康值。"
+                    />
+                    <Table
+                      rowKey="id"
+                      columns={nodeColumns}
+                      dataSource={operations.nodes ?? []}
+                      scroll={{ x: "max-content" }}
+                      pagination={false}
+                      locale={{ emptyText: "没有已接入节点，或当前账户无权读取节点状态" }}
+                    />
+                  </Space>
+                ),
+              },
               {
                 key: "accounts",
                 label: `用户与权限 (${operations.accounts.length})`,

@@ -873,6 +873,31 @@ type PlatformOperationsSession struct {
 	UserID      string     `json:"user_id"`
 }
 
+type PlatformWorkerProcess struct {
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Status          string     `json:"status"`
+	Capability      string     `json:"capability"`
+	Version         string     `json:"version"`
+	SlotsUsed       int        `json:"slots_used"`
+	SlotsTotal      int        `json:"slots_total"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
+	SourceAt        *time.Time `json:"source_at,omitempty"`
+	DesiredState    string     `json:"desired_state"`
+}
+
+type PlatformNode struct {
+	ID              string                  `json:"id"`
+	Name            string                  `json:"name"`
+	Status          string                  `json:"status"`
+	Version         string                  `json:"version"`
+	Source          string                  `json:"source"`
+	LastHeartbeatAt *time.Time              `json:"last_heartbeat_at,omitempty"`
+	SourceAt        *time.Time              `json:"source_at,omitempty"`
+	DesiredState    string                  `json:"desired_state"`
+	Processes       []PlatformWorkerProcess `json:"processes"`
+}
+
 type PlatformOperationsSnapshot struct {
 	AccessContext ConsoleAccessContext           `json:"access_context"`
 	Accounts      []PlatformOperationsAccount    `json:"accounts"`
@@ -881,6 +906,7 @@ type PlatformOperationsSnapshot struct {
 	GeneratedAt   time.Time                      `json:"generated_at"`
 	InboxItems    []PlatformOperationsInboxItem  `json:"inbox_items"`
 	Mail          PlatformOperationsMailStatus   `json:"mail"`
+	Nodes         []PlatformNode                 `json:"nodes,omitempty"`
 	Pagination    PlatformOperationsPagination   `json:"pagination"`
 	Sessions      []PlatformOperationsSession    `json:"sessions"`
 }

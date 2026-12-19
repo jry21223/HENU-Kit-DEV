@@ -77,11 +77,37 @@ var (
 	ErrIdempotencyConflict = errors.New("platform operation idempotency conflict")
 )
 
+type WorkerProcess struct {
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Status          string     `json:"status"`
+	Capability      string     `json:"capability"`
+	Version         string     `json:"version"`
+	SlotsUsed       int        `json:"slots_used"`
+	SlotsTotal      int        `json:"slots_total"`
+	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
+	SourceAt        *time.Time `json:"source_at,omitempty"`
+	DesiredState    string     `json:"desired_state"`
+}
+
+type Node struct {
+	ID              string          `json:"id"`
+	Name            string          `json:"name"`
+	Status          string          `json:"status"`
+	Version         string          `json:"version"`
+	Source          string          `json:"source"`
+	LastHeartbeatAt *time.Time      `json:"last_heartbeat_at,omitempty"`
+	SourceAt        *time.Time      `json:"source_at,omitempty"`
+	DesiredState    string          `json:"desired_state"`
+	Processes       []WorkerProcess `json:"processes"`
+}
+
 type Snapshot struct {
 	Accounts     []Account    `json:"accounts"`
 	Sessions     []Session    `json:"sessions"`
 	Mail         MailStatus   `json:"mail"`
 	InboxItems   []InboxItem  `json:"inbox_items"`
+	Nodes        []Node       `json:"nodes"`
 	Audit        []AuditEvent `json:"audit"`
 	Pagination   Pagination   `json:"pagination"`
 	Dependencies Dependencies `json:"dependencies"`
@@ -397,7 +423,7 @@ func (s *Service) Snapshot(ctx context.Context, serviceID, actorUserID string, p
 
 	result := Snapshot{
 		Accounts: make([]Account, 0, len(accountRows)), Sessions: make([]Session, 0, len(sessionRows)),
-		InboxItems: make([]InboxItem, 0, len(inboxRows)), Audit: make([]AuditEvent, 0, len(auditRows)),
+		InboxItems: make([]InboxItem, 0, len(inboxRows)), Nodes: []Node{}, Audit: make([]AuditEvent, 0, len(auditRows)),
 		Mail: MailStatus{Pending: mail.Pending, Processing: mail.Processing, RetryDue: mail.RetryDue, Accepted: mail.Accepted, Delivered: mail.Delivered, Failed: mail.Failed, DeadLetters: mail.DeadLetters},
 		Pagination: Pagination{
 			Accounts: accountState, Sessions: sessionState, InboxItems: inboxState, Audit: auditState,
