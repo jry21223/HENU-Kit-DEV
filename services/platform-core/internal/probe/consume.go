@@ -3,7 +3,10 @@ package probe
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +16,19 @@ import (
 )
 
 var ErrPullTimeout = errors.New("no delivery received before timeout; check task status and retry the same consumer")
+var ErrProbeBadMessage = errors.New("probe message isolated as a bad message")
+
+type badMessage struct{ reason string }
+
+func (e badMessage) Error() string { return e.reason }
+
+const (
+	reasonMalformed      = "MALFORMED_MESSAGE"
+	reasonUnknownVersion = "UNKNOWN_MESSAGE_VERSION"
+	reasonWrongRoute     = "WRONG_ROUTE"
+	reasonInputMismatch  = "INPUT_MISMATCH"
+	reasonUnknownMessage = "UNKNOWN_MESSAGE"
+)
 
 func subscription(space, subscriber string) (jetstream.StreamConfig, error) {
 	if subscriber == "alpha" || subscriber == "beta" {
@@ -32,7 +48,9 @@ func Pull(ctx context.Context, js jetstream.JetStream, space, subscriber string)
 	}
 	consumer, err := js.CreateConsumer(ctx, cfg.Name, jetstream.ConsumerConfig{
 		Durable: subscriber, FilterSubject: cfg.Subjects[0], AckPolicy: jetstream.AckExplicitPolicy,
-		AckWait: time.Second, MaxDeliver: 5, MaxAckPending: 8, MaxRequestBatch: 1,
+		AckWait: time.Second, MaxDeliver: MaxTemporaryRetries, BackOff: []time.Duration{
+			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
+		}, MaxAckPending: 8, MaxRequestBatch: 1,
 	})
 	if err != nil {
 		return nil, err
@@ -62,13 +80,32 @@ func ConsumeAs(ctx context.Context, db *pgx.Conn, space, subscriber, workerID st
 	if err != nil {
 		return "", err
 	}
+	isolate := func(reason string) error {
+		if err := recordDeadLetter(ctx, db, space, subscriber, reason, msg, meta); err != nil {
+			return errors.Join(ErrProbeBadMessage, fmt.Errorf("persist %s isolation: %w", reason, err))
+		}
+		if err := msg.Term(); err != nil {
+			return errors.Join(ErrProbeBadMessage, fmt.Errorf("terminate %s message: %w", reason, err))
+		}
+		return errors.Join(ErrProbeBadMessage, errors.New(reason))
+	}
 	if meta.Stream != cfg.Name || meta.Consumer != subscriber || msg.Subject() != cfg.Subjects[0] {
-		return "", errors.New("wrong probe route")
+		return "", isolate(reasonWrongRoute)
+	}
+	var wire envelope
+	if err := json.Unmarshal(msg.Data(), &wire); err != nil {
+		return "", isolate(reasonMalformed)
+	}
+	if wire.SchemaVersion != 1 || wire.ProcessingVersion != 1 || (wire.Type != taskKind && wire.Type != eventKind) {
+		return "", isolate(reasonUnknownVersion)
 	}
 	var result string
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		e, err := q.LockProbeInput(ctx, store.LockProbeInputParams{Space: space, MessageID: msg.Headers().Get("Nats-Msg-Id")})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return badMessage{reasonUnknownMessage}
+		}
 		if err != nil {
 			return err
 		}
@@ -77,7 +114,7 @@ func ConsumeAs(ctx context.Context, db *pgx.Conn, space, subscriber, workerID st
 			return err
 		}
 		if space+"."+e.Kind != msg.Subject() || e.SchemaVersion != 1 || e.ProcessingVersion != 1 || !bytes.Equal(expected, msg.Data()) {
-			return errors.New("invalid probe input")
+			return badMessage{reasonInputMismatch}
 		}
 		if e.Kind == eventKind {
 			result = e.TaskID.String()
@@ -106,7 +143,21 @@ func ConsumeAs(ctx context.Context, db *pgx.Conn, space, subscriber, workerID st
 		})
 	})
 	if err != nil {
+		var invalid badMessage
+		if errors.As(err, &invalid) {
+			return "", isolate(invalid.reason)
+		}
 		return "", err
 	}
 	return result, msg.DoubleAck(ctx)
+}
+
+func recordDeadLetter(ctx context.Context, db *pgx.Conn, space, subscriber, reason string, msg jetstream.Msg, meta *jetstream.MsgMetadata) error {
+	messageID := msg.Headers().Get("Nats-Msg-Id")
+	digest := sha256.Sum256(msg.Data())
+	return store.New(db).RecordProbeDeadLetter(ctx, store.RecordProbeDeadLetterParams{
+		Space: space, MessageID: messageID, Subscriber: subscriber, ReasonCode: reason,
+		PayloadSHA256: digest[:], Stream: meta.Stream, Consumer: meta.Consumer,
+		DeliveryCount: int32(meta.NumDelivered),
+	})
 }

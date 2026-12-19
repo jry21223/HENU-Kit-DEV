@@ -7,8 +7,9 @@ describe the local wire format. No HTTP client generation is required.
 
 Use a disposable, loopback-only PostgreSQL instance with a dedicated
 `platform_probe_test` database, local test role `platform_core` and no password.
-Apply `db/migrations/000024_probe.up.sql` there. The migration is independent of
-node registration. With `nats-server` on PATH (tested with 2.15.4), run from
+Apply `db/migrations/000024_probe.up.sql` and `000025_probe_dead_letters.up.sql` there.
+The migrations are independent of node registration. With `nats-server` on PATH
+(tested with 2.15.4), run from
 `services/platform-core` after setting `PLATFORM_PROBE_DB_PORT` to that
 instance's unique port.
 
@@ -43,8 +44,11 @@ The streams have independent sequence numbers.
 
 These single-replica streams reject new messages at capacity (1,024 messages,
 2 MiB, 2 KiB per message, 24-hour retention). The two-second duplicate window
-and one-second acknowledgement timeout are for local fault injection. Five
-deliveries are allowed. No automated reconciliation, node leases, external
+and one-second acknowledgement timeout are for local fault injection. Temporary
+failures use bounded one-to-sixteen-second backoff and at most five deliveries.
+Malformed, unknown-version, wrong-route, mismatched, and unknown messages are
+recorded in `probe_dead_letters` using only a SHA-256 payload fingerprint, then
+terminated so healthy work continues. No automated reconciliation, node leases, external
 notifications or production routing are enabled. Run `unset PLATFORM_PROBE_ENABLED` to disable
 the probe, preserve evidence, then discard only this sandbox. The down migration
 deletes all probe records across namespaces in the selected database.
