@@ -7,8 +7,11 @@ describe the local wire format. No HTTP client generation is required.
 
 Use a disposable, loopback-only PostgreSQL instance with a dedicated
 `platform_probe_test` database, local test role `platform_core` and no password.
-Apply `db/migrations/000024_probe.up.sql` and `000025_probe_dead_letters.up.sql` there.
-The migrations are independent of node registration. With `nats-server` on PATH
+Apply `db/migrations/000024_probe.up.sql`, `000025_probe_claims.up.sql`, and
+`000026_probe_dead_letters.up.sql` there. The probe schema consists of task/event
+receipts from 000024, expiring worker claims from 000025, and SHA-256-only
+bad-message records from 000026; apply them in numeric order. The migrations are
+independent of node registration. With `nats-server` on PATH
 (tested with 2.15.4), run from
 `services/platform-core` after setting `PLATFORM_PROBE_DB_PORT` to that
 instance's unique port.
