@@ -220,6 +220,37 @@ type PermissionCode struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type PlatformNode struct {
+	ID              pgtype.UUID        `json:"id"`
+	Name            string             `json:"name"`
+	Version         string             `json:"version"`
+	Source          string             `json:"source"`
+	DesiredState    string             `json:"desired_state"`
+	LastHeartbeatAt pgtype.Timestamptz `json:"last_heartbeat_at"`
+	SourceAt        pgtype.Timestamptz `json:"source_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type PlatformNodeProcess struct {
+	ID                    pgtype.UUID        `json:"id"`
+	NodeID                pgtype.UUID        `json:"node_id"`
+	Name                  string             `json:"name"`
+	Status                string             `json:"status"`
+	Capability            string             `json:"capability"`
+	Version               string             `json:"version"`
+	SlotsUsed             int32              `json:"slots_used"`
+	SlotsTotal            int32              `json:"slots_total"`
+	LastHeartbeatAt       pgtype.Timestamptz `json:"last_heartbeat_at"`
+	SourceAt              pgtype.Timestamptz `json:"source_at"`
+	DesiredState          string             `json:"desired_state"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	Revision              int64              `json:"revision"`
+	DesiredStateReason    pgtype.Text        `json:"desired_state_reason"`
+	DesiredStateUpdatedAt pgtype.Timestamptz `json:"desired_state_updated_at"`
+	DesiredStateUpdatedBy pgtype.UUID        `json:"desired_state_updated_by"`
+}
+
 type PlatformOperationsAuditEvent struct {
 	ID            pgtype.UUID        `json:"id"`
 	ActorUserID   pgtype.UUID        `json:"actor_user_id"`
@@ -239,6 +270,28 @@ type PlatformOperationsIdempotency struct {
 	RequestHash     []byte             `json:"request_hash"`
 	ResponsePayload []byte             `json:"response_payload"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type ProbeClaim struct {
+	TaskID     pgtype.UUID        `json:"task_id"`
+	Attempt    int64              `json:"attempt"`
+	WorkerID   string             `json:"worker_id"`
+	LeaseUntil pgtype.Timestamptz `json:"lease_until"`
+	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ProbeDeadLetter struct {
+	ID            pgtype.UUID        `json:"id"`
+	Namespace     pgtype.UUID        `json:"namespace"`
+	MessageID     pgtype.UUID        `json:"message_id"`
+	Subscriber    string             `json:"subscriber"`
+	ReasonCode    string             `json:"reason_code"`
+	PayloadSha256 []byte             `json:"payload_sha256"`
+	Stream        string             `json:"stream"`
+	Consumer      string             `json:"consumer"`
+	DeliveryCount int32              `json:"delivery_count"`
+	ObservedAt    pgtype.Timestamptz `json:"observed_at"`
 }
 
 type ProbeEnvelope struct {

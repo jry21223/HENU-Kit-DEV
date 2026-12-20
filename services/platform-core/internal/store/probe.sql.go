@@ -169,6 +169,37 @@ func (q *Queries) ReceiveProbeEvent(ctx context.Context, arg ReceiveProbeEventPa
 	return err
 }
 
+const recordProbeDeadLetter = `-- name: RecordProbeDeadLetter :exec
+INSERT INTO probe_dead_letters (namespace, message_id, subscriber, reason_code, payload_sha256, stream, consumer, delivery_count)
+VALUES ($1::text::uuid, NULLIF($2::text, '')::uuid, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (namespace, message_id, subscriber, reason_code) DO NOTHING
+`
+
+type RecordProbeDeadLetterParams struct {
+	Space         string `json:"space"`
+	MessageID     string `json:"message_id"`
+	Subscriber    string `json:"subscriber"`
+	ReasonCode    string `json:"reason_code"`
+	PayloadSha256 []byte `json:"payload_sha256"`
+	Stream        string `json:"stream"`
+	Consumer      string `json:"consumer"`
+	DeliveryCount int32  `json:"delivery_count"`
+}
+
+func (q *Queries) RecordProbeDeadLetter(ctx context.Context, arg RecordProbeDeadLetterParams) error {
+	_, err := q.db.Exec(ctx, recordProbeDeadLetter,
+		arg.Space,
+		arg.MessageID,
+		arg.Subscriber,
+		arg.ReasonCode,
+		arg.PayloadSha256,
+		arg.Stream,
+		arg.Consumer,
+		arg.DeliveryCount,
+	)
+	return err
+}
+
 const registerProbe = `-- name: RegisterProbe :exec
 WITH added AS (
     INSERT INTO probe_tasks (namespace, object_ref, input_version)

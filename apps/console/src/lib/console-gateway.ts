@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 d192bc747b7ff686d8374bdb6a1262bfea0a7709b25a0fa3a4ff641b380cfb0c); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 00dc332aeb863d87b850b94d407b8697dad9b553fbfc7e34c2faf623d38c47a1); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -383,6 +383,105 @@ export interface CourseUpdateCommand {
   resource_id: string;
 }
 
+export interface CoverTaskDetail {
+  actionable_reason: string;
+  actionable_reason_code: string;
+  attempt: number;
+  checked_at: string;
+  completed_at?: string;
+  cover_bytes?: number;
+  cover_height?: number;
+  cover_sha256?: string;
+  cover_width?: number;
+  created_at: string;
+  delivery_generation: number;
+  last_receipt: CoverTaskReceipt;
+  last_retry?: CoverTaskLastRetry;
+  lease_state: "none" | "active" | "expired";
+  lease_until?: string;
+  leased_node_ref?: string;
+  material_id: string;
+  material_ref: string;
+  operational_status: CoverTaskOperationalStatus;
+  outcome_reason?: string;
+  recent_events?: Array<CoverTaskReceipt>;
+  release_id: string;
+  render_version: string;
+  retry_count: number;
+  retry_eligibility: CoverTaskRetryEligibility;
+  route_generation: number;
+  source_at: string;
+  source_sha256: string;
+  status: "queued" | "leased" | "completed" | "skipped" | "quarantined" | "outcome_unknown";
+  task_id: string;
+  task_ref: string;
+  updated_at: string;
+  version: number;
+  wait_duration_seconds: number;
+}
+
+export interface CoverTaskLastRetry {
+  actor_user_id: string;
+  reason: string;
+  requested_at: string;
+}
+
+export interface CoverTaskListSnapshot {
+  checked_at: string;
+  counts: {
+  completed: number;
+  lease_expired: number;
+  outcome_unknown: number;
+  quarantined: number;
+  running: number;
+  skipped: number;
+  total: number;
+  undispatched: number;
+};
+  source_at?: string;
+  tasks: Array<CoverTaskDetail>;
+}
+
+export type CoverTaskOperationalStatus = "undispatched" | "running" | "lease_expired" | "quarantined" | "outcome_unknown" | "completed" | "skipped";
+
+export interface CoverTaskReceipt {
+  actor_ref?: string;
+  attempt: number;
+  event_type: string;
+  reason_code: string;
+  recorded_at: string;
+  summary: string;
+}
+
+export interface CoverTaskRetryEligibility {
+  allowed: boolean;
+  current_input_valid: boolean;
+  has_active_lease: boolean;
+  reason: string;
+  reason_code: string;
+  safe_to_recompute: boolean;
+  version_compatible: boolean;
+}
+
+export interface CoverTaskRetryReceipt {
+  actor_user_id: string;
+  attempt: number;
+  delivery_generation: number;
+  idempotency_key: string;
+  idempotent_replay: boolean;
+  operation: "cover_task_retry";
+  operational_status: "undispatched";
+  previous_version: number;
+  reason: string;
+  recorded_at: string;
+  retry_count: number;
+  status: "succeeded";
+  task_id: string;
+  task_ref: string;
+  task_status: "queued";
+  version: number;
+}
+
 export interface CreateConsoleLibraryContributionSeasonRequest {
   claim_guidance?: string;
   ends_at: string;
@@ -682,6 +781,92 @@ export interface MaterialUpdatePayload {
   type?: "knowledge_note" | "mock_paper" | "answer" | "quick_review" | "past_exam" | "other";
 }
 
+export interface MaterialsReleaseDeliveryEvidence {
+  accepted_at?: string;
+  correlation_kind: "webhook_delivery" | "admin_request";
+  delivery_id: string;
+  guidance: string;
+  receipt_sha256?: string;
+  recommended_action: MaterialsReleaseRecommendedAction;
+  ref: string;
+  release_commit_sha256?: string;
+  release_id?: string;
+  repository: string;
+  runbook_ref: string;
+  source_sha: string;
+  stages: MaterialsReleaseStages;
+  state: MaterialsReleaseEvidenceState;
+  updated_at?: string;
+  webhook_succeeded_not_published: boolean;
+}
+
+export interface MaterialsReleaseEvidenceDetail {
+  checked_at: string;
+  delivery: MaterialsReleaseDeliveryEvidence;
+  non_blocking: boolean;
+  projected_at?: string;
+  projection_note: string;
+  projection_status: MaterialsReleaseProjectionStatus;
+  read_only: boolean;
+  source_at?: string;
+  versions: MaterialsReleaseEvidenceVersions;
+}
+
+export interface MaterialsReleaseEvidenceSnapshot {
+  checked_at: string;
+  deliveries: Array<MaterialsReleaseDeliveryEvidence>;
+  non_blocking: boolean;
+  projected_at?: string;
+  projection_note: string;
+  projection_status: MaterialsReleaseProjectionStatus;
+  read_only: boolean;
+  source_at?: string;
+  versions: MaterialsReleaseEvidenceVersions;
+}
+
+export type MaterialsReleaseEvidenceState = "waiting" | "missing_receipt" | "single_object_only" | "in_maintenance" | "unknown_commit" | "recovering" | "verified" | "superseded" | "failed_before_maintenance";
+
+export interface MaterialsReleaseEvidenceVersions {
+  active_materials_receipt_sha256?: string;
+  active_materials_release_id: string;
+  app_version: string;
+  materials_tool_version: string;
+}
+
+export type MaterialsReleaseProjectionStatus = "ok" | "missing" | "unreadable" | "stale";
+
+export type MaterialsReleaseRecommendedAction = "wait" | "inspect" | "recover_by_runbook" | "none";
+
+export interface MaterialsReleaseStageEvidence {
+  active_release_id?: string;
+  asset_count?: number;
+  attempt_locator?: string;
+  complete_commit?: boolean;
+  download_starts_since_activation?: number;
+  journal_phase?: string;
+  maintenance_active?: boolean;
+  observed_at?: string;
+  receipt_sha256?: string;
+  release_commit_sha256?: string;
+  release_id?: string;
+  reviewed_assets?: number;
+  single_object_receipt_count?: number;
+  status: MaterialsReleaseStageStatus;
+  summary: string;
+  verified_release_id?: string;
+}
+
+export type MaterialsReleaseStageStatus = "confirmed" | "pending" | "missing" | "partial" | "maintenance" | "unknown" | "recovering" | "failed" | "superseded";
+
+export interface MaterialsReleaseStages {
+  accepted: MaterialsReleaseStageEvidence;
+  activation: MaterialsReleaseStageEvidence;
+  download_readback: MaterialsReleaseStageEvidence;
+  oss_commit: MaterialsReleaseStageEvidence;
+  prepared: MaterialsReleaseStageEvidence;
+  sealed: MaterialsReleaseStageEvidence;
+}
+
 export interface NoticeAudience {
   kind?: "all_students" | "college" | "role";
   value?: string;
@@ -714,8 +899,8 @@ export interface NoticeVersion {
   body: string;
   content_hash: string;
   created_at: string;
-  distribution_count: number;
   distribution_attempt_count?: number;
+  distribution_count: number;
   distribution_status?: "queued" | "processing" | "delivered" | "failed";
   id: string;
   revision: number;
@@ -880,6 +1065,11 @@ export interface PlatformWorkerProcess {
   source_at?: string;
   status: "online" | "draining" | "drained" | "disconnected" | "unknown";
   version: string;
+}
+
+export interface RetryCoverTaskRequest {
+  expected_version: number;
+  reason: string;
 }
 
 export interface ReviewPayload {
@@ -1149,6 +1339,34 @@ function isCourseUpdateCommand(value: unknown): value is CourseUpdateCommand {
   return isRecord(value) && "expected_version" in value && isDateTime(value["expected_version"]) && "kind" in value && value["kind"] === "course_update" && "payload" in value && isCourseMutationPayload(value["payload"]) && "resource_id" in value && isUUID(value["resource_id"]) && Object.keys(value).every((key) => ["expected_version","kind","payload","resource_id"].includes(key));
 }
 
+function isCoverTaskDetail(value: unknown): value is CoverTaskDetail {
+  return isRecord(value) && "actionable_reason" in value && typeof value["actionable_reason"] === "string" && Array.from(value["actionable_reason"]).length <= 400 && "actionable_reason_code" in value && typeof value["actionable_reason_code"] === "string" && Array.from(value["actionable_reason_code"]).length <= 128 && "attempt" in value && typeof value["attempt"] === "number" && Number.isSafeInteger(value["attempt"]) && value["attempt"] >= 0 && "checked_at" in value && isDateTime(value["checked_at"]) && (!("completed_at" in value) || isDateTime(value["completed_at"])) && (!("cover_bytes" in value) || typeof value["cover_bytes"] === "number" && Number.isSafeInteger(value["cover_bytes"]) && value["cover_bytes"] >= 1) && (!("cover_height" in value) || typeof value["cover_height"] === "number" && Number.isSafeInteger(value["cover_height"]) && value["cover_height"] >= 1) && (!("cover_sha256" in value) || typeof value["cover_sha256"] === "string" && new RegExp("^[0-9a-f]{64}$").test(value["cover_sha256"])) && (!("cover_width" in value) || typeof value["cover_width"] === "number" && Number.isSafeInteger(value["cover_width"]) && value["cover_width"] >= 1) && "created_at" in value && isDateTime(value["created_at"]) && "delivery_generation" in value && typeof value["delivery_generation"] === "number" && Number.isSafeInteger(value["delivery_generation"]) && value["delivery_generation"] >= 1 && "last_receipt" in value && isCoverTaskReceipt(value["last_receipt"]) && (!("last_retry" in value) || isCoverTaskLastRetry(value["last_retry"])) && "lease_state" in value && typeof value["lease_state"] === "string" && ["none","active","expired"].includes(value["lease_state"]) && (!("lease_until" in value) || isDateTime(value["lease_until"])) && (!("leased_node_ref" in value) || typeof value["leased_node_ref"] === "string" && Array.from(value["leased_node_ref"]).length <= 128) && "material_id" in value && isUUID(value["material_id"]) && "material_ref" in value && typeof value["material_ref"] === "string" && Array.from(value["material_ref"]).length <= 255 && "operational_status" in value && isCoverTaskOperationalStatus(value["operational_status"]) && (!("outcome_reason" in value) || typeof value["outcome_reason"] === "string" && Array.from(value["outcome_reason"]).length <= 128) && (!("recent_events" in value) || Array.isArray(value["recent_events"]) && value["recent_events"].length <= 20 && value["recent_events"].every((item) => isCoverTaskReceipt(item))) && "release_id" in value && typeof value["release_id"] === "string" && Array.from(value["release_id"]).length <= 120 && "render_version" in value && typeof value["render_version"] === "string" && Array.from(value["render_version"]).length <= 32 && "retry_count" in value && typeof value["retry_count"] === "number" && Number.isSafeInteger(value["retry_count"]) && value["retry_count"] >= 0 && "retry_eligibility" in value && isCoverTaskRetryEligibility(value["retry_eligibility"]) && "route_generation" in value && typeof value["route_generation"] === "number" && Number.isSafeInteger(value["route_generation"]) && value["route_generation"] >= 1 && "source_at" in value && isDateTime(value["source_at"]) && "source_sha256" in value && typeof value["source_sha256"] === "string" && new RegExp("^[0-9a-f]{64}$").test(value["source_sha256"]) && "status" in value && typeof value["status"] === "string" && ["queued","leased","completed","skipped","quarantined","outcome_unknown"].includes(value["status"]) && "task_id" in value && isUUID(value["task_id"]) && "task_ref" in value && typeof value["task_ref"] === "string" && Array.from(value["task_ref"]).length <= 64 && "updated_at" in value && isDateTime(value["updated_at"]) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && "wait_duration_seconds" in value && typeof value["wait_duration_seconds"] === "number" && Number.isSafeInteger(value["wait_duration_seconds"]) && value["wait_duration_seconds"] >= 0 && Object.keys(value).every((key) => ["actionable_reason","actionable_reason_code","attempt","checked_at","completed_at","cover_bytes","cover_height","cover_sha256","cover_width","created_at","delivery_generation","last_receipt","last_retry","lease_state","lease_until","leased_node_ref","material_id","material_ref","operational_status","outcome_reason","recent_events","release_id","render_version","retry_count","retry_eligibility","route_generation","source_at","source_sha256","status","task_id","task_ref","updated_at","version","wait_duration_seconds"].includes(key));
+}
+
+function isCoverTaskLastRetry(value: unknown): value is CoverTaskLastRetry {
+  return isRecord(value) && "actor_user_id" in value && isUUID(value["actor_user_id"]) && "reason" in value && typeof value["reason"] === "string" && Array.from(value["reason"]).length <= 500 && "requested_at" in value && isDateTime(value["requested_at"]) && Object.keys(value).every((key) => ["actor_user_id","reason","requested_at"].includes(key));
+}
+
+function isCoverTaskListSnapshot(value: unknown): value is CoverTaskListSnapshot {
+  return isRecord(value) && "checked_at" in value && isDateTime(value["checked_at"]) && "counts" in value && isRecord(value["counts"]) && "completed" in value["counts"] && typeof value["counts"]["completed"] === "number" && Number.isSafeInteger(value["counts"]["completed"]) && value["counts"]["completed"] >= 0 && "lease_expired" in value["counts"] && typeof value["counts"]["lease_expired"] === "number" && Number.isSafeInteger(value["counts"]["lease_expired"]) && value["counts"]["lease_expired"] >= 0 && "outcome_unknown" in value["counts"] && typeof value["counts"]["outcome_unknown"] === "number" && Number.isSafeInteger(value["counts"]["outcome_unknown"]) && value["counts"]["outcome_unknown"] >= 0 && "quarantined" in value["counts"] && typeof value["counts"]["quarantined"] === "number" && Number.isSafeInteger(value["counts"]["quarantined"]) && value["counts"]["quarantined"] >= 0 && "running" in value["counts"] && typeof value["counts"]["running"] === "number" && Number.isSafeInteger(value["counts"]["running"]) && value["counts"]["running"] >= 0 && "skipped" in value["counts"] && typeof value["counts"]["skipped"] === "number" && Number.isSafeInteger(value["counts"]["skipped"]) && value["counts"]["skipped"] >= 0 && "total" in value["counts"] && typeof value["counts"]["total"] === "number" && Number.isSafeInteger(value["counts"]["total"]) && value["counts"]["total"] >= 0 && "undispatched" in value["counts"] && typeof value["counts"]["undispatched"] === "number" && Number.isSafeInteger(value["counts"]["undispatched"]) && value["counts"]["undispatched"] >= 0 && Object.keys(value["counts"]).every((key) => ["completed","lease_expired","outcome_unknown","quarantined","running","skipped","total","undispatched"].includes(key)) && (!("source_at" in value) || isDateTime(value["source_at"])) && "tasks" in value && Array.isArray(value["tasks"]) && value["tasks"].length <= 100 && value["tasks"].every((item) => isCoverTaskDetail(item)) && Object.keys(value).every((key) => ["checked_at","counts","source_at","tasks"].includes(key));
+}
+
+function isCoverTaskOperationalStatus(value: unknown): value is CoverTaskOperationalStatus {
+  return typeof value === "string" && ["undispatched","running","lease_expired","quarantined","outcome_unknown","completed","skipped"].includes(value);
+}
+
+function isCoverTaskReceipt(value: unknown): value is CoverTaskReceipt {
+  return isRecord(value) && (!("actor_ref" in value) || typeof value["actor_ref"] === "string" && Array.from(value["actor_ref"]).length <= 128) && "attempt" in value && typeof value["attempt"] === "number" && Number.isSafeInteger(value["attempt"]) && value["attempt"] >= 0 && "event_type" in value && typeof value["event_type"] === "string" && Array.from(value["event_type"]).length <= 64 && "reason_code" in value && typeof value["reason_code"] === "string" && Array.from(value["reason_code"]).length <= 128 && "recorded_at" in value && isDateTime(value["recorded_at"]) && "summary" in value && typeof value["summary"] === "string" && Array.from(value["summary"]).length <= 400 && Object.keys(value).every((key) => ["actor_ref","attempt","event_type","reason_code","recorded_at","summary"].includes(key));
+}
+
+function isCoverTaskRetryEligibility(value: unknown): value is CoverTaskRetryEligibility {
+  return isRecord(value) && "allowed" in value && typeof value["allowed"] === "boolean" && "current_input_valid" in value && typeof value["current_input_valid"] === "boolean" && "has_active_lease" in value && typeof value["has_active_lease"] === "boolean" && "reason" in value && typeof value["reason"] === "string" && Array.from(value["reason"]).length <= 400 && "reason_code" in value && typeof value["reason_code"] === "string" && Array.from(value["reason_code"]).length <= 128 && "safe_to_recompute" in value && typeof value["safe_to_recompute"] === "boolean" && "version_compatible" in value && typeof value["version_compatible"] === "boolean" && Object.keys(value).every((key) => ["allowed","current_input_valid","has_active_lease","reason","reason_code","safe_to_recompute","version_compatible"].includes(key));
+}
+
+function isCoverTaskRetryReceipt(value: unknown): value is CoverTaskRetryReceipt {
+  return isRecord(value) && "actor_user_id" in value && isUUID(value["actor_user_id"]) && "attempt" in value && typeof value["attempt"] === "number" && Number.isSafeInteger(value["attempt"]) && value["attempt"] >= 0 && "delivery_generation" in value && typeof value["delivery_generation"] === "number" && Number.isSafeInteger(value["delivery_generation"]) && value["delivery_generation"] >= 1 && "idempotency_key" in value && typeof value["idempotency_key"] === "string" && Array.from(value["idempotency_key"]).length >= 8 && Array.from(value["idempotency_key"]).length <= 200 && "idempotent_replay" in value && typeof value["idempotent_replay"] === "boolean" && "operation" in value && value["operation"] === "cover_task_retry" && "operational_status" in value && typeof value["operational_status"] === "string" && ["undispatched"].includes(value["operational_status"]) && "previous_version" in value && typeof value["previous_version"] === "number" && Number.isSafeInteger(value["previous_version"]) && value["previous_version"] >= 1 && "reason" in value && typeof value["reason"] === "string" && Array.from(value["reason"]).length <= 500 && "recorded_at" in value && isDateTime(value["recorded_at"]) && "retry_count" in value && typeof value["retry_count"] === "number" && Number.isSafeInteger(value["retry_count"]) && value["retry_count"] >= 1 && "status" in value && typeof value["status"] === "string" && ["succeeded"].includes(value["status"]) && "task_id" in value && isUUID(value["task_id"]) && "task_ref" in value && typeof value["task_ref"] === "string" && Array.from(value["task_ref"]).length <= 64 && "task_status" in value && typeof value["task_status"] === "string" && ["queued"].includes(value["task_status"]) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["actor_user_id","attempt","delivery_generation","idempotency_key","idempotent_replay","operation","operational_status","previous_version","reason","recorded_at","retry_count","status","task_id","task_ref","task_status","version"].includes(key));
+}
+
 function isCreateConsoleLibraryContributionSeasonRequest(value: unknown): value is CreateConsoleLibraryContributionSeasonRequest {
   return isRecord(value) && (!("claim_guidance" in value) || typeof value["claim_guidance"] === "string" && Array.from(value["claim_guidance"]).length <= 1000) && "ends_at" in value && isDateTime(value["ends_at"]) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && (!("prize_summary" in value) || typeof value["prize_summary"] === "string" && Array.from(value["prize_summary"]).length <= 1000) && "slug" in value && typeof value["slug"] === "string" && Array.from(value["slug"]).length >= 1 && Array.from(value["slug"]).length <= 80 && new RegExp("^[a-z0-9][a-z0-9-]{0,79}$").test(value["slug"]) && "starts_at" in value && isDateTime(value["starts_at"]) && "status" in value && isConsoleLibraryContributionSeasonStatus(value["status"]) && Object.keys(value).every((key) => ["claim_guidance","ends_at","name","prize_summary","slug","starts_at","status"].includes(key));
 }
@@ -1321,6 +1539,46 @@ function isMaterialUpdatePayload(value: unknown): value is MaterialUpdatePayload
   return isRecord(value) && (!("accessLevel" in value) || typeof value["accessLevel"] === "string" && ["free","login_required"].includes(value["accessLevel"])) && (!("courseId" in value) || isUUID(value["courseId"])) && (!("description" in value) || typeof value["description"] === "string" && Array.from(value["description"]).length <= 4000) && (!("previewContent" in value) || typeof value["previewContent"] === "string" && Array.from(value["previewContent"]).length <= 20000) && (!("status" in value) || typeof value["status"] === "string" && ["draft","pending","published","rejected","archived"].includes(value["status"])) && (!("title" in value) || typeof value["title"] === "string" && Array.from(value["title"]).length <= 200) && (!("type" in value) || typeof value["type"] === "string" && ["knowledge_note","mock_paper","answer","quick_review","past_exam","other"].includes(value["type"])) && Object.keys(value).every((key) => ["accessLevel","courseId","description","previewContent","status","title","type"].includes(key));
 }
 
+function isMaterialsReleaseDeliveryEvidence(value: unknown): value is MaterialsReleaseDeliveryEvidence {
+  return isRecord(value) && (!("accepted_at" in value) || isDateTime(value["accepted_at"])) && "correlation_kind" in value && typeof value["correlation_kind"] === "string" && ["webhook_delivery","admin_request"].includes(value["correlation_kind"]) && "delivery_id" in value && typeof value["delivery_id"] === "string" && Array.from(value["delivery_id"]).length >= 1 && Array.from(value["delivery_id"]).length <= 128 && new RegExp("^[A-Za-z0-9][A-Za-z0-9-]{0,127}$").test(value["delivery_id"]) && "guidance" in value && typeof value["guidance"] === "string" && Array.from(value["guidance"]).length <= 600 && (!("receipt_sha256" in value) || typeof value["receipt_sha256"] === "string" && Array.from(value["receipt_sha256"]).length <= 64) && "recommended_action" in value && isMaterialsReleaseRecommendedAction(value["recommended_action"]) && "ref" in value && typeof value["ref"] === "string" && Array.from(value["ref"]).length <= 200 && (!("release_commit_sha256" in value) || typeof value["release_commit_sha256"] === "string" && Array.from(value["release_commit_sha256"]).length <= 64) && (!("release_id" in value) || typeof value["release_id"] === "string" && Array.from(value["release_id"]).length <= 120) && "repository" in value && typeof value["repository"] === "string" && Array.from(value["repository"]).length <= 200 && "runbook_ref" in value && typeof value["runbook_ref"] === "string" && Array.from(value["runbook_ref"]).length <= 200 && "source_sha" in value && typeof value["source_sha"] === "string" && Array.from(value["source_sha"]).length <= 64 && "stages" in value && isMaterialsReleaseStages(value["stages"]) && "state" in value && isMaterialsReleaseEvidenceState(value["state"]) && (!("updated_at" in value) || isDateTime(value["updated_at"])) && "webhook_succeeded_not_published" in value && typeof value["webhook_succeeded_not_published"] === "boolean" && Object.keys(value).every((key) => ["accepted_at","correlation_kind","delivery_id","guidance","receipt_sha256","recommended_action","ref","release_commit_sha256","release_id","repository","runbook_ref","source_sha","stages","state","updated_at","webhook_succeeded_not_published"].includes(key));
+}
+
+function isMaterialsReleaseEvidenceDetail(value: unknown): value is MaterialsReleaseEvidenceDetail {
+  return isRecord(value) && "checked_at" in value && isDateTime(value["checked_at"]) && "delivery" in value && isMaterialsReleaseDeliveryEvidence(value["delivery"]) && "non_blocking" in value && value["non_blocking"] === true && (!("projected_at" in value) || isDateTime(value["projected_at"])) && "projection_note" in value && typeof value["projection_note"] === "string" && Array.from(value["projection_note"]).length <= 400 && "projection_status" in value && isMaterialsReleaseProjectionStatus(value["projection_status"]) && "read_only" in value && value["read_only"] === true && (!("source_at" in value) || isDateTime(value["source_at"])) && "versions" in value && isMaterialsReleaseEvidenceVersions(value["versions"]) && Object.keys(value).every((key) => ["checked_at","delivery","non_blocking","projected_at","projection_note","projection_status","read_only","source_at","versions"].includes(key));
+}
+
+function isMaterialsReleaseEvidenceSnapshot(value: unknown): value is MaterialsReleaseEvidenceSnapshot {
+  return isRecord(value) && "checked_at" in value && isDateTime(value["checked_at"]) && "deliveries" in value && Array.isArray(value["deliveries"]) && value["deliveries"].length <= 50 && value["deliveries"].every((item) => isMaterialsReleaseDeliveryEvidence(item)) && "non_blocking" in value && value["non_blocking"] === true && (!("projected_at" in value) || isDateTime(value["projected_at"])) && "projection_note" in value && typeof value["projection_note"] === "string" && Array.from(value["projection_note"]).length <= 400 && "projection_status" in value && isMaterialsReleaseProjectionStatus(value["projection_status"]) && "read_only" in value && value["read_only"] === true && (!("source_at" in value) || isDateTime(value["source_at"])) && "versions" in value && isMaterialsReleaseEvidenceVersions(value["versions"]) && Object.keys(value).every((key) => ["checked_at","deliveries","non_blocking","projected_at","projection_note","projection_status","read_only","source_at","versions"].includes(key));
+}
+
+function isMaterialsReleaseEvidenceState(value: unknown): value is MaterialsReleaseEvidenceState {
+  return typeof value === "string" && ["waiting","missing_receipt","single_object_only","in_maintenance","unknown_commit","recovering","verified","superseded","failed_before_maintenance"].includes(value);
+}
+
+function isMaterialsReleaseEvidenceVersions(value: unknown): value is MaterialsReleaseEvidenceVersions {
+  return isRecord(value) && (!("active_materials_receipt_sha256" in value) || typeof value["active_materials_receipt_sha256"] === "string" && Array.from(value["active_materials_receipt_sha256"]).length <= 64) && "active_materials_release_id" in value && typeof value["active_materials_release_id"] === "string" && Array.from(value["active_materials_release_id"]).length <= 120 && "app_version" in value && typeof value["app_version"] === "string" && Array.from(value["app_version"]).length >= 1 && Array.from(value["app_version"]).length <= 120 && "materials_tool_version" in value && typeof value["materials_tool_version"] === "string" && Array.from(value["materials_tool_version"]).length >= 1 && Array.from(value["materials_tool_version"]).length <= 120 && Object.keys(value).every((key) => ["active_materials_receipt_sha256","active_materials_release_id","app_version","materials_tool_version"].includes(key));
+}
+
+function isMaterialsReleaseProjectionStatus(value: unknown): value is MaterialsReleaseProjectionStatus {
+  return typeof value === "string" && ["ok","missing","unreadable","stale"].includes(value);
+}
+
+function isMaterialsReleaseRecommendedAction(value: unknown): value is MaterialsReleaseRecommendedAction {
+  return typeof value === "string" && ["wait","inspect","recover_by_runbook","none"].includes(value);
+}
+
+function isMaterialsReleaseStageEvidence(value: unknown): value is MaterialsReleaseStageEvidence {
+  return isRecord(value) && (!("active_release_id" in value) || typeof value["active_release_id"] === "string" && Array.from(value["active_release_id"]).length <= 120) && (!("asset_count" in value) || typeof value["asset_count"] === "number" && Number.isSafeInteger(value["asset_count"]) && value["asset_count"] >= 0) && (!("attempt_locator" in value) || typeof value["attempt_locator"] === "string" && Array.from(value["attempt_locator"]).length <= 64) && (!("complete_commit" in value) || typeof value["complete_commit"] === "boolean") && (!("download_starts_since_activation" in value) || typeof value["download_starts_since_activation"] === "number" && Number.isSafeInteger(value["download_starts_since_activation"]) && value["download_starts_since_activation"] >= 0) && (!("journal_phase" in value) || typeof value["journal_phase"] === "string" && Array.from(value["journal_phase"]).length <= 64) && (!("maintenance_active" in value) || typeof value["maintenance_active"] === "boolean") && (!("observed_at" in value) || isDateTime(value["observed_at"])) && (!("receipt_sha256" in value) || typeof value["receipt_sha256"] === "string" && Array.from(value["receipt_sha256"]).length <= 64) && (!("release_commit_sha256" in value) || typeof value["release_commit_sha256"] === "string" && Array.from(value["release_commit_sha256"]).length <= 64) && (!("release_id" in value) || typeof value["release_id"] === "string" && Array.from(value["release_id"]).length <= 120) && (!("reviewed_assets" in value) || typeof value["reviewed_assets"] === "number" && Number.isSafeInteger(value["reviewed_assets"]) && value["reviewed_assets"] >= 0) && (!("single_object_receipt_count" in value) || typeof value["single_object_receipt_count"] === "number" && Number.isSafeInteger(value["single_object_receipt_count"]) && value["single_object_receipt_count"] >= 0) && "status" in value && isMaterialsReleaseStageStatus(value["status"]) && "summary" in value && typeof value["summary"] === "string" && Array.from(value["summary"]).length <= 400 && (!("verified_release_id" in value) || typeof value["verified_release_id"] === "string" && Array.from(value["verified_release_id"]).length <= 120) && Object.keys(value).every((key) => ["active_release_id","asset_count","attempt_locator","complete_commit","download_starts_since_activation","journal_phase","maintenance_active","observed_at","receipt_sha256","release_commit_sha256","release_id","reviewed_assets","single_object_receipt_count","status","summary","verified_release_id"].includes(key));
+}
+
+function isMaterialsReleaseStageStatus(value: unknown): value is MaterialsReleaseStageStatus {
+  return typeof value === "string" && ["confirmed","pending","missing","partial","maintenance","unknown","recovering","failed","superseded"].includes(value);
+}
+
+function isMaterialsReleaseStages(value: unknown): value is MaterialsReleaseStages {
+  return isRecord(value) && "accepted" in value && isMaterialsReleaseStageEvidence(value["accepted"]) && "activation" in value && isMaterialsReleaseStageEvidence(value["activation"]) && "download_readback" in value && isMaterialsReleaseStageEvidence(value["download_readback"]) && "oss_commit" in value && isMaterialsReleaseStageEvidence(value["oss_commit"]) && "prepared" in value && isMaterialsReleaseStageEvidence(value["prepared"]) && "sealed" in value && isMaterialsReleaseStageEvidence(value["sealed"]) && Object.keys(value).every((key) => ["accepted","activation","download_readback","oss_commit","prepared","sealed"].includes(key));
+}
+
 function isNoticeAudience(value: unknown): value is NoticeAudience {
   return isRecord(value) && (!("kind" in value) || typeof value["kind"] === "string" && ["all_students","college","role"].includes(value["kind"])) && (!("value" in value) || typeof value["value"] === "string" && Array.from(value["value"]).length >= 1 && Array.from(value["value"]).length <= 120) && Object.keys(value).every((key) => ["kind","value"].includes(key)) && ((isRecord(value) && "kind" in value && typeof value["kind"] === "string" && ["all_students"].includes(value["kind"]) && Object.keys(value).every((key) => ["kind"].includes(key))) || (isRecord(value) && "kind" in value && typeof value["kind"] === "string" && ["college","role"].includes(value["kind"]) && "value" in value && typeof value["value"] === "string" && Array.from(value["value"]).length >= 1 && Array.from(value["value"]).length <= 120 && Object.keys(value).every((key) => ["kind","value"].includes(key))));
 }
@@ -1342,7 +1600,7 @@ function isNoticeSource(value: unknown): value is NoticeSource {
 }
 
 function isNoticeVersion(value: unknown): value is NoticeVersion {
-  return isRecord(value) && "body" in value && typeof value["body"] === "string" && "content_hash" in value && typeof value["content_hash"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["content_hash"]) && "created_at" in value && isDateTime(value["created_at"]) && "distribution_count" in value && typeof value["distribution_count"] === "number" && Number.isSafeInteger(value["distribution_count"]) && value["distribution_count"] >= 0 && (!("distribution_attempt_count" in value) || typeof value["distribution_attempt_count"] === "number" && Number.isSafeInteger(value["distribution_attempt_count"]) && value["distribution_attempt_count"] >= 0) && (!("distribution_status" in value) || typeof value["distribution_status"] === "string" && ["queued","processing","delivered","failed"].includes(value["distribution_status"])) && "id" in value && isUUID(value["id"]) && "revision" in value && typeof value["revision"] === "number" && Number.isSafeInteger(value["revision"]) && value["revision"] >= 1 && "source" in value && isNoticeSource(value["source"]) && (!("source_published_at" in value) || isDateTime(value["source_published_at"])) && "source_url" in value && typeof value["source_url"] === "string" && "state" in value && typeof value["state"] === "string" && ["pending_review","approved","rejected","distributed"].includes(value["state"]) && "title" in value && typeof value["title"] === "string" && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["body","content_hash","created_at","distribution_attempt_count","distribution_count","distribution_status","id","revision","source","source_published_at","source_url","state","title","version"].includes(key));
+  return isRecord(value) && "body" in value && typeof value["body"] === "string" && "content_hash" in value && typeof value["content_hash"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["content_hash"]) && "created_at" in value && isDateTime(value["created_at"]) && (!("distribution_attempt_count" in value) || typeof value["distribution_attempt_count"] === "number" && Number.isSafeInteger(value["distribution_attempt_count"]) && value["distribution_attempt_count"] >= 0) && "distribution_count" in value && typeof value["distribution_count"] === "number" && Number.isSafeInteger(value["distribution_count"]) && value["distribution_count"] >= 0 && (!("distribution_status" in value) || typeof value["distribution_status"] === "string" && ["queued","processing","delivered","failed"].includes(value["distribution_status"])) && "id" in value && isUUID(value["id"]) && "revision" in value && typeof value["revision"] === "number" && Number.isSafeInteger(value["revision"]) && value["revision"] >= 1 && "source" in value && isNoticeSource(value["source"]) && (!("source_published_at" in value) || isDateTime(value["source_published_at"])) && "source_url" in value && typeof value["source_url"] === "string" && "state" in value && typeof value["state"] === "string" && ["pending_review","approved","rejected","distributed"].includes(value["state"]) && "title" in value && typeof value["title"] === "string" && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["body","content_hash","created_at","distribution_attempt_count","distribution_count","distribution_status","id","revision","source","source_published_at","source_url","state","title","version"].includes(key));
 }
 
 function isPlatformAccessGrantInput(value: unknown): value is PlatformAccessGrantInput {
@@ -1407,6 +1665,10 @@ function isPlatformScope(value: unknown): value is PlatformScope {
 
 function isPlatformWorkerProcess(value: unknown): value is PlatformWorkerProcess {
   return isRecord(value) && (!("active_leases" in value) || typeof value["active_leases"] === "number" && Number.isSafeInteger(value["active_leases"]) && value["active_leases"] >= 0) && "capability" in value && typeof value["capability"] === "string" && Array.from(value["capability"]).length >= 1 && Array.from(value["capability"]).length <= 120 && "desired_state" in value && typeof value["desired_state"] === "string" && ["running","paused","draining","revoked","unknown"].includes(value["desired_state"]) && (!("desired_state_reason" in value) || typeof value["desired_state_reason"] === "string" && Array.from(value["desired_state_reason"]).length >= 1 && Array.from(value["desired_state_reason"]).length <= 200) && (!("desired_state_updated_at" in value) || isDateTime(value["desired_state_updated_at"])) && "id" in value && typeof value["id"] === "string" && Array.from(value["id"]).length >= 1 && Array.from(value["id"]).length <= 120 && (!("last_heartbeat_at" in value) || isDateTime(value["last_heartbeat_at"])) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && (!("revision" in value) || typeof value["revision"] === "number" && Number.isSafeInteger(value["revision"]) && value["revision"] >= 1) && "slots_total" in value && typeof value["slots_total"] === "number" && Number.isSafeInteger(value["slots_total"]) && value["slots_total"] >= 0 && "slots_used" in value && typeof value["slots_used"] === "number" && Number.isSafeInteger(value["slots_used"]) && value["slots_used"] >= 0 && (!("source_at" in value) || isDateTime(value["source_at"])) && "status" in value && typeof value["status"] === "string" && ["online","draining","drained","disconnected","unknown"].includes(value["status"]) && "version" in value && typeof value["version"] === "string" && Array.from(value["version"]).length >= 1 && Array.from(value["version"]).length <= 120 && Object.keys(value).every((key) => ["active_leases","capability","desired_state","desired_state_reason","desired_state_updated_at","id","last_heartbeat_at","name","revision","slots_total","slots_used","source_at","status","version"].includes(key));
+}
+
+function isRetryCoverTaskRequest(value: unknown): value is RetryCoverTaskRequest {
+  return isRecord(value) && "expected_version" in value && typeof value["expected_version"] === "number" && Number.isSafeInteger(value["expected_version"]) && value["expected_version"] >= 1 && "reason" in value && typeof value["reason"] === "string" && Array.from(value["reason"]).length >= 1 && Array.from(value["reason"]).length <= 500 && Object.keys(value).every((key) => ["expected_version","reason"].includes(key));
 }
 
 function isReviewPayload(value: unknown): value is ReviewPayload {

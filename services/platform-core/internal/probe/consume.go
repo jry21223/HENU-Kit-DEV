@@ -157,7 +157,7 @@ func recordDeadLetter(ctx context.Context, db *pgx.Conn, space, subscriber, reas
 	digest := sha256.Sum256(msg.Data())
 	return store.New(db).RecordProbeDeadLetter(ctx, store.RecordProbeDeadLetterParams{
 		Space: space, MessageID: messageID, Subscriber: subscriber, ReasonCode: reason,
-		PayloadSHA256: digest[:], Stream: meta.Stream, Consumer: meta.Consumer,
+		PayloadSha256: digest[:], Stream: meta.Stream, Consumer: meta.Consumer,
 		DeliveryCount: int32(meta.NumDelivered),
 	})
 }

@@ -478,10 +478,10 @@ func TestReceiptRejectsTamperingEscapingPathsCandidateDirsAndMismatchedSource(t 
 }
 
 type isolatedObjectStore struct {
-	objects      map[string][]byte
-	versions     map[string]string
-	failSecond   bool
-	putCount     int
+	objects    map[string][]byte
+	versions   map[string]string
+	failSecond bool
+	putCount   int
 }
 
 func (s *isolatedObjectStore) BucketState(context.Context) (materialsoss.BucketState, error) {

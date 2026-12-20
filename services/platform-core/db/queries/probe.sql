@@ -56,5 +56,5 @@ SELECT receipt_id::text FROM probe_receipts WHERE task_id = sqlc.arg(task_id)::t
 
 -- name: RecordProbeDeadLetter :exec
 INSERT INTO probe_dead_letters (namespace, message_id, subscriber, reason_code, payload_sha256, stream, consumer, delivery_count)
-VALUES (sqlc.arg(space)::text::uuid, NULLIF(sqlc.arg(message_id), '')::text::uuid, sqlc.arg(subscriber), sqlc.arg(reason_code), sqlc.arg(payload_sha256), sqlc.arg(stream), sqlc.arg(consumer), sqlc.arg(delivery_count))
+VALUES (sqlc.arg(space)::text::uuid, NULLIF(sqlc.arg(message_id)::text, '')::uuid, sqlc.arg(subscriber), sqlc.arg(reason_code), sqlc.arg(payload_sha256), sqlc.arg(stream), sqlc.arg(consumer), sqlc.arg(delivery_count))
 ON CONFLICT (namespace, message_id, subscriber, reason_code) DO NOTHING;
