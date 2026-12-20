@@ -107,6 +107,75 @@ describe("QuizCraft Practice commands", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("fails honestly on a truncated answer receipt and retries with the same Idempotency-Key", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response('{"request_id":"req_trunc', {
+          status: 200,
+          headers: { "Content-Type": "application/json", "X-Request-Id": "req_trunc" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            request_id: "req_committed",
+            data: {
+              question_id: questionID,
+              question_version_id: questionVersionID,
+              correct: true,
+              replayed: false,
+              expected_answer: 1,
+              analysis: "服务端确认",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const { PortalApiError, submitPracticeAnswer } = await import("./client");
+    const payload = { question_id: questionID, question_version_id: questionVersionID, answer: 1 };
+    const key = "practice-answer-truncated-0001";
+
+    const dropped = await submitPracticeAnswer(sessionID, payload, key).catch((error: unknown) => error);
+    expect(dropped).toBeInstanceOf(PortalApiError);
+    expect(dropped).toMatchObject({ code: "PORTAL_PARSE_ERROR" });
+
+    const retried = await submitPracticeAnswer(sessionID, payload, key);
+    expect(retried.data.correct).toBe(true);
+    expect(retried.data.replayed).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ "Idempotency-Key": key });
+    expect(fetch.mock.calls[1]?.[1]?.headers).toMatchObject({ "Idempotency-Key": key });
+  });
+
+  it("surfaces a 409 conflict when an idempotency key is reused with different content", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: "practice_command_conflict",
+          message: "操作内容有更新，请刷新后重试",
+          request_id: "req_conflict",
+        }),
+        { status: 409, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const { PortalHttpError, submitPracticeAnswer } = await import("./client");
+    const conflict = await submitPracticeAnswer(
+      sessionID,
+      { question_id: questionID, question_version_id: questionVersionID, answer: 0 },
+      "practice-answer-conflict-0001"
+    ).catch((error: unknown) => error);
+    expect(conflict).toBeInstanceOf(PortalHttpError);
+    expect(conflict).toMatchObject({
+      status: 409,
+      errorCode: "practice_command_conflict",
+    });
+  });
+
   it("keeps the live quiz route free of local question fixtures and local answer checks", async () => {
     const source = await readFile(new URL("../../app/practice/quiz/page.tsx", import.meta.url), "utf8");
     expect(source).not.toMatch(/@\/lib\/practice\/mock|\bQUIZ_SET\b/);

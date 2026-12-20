@@ -208,6 +208,7 @@ export default function QuizPage() {
   const [lockedDrafts, setLockedDrafts] = useState<Record<string, unknown>>({});
   const [answerErrors, setAnswerErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [streak, setStreak] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   // Correction feedback (signed-in only; Gateway returns 401 for guests).
@@ -387,15 +388,17 @@ export default function QuizPage() {
   };
 
   const submit = () => {
-    if (!session || !question || result || submitting || !hasAnswer(question, selected)) return;
+    if (!session || !question || result || submitting || submittingRef.current || !hasAnswer(question, selected)) return;
+    submittingRef.current = true;
+    const targetKey = currentKey;
     const submittedAnswer = selected;
     if (!answerLocked) {
-      setLockedDrafts((current) => ({ ...current, [currentKey]: submittedAnswer }));
+      setLockedDrafts((current) => ({ ...current, [targetKey]: submittedAnswer }));
     }
     setSubmitting(true);
     setAnswerErrors((current) => {
       const next = { ...current };
-      delete next[currentKey];
+      delete next[targetKey];
       return next;
     });
     const idempotencyKey = idempotencyKeyFor(
@@ -414,7 +417,7 @@ export default function QuizPage() {
     )
       .then((response) => {
         const serverResult = response.data;
-        setAnswers((current) => ({ ...current, [currentKey]: serverResult }));
+        setAnswers((current) => (Object.hasOwn(current, targetKey) ? current : { ...current, [targetKey]: serverResult }));
         setStreak((current) => (serverResult.correct ? current + 1 : 0));
         if (!serverResult.correct && cardRef.current) {
           gsap.fromTo(
@@ -425,8 +428,11 @@ export default function QuizPage() {
         }
         animateExplanation();
       })
-      .catch((error: unknown) => setAnswerErrors((current) => ({ ...current, [currentKey]: formatPortalError(error) })))
-      .finally(() => setSubmitting(false));
+      .catch((error: unknown) => setAnswerErrors((current) => ({ ...current, [targetKey]: formatPortalError(error) })))
+      .finally(() => {
+        submittingRef.current = false;
+        setSubmitting(false);
+      });
   };
 
   const refreshFeedbackStatus = async (id: string) => {

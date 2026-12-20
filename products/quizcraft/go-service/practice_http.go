@@ -1022,7 +1022,7 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 		writeError(writer, http.StatusBadRequest, "invalid_request", "question IDs and answer are required")
 		return
 	}
-	requestHash := hashCanonical(append([]byte(sessionID.String()+":"), raw...))
+	requestHash := answerSubmissionRequestHash(sessionID, raw)
 	tx, err := service.database.BeginTx(request.Context(), pgx.TxOptions{})
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
@@ -1030,6 +1030,10 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 	}
 	defer func() { _ = tx.Rollback(request.Context()) }()
 	queries := store.New(tx)
+	if err = lockIdempotency(request.Context(), queries, actor.key, "submit_practice_answer", idempotencyKey); err != nil {
+		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
+		return
+	}
 	if err = queries.LockSubmission(request.Context(), sessionID.String()); err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
 		return
@@ -1626,12 +1630,28 @@ func jsonFieldPresent(raw []byte, field string) bool {
 	return present
 }
 
-func hashCanonical(raw []byte) string {
+func canonicalJSONBytes(raw []byte) []byte {
 	var value any
 	if json.Unmarshal(raw, &value) == nil {
-		raw, _ = json.Marshal(value)
+		if encoded, err := json.Marshal(value); err == nil {
+			return encoded
+		}
 	}
-	sum := sha256.Sum256(raw)
+	return raw
+}
+
+func hashCanonical(raw []byte) string {
+	sum := sha256.Sum256(canonicalJSONBytes(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func answerSubmissionRequestHash(sessionID uuid.UUID, raw []byte) string {
+	canonical := canonicalJSONBytes(raw)
+	prefix := sessionID.String() + ":"
+	payload := make([]byte, 0, len(prefix)+len(canonical))
+	payload = append(payload, prefix...)
+	payload = append(payload, canonical...)
+	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
 }
 
