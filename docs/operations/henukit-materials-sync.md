@@ -72,6 +72,18 @@ seal → complete OSS publish → activate 流程重新核验。
   通过后仅产出受限 `.attempt.<10 位字母数字>` 关联句柄；正式 `seal-henukit-materials.mjs`
   仍独立拉取固定源，`materialsoss.PublishRelease` 写齐 `release-commit.json` 精确版本后才允许
   `activate-henukit-materials.mjs` 与 Library owner 激活（仅有单对象回执或旧 ref 时保持原活动目录）。
+- **切换中断保护与前向回滚验证（#740）**：当 `public/.maintenance` 或
+  `public/activation-journal.json` 存在未决切换恢复标记时，配置了 `PublicRoot` 的 Go 协调器
+  （返回 `ErrActivationRecoveryPending`）与传入 `--public-root` 的接驳脚本均 fail-closed，
+  保留维护围栏和 journal 不变，禁止切换其他目标或对 `materials-latest-arrival` 执行通用重试；
+  发布者必须按原激活手册以同一 `release_id` 和 `receipt_sha256` 恢复。隔离回归验证
+  （`scripts/ops/tests/materials-switch-interruption-rollback.test.mjs`、
+  `services/deploy-webhook/internal/prepbridge/interruption_rollback_test.go` 与
+  `services/library/activation_recovery_test.go`）覆盖：维护前拒绝（数据库不可达、跨挂载
+  `EXDEV`、超过 1,000 份、超过 500 份且编码响应超 4 MiB、部分 OSS 回执）及合规边界样本
+  （0 / 509 / 1,000 份）；Library 可能已提交时丢响应后的同身份恢复与目录/静态树/指针/计数/
+  原件摘要/审计六维对账；以及保留上一版本的前向回滚与再恢复期间，投稿贡献净额随在架状态变化、
+  原赛季保持不变、重复与乱序回调不重发首次发布通知、未审核投稿不计分且历史 OSS 对象与回执不删除。
 
 ## 启用前
 

@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, posix, resolve, sep } from "node:path";
+import { isAbsolute, join, posix, resolve, sep } from "node:path";
 
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
 const MAX_REVIEWED_MATERIALS = 1000;
@@ -75,6 +75,7 @@ function usage() {
   [--cloud-prepare-script <absolute-path>] \\
   [--source-repository <git-source>] \\
   [--candidate-dir <new-absolute-directory>] \\
+  [--public-root <absolute-path>] \\
   [--audit-output <new-absolute-file>]`);
 }
 
@@ -96,6 +97,7 @@ function parseOptions(argv) {
     cloudPrepareScript: "",
     sourceRepository: "",
     candidateDir: "",
+    publicRoot: "",
     auditOutput: "",
   };
   const valueFlags = new Map([
@@ -114,6 +116,7 @@ function parseOptions(argv) {
     ["--cloud-prepare-script", "cloudPrepareScript"],
     ["--source-repository", "sourceRepository"],
     ["--candidate-dir", "candidateDir"],
+    ["--public-root", "publicRoot"],
     ["--audit-output", "auditOutput"],
   ]);
   const seen = new Set();
@@ -193,7 +196,24 @@ function validateOptions(options) {
   if (options.comparison) assertNonRootAbsolute(options.comparison, "--comparison");
   if (options.cloudPrepareScript) assertNonRootAbsolute(options.cloudPrepareScript, "--cloud-prepare-script");
   if (options.candidateDir) assertNonRootAbsolute(options.candidateDir, "--candidate-dir");
+  if (options.publicRoot) assertNonRootAbsolute(options.publicRoot, "--public-root");
   if (options.auditOutput) assertNonRootAbsolute(options.auditOutput, "--audit-output");
+}
+
+function assertNoPendingActivationRecovery(publicRoot) {
+  if (!publicRoot) return;
+  for (const marker of [".maintenance", "activation-journal.json"]) {
+    const markerPath = join(publicRoot, marker);
+    try {
+      lstatSync(markerPath);
+      fail(
+        `activation maintenance fence or recovery journal is pending (${marker}); retain fence and journal and recover the recorded release with the original activation runbook`,
+      );
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+  }
 }
 
 function assertAllowedKeys(object, allowed, label) {
@@ -441,6 +461,7 @@ function main() {
   }
   const options = parseOptions(process.argv.slice(2));
   validateOptions(options);
+  assertNoPendingActivationRecovery(options.publicRoot);
 
   const experimentalEnabled =
     options.enableExperimentalRemotePrep &&

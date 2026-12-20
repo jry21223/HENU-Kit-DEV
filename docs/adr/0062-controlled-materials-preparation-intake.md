@@ -31,7 +31,12 @@ OSS publication, and atomic Library activation boundaries.
   under `superseded/`). Restart recovery never fabricates deliveries. Unresolved
   administrative recovery requests (`admin-resync/active` or `--admin-request`)
   remain strictly mutually exclusive with both the normal runner and the
-  preparation bridge.
+  preparation bridge. When `PublicRoot` (`--public-root`) is configured and an
+  interrupted activation left `.maintenance` or `activation-journal.json`
+  pending, both `prepbridge` and `intake-henukit-materials-preparation.mjs` fail
+  closed without modifying either marker so recovery proceeds only via the
+  original same-identity activation runbook (never a different target or generic
+  queue retry).
 - **Lock-free expiration and generation-based reclamation**: The restricted
   preparation coordinator maintains its own state directory outside product
   databases and never holds `/opt/henukit-materials/orchestration.lock` while

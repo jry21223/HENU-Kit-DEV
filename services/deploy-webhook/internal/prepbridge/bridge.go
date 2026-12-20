@@ -39,12 +39,13 @@ const (
 )
 
 var (
-	ErrExperimentalDisabled = errors.New("experimental controlled remote preparation is disabled by default")
-	ErrAdminRequestPending  = errors.New("administrative materials request is unresolved; normal runner and preparation bridge must wait")
-	ErrUnknownDelivery      = errors.New("delivery identity is not a bridged accepted webhook delivery")
-	ErrStaleGeneration      = errors.New("preparation receipt carries a stale routing generation")
-	ErrAuthorityReclaimed   = errors.New("preparation authority was reclaimed for cloud-original takeover")
-	ErrReceiptExpired       = errors.New("preparation receipt has expired")
+	ErrExperimentalDisabled      = errors.New("experimental controlled remote preparation is disabled by default")
+	ErrAdminRequestPending       = errors.New("administrative materials request is unresolved; normal runner and preparation bridge must wait")
+	ErrActivationRecoveryPending = errors.New("activation maintenance fence or recovery journal is pending; retain fence and journal and recover the recorded release with the original activation runbook")
+	ErrUnknownDelivery           = errors.New("delivery identity is not a bridged accepted webhook delivery")
+	ErrStaleGeneration           = errors.New("preparation receipt carries a stale routing generation")
+	ErrAuthorityReclaimed        = errors.New("preparation authority was reclaimed for cloud-original takeover")
+	ErrReceiptExpired            = errors.New("preparation receipt has expired")
 
 	deliveryPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,127}$`)
 	repoPattern              = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
@@ -88,6 +89,7 @@ type Config struct {
 	ReceiptTTL        time.Duration
 	BridgeDir         string
 	AdminActivePath   string
+	PublicRoot        string
 }
 
 type FixedSource struct {
@@ -219,6 +221,13 @@ func NewCoordinator(cfg Config, clock func() time.Time) (*Coordinator, error) {
 		return nil, errors.New("bridge directory must be a non-root absolute path")
 	}
 	cfg.BridgeDir = bridgeDir
+	if strings.TrimSpace(cfg.PublicRoot) != "" {
+		publicRoot := filepath.Clean(strings.TrimSpace(cfg.PublicRoot))
+		if publicRoot == "." || !filepath.IsAbs(publicRoot) || publicRoot == string(filepath.Separator) {
+			return nil, errors.New("public root must be a non-root absolute path")
+		}
+		cfg.PublicRoot = publicRoot
+	}
 	if cfg.Enabled {
 		if cfg.ReceiptTTL <= 0 || cfg.ReceiptTTL > maxReceiptTTL {
 			return nil, fmt.Errorf("receipt TTL must be between 1ns and %s", maxReceiptTTL)
@@ -250,6 +259,9 @@ func NewCoordinator(cfg Config, clock func() time.Time) (*Coordinator, error) {
 // without fabricating deliveries or touching the global orchestration lock.
 func (c *Coordinator) ReconcileAccepted(event state.Event) (Decision, error) {
 	if err := c.checkAdminExclusion(); err != nil {
+		return Decision{}, err
+	}
+	if err := c.checkActivationRecoveryPending(); err != nil {
 		return Decision{}, err
 	}
 	if err := validateAcceptedEvent(event, c.cfg.AllowedRepository, c.cfg.AllowedRef); err != nil {
@@ -324,6 +336,9 @@ func (c *Coordinator) ReconcileAccepted(event state.Event) (Decision, error) {
 // by incrementing the routing generation so only cloud-original may take over.
 func (c *Coordinator) ResolveForRunner(event state.Event) (Decision, error) {
 	if err := c.checkAdminExclusion(); err != nil {
+		return Decision{}, err
+	}
+	if err := c.checkActivationRecoveryPending(); err != nil {
 		return Decision{}, err
 	}
 	if err := validateAcceptedEvent(event, c.cfg.AllowedRepository, c.cfg.AllowedRef); err != nil {
@@ -418,6 +433,9 @@ func (c *Coordinator) ResolveForRunner(event state.Event) (Decision, error) {
 // optional #738 comparison report) against the bridged real delivery identity.
 func (c *Coordinator) SubmitReceiptJSON(receiptJSON, comparisonJSON []byte) (VerifiedHandoff, error) {
 	if err := c.checkAdminExclusion(); err != nil {
+		return VerifiedHandoff{}, err
+	}
+	if err := c.checkActivationRecoveryPending(); err != nil {
 		return VerifiedHandoff{}, err
 	}
 	if !c.cfg.Enabled {
@@ -717,6 +735,22 @@ func (c *Coordinator) checkAdminExclusion() error {
 		return nil
 	}
 	return fmt.Errorf("check unresolved administrative request: %w", err)
+}
+
+func (c *Coordinator) checkActivationRecoveryPending() error {
+	if strings.TrimSpace(c.cfg.PublicRoot) == "" {
+		return nil
+	}
+	for _, marker := range []string{".maintenance", "activation-journal.json"} {
+		_, err := os.Lstat(filepath.Join(c.cfg.PublicRoot, marker))
+		if err == nil {
+			return ErrActivationRecoveryPending
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("check activation recovery state (%s): %w", marker, err)
+		}
+	}
+	return nil
 }
 
 func validatePrivateDir(path string) error {
