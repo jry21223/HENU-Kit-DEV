@@ -53,6 +53,9 @@ export function careerSearchCreateErrorMessage(error: unknown): string {
     if (error.errorCode === "SEARCH_RATE_LIMITED") {
       return "本小时扫描次数已用完，请稍后再试。";
     }
+    if (error.errorCode === "JOB_SOURCE_DISABLED") {
+      return "岗位来源暂未启用，已有扫描记录仍可查看。";
+    }
   }
   return formatPortalError(error);
 }

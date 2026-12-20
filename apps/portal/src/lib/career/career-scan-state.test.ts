@@ -294,8 +294,10 @@ describe("career scan labels", () => {
     expect(isCareerScanActive(search({ status: "failed" }))).toBe(false);
   });
 
-  it("returns a stable failure copy without internal details", () => {
+  it("distinguishes a disabled source from an execution failure", () => {
     expect(careerScanFailedMessage()).toBe("扫描未能完成，请稍后重试");
+    expect(careerScanFailedMessage("CAREER_WORK_FAILED")).toBe("扫描未能完成，请稍后重试");
+    expect(careerScanFailedMessage("JOB_SOURCE_DISABLED")).toContain("岗位来源已停用");
   });
 
   it("describes digest enqueue and retry states without claiming inbox delivery", () => {

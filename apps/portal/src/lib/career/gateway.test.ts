@@ -107,6 +107,11 @@ describe("Career client", () => {
         new PortalHttpError("/api/v1/career/searches", 429, "limited", "req_limit", "SEARCH_RATE_LIMITED")
       )
     ).toContain("本小时扫描次数已用完");
+    expect(
+      careerSearchCreateErrorMessage(
+        new PortalHttpError("/api/v1/career/searches", 503, "disabled", "req_disabled", "JOB_SOURCE_DISABLED")
+      )
+    ).toContain("岗位来源暂未启用");
   });
 
   it("maps 401 to PortalUnauthorizedError for profile reads", async () => {
