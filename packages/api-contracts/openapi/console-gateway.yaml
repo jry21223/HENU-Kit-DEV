@@ -694,6 +694,65 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/release-evidence:
+    get:
+      tags: [Library]
+      operationId: listConsoleLibraryReleaseEvidence
+      summary: Read sanitized materials publication evidence projected from isolated runner receipts
+      description: >-
+        Requires library.read in Library product Scope on every request. Strictly
+        read-only: Console Gateway never reads host root files, never exposes
+        publish commands or generic retries, and forwards only signed actor
+        context to Library.
+      security: [{ consoleSession: [] }]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: Read-only materials publication evidence snapshot
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/MaterialsReleaseEvidenceSnapshot" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /library/release-evidence/{delivery_id}:
+    get:
+      tags: [Library]
+      operationId: getConsoleLibraryReleaseEvidence
+      summary: Look up one materials publication delivery by delivery identity
+      description: >-
+        Requires library.read in Library product Scope on every request. Strictly
+        read-only; unknown commits point only to runbook verification instructions.
+      security: [{ consoleSession: [] }]
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,127}$' }
+      responses:
+        "200":
+          description: Read-only materials publication evidence for one delivery
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/MaterialsReleaseEvidenceDetail" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /food:
     get:
       tags: [Food]
@@ -2472,6 +2531,117 @@ components:
         prize_summary: { type: string, maxLength: 1000 }
         claim_guidance: { type: string, maxLength: 1000 }
         status: { $ref: "#/components/schemas/ConsoleLibraryContributionSeasonStatus" }
+    MaterialsReleaseProjectionStatus:
+      type: string
+      enum: [ok, missing, unreadable, stale]
+    MaterialsReleaseEvidenceState:
+      type: string
+      enum:
+        - waiting
+        - missing_receipt
+        - single_object_only
+        - in_maintenance
+        - unknown_commit
+        - recovering
+        - verified
+        - superseded
+        - failed_before_maintenance
+    MaterialsReleaseRecommendedAction:
+      type: string
+      enum: [wait, inspect, recover_by_runbook, none]
+    MaterialsReleaseStageStatus:
+      type: string
+      enum: [confirmed, pending, missing, partial, maintenance, unknown, recovering, failed, superseded]
+    MaterialsReleaseEvidenceVersions:
+      type: object
+      additionalProperties: false
+      required: [app_version, materials_tool_version, active_materials_release_id]
+      properties:
+        app_version: { type: string, minLength: 1, maxLength: 120 }
+        materials_tool_version: { type: string, minLength: 1, maxLength: 120 }
+        active_materials_release_id: { type: string, maxLength: 120 }
+        active_materials_receipt_sha256: { type: string, maxLength: 64 }
+    MaterialsReleaseStageEvidence:
+      type: object
+      additionalProperties: false
+      required: [status, summary]
+      properties:
+        status: { $ref: "#/components/schemas/MaterialsReleaseStageStatus" }
+        observed_at: { type: string, format: date-time }
+        summary: { type: string, maxLength: 400 }
+        attempt_locator: { type: string, maxLength: 64 }
+        release_id: { type: string, maxLength: 120 }
+        receipt_sha256: { type: string, maxLength: 64 }
+        reviewed_assets: { type: integer, minimum: 0 }
+        single_object_receipt_count: { type: integer, minimum: 0 }
+        complete_commit: { type: boolean }
+        asset_count: { type: integer, minimum: 0 }
+        release_commit_sha256: { type: string, maxLength: 64 }
+        maintenance_active: { type: boolean }
+        journal_phase: { type: string, maxLength: 64 }
+        active_release_id: { type: string, maxLength: 120 }
+        verified_release_id: { type: string, maxLength: 120 }
+        download_starts_since_activation: { type: integer, minimum: 0 }
+    MaterialsReleaseStages:
+      type: object
+      additionalProperties: false
+      required: [accepted, prepared, sealed, oss_commit, activation, download_readback]
+      properties:
+        accepted: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        prepared: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        sealed: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        oss_commit: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        activation: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        download_readback: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+    MaterialsReleaseDeliveryEvidence:
+      type: object
+      additionalProperties: false
+      required: [delivery_id, correlation_kind, repository, ref, source_sha, state, recommended_action, guidance, runbook_ref, webhook_succeeded_not_published, stages]
+      properties:
+        delivery_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,127}$' }
+        correlation_kind: { type: string, enum: [webhook_delivery, admin_request] }
+        repository: { type: string, maxLength: 200 }
+        ref: { type: string, maxLength: 200 }
+        source_sha: { type: string, maxLength: 64 }
+        release_id: { type: string, maxLength: 120 }
+        receipt_sha256: { type: string, maxLength: 64 }
+        release_commit_sha256: { type: string, maxLength: 64 }
+        state: { $ref: "#/components/schemas/MaterialsReleaseEvidenceState" }
+        recommended_action: { $ref: "#/components/schemas/MaterialsReleaseRecommendedAction" }
+        guidance: { type: string, maxLength: 600 }
+        runbook_ref: { type: string, maxLength: 200 }
+        webhook_succeeded_not_published: { type: boolean }
+        accepted_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        stages: { $ref: "#/components/schemas/MaterialsReleaseStages" }
+    MaterialsReleaseEvidenceSnapshot:
+      type: object
+      additionalProperties: false
+      required: [read_only, non_blocking, projection_status, projection_note, checked_at, versions, deliveries]
+      properties:
+        read_only: { type: boolean, const: true }
+        non_blocking: { type: boolean, const: true }
+        projection_status: { $ref: "#/components/schemas/MaterialsReleaseProjectionStatus" }
+        projection_note: { type: string, maxLength: 400 }
+        projected_at: { type: string, format: date-time }
+        source_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        versions: { $ref: "#/components/schemas/MaterialsReleaseEvidenceVersions" }
+        deliveries: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/MaterialsReleaseDeliveryEvidence" } }
+    MaterialsReleaseEvidenceDetail:
+      type: object
+      additionalProperties: false
+      required: [read_only, non_blocking, projection_status, projection_note, checked_at, versions, delivery]
+      properties:
+        read_only: { type: boolean, const: true }
+        non_blocking: { type: boolean, const: true }
+        projection_status: { $ref: "#/components/schemas/MaterialsReleaseProjectionStatus" }
+        projection_note: { type: string, maxLength: 400 }
+        projected_at: { type: string, format: date-time }
+        source_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        versions: { $ref: "#/components/schemas/MaterialsReleaseEvidenceVersions" }
+        delivery: { $ref: "#/components/schemas/MaterialsReleaseDeliveryEvidence" }
   responses:
     BadRequest:
       description: Invalid request

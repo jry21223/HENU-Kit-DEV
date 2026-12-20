@@ -90,6 +90,8 @@ type libraryClient interface {
 	ListContributionSeasons(context.Context, string) (json.RawMessage, error)
 	CreateContributionSeason(context.Context, string, string, []byte) (json.RawMessage, error)
 	UpdateContributionSeason(context.Context, string, string, string, []byte) (json.RawMessage, error)
+	ListReleaseEvidence(context.Context, string, int) (json.RawMessage, error)
+	GetReleaseEvidence(context.Context, string, string) (json.RawMessage, error)
 }
 
 type foodClient interface {
@@ -263,6 +265,8 @@ func New(platformOrigin, clientID, redirectURI string, platform platformClient, 
 	router.Get("/api/v1/library/contribution-seasons", handler.listLibraryContributionSeasons)
 	router.Post("/api/v1/library/contribution-seasons", handler.createLibraryContributionSeason)
 	router.Patch("/api/v1/library/contribution-seasons/{id}", handler.updateLibraryContributionSeason)
+	router.Get("/api/v1/library/release-evidence", handler.listLibraryReleaseEvidence)
+	router.Get("/api/v1/library/release-evidence/{delivery_id}", handler.getLibraryReleaseEvidence)
 	router.Get(contract.FoodFactsRoute, handler.getFoodFacts)
 	router.Get(contract.FoodWorkspaceRoute, handler.getFoodWorkspace)
 	router.Post(contract.FoodCommandRoute, handler.executeFoodCommand)

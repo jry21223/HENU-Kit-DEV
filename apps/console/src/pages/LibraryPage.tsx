@@ -3,6 +3,7 @@ import { Alert, Button, Card, Descriptions, Drawer, Form, Input, List, Result, S
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LibraryContributionSeasonsTab } from "@/components/library/LibraryContributionSeasonsTab";
 import { LibrarySubmissionReviewTab } from "@/components/library/LibrarySubmissionReviewTab";
+import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { ModuleStateView } from "@/components/ModuleStateView";
 import { hasConsoleAccess, useConsole } from "@/lib/console-context";
 import { readCatalogReadiness, readCatalogWorkspace, writeCatalog, workspaceWriteFeedback, type CatalogReadiness, type CatalogCommand, type CatalogCourse, type CatalogMaterial, type CatalogCorrection, type CatalogWorkspace } from "@/lib/console-extensions";
@@ -212,6 +213,9 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
           </div>
         </List.Item>
       )} />
+      <div style={{ marginTop: 16 }}>
+        <MaterialsReleaseEvidencePanel />
+      </div>
     </> },
     {
       key: "user-submissions",

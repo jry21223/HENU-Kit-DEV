@@ -247,6 +247,14 @@ func (f *fakeLibrary) UpdateContributionSeason(_ context.Context, actor, _, key 
 	f.actor, f.key = actor, key
 	return f.result, nil
 }
+func (f *fakeLibrary) ListReleaseEvidence(_ context.Context, actor string, _ int) (json.RawMessage, error) {
+	f.actor = actor
+	return json.RawMessage(`{"read_only":true,"non_blocking":true,"projection_status":"missing","projection_note":"","checked_at":"2026-12-20T12:00:00Z","versions":{"app_version":"unknown","materials_tool_version":"unknown","active_materials_release_id":""},"deliveries":[]}`), nil
+}
+func (f *fakeLibrary) GetReleaseEvidence(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
 
 func (f *fakeNotice) Snapshot(_ context.Context, actor string) (json.RawMessage, error) {
 	f.actor = actor

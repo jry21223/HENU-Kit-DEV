@@ -21,50 +21,61 @@ import (
 var requestIDPattern = regexp.MustCompile(`^req_[A-Za-z0-9_-]+$`)
 
 type Config struct {
-	Database                 *pgxpool.Pool
-	Redis                    redis.UniversalClient
-	ClientID                 string
-	Keys                     map[string]string
-	HTTPClient               *http.Client
-	DownloadClientID         string
-	DownloadKeys             map[string]string
-	DownloadStore            DownloadObjectStore
-	SubmissionStore          SubmissionObjectStore
-	CoverStore               CoverObjectStore
-	CoverTaskStore           CoverTaskStore
-	NodeEligibility          NodeEligibilityChecker
-	CoverWorkerClientID      string
-	CoverWorkerKeys          map[string]string
-	CoverRouteGeneration     int
-	WorkflowDispatcher       WorkflowDispatcher
-	SubmissionCallbackSecret string
-	LeaderboardSalt          string
-	ExposeCatalogAttribution bool
-	RateLimits               *SubmissionRateLimitConfig
-	Now                      func() time.Time
+	Database                  *pgxpool.Pool
+	Redis                     redis.UniversalClient
+	ClientID                  string
+	Keys                      map[string]string
+	HTTPClient                *http.Client
+	DownloadClientID          string
+	DownloadKeys              map[string]string
+	DownloadStore             DownloadObjectStore
+	SubmissionStore           SubmissionObjectStore
+	CoverStore                CoverObjectStore
+	CoverTaskStore            CoverTaskStore
+	NodeEligibility           NodeEligibilityChecker
+	CoverWorkerClientID       string
+	CoverWorkerKeys           map[string]string
+	CoverRouteGeneration      int
+	WorkflowDispatcher        WorkflowDispatcher
+	SubmissionCallbackSecret  string
+	LeaderboardSalt           string
+	ExposeCatalogAttribution  bool
+	RateLimits                *SubmissionRateLimitConfig
+	Now                       func() time.Time
+	ReleaseEvidenceProjection string
+	ReleaseEvidenceReader     ReleaseEvidenceReader
+	ReleaseEvidenceFacts      ReleaseEvidenceFactStore
+	ReleaseEvidenceStaleAfter time.Duration
+	AppVersion                string
+	MaterialsToolVersion      string
 }
 
 type service struct {
-	database                 *pgxpool.Pool
-	redis                    redis.UniversalClient
-	clientID                 string
-	keys                     map[string]string
-	now                      func() time.Time
-	downloadClientID         string
-	downloadKeys             map[string]string
-	downloadStore            DownloadObjectStore
-	submissionStore          SubmissionObjectStore
-	coverStore               CoverObjectStore
-	coverTasks               CoverTaskStore
-	nodeEligibility          NodeEligibilityChecker
-	coverWorkerClientID      string
-	coverWorkerKeys          map[string]string
-	coverRouteGeneration     int
-	workflowDispatcher       WorkflowDispatcher
-	submissionCallbackSecret string
-	leaderboardSalt          string
-	exposeCatalogAttribution bool
-	rateLimits               SubmissionRateLimitConfig
+	database                  *pgxpool.Pool
+	redis                     redis.UniversalClient
+	clientID                  string
+	keys                      map[string]string
+	now                       func() time.Time
+	downloadClientID          string
+	downloadKeys              map[string]string
+	downloadStore             DownloadObjectStore
+	submissionStore           SubmissionObjectStore
+	coverStore                CoverObjectStore
+	coverTasks                CoverTaskStore
+	nodeEligibility           NodeEligibilityChecker
+	coverWorkerClientID       string
+	coverWorkerKeys           map[string]string
+	coverRouteGeneration      int
+	workflowDispatcher        WorkflowDispatcher
+	submissionCallbackSecret  string
+	leaderboardSalt           string
+	exposeCatalogAttribution  bool
+	rateLimits                SubmissionRateLimitConfig
+	releaseEvidenceReader     ReleaseEvidenceReader
+	releaseEvidenceFacts      ReleaseEvidenceFactStore
+	releaseEvidenceStaleAfter time.Duration
+	appVersion                string
+	materialsToolVersion      string
 }
 
 type actor struct{ userID, permission string }
@@ -127,27 +138,40 @@ func New(config Config) (http.Handler, error) {
 	if config.RateLimits != nil {
 		rateLimits = *config.RateLimits
 	}
+	evidenceReader := config.ReleaseEvidenceReader
+	if evidenceReader == nil && strings.TrimSpace(config.ReleaseEvidenceProjection) != "" {
+		evidenceReader = fileReleaseEvidenceReader(config.ReleaseEvidenceProjection)
+	}
+	evidenceFacts := config.ReleaseEvidenceFacts
+	if evidenceFacts == nil && config.Database != nil {
+		evidenceFacts = dbReleaseEvidenceFactStore{pool: config.Database}
+	}
 	h := &service{
-		database:                 config.Database,
-		redis:                    config.Redis,
-		clientID:                 config.ClientID,
-		keys:                     config.Keys,
-		now:                      nowFn,
-		downloadClientID:         config.DownloadClientID,
-		downloadKeys:             config.DownloadKeys,
-		downloadStore:            config.DownloadStore,
-		submissionStore:          subStore,
-		coverStore:               coverStore,
-		coverTasks:               coverTasks,
-		nodeEligibility:          config.NodeEligibility,
-		coverWorkerClientID:      config.CoverWorkerClientID,
-		coverWorkerKeys:          config.CoverWorkerKeys,
-		coverRouteGeneration:     routeGen,
-		workflowDispatcher:       config.WorkflowDispatcher,
-		submissionCallbackSecret: strings.TrimSpace(config.SubmissionCallbackSecret),
-		leaderboardSalt:          strings.TrimSpace(config.LeaderboardSalt),
-		exposeCatalogAttribution: config.ExposeCatalogAttribution,
-		rateLimits:               rateLimits,
+		database:                  config.Database,
+		redis:                     config.Redis,
+		clientID:                  config.ClientID,
+		keys:                      config.Keys,
+		now:                       nowFn,
+		downloadClientID:          config.DownloadClientID,
+		downloadKeys:              config.DownloadKeys,
+		downloadStore:             config.DownloadStore,
+		submissionStore:           subStore,
+		coverStore:                coverStore,
+		coverTasks:                coverTasks,
+		nodeEligibility:           config.NodeEligibility,
+		coverWorkerClientID:       config.CoverWorkerClientID,
+		coverWorkerKeys:           config.CoverWorkerKeys,
+		coverRouteGeneration:      routeGen,
+		workflowDispatcher:        config.WorkflowDispatcher,
+		submissionCallbackSecret:  strings.TrimSpace(config.SubmissionCallbackSecret),
+		leaderboardSalt:           strings.TrimSpace(config.LeaderboardSalt),
+		exposeCatalogAttribution:  config.ExposeCatalogAttribution,
+		rateLimits:                rateLimits,
+		releaseEvidenceReader:     evidenceReader,
+		releaseEvidenceFacts:      evidenceFacts,
+		releaseEvidenceStaleAfter: config.ReleaseEvidenceStaleAfter,
+		appVersion:                strings.TrimSpace(config.AppVersion),
+		materialsToolVersion:      strings.TrimSpace(config.MaterialsToolVersion),
 	}
 	router := chi.NewRouter()
 	router.Use(h.requestContext)
@@ -172,6 +196,8 @@ func New(config Config) (http.Handler, error) {
 		protected.Patch(consoleContributionSeasonUpdateRoute, h.updateConsoleContributionSeason)
 		protected.Post(coverTasksRoute, h.registerCoverTask)
 		protected.Get(coverTaskDetailRoute, h.getCoverTask)
+		protected.Get(consoleReleaseEvidenceRoute, h.listConsoleReleaseEvidence)
+		protected.Get(consoleReleaseEvidenceDetailRoute, h.getConsoleReleaseEvidence)
 	})
 	router.Group(func(worker chi.Router) {
 		worker.Use(h.authenticateCoverWorker)
