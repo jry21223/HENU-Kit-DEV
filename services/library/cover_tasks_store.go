@@ -171,6 +171,10 @@ type CoverTaskStore interface {
 	CommitCoverTaskRendered(ctx context.Context, params CommitRenderedParams) (CoverTask, bool, error)
 	CommitCoverTaskTerminal(ctx context.Context, params CommitTerminalParams) (CoverTask, bool, error)
 	RecordCoverTaskRejection(ctx context.Context, taskID uuid.UUID, attempt int, nodeID, reason string, now time.Time)
+	GetCoverRoute(ctx context.Context, now time.Time) (CoverRouteStatus, error)
+	UpdateCoverRoute(ctx context.Context, params UpdateCoverRouteParams) (CoverRouteStatus, error)
+	ReconcileActiveReleaseCovers(ctx context.Context, params CoverReconcileParams) (CoverReconcileReport, error)
+	ActiveCoverStagingKeys(ctx context.Context, now time.Time) (map[string]struct{}, error)
 }
 
 type pgCoverTaskStore struct {
@@ -344,8 +348,15 @@ func (s *pgCoverTaskStore) ClaimCoverTask(ctx context.Context, taskID uuid.UUID,
 	if isTerminalCoverTaskStatus(task.Status) {
 		return CoverTask{}, ErrCoverTaskFinalized
 	}
-	if task.RouteGeneration != currentRouteGeneration {
-		return CoverTask{}, ErrCoverRouteGenerationStale
+	route, err := loadCoverRouteStateTx(ctx, tx, false)
+	if err != nil {
+		return CoverTask{}, err
+	}
+	if currentRouteGeneration > route.RouteGeneration {
+		route.RouteGeneration = currentRouteGeneration
+	}
+	if err := validateRouteForClaim(route, task); err != nil {
+		return CoverTask{}, err
 	}
 	if task.Status == coverTaskStatusLeased && task.LeaseUntil != nil && task.LeaseUntil.After(now) {
 		return CoverTask{}, ErrCoverLeaseHeld
@@ -401,7 +412,14 @@ func (s *pgCoverTaskStore) RenewCoverTaskLease(ctx context.Context, taskID uuid.
 	if err != nil {
 		return CoverTask{}, err
 	}
-	if err := validateActiveLease(task, nodeID, attempt, leaseTokenHash, task.RouteGeneration, now); err != nil {
+	route, err := loadCoverRouteStateTx(ctx, tx, false)
+	if err != nil {
+		return CoverTask{}, err
+	}
+	if err := validateRouteForRenew(route, task); err != nil {
+		return CoverTask{}, err
+	}
+	if err := validateActiveLease(task, nodeID, attempt, leaseTokenHash, route.RouteGeneration, now); err != nil {
 		return CoverTask{}, err
 	}
 
@@ -455,6 +473,13 @@ func (s *pgCoverTaskStore) CommitCoverTaskRendered(ctx context.Context, params C
 			return task, true, nil
 		}
 		return CoverTask{}, false, ErrCoverArtifactConflict
+	}
+	route, err := loadCoverRouteStateTx(ctx, tx, false)
+	if err != nil {
+		return CoverTask{}, false, err
+	}
+	if err := validateRouteForCommit(route, task, params.RouteGeneration); err != nil {
+		return CoverTask{}, false, err
 	}
 	if err := validateActiveLease(task, params.NodeID, params.Attempt, params.LeaseTokenHash, params.RouteGeneration, params.Now); err != nil {
 		return CoverTask{}, false, err
@@ -553,6 +578,13 @@ func (s *pgCoverTaskStore) CommitCoverTaskTerminal(ctx context.Context, params C
 	}
 	if isTerminalCoverTaskStatus(task.Status) {
 		return CoverTask{}, false, ErrCoverArtifactConflict
+	}
+	route, err := loadCoverRouteStateTx(ctx, tx, false)
+	if err != nil {
+		return CoverTask{}, false, err
+	}
+	if err := validateRouteForCommit(route, task, params.RouteGeneration); err != nil {
+		return CoverTask{}, false, err
 	}
 	if err := validateActiveLease(task, params.NodeID, params.Attempt, params.LeaseTokenHash, params.RouteGeneration, params.Now); err != nil {
 		return CoverTask{}, false, err

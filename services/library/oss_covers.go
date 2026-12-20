@@ -15,10 +15,15 @@ import (
 )
 
 const (
-	coverStagingPrefix  = "cover-staging/"
-	coverFormalPrefix   = "covers/rendered/"
-	coverSourceGrantTTL = 55 * time.Second
-	coverStagingPutTTL  = 2 * time.Minute
+	coverStagingPrefix       = "cover-staging/"
+	coverFormalPrefix        = "covers/rendered/"
+	coverSourceGrantTTL      = 55 * time.Second
+	coverStagingPutTTL       = 2 * time.Minute
+	defaultCoverStagingTTL   = 15 * time.Minute
+	minCoverStagingTTL       = 1 * time.Minute
+	maxCoverStagingTTL       = 24 * time.Hour
+	defaultStagingCleanLimit = 100
+	maxStagingCleanLimit     = 200
 )
 
 type FormalCoverObject struct {
@@ -26,6 +31,19 @@ type FormalCoverObject struct {
 	VersionID string
 	SHA256    string
 	Bytes     int
+}
+
+type StagedCoverObjectInfo struct {
+	Key          string
+	LastModified time.Time
+	Size         int64
+}
+
+// CoverStagingObjectCleaner lists and removes expired orphaned staging objects
+// strictly under cover-staging/. It never touches covers/ or releases/.
+type CoverStagingObjectCleaner interface {
+	ListCoverStaging(ctx context.Context, limit int) ([]StagedCoverObjectInfo, error)
+	DeleteCoverStaging(ctx context.Context, key string) error
 }
 
 // CoverObjectStore isolates short-lived node staging uploads under cover-staging/
@@ -228,4 +246,55 @@ func (s *AliyunDownloadStore) PutFormalCover(ctx context.Context, key, contentTy
 		SHA256:    sha256Hex,
 		Bytes:     len(body),
 	}, nil
+}
+
+func (s *AliyunDownloadStore) ListCoverStaging(ctx context.Context, limit int) ([]StagedCoverObjectInfo, error) {
+	if limit <= 0 {
+		limit = defaultStagingCleanLimit
+	}
+	if limit > maxStagingCleanLimit {
+		limit = maxStagingCleanLimit
+	}
+	result, err := s.internalClient.ListObjectsV2(ctx, &oss.ListObjectsV2Request{
+		Bucket:  oss.Ptr(s.bucket),
+		Prefix:  oss.Ptr(coverStagingPrefix),
+		MaxKeys: int32(limit),
+	})
+	if err != nil {
+		return nil, safeDownloadOSSFailure("list_cover_staging", err)
+	}
+	items := make([]StagedCoverObjectInfo, 0, len(result.Contents))
+	for _, entry := range result.Contents {
+		key := oss.ToString(entry.Key)
+		if !validCoverStagingObjectKey(key) {
+			continue
+		}
+		var modified time.Time
+		if entry.LastModified != nil {
+			modified = entry.LastModified.UTC()
+		}
+		items = append(items, StagedCoverObjectInfo{
+			Key:          key,
+			LastModified: modified,
+			Size:         entry.Size,
+		})
+	}
+	return items, nil
+}
+
+func (s *AliyunDownloadStore) DeleteCoverStaging(ctx context.Context, key string) error {
+	if !validCoverStagingObjectKey(key) {
+		return errors.New("cover staging delete key is invalid")
+	}
+	_, err := s.internalClient.DeleteObject(ctx, &oss.DeleteObjectRequest{
+		Bucket: oss.Ptr(s.bucket),
+		Key:    oss.Ptr(key),
+	})
+	if err != nil {
+		if isDownloadObjectNotFound(err) {
+			return nil
+		}
+		return safeDownloadOSSFailure("delete_cover_staging", err)
+	}
+	return nil
 }

@@ -102,4 +102,17 @@ func TestPresignCoverStagingAndSourceBounds(t *testing.T) {
 	if _, err := store.PresignCoverSourceGet(context.Background(), "covers/"+sha+".webp", "ver-123", coverSourceGrantTTL); err == nil {
 		t.Fatal("expected PresignCoverSourceGet to reject non-releases key")
 	}
+
+	// DeleteCoverStaging must strictly reject formal covers/, releases/, submissions/, and traversal keys.
+	for _, forbidden := range []string{
+		"covers/" + sha + ".webp",
+		"covers/rendered/v1/" + sha + "/" + sha + ".webp",
+		sourceKey,
+		"submissions/pending/u1/a.webp",
+		"cover-staging/../covers/" + sha + ".webp",
+	} {
+		if err := store.DeleteCoverStaging(context.Background(), forbidden); err == nil {
+			t.Fatalf("expected DeleteCoverStaging to reject %q", forbidden)
+		}
+	}
 }

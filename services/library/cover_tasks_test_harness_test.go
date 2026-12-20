@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -79,20 +80,28 @@ type memRejection struct {
 }
 
 type memCoverTaskStore struct {
-	mu         sync.Mutex
-	materials  map[uuid.UUID]publicMaterialSnapshot
-	covers     map[string]string
-	tasks      map[uuid.UUID]CoverTask
-	byKey      map[string]uuid.UUID
-	rejections []memRejection
+	mu                 sync.Mutex
+	activeReleaseID    string
+	materials          map[uuid.UUID]publicMaterialSnapshot
+	materialPaths      map[uuid.UUID]string
+	historicalReleases map[string][]publicMaterialSnapshot
+	covers             map[string]string
+	tasks              map[uuid.UUID]CoverTask
+	byKey              map[string]uuid.UUID
+	rejections         []memRejection
+	route              CoverRouteState
+	reconcileErr       error
 }
 
 func newMemCoverTaskStore() *memCoverTaskStore {
 	return &memCoverTaskStore{
-		materials: make(map[uuid.UUID]publicMaterialSnapshot),
-		covers:    make(map[string]string),
-		tasks:     make(map[uuid.UUID]CoverTask),
-		byKey:     make(map[string]uuid.UUID),
+		materials:          make(map[uuid.UUID]publicMaterialSnapshot),
+		materialPaths:      make(map[uuid.UUID]string),
+		historicalReleases: make(map[string][]publicMaterialSnapshot),
+		covers:             make(map[string]string),
+		tasks:              make(map[uuid.UUID]CoverTask),
+		byKey:              make(map[string]uuid.UUID),
+		route:              defaultCoverRouteState(1, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)),
 	}
 }
 
@@ -149,8 +158,12 @@ func (s *memCoverTaskStore) ClaimCoverTask(_ context.Context, id uuid.UUID, node
 	if isTerminalCoverTaskStatus(task.Status) {
 		return CoverTask{}, ErrCoverTaskFinalized
 	}
-	if task.RouteGeneration != routeGen {
-		return CoverTask{}, ErrCoverRouteGenerationStale
+	route := s.route
+	if routeGen > route.RouteGeneration {
+		route.RouteGeneration = routeGen
+	}
+	if err := validateRouteForClaim(route, task); err != nil {
+		return CoverTask{}, err
 	}
 	if task.Status == coverTaskStatusLeased && task.LeaseUntil != nil && task.LeaseUntil.After(now) {
 		return CoverTask{}, ErrCoverLeaseHeld
@@ -175,7 +188,10 @@ func (s *memCoverTaskStore) RenewCoverTaskLease(_ context.Context, id uuid.UUID,
 	if !ok {
 		return CoverTask{}, ErrCoverTaskNotFound
 	}
-	if err := validateActiveLease(task, nodeID, attempt, tokenHash, task.RouteGeneration, now); err != nil {
+	if err := validateRouteForRenew(s.route, task); err != nil {
+		return CoverTask{}, err
+	}
+	if err := validateActiveLease(task, nodeID, attempt, tokenHash, s.route.RouteGeneration, now); err != nil {
 		return CoverTask{}, err
 	}
 	until := leaseUntil
@@ -197,6 +213,9 @@ func (s *memCoverTaskStore) CommitCoverTaskRendered(_ context.Context, p CommitR
 			return task, true, nil
 		}
 		return CoverTask{}, false, ErrCoverArtifactConflict
+	}
+	if err := validateRouteForCommit(s.route, task, p.RouteGeneration); err != nil {
+		return CoverTask{}, false, err
 	}
 	if err := validateActiveLease(task, p.NodeID, p.Attempt, p.LeaseTokenHash, p.RouteGeneration, p.Now); err != nil {
 		return CoverTask{}, false, err
@@ -239,6 +258,9 @@ func (s *memCoverTaskStore) CommitCoverTaskTerminal(_ context.Context, p CommitT
 	if isTerminalCoverTaskStatus(task.Status) {
 		return CoverTask{}, false, ErrCoverArtifactConflict
 	}
+	if err := validateRouteForCommit(s.route, task, p.RouteGeneration); err != nil {
+		return CoverTask{}, false, err
+	}
 	if err := validateActiveLease(task, p.NodeID, p.Attempt, p.LeaseTokenHash, p.RouteGeneration, p.Now); err != nil {
 		return CoverTask{}, false, err
 	}
@@ -271,11 +293,189 @@ func (s *memCoverTaskStore) hasRejection(reason string) bool {
 	return false
 }
 
+func (s *memCoverTaskStore) routeStatusLocked(now time.Time) CoverRouteStatus {
+	st := CoverRouteStatus{CoverRouteState: s.route}
+	for _, task := range s.tasks {
+		switch task.Status {
+		case coverTaskStatusLeased:
+			if task.LeaseUntil != nil && task.LeaseUntil.After(now) {
+				st.InFlightLeases++
+			}
+		case coverTaskStatusQueued:
+			st.QueuedTasks++
+		case coverTaskStatusCompleted:
+			st.CompletedTasks++
+		case coverTaskStatusSkipped:
+			st.SkippedTasks++
+		case coverTaskStatusQuarantined:
+			st.QuarantinedTasks++
+		}
+	}
+	return st
+}
+
+func (s *memCoverTaskStore) GetCoverRoute(_ context.Context, now time.Time) (CoverRouteStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.routeStatusLocked(now), nil
+}
+
+func (s *memCoverTaskStore) UpdateCoverRoute(_ context.Context, params UpdateCoverRouteParams) (CoverRouteStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next, err := computeCoverRouteTransition(s.route, params)
+	if err != nil {
+		return CoverRouteStatus{}, err
+	}
+	s.route = next
+	return s.routeStatusLocked(params.Now), nil
+}
+
+func (s *memCoverTaskStore) ActiveCoverStagingKeys(_ context.Context, now time.Time) (map[string]struct{}, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	active := make(map[string]struct{})
+	for _, task := range s.tasks {
+		if task.Status == coverTaskStatusLeased && task.LeaseUntil != nil && task.LeaseUntil.After(now) && task.StagingObjectKey != "" {
+			active[task.StagingObjectKey] = struct{}{}
+		}
+	}
+	return active, nil
+}
+
+func (s *memCoverTaskStore) ReconcileActiveReleaseCovers(_ context.Context, params CoverReconcileParams) (CoverReconcileReport, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.reconcileErr != nil {
+		return CoverReconcileReport{}, s.reconcileErr
+	}
+	now := params.Now.UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	renderVersion := strings.TrimSpace(params.RenderVersion)
+	if renderVersion == "" {
+		renderVersion = s.route.RenderVersion
+	}
+	if renderVersion == "" {
+		renderVersion = defaultCoverRenderVersion
+	}
+	if s.route.RenderVersion != "" && renderVersion != s.route.RenderVersion {
+		return CoverReconcileReport{}, ErrCoverRenderVersionStale
+	}
+	routeGen := s.route.RouteGeneration
+	if params.RouteGeneration > routeGen {
+		routeGen = params.RouteGeneration
+	}
+	report := CoverReconcileReport{
+		ReleaseID:       s.activeReleaseID,
+		RenderVersion:   renderVersion,
+		RouteGeneration: routeGen,
+		CreatedTaskIDs:  make([]string, 0),
+		ReconciledAt:    now,
+	}
+	if s.route.Mode != coverRouteModeActive {
+		if !params.AllowInactive {
+			return CoverReconcileReport{}, ErrCoverRouteNotActive
+		}
+		report.RouteSkipped = true
+		return report, nil
+	}
+	type orderedSnap struct {
+		path string
+		snap publicMaterialSnapshot
+	}
+	items := make([]orderedSnap, 0, len(s.materials))
+	for id, m := range s.materials {
+		if report.ReleaseID == "" {
+			report.ReleaseID = m.ReleaseID
+		}
+		p := s.materialPaths[id]
+		if p == "" {
+			p = m.FileName + "|" + id.String()
+		}
+		items = append(items, orderedSnap{path: p, snap: m})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].path != items[j].path {
+			return items[i].path < items[j].path
+		}
+		return items[i].snap.MaterialID.String() < items[j].snap.MaterialID.String()
+	})
+
+	seenSHA := make(map[string]struct{}, len(items))
+	for _, entry := range items {
+		snap := entry.snap
+		report.ScannedMaterials++
+		if !isSupportedCoverFileName(snap.FileName) {
+			report.SkippedUnsupported++
+			continue
+		}
+		report.SupportedMaterials++
+		if _, dup := seenSHA[snap.SHA256]; dup {
+			report.DeduplicatedSameSHA++
+			continue
+		}
+		seenSHA[snap.SHA256] = struct{}{}
+		report.UniqueSourceDigests++
+		if existingCoverSatisfiesRenderVersion(s.covers[snap.SHA256], snap.SHA256, renderVersion) {
+			report.ReusedExistingCovers++
+			continue
+		}
+		k := snap.SHA256 + "|" + renderVersion
+		if existingID, exists := s.byKey[k]; exists {
+			existing := s.tasks[existingID]
+			if existing.Status == coverTaskStatusCompleted {
+				report.ReusedExistingCovers++
+				continue
+			}
+			if isTerminalCoverTaskStatus(existing.Status) {
+				report.SkippedTerminalTasks++
+				continue
+			}
+			isExpired := existing.Status == coverTaskStatusLeased && (existing.LeaseUntil == nil || !existing.LeaseUntil.After(now))
+			if (existing.Status == coverTaskStatusQueued || isExpired) && needsQueuedTaskRefresh(existing, snap, routeGen) {
+				existing.MaterialID = snap.MaterialID
+				existing.ReleaseID = snap.ReleaseID
+				existing.ReceiptSHA256 = snap.ReceiptSHA256
+				existing.FileName = snap.FileName
+				existing.ObjectKey = snap.ObjectKey
+				existing.ObjectVersionID = snap.ObjectVersionID
+				existing.ByteSize = snap.ByteSize
+				existing.RouteGeneration = routeGen
+				existing.Status = coverTaskStatusQueued
+				existing.LeasedNodeID = ""
+				existing.LeaseTokenHash = ""
+				existing.LeaseUntil = nil
+				existing.UpdatedAt = now
+				s.tasks[existingID] = existing
+				report.RefreshedQueuedTasks++
+				continue
+			}
+			report.SkippedExistingTasks++
+			continue
+		}
+		task := CoverTask{
+			ID: uuid.New(), SourceSHA256: snap.SHA256, RenderVersion: renderVersion,
+			MaterialID: snap.MaterialID, ReleaseID: snap.ReleaseID, ReceiptSHA256: snap.ReceiptSHA256,
+			FileName: snap.FileName, ObjectKey: snap.ObjectKey, ObjectVersionID: snap.ObjectVersionID,
+			ByteSize: snap.ByteSize, RouteGeneration: routeGen, Status: coverTaskStatusQueued,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		s.tasks[task.ID] = task
+		s.byKey[k] = task.ID
+		report.CreatedTasks++
+		report.CreatedTaskIDs = append(report.CreatedTaskIDs, task.ID.String())
+	}
+	return report, nil
+}
+
 type memStagedObject struct {
-	data        []byte
-	versionID   string
-	overrideLen int64
-	hasOverride bool
+	data         []byte
+	versionID    string
+	overrideLen  int64
+	hasOverride  bool
+	lastModified time.Time
 }
 
 type memCoverObjectStore struct {
@@ -308,13 +508,21 @@ func (s *memCoverObjectStore) putSource(snap publicMaterialSnapshot) {
 func (s *memCoverObjectStore) stageBytes(key, versionID string, data []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.staged[key] = memStagedObject{data: append([]byte(nil), data...), versionID: versionID}
+	mod := time.Now().UTC()
+	if s.now != nil {
+		mod = s.now().UTC()
+	}
+	s.staged[key] = memStagedObject{data: append([]byte(nil), data...), versionID: versionID, lastModified: mod}
 }
 
 func (s *memCoverObjectStore) stageBytesWithHeadLen(key, versionID string, data []byte, headLen int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.staged[key] = memStagedObject{data: append([]byte(nil), data...), versionID: versionID, overrideLen: headLen, hasOverride: true}
+	mod := time.Now().UTC()
+	if s.now != nil {
+		mod = s.now().UTC()
+	}
+	s.staged[key] = memStagedObject{data: append([]byte(nil), data...), versionID: versionID, overrideLen: headLen, hasOverride: true, lastModified: mod}
 }
 
 func (s *memCoverObjectStore) Head(_ context.Context, key, versionID string) (DownloadObjectState, bool, error) {
@@ -401,6 +609,41 @@ func (s *memCoverObjectStore) PutFormalCover(_ context.Context, key, contentType
 	s.formalPuts++
 	s.formal[key] = append([]byte(nil), body...)
 	return FormalCoverObject{Key: key, VersionID: "formal-v1", SHA256: sha256Hex, Bytes: len(body)}, nil
+}
+
+func (s *memCoverObjectStore) ListCoverStaging(_ context.Context, limit int) ([]StagedCoverObjectInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := make([]string, 0, len(s.staged))
+	for k := range s.staged {
+		if validCoverStagingObjectKey(k) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	if limit > 0 && len(keys) > limit {
+		keys = keys[:limit]
+	}
+	out := make([]StagedCoverObjectInfo, 0, len(keys))
+	for _, k := range keys {
+		obj := s.staged[k]
+		out = append(out, StagedCoverObjectInfo{
+			Key:          k,
+			LastModified: obj.lastModified,
+			Size:         int64(len(obj.data)),
+		})
+	}
+	return out, nil
+}
+
+func (s *memCoverObjectStore) DeleteCoverStaging(_ context.Context, key string) error {
+	if !validCoverStagingObjectKey(key) {
+		return errors.New("invalid staging delete key")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.staged, key)
+	return nil
 }
 
 type coverTestEnv struct {

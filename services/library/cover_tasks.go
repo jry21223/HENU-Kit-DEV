@@ -97,12 +97,25 @@ func (h *service) registerCoverTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "material_id is invalid")
 		return
 	}
+	route, err := h.currentCoverRoute(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover route lookup failed")
+		return
+	}
+	if route.Mode != coverRouteModeActive {
+		h.writeCoverLeaseError(w, r, ErrCoverRouteNotActive)
+		return
+	}
 	renderVersion := strings.TrimSpace(req.RenderVersion)
 	if renderVersion == "" {
-		renderVersion = defaultCoverRenderVersion
+		renderVersion = route.RenderVersion
 	}
 	if !coverRenderVersionPattern.MatchString(renderVersion) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "render_version is invalid")
+		return
+	}
+	if route.RenderVersion != "" && renderVersion != route.RenderVersion {
+		h.writeCoverLeaseError(w, r, ErrCoverRenderVersionStale)
 		return
 	}
 
@@ -119,7 +132,7 @@ func (h *service) registerCoverTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "active material source object is invalid")
 		return
 	}
-	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(snapshot.FileName)), ".pdf") {
+	if !isSupportedCoverFileName(snapshot.FileName) {
 		writeError(w, r, http.StatusUnprocessableEntity, "UNSUPPORTED_MATERIAL_FORMAT", "cover pilot accepts only published PDF materials")
 		return
 	}
@@ -128,7 +141,7 @@ func (h *service) registerCoverTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	task, created, err := h.coverTasks.RegisterCoverTask(r.Context(), snapshot, renderVersion, h.coverRouteGeneration, h.now().UTC())
+	task, created, err := h.coverTasks.RegisterCoverTask(r.Context(), snapshot, renderVersion, route.RouteGeneration, h.now().UTC())
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task registration failed")
 		return
@@ -199,6 +212,16 @@ func (h *service) claimCoverTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "COVER_TASK_NOT_FOUND", "cover task not found")
 		return
 	}
+	route, err := h.currentCoverRoute(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover route lookup failed")
+		return
+	}
+	if err := validateRouteForClaim(route, existing); err != nil {
+		h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, existing.Attempt, nodeID, "claim_"+err.Error(), h.now().UTC())
+		h.writeCoverLeaseError(w, r, err)
+		return
+	}
 	snapshot, eligible, err := h.verifyTaskMaterialEligibility(r.Context(), existing)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "SOURCE_OBJECT_UNAVAILABLE", "active source object failed integrity check")
@@ -219,7 +242,7 @@ func (h *service) claimCoverTask(w http.ResponseWriter, r *http.Request) {
 	leaseDuration := clampCoverLeaseDuration(req.LeaseSeconds)
 	leaseUntil := now.Add(leaseDuration)
 
-	claimed, err := h.coverTasks.ClaimCoverTask(r.Context(), taskID, nodeID, leaseTokenHash, leaseUntil, now, h.coverRouteGeneration)
+	claimed, err := h.coverTasks.ClaimCoverTask(r.Context(), taskID, nodeID, leaseTokenHash, leaseUntil, now, route.RouteGeneration)
 	if err != nil {
 		h.writeCoverLeaseError(w, r, err)
 		return
@@ -285,6 +308,25 @@ func (h *service) renewCoverTaskLease(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := h.now().UTC()
+	route, err := h.currentCoverRoute(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover route lookup failed")
+		return
+	}
+	existing, found, err := h.coverTasks.GetCoverTask(r.Context(), taskID)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task lookup failed")
+		return
+	}
+	if !found {
+		writeError(w, r, http.StatusNotFound, "COVER_TASK_NOT_FOUND", "cover task not found")
+		return
+	}
+	if err := validateRouteForRenew(route, existing); err != nil {
+		h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, req.Attempt, nodeID, "renew_"+err.Error(), now)
+		h.writeCoverLeaseError(w, r, err)
+		return
+	}
 	leaseUntil := now.Add(clampCoverLeaseDuration(req.LeaseSeconds))
 	updated, err := h.coverTasks.RenewCoverTaskLease(r.Context(), taskID, nodeID, req.Attempt, sha256HexString(req.LeaseToken), leaseUntil, now)
 	if err != nil {
@@ -357,6 +399,21 @@ func (h *service) commitCoverTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isTerminalCoverTaskStatus(task.Status) {
+		h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, req.Attempt, nodeID, "commit_"+ErrCoverTaskFinalized.Error(), now)
+		h.writeCoverLeaseError(w, r, ErrCoverTaskFinalized)
+		return
+	}
+	route, err := h.currentCoverRoute(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover route lookup failed")
+		return
+	}
+	if err := validateRouteForCommit(route, task, req.RouteGeneration); err != nil {
+		h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, req.Attempt, nodeID, "commit_"+err.Error(), now)
+		h.writeCoverLeaseError(w, r, err)
+		return
+	}
 	if err := validateActiveLease(task, nodeID, req.Attempt, leaseTokenHash, req.RouteGeneration, now); err != nil {
 		h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, req.Attempt, nodeID, "commit_"+err.Error(), now)
 		h.writeCoverLeaseError(w, r, err)
@@ -592,6 +649,16 @@ func (h *service) writeCoverLeaseError(w http.ResponseWriter, r *http.Request, e
 		writeError(w, r, http.StatusConflict, "LEASE_EXPIRED", "cover task lease has expired")
 	case errors.Is(err, ErrCoverRouteGenerationStale):
 		writeError(w, r, http.StatusConflict, "ROUTE_GENERATION_STALE", "cover task route generation has been superseded")
+	case errors.Is(err, ErrCoverRouteDraining):
+		writeError(w, r, http.StatusConflict, "COVER_ROUTE_DRAINING", "cover route is draining and not issuing new leases")
+	case errors.Is(err, ErrCoverRouteOffline):
+		writeError(w, r, http.StatusServiceUnavailable, "COVER_ROUTE_OFFLINE", "cover route is switched to offline backfill")
+	case errors.Is(err, ErrCoverRouteNotActive):
+		writeError(w, r, http.StatusConflict, "COVER_ROUTE_NOT_ACTIVE", "cover route is not active")
+	case errors.Is(err, ErrCoverRenderVersionStale):
+		writeError(w, r, http.StatusConflict, "RENDER_VERSION_STALE", "cover task render version has been superseded")
+	case errors.Is(err, ErrCoverRouteGenerationConflict):
+		writeError(w, r, http.StatusConflict, "ROUTE_GENERATION_CONFLICT", "cover route generation does not match expected generation")
 	case errors.Is(err, ErrCoverStaleAttempt):
 		writeError(w, r, http.StatusConflict, "STALE_ATTEMPT", "cover task attempt or lease token is stale")
 	case errors.Is(err, ErrCoverEligibilityChanged):
