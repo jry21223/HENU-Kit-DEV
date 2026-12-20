@@ -280,7 +280,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		}
 	}
 	router := chi.NewRouter()
-	router.Get("/healthz", service.health)
+	router.Get("/healthz", service.readiness)
 	router.Get("/readyz", service.readiness)
 	if len(service.cutoverEvidenceSecret) != 0 {
 		router.With(service.authenticateCutoverEvidence).Get("/api/v1/cutover-evidence", service.cutoverEvidence)
@@ -800,13 +800,16 @@ func (service *practiceHTTP) createFavoritesSessionForActor(writer http.Response
 	writeRawJSON(writer, http.StatusCreated, encoded)
 }
 
-func (service *practiceHTTP) health(writer http.ResponseWriter, _ *http.Request) {
-	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: map[string]string{"status": "ok"}})
+// PracticeUnavailable exposes no details about the failed database check.
+func PracticeUnavailable(writer http.ResponseWriter, _ *http.Request) {
+	writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "Practice is temporarily unavailable. Please try again later.")
 }
 
 func (service *practiceHTTP) readiness(writer http.ResponseWriter, request *http.Request) {
-	if err := service.database.Ping(request.Context()); err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft database is not ready")
+	ctx, cancel := context.WithTimeout(request.Context(), 2*time.Second)
+	defer cancel()
+	if err := CheckPracticeReadiness(ctx, service.database); err != nil {
+		PracticeUnavailable(writer, request)
 		return
 	}
 	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: map[string]string{"status": "ok"}})
