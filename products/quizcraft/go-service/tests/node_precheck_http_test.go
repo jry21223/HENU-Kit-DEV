@@ -162,8 +162,8 @@ func TestNodePrecheckHTTPEndToEndFallbackAndConcurrentPractice(t *testing.T) {
 	}
 
 	// Create synthetic (allowlisted) and real (non-allowlisted) banks.
-	synBankID := operationResourceID(t, callConsole("POST", "/banks", "quizcraft.workshop.write", "", "np-create-syn", map[string]any{"bank_key": syntheticKey, "name": "合成题库样本"}, 201))
-	realBankID := operationResourceID(t, callConsole("POST", "/banks", "quizcraft.workshop.write", "", "np-create-real", map[string]any{"bank_key": realKey, "name": "真实题库"}, 201))
+	synBankID := operationResourceID(t, callConsole("POST", "/banks", "quizcraft.workshop.write", "", "np-create-synthetic-001", map[string]any{"bank_key": syntheticKey, "name": "合成题库样本"}, 201))
+	realBankID := operationResourceID(t, callConsole("POST", "/banks", "quizcraft.workshop.write", "", "np-create-real-bank-001", map[string]any{"bank_key": realKey, "name": "真实题库"}, 201))
 
 	questions := []map[string]any{{
 		"source_question_id": "syn-q1",
