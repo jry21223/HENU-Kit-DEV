@@ -941,7 +941,7 @@ func TestNoticeForwardingUsesServerActorAndPreservesIdempotency(t *testing.T) {
 	userID := "171f1c6f-7b10-4c92-91a2-b39bf5af5302"
 	token := "exchange_token_with_at_least_32_characters"
 	platform := &fakePlatform{exchange: platformcore.Exchange{ExchangeToken: token}}
-	owner := &fakeNotice{snapshot: json.RawMessage(`{"items":[],"generated_at":"2026-07-19T00:00:00Z"}`), result: json.RawMessage(`{"state":"approved","revision":2}`)}
+	owner := &fakeNotice{snapshot: json.RawMessage(`{"items":[{"id":"471f1c6f-7b10-4c92-91a2-b39bf5af5302","source":{"id":"571f1c6f-7b10-4c92-91a2-b39bf5af5302","code":"academic","name":"教务处"},"version":1,"title":"补考通知","body":"正文","source_url":"https://jwc.henu.edu.cn/notice/1","content_hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","state":"distributed","revision":2,"created_at":"2026-07-19T00:00:00Z","distribution_count":1,"distribution_attempt_count":3,"distribution_status":"failed"}],"generated_at":"2026-07-19T00:00:00Z"}`), result: json.RawMessage(`{"state":"approved","revision":2}`)}
 	handler, _ := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback", platform, owner, fakeOverview{}, redisClient, codec, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	server := httptest.NewTLSServer(handler)
 	defer server.Close()
@@ -952,9 +952,16 @@ func TestNoticeForwardingUsesServerActorAndPreservesIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var noticeEnvelope struct {
+		Data contract.NoticeSnapshot `json:"data"`
+	}
+	decodeErr := json.NewDecoder(response.Body).Decode(&noticeEnvelope)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK || owner.actor != userID {
-		t.Fatalf("Notice read status/actor=%d/%s", response.StatusCode, owner.actor)
+	if response.StatusCode != http.StatusOK || owner.actor != userID || decodeErr != nil {
+		t.Fatalf("Notice read status/actor/decode=%d/%s/%v", response.StatusCode, owner.actor, decodeErr)
+	}
+	if len(noticeEnvelope.Data.Items) != 1 || noticeEnvelope.Data.Items[0].DistributionStatus == nil || *noticeEnvelope.Data.Items[0].DistributionStatus != "failed" || noticeEnvelope.Data.Items[0].DistributionAttemptCount == nil || *noticeEnvelope.Data.Items[0].DistributionAttemptCount != 3 {
+		t.Fatalf("Notice distribution retry fields lost: %+v", noticeEnvelope.Data.Items)
 	}
 	review, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/notices/versions/471f1c6f-7b10-4c92-91a2-b39bf5af5302/reviews", strings.NewReader(`{"decision":"approved","expected_revision":1}`))
 	review.AddCookie(&http.Cookie{Name: sessionCookie, Value: encoded})

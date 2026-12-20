@@ -759,19 +759,20 @@ type NoticeSource struct {
 }
 
 type NoticeVersion struct {
-	Body               string       `json:"body"`
-	ContentHash        string       `json:"content_hash"`
-	CreatedAt          time.Time    `json:"created_at"`
-	DistributionCount  int64        `json:"distribution_count"`
-	DistributionStatus *string      `json:"distribution_status,omitempty"`
-	ID                 string       `json:"id"`
-	Revision           int64        `json:"revision"`
-	Source             NoticeSource `json:"source"`
-	SourcePublishedAt  *time.Time   `json:"source_published_at,omitempty"`
-	SourceUrl          string       `json:"source_url"`
-	State              string       `json:"state"`
-	Title              string       `json:"title"`
-	Version            int64        `json:"version"`
+	Body                     string       `json:"body"`
+	ContentHash              string       `json:"content_hash"`
+	CreatedAt                time.Time    `json:"created_at"`
+	DistributionAttemptCount *int64       `json:"distribution_attempt_count,omitempty"`
+	DistributionCount        int64        `json:"distribution_count"`
+	DistributionStatus       *string      `json:"distribution_status,omitempty"`
+	ID                       string       `json:"id"`
+	Revision                 int64        `json:"revision"`
+	Source                   NoticeSource `json:"source"`
+	SourcePublishedAt        *time.Time   `json:"source_published_at,omitempty"`
+	SourceUrl                string       `json:"source_url"`
+	State                    string       `json:"state"`
+	Title                    string       `json:"title"`
+	Version                  int64        `json:"version"`
 }
 
 type PlatformAccessGrantInput struct {
