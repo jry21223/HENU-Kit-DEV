@@ -1037,7 +1037,7 @@ describe("Console module pages", () => {
     });
 
     renderAt(`/notices?state=distributed&selected=${versionID}`);
-    expect(await screen.findByText("已提交 1 次分发")).toBeTruthy();
+    expect(await screen.findByText("1 次分发 · 接收端已返回成功回执")).toBeTruthy();
     fireEvent.mouseDown(screen.getByLabelText("发送渠道"));
     fireEvent.click(await screen.findByText("QQ 群广播"));
     fireEvent.click(screen.getByText("创建分发任务"));

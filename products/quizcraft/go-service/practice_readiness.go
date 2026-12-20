@@ -22,8 +22,8 @@ var requiredMigrations = sync.OnceValues(func() ([]migrationSource, error) {
 	return readMigrationSources(files, directory)
 })
 
-var ErrPracticePrivileges = errors.New("Practice database privileges are insufficient")
-var ErrPracticeSchema = errors.New("Practice database schema is not ready")
+var ErrPracticePrivileges = errors.New("practice database privileges are insufficient")
+var ErrPracticeSchema = errors.New("practice database schema is not ready")
 
 // Compare the required migration prefix without applying or adopting anything.
 // Additive later migrations are permitted for application rollback.
