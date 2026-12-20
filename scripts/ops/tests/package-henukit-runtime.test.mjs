@@ -88,6 +88,24 @@ test("the materials mount stays an explicit bind when runtime packaging disables
   );
 });
 
+test("Portal remains independently startable without the management profile", () => {
+  const rendered = execFileSync(
+    "docker",
+    [
+      "compose", "-f", "docker-compose.henukit.yml", "config", "--format", "json",
+      "--no-interpolate", "--no-path-resolution",
+    ],
+    { cwd: repoRoot, encoding: "utf8", env: composeEnv },
+  );
+  const { services } = JSON.parse(rendered);
+  assert.deepEqual(services.console.profiles, ["management"]);
+  assert.deepEqual(services["console-gateway"].profiles, ["management"]);
+  assert.equal(services.portal.depends_on.console, undefined);
+  assert.equal(services.portal.depends_on["console-gateway"], undefined);
+  assert.equal(services.nginx.depends_on.console, undefined);
+  assert.equal(services.nginx.depends_on["console-gateway"], undefined);
+});
+
 const composeEnv = {
   PATH: process.env.PATH,
   HOME: process.env.HOME,

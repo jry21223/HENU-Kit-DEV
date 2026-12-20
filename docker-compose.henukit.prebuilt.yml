@@ -391,9 +391,9 @@ services:
   nginx:
     ports: !override
       - "127.0.0.1:8088:80"
+    # The edge only waits for the student-facing path. Management services
+    # are optional and must not block Portal startup or release packaging.
     depends_on: !override
       - portal
       - portal-gateway
-      - console
-      - console-gateway
     mem_limit: 32m

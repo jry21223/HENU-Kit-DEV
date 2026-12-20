@@ -684,7 +684,10 @@ services:
       timeout: 5s
       retries: 12
 
+  # Management is an optional profile: Portal and its student-facing gateway
+  # must remain startable when the Console deployment is intentionally absent.
   console-gateway:
+    profiles: [management]
     build:
       context: ./services/console-gateway
     environment:
@@ -767,6 +770,7 @@ services:
       - "8082"
 
   console:
+    profiles: [management]
     build:
       context: .
       dockerfile: apps/console/Dockerfile
@@ -780,10 +784,10 @@ services:
   nginx:
     image: nginx:1.27-alpine
     depends_on:
-      - portal
-      - portal-gateway
-      - console
-      - console-gateway
+      portal:
+        condition: service_started
+      portal-gateway:
+        condition: service_started
     ports:
       # The host TLS terminator is the only trusted source of forwarded
       # protocol metadata. Do not expose this hop directly to the network.
