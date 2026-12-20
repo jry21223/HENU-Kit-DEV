@@ -11,6 +11,7 @@ import {
   createCareerResumeExtraction,
   createCareerResumeSuification,
   formatPortalError,
+  portalErrorRequestId,
   getCareerProfile,
   getCareerResumeExtraction,
   PortalHttpError,
@@ -257,7 +258,11 @@ export default function CareerProfilePage() {
         setState({ kind: "locked" });
         return;
       }
-      setUpload({ kind: "error", message: extractionCreateFailedMessage(error) });
+      setUpload({
+        kind: "error",
+        message: extractionCreateFailedMessage(error),
+        requestId: portalErrorRequestId(error),
+      });
     }
   };
 

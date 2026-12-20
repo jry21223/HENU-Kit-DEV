@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { errorTicketHref } from "@/lib/navigation/error-ticket";
 import { cn } from "@/lib/cn";
 
 /**
@@ -25,8 +27,8 @@ type EmptyAction =
   | { label: string; href: string }
   | { label: string; onClick: () => void };
 
-const emptyActionClass =
-  "mt-5 inline-flex min-h-11 min-w-11 items-center justify-center border border-ink px-4 font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring";
+const actionClass =
+  "inline-flex min-h-11 min-w-11 items-center justify-center border border-ink px-4 font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring";
 
 /**
  * 真实为空：label 说明为什么没有内容，action 给出一个可执行的下一步（不算在播报里）。
@@ -49,11 +51,11 @@ export function EmptyBlock({
       </p>
       {action ? (
         "href" in action ? (
-          <Link href={action.href} className={emptyActionClass}>
+          <Link href={action.href} className={cn(actionClass, "mt-5")}>
             {action.label}
           </Link>
         ) : (
-          <button type="button" onClick={action.onClick} className={emptyActionClass}>
+          <button type="button" onClick={action.onClick} className={cn(actionClass, "mt-5")}>
             {action.label}
           </button>
         )
@@ -63,8 +65,8 @@ export function EmptyBlock({
 }
 
 /**
- * 加载失败：一条主信息（发生了什么、可以怎么做）加「重试」。message 应来自
- * formatPortalError 或调用方自己的中文文案；requestId 显示为错误编号，方便提工单时附上。
+ * 加载失败：提供「重试」和预填来源页面、错误编号的工单入口。message 应来自
+ * formatPortalError 或调用方自己的中文文案；requestId 可供用户核对。
  */
 export function ErrorBanner({
   message,
@@ -88,18 +90,29 @@ export function ErrorBanner({
       <p className="text-ink/80">{message}</p>
       {requestId ? (
         <p className="mt-1 text-ink/70">
-          错误编号：<span className="select-all break-all">{requestId}</span>（提交工单时请附上）
+          错误编号：<span className="select-all break-all">{requestId}</span>
         </p>
       ) : null}
-      {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-3 inline-flex min-h-11 min-w-11 items-center justify-center border border-ink px-4 transition-colors hover:bg-ink hover:text-paper"
-        >
-          重试
-        </button>
-      )}
+      <div className="mt-3 flex flex-wrap gap-3">
+        {onRetry && (
+          <button type="button" onClick={onRetry} className={actionClass}>
+            重试
+          </button>
+        )}
+        <ErrorTicketLink requestId={requestId} />
+      </div>
     </div>
+  );
+}
+
+export function ErrorTicketLink({ requestId, className }: { requestId?: string | null; className?: string }) {
+  const pathname = usePathname();
+  return (
+    <Link
+      href={errorTicketHref(pathname, requestId)}
+      className={cn(actionClass, "border-ink/35 hover:border-ink", className)}
+    >
+      提交工单
+    </Link>
   );
 }

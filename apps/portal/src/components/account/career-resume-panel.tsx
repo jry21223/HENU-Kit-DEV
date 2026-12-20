@@ -1,3 +1,4 @@
+import { ErrorTicketLink } from "@/components/data-state";
 import type { ChangeEvent, RefObject } from "react";
 import type { CareerResumeExtraction } from "@/lib/api/types";
 
@@ -6,7 +7,7 @@ export type UploadState =
   | { kind: "uploading" }
   | { kind: "active"; extraction: CareerResumeExtraction; label: string }
   | { kind: "done"; extraction: CareerResumeExtraction }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; requestId?: string | null };
 
 export type SuificationState =
   | { kind: "idle" }
@@ -78,9 +79,10 @@ export function CareerResumeUpload({ fileInputRef, handleFilePick, selectedFile,
         </p>
       ) : null}
       {upload.kind === "error" ? (
-        <p data-account-career-extraction="error" role="alert" className="mt-4 border border-accent px-4 py-3 text-sm leading-6 text-ink/75">
-          {upload.message}
-        </p>
+        <div data-account-career-extraction="error" role="alert" className="mt-4 border border-accent px-4 py-3 text-sm leading-6 text-ink/75">
+          <p>{upload.message}</p>
+          <ErrorTicketLink requestId={upload.requestId} className="mt-3" />
+        </div>
       ) : null}
     </div>
   );
