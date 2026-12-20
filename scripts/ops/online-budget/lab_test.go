@@ -105,6 +105,18 @@ func (l *lab) database(t *testing.T, name, owner string) *pgxpool.Pool {
 	admin, err := pgxpool.New(ctx, dsn+"postgres")
 	must(t, err)
 	defer admin.Close()
+	// The Unix socket exists before PostgreSQL finishes startup (57P03).
+	// Wait for readiness without retrying CREATE DATABASE itself.
+	for {
+		err = admin.Ping(ctx)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("isolated PostgreSQL readiness: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	_, err = admin.Exec(ctx, "CREATE DATABASE "+name)
 	must(t, err)
 	cfg, err := pgxpool.ParseConfig(dsn + name)

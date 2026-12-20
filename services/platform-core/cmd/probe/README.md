@@ -7,11 +7,13 @@ describe the local wire format. No HTTP client generation is required.
 
 Use a disposable, loopback-only PostgreSQL instance with a dedicated
 `platform_probe_test` database, local test role `platform_core` and no password.
-Apply `db/migrations/000024_probe.up.sql`, `000025_probe_claims.up.sql`, and
-`000026_probe_dead_letters.up.sql` there. The probe schema consists of task/event
-receipts from 000024, expiring worker claims from 000025, and SHA-256-only
-bad-message records from 000026; apply them in numeric order. The migrations are
-independent of node registration. With `nats-server` on PATH
+Apply **all** Platform Core up migrations in numeric order on this fresh
+database, including 000027 and 000028. The paused-worker regression requires
+the node tables and revision column as well as the probe tables. Migration
+000028 references users and operations idempotency from earlier migrations.
+The standalone command itself does not register nodes.
+
+With `nats-server` on PATH
 (tested with 2.15.4), run from
 `services/platform-core` after setting `PLATFORM_PROBE_DB_PORT` to that
 instance's unique port.

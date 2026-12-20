@@ -30,7 +30,7 @@ func (c *NodePrecheckCoordinator) SubmitResult(ctx context.Context, taskID uuid.
 	}
 	c.mu.Unlock()
 
-	if err := c.checkNodeEligibility(ctx, nodeID); err != nil {
+	if err := c.checkNodeEligibility(ctx, nodeID, true); err != nil {
 		c.mu.Lock()
 		if t, exists := c.tasks[taskID]; exists {
 			c.recordAuditLocked(c.now().UTC(), "submit_result", taskID, t.bankID, t.bankKey, nodeID, workerID, submission.Attempt, "denied", eligibilityReasonCode(err))
@@ -132,7 +132,7 @@ func (c *NodePrecheckCoordinator) IsolateTask(ctx context.Context, taskID uuid.U
 	}
 	c.mu.Unlock()
 
-	if err := c.checkNodeEligibility(ctx, nodeID); err != nil {
+	if err := c.checkNodeEligibility(ctx, nodeID, true); err != nil {
 		return NodePrecheckTaskView{}, err
 	}
 

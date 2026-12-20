@@ -274,3 +274,9 @@ func TestCoverTaskRevokedAndIneligibleNodeRejected(t *testing.T) {
 		t.Fatalf("eligibility outage status=%d code=%s, want 503 NODE_ELIGIBILITY_UNAVAILABLE", rOutage.StatusCode, outageCode)
 	}
 }
+
+func TestFullNodeCanFinishExistingCover(t *testing.T) {
+	if !canFinishCoverLease("no_capacity") || canFinishCoverLease("disconnected") {
+		t.Fatal("incorrect in-flight capacity policy")
+	}
+}

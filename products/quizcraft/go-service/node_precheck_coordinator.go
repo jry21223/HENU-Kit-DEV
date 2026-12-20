@@ -244,7 +244,7 @@ func (c *NodePrecheckCoordinator) ClaimTask(ctx context.Context, taskID uuid.UUI
 	}
 	c.mu.Unlock()
 
-	if err := c.checkNodeEligibility(ctx, nodeID); err != nil {
+	if err := c.checkNodeEligibility(ctx, nodeID, false); err != nil {
 		c.mu.Lock()
 		if t, exists := c.tasks[taskID]; exists {
 			c.recordAuditLocked(c.now().UTC(), "claim_task", taskID, t.bankID, t.bankKey, nodeID, workerID, t.attempt, "denied", eligibilityReasonCode(err))
@@ -342,7 +342,7 @@ func (c *NodePrecheckCoordinator) RenewLease(ctx context.Context, taskID uuid.UU
 	}
 	c.mu.Unlock()
 
-	if err := c.checkNodeEligibility(ctx, nodeID); err != nil {
+	if err := c.checkNodeEligibility(ctx, nodeID, true); err != nil {
 		return NodePrecheckLeaseRenewal{}, err
 	}
 
@@ -388,7 +388,7 @@ func (c *NodePrecheckCoordinator) ReadObjectWithGrant(ctx context.Context, nodeI
 	}
 	c.mu.Unlock()
 
-	if err := c.checkNodeEligibility(ctx, nodeID); err != nil {
+	if err := c.checkNodeEligibility(ctx, nodeID, true); err != nil {
 		c.mu.Lock()
 		if t, exists := c.tasks[claims.TaskID]; exists {
 			c.recordAuditLocked(c.now().UTC(), "read_object", t.taskID, t.bankID, t.bankKey, nodeID, claims.WorkerID, claims.Attempt, "denied", eligibilityReasonCode(err))
@@ -511,7 +511,7 @@ func (c *NodePrecheckCoordinator) AuditEvents() []NodePrecheckAuditEvent {
 	return out
 }
 
-func (c *NodePrecheckCoordinator) checkNodeEligibility(ctx context.Context, nodeID string) error {
+func (c *NodePrecheckCoordinator) checkNodeEligibility(ctx context.Context, nodeID string, inFlight bool) error {
 	if c.eligibility == nil {
 		return ErrNodePrecheckNodeIneligible
 	}
@@ -522,7 +522,7 @@ func (c *NodePrecheckCoordinator) checkNodeEligibility(ctx context.Context, node
 	if state.Revoked || state.DesiredState == "revoked" {
 		return ErrNodeRevoked
 	}
-	if !state.Eligible {
+	if !state.Eligible && !(inFlight && state.Reason == "no_capacity") {
 		return ErrNodePrecheckNodeIneligible
 	}
 	return nil
