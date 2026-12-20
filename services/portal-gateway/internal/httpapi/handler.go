@@ -639,7 +639,14 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	// covers the verification code TTL plus reading mail while staying short
 	// enough to keep replay exposure bounded.
 	key := fmt.Sprintf("portal:oauth-state:%s:%s", stateHash, browserHash)
-	h.redis.Set(r.Context(), key, payload, oauthFlowTTL)
+	if err := h.redis.Set(r.Context(), key, payload, oauthFlowTTL).Err(); err != nil {
+		// Redis holds single-use OAuth state and PKCE replay protection; fail
+		// closed before redirecting or setting cookies when coordination is down.
+		log.Printf("portal-gateway oauth state write failed request_id=%s", requestIDOf(w, r))
+		setPrivateResponseHeaders(w)
+		writeError(w, r, http.StatusServiceUnavailable, "STATE_UNAVAILABLE", "登录暂时不可用，请稍后再试")
+		return
+	}
 
 	cookies := h.browserCookies(r)
 	http.SetCookie(w, &http.Cookie{

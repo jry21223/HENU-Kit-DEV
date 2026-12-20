@@ -193,6 +193,33 @@ test("the no-interpolate production contract removes every profiled crawler serv
   assert.equal(environment.CAREER_GETWORK_ENABLED, "${CAREER_GETWORK_ENABLED:-0}");
 });
 
+test("the no-interpolate production contract retains baseline Console services while keeping student entry decoupled", () => {
+  const contract = productionContract();
+  for (const baselineService of [
+    "console",
+    "console-gateway",
+    "platform-core",
+    "platform-mail-worker",
+    "platform-smtp-provider",
+    "portal",
+    "portal-summary",
+    "portal-api",
+    "portal-gateway",
+    "nginx",
+  ]) {
+    assert.ok(contract.services[baselineService], `production release contract must retain baseline service ${baselineService}`);
+    assert.equal(contract.services[baselineService].profiles, undefined, `${baselineService} must not stay profiled in release contract`);
+  }
+  assert.equal(contract.services.nginx.depends_on.console, undefined);
+  assert.equal(contract.services.nginx.depends_on["console-gateway"], undefined);
+  assert.equal(contract.services.portal.depends_on.console, undefined);
+  assert.equal(contract.services.portal.depends_on["console-gateway"], undefined);
+  assert.deepEqual(Object.keys(contract.services["portal-gateway"].depends_on).sort(), [
+    "platform-core",
+    "redis",
+  ]);
+});
+
 test("runtime binaries omit VCS metadata so unchanged materials remain rollback-compatible", () => {
   const source = readFileSync(packagerSource, "utf8");
   const buildLines = source.split("\n").filter((line) => line.trim().startsWith("go build "));

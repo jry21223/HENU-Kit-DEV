@@ -18,6 +18,11 @@ services:
       PORTAL_COMMIT_SHA: ${RELEASE_SHA:?RELEASE_SHA is required}
       PORTAL_DEPLOYED_AT: ${PORTAL_DEPLOYED_AT:?PORTAL_DEPLOYED_AT is required}
   console:
+    # Base compose keeps console in the optional management profile for
+    # Console-absent cold starts (#724). The prebuilt release overlay clears
+    # profiles so full production releases retain baseline Console services
+    # while student entry stays decoupled at nginx/portal/portal-gateway.
+    profiles: !reset null
     image: henukit-console:${RELEASE_SHA:?RELEASE_SHA is required}
     build: !reset null
     pull_policy: never
@@ -348,6 +353,9 @@ services:
       # host.docker.internal:host-gateway mapping keeps that path working.
       DATABASE_URL: ${QUIZCRAFT_V2_DATABASE_URL:?QUIZCRAFT_V2_DATABASE_URL is required}
   console-gateway:
+    # Clear the optional management profile in the prebuilt release overlay so
+    # package-henukit-runtime retains this baseline service in release Compose.
+    profiles: !reset null
     image: henukit-console-gateway:${RELEASE_SHA:?RELEASE_SHA is required}
     build: !reset null
     pull_policy: never
