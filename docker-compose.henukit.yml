@@ -568,21 +568,15 @@ services:
       CAREER_CLIENT_SECRET: ${CAREER_CLIENT_SECRET:-replace-career-service-secret-32bytes!!}
       CAREER_KEY_ID: ${CAREER_KEY_ID:-career-key-1}
       PORTAL_ORIGIN: ${PORTAL_ORIGIN:-http://localhost:8088}
+    # Redis and Platform Core are the only startup dependencies: they hold
+    # short-lived request coordination and identity/authentication state.
+    # Product services stay request-scoped so a failed optional product cannot
+    # prevent the student entry and unrelated routes from starting.
     depends_on:
       redis:
         condition: service_healthy
-      portal-api:
-        condition: service_started
       platform-core:
         condition: service_started
-      food:
-        condition: service_healthy
-      account-portfolio:
-        condition: service_healthy
-      library:
-        condition: service_healthy
-      career-opportunities:
-        condition: service_healthy
     expose:
       - "8084"
 
