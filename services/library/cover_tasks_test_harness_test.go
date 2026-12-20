@@ -79,6 +79,11 @@ type memRejection struct {
 	Reason  string
 }
 
+type memRetryOpRecord struct {
+	RequestHash string
+	Receipt     CoverTaskRetryReceipt
+}
+
 type memCoverTaskStore struct {
 	mu                 sync.Mutex
 	activeReleaseID    string
@@ -88,6 +93,8 @@ type memCoverTaskStore struct {
 	covers             map[string]string
 	tasks              map[uuid.UUID]CoverTask
 	byKey              map[string]uuid.UUID
+	events             map[uuid.UUID][]CoverTaskEvent
+	retryOps           map[string]memRetryOpRecord
 	rejections         []memRejection
 	route              CoverRouteState
 	reconcileErr       error
@@ -101,8 +108,17 @@ func newMemCoverTaskStore() *memCoverTaskStore {
 		covers:             make(map[string]string),
 		tasks:              make(map[uuid.UUID]CoverTask),
 		byKey:              make(map[string]uuid.UUID),
+		events:             make(map[uuid.UUID][]CoverTaskEvent),
+		retryOps:           make(map[string]memRetryOpRecord),
 		route:              defaultCoverRouteState(1, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)),
 	}
+}
+
+func (s *memCoverTaskStore) appendEventLocked(e CoverTaskEvent) {
+	if e.ID == uuid.Nil {
+		e.ID = uuid.New()
+	}
+	s.events[e.TaskID] = append([]CoverTaskEvent{e}, s.events[e.TaskID]...)
 }
 
 func (s *memCoverTaskStore) LookupActiveMaterial(_ context.Context, id uuid.UUID) (publicMaterialSnapshot, bool, error) {
@@ -133,11 +149,14 @@ func (s *memCoverTaskStore) RegisterCoverTask(_ context.Context, snap publicMate
 		ID: uuid.New(), SourceSHA256: snap.SHA256, RenderVersion: renderVersion,
 		MaterialID: snap.MaterialID, ReleaseID: snap.ReleaseID, ReceiptSHA256: snap.ReceiptSHA256,
 		FileName: snap.FileName, ObjectKey: snap.ObjectKey, ObjectVersionID: snap.ObjectVersionID,
-		ByteSize: snap.ByteSize, RouteGeneration: routeGen, Status: coverTaskStatusQueued,
-		CreatedAt: now, UpdatedAt: now,
+		ByteSize: snap.ByteSize, RouteGeneration: routeGen, Version: 1, DeliveryGeneration: 1,
+		Status: coverTaskStatusQueued, CreatedAt: now, UpdatedAt: now,
 	}
 	s.tasks[task.ID] = task
 	s.byKey[k] = task.ID
+	s.appendEventLocked(CoverTaskEvent{
+		TaskID: task.ID, Attempt: 0, EventType: "registered", Reason: "active_pdf_sample", CreatedAt: now,
+	})
 	return task, true, nil
 }
 
@@ -170,6 +189,7 @@ func (s *memCoverTaskStore) ClaimCoverTask(_ context.Context, id uuid.UUID, node
 	}
 	task.Status = coverTaskStatusLeased
 	task.Attempt++
+	task.Version++
 	task.LeasedNodeID = nodeID
 	task.LeaseTokenHash = tokenHash
 	until := leaseUntil
@@ -178,6 +198,9 @@ func (s *memCoverTaskStore) ClaimCoverTask(_ context.Context, id uuid.UUID, node
 	task.StagingObjectVersionID = ""
 	task.UpdatedAt = now
 	s.tasks[id] = task
+	s.appendEventLocked(CoverTaskEvent{
+		TaskID: task.ID, Attempt: task.Attempt, NodeID: nodeID, EventType: "claimed", Reason: "lease_granted", CreatedAt: now,
+	})
 	return task, nil
 }
 
@@ -229,6 +252,7 @@ func (s *memCoverTaskStore) CommitCoverTaskRendered(_ context.Context, p CommitR
 	}
 	s.covers[task.SourceSHA256] = p.CoverURL
 	task.Status = coverTaskStatusCompleted
+	task.Version++
 	task.StagingObjectVersionID = p.StagingObjectVersionID
 	task.CoverObjectKey = p.CoverObjectKey
 	task.CoverObjectVersionID = p.CoverObjectVersionID
@@ -242,6 +266,9 @@ func (s *memCoverTaskStore) CommitCoverTaskRendered(_ context.Context, p CommitR
 	task.CompletedAt = &doneAt
 	task.UpdatedAt = p.Now
 	s.tasks[p.TaskID] = task
+	s.appendEventLocked(CoverTaskEvent{
+		TaskID: task.ID, Attempt: p.Attempt, NodeID: p.NodeID, EventType: "completed", Reason: "verified_webp_promoted", CreatedAt: p.Now,
+	})
 	return task, false, nil
 }
 
@@ -265,21 +292,149 @@ func (s *memCoverTaskStore) CommitCoverTaskTerminal(_ context.Context, p CommitT
 		return CoverTask{}, false, err
 	}
 	task.Status = p.TargetStatus
+	task.Version++
 	task.OutcomeReason = p.Reason
-	if p.TargetStatus == coverTaskStatusQuarantined {
+	if p.TargetStatus == coverTaskStatusQuarantined || p.TargetStatus == coverTaskStatusOutcomeUnknown {
 		task.LastError = p.Reason
 	}
-	doneAt := p.Now
-	task.CompletedAt = &doneAt
+	if p.TargetStatus != coverTaskStatusOutcomeUnknown {
+		doneAt := p.Now
+		task.CompletedAt = &doneAt
+	}
 	task.UpdatedAt = p.Now
 	s.tasks[p.TaskID] = task
+	s.appendEventLocked(CoverTaskEvent{
+		TaskID: task.ID, Attempt: p.Attempt, NodeID: p.NodeID, EventType: p.TargetStatus, Reason: p.Reason, CreatedAt: p.Now,
+	})
 	return task, false, nil
 }
 
-func (s *memCoverTaskStore) RecordCoverTaskRejection(_ context.Context, taskID uuid.UUID, attempt int, nodeID, reason string, _ time.Time) {
+func (s *memCoverTaskStore) ListCoverTasks(_ context.Context, limit int) ([]CoverTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := make([]CoverTask, 0, len(s.tasks))
+	for _, t := range s.tasks {
+		list = append(list, t)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].UpdatedAt.Equal(list[j].UpdatedAt) {
+			return list[i].UpdatedAt.After(list[j].UpdatedAt)
+		}
+		return list[i].CreatedAt.After(list[j].CreatedAt)
+	})
+	if limit > 0 && len(list) > limit {
+		list = list[:limit]
+	}
+	return list, nil
+}
+
+func (s *memCoverTaskStore) ListCoverTaskEvents(_ context.Context, taskID uuid.UUID, limit int) ([]CoverTaskEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ev := s.events[taskID]
+	if limit > 0 && len(ev) > limit {
+		ev = ev[:limit]
+	}
+	out := make([]CoverTaskEvent, len(ev))
+	copy(out, ev)
+	return out, nil
+}
+
+func (s *memCoverTaskStore) GetCoverTaskRetryOperation(_ context.Context, actorUserID uuid.UUID, idempotencyKey string) (CoverTaskRetryReceipt, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.retryOps[actorUserID.String()+"|"+idempotencyKey]
+	if !ok {
+		return CoverTaskRetryReceipt{}, false, nil
+	}
+	receipt := rec.Receipt
+	receipt.IdempotentReplay = true
+	return receipt, true, nil
+}
+
+func (s *memCoverTaskStore) RetryCoverTask(_ context.Context, p RetryCoverTaskParams) (CoverTask, CoverTaskRetryReceipt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	opKey := p.ActorUserID.String() + "|" + p.IdempotencyKey
+	if rec, ok := s.retryOps[opKey]; ok {
+		if rec.RequestHash != p.RequestHash {
+			return CoverTask{}, CoverTaskRetryReceipt{}, ErrCoverRetryIdempotencyConflict
+		}
+		receipt := rec.Receipt
+		receipt.IdempotentReplay = true
+		return s.tasks[p.TaskID], receipt, nil
+	}
+	task, ok := s.tasks[p.TaskID]
+	if !ok {
+		return CoverTask{}, CoverTaskRetryReceipt{}, ErrCoverTaskNotFound
+	}
+	m, found := s.materials[task.MaterialID]
+	currentValid := found && m.ReleaseID == task.ReleaseID && m.ReceiptSHA256 == task.ReceiptSHA256 &&
+		m.SHA256 == task.SourceSHA256 && m.ObjectKey == task.ObjectKey && m.ObjectVersionID == task.ObjectVersionID &&
+		m.ByteSize == task.ByteSize && strings.HasSuffix(strings.ToLower(strings.TrimSpace(m.FileName)), ".pdf")
+	eval := evaluateCoverTaskRetryEligibility(task, p.Now, currentValid)
+	if !eval.Allowed {
+		return CoverTask{}, CoverTaskRetryReceipt{}, &coverRetryDeniedError{
+			Status: eval.RejectHTTPStatus, Code: eval.ReasonCode, Msg: eval.Reason,
+		}
+	}
+	if s.route.Mode != "" && s.route.Mode != coverRouteModeActive {
+		return CoverTask{}, CoverTaskRetryReceipt{}, ErrCoverRouteNotActive
+	}
+	if task.Version != p.ExpectedVersion {
+		return CoverTask{}, CoverTaskRetryReceipt{}, ErrCoverTaskVersionConflict
+	}
+	before := task
+	task.Status = coverTaskStatusQueued
+	task.Version++
+	task.DeliveryGeneration++
+	task.RetryCount++
+	routeGen := s.route.RouteGeneration
+	if p.CurrentRouteGeneration > routeGen {
+		routeGen = p.CurrentRouteGeneration
+	}
+	if routeGen > 0 {
+		task.RouteGeneration = routeGen
+	}
+	task.LeasedNodeID = ""
+	task.LeaseTokenHash = ""
+	task.LeaseUntil = nil
+	task.StagingObjectKey = ""
+	task.StagingObjectVersionID = ""
+	task.OutcomeReason = ""
+	task.LastError = ""
+	task.CompletedAt = nil
+	task.LastRetryActorID = p.ActorUserID.String()
+	task.LastRetryReason = p.Reason
+	retryAt := p.Now
+	task.LastRetryAt = &retryAt
+	task.UpdatedAt = p.Now
+	s.tasks[p.TaskID] = task
+	s.appendEventLocked(CoverTaskEvent{
+		TaskID: task.ID, Attempt: task.Attempt, ActorUserID: p.ActorUserID.String(),
+		EventType: "retry_requested", Reason: truncateAuditReason("operator_retry: " + p.Reason), CreatedAt: p.Now,
+	})
+	receipt := buildCoverTaskRetryReceipt(before, task, p, false)
+	s.retryOps[opKey] = memRetryOpRecord{RequestHash: p.RequestHash, Receipt: receipt}
+	return task, receipt, nil
+}
+
+func (s *memCoverTaskStore) RecordCoverTaskRejection(_ context.Context, taskID uuid.UUID, attempt int, nodeID, reason string, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rejections = append(s.rejections, memRejection{TaskID: taskID, Attempt: attempt, NodeID: nodeID, Reason: reason})
+	s.appendEventLocked(CoverTaskEvent{
+		TaskID: taskID, Attempt: attempt, NodeID: nodeID, EventType: "rejected", Reason: reason, CreatedAt: now,
+	})
+}
+
+func (s *memCoverTaskStore) RecordCoverTaskOperatorRejection(_ context.Context, taskID uuid.UUID, attempt int, actorUserID uuid.UUID, reason string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rejections = append(s.rejections, memRejection{TaskID: taskID, Attempt: attempt, NodeID: actorUserID.String(), Reason: reason})
+	s.appendEventLocked(CoverTaskEvent{
+		TaskID: taskID, Attempt: attempt, ActorUserID: actorUserID.String(), EventType: "rejected", Reason: reason, CreatedAt: now,
+	})
 }
 
 func (s *memCoverTaskStore) hasRejection(reason string) bool {
@@ -459,8 +614,8 @@ func (s *memCoverTaskStore) ReconcileActiveReleaseCovers(_ context.Context, para
 			ID: uuid.New(), SourceSHA256: snap.SHA256, RenderVersion: renderVersion,
 			MaterialID: snap.MaterialID, ReleaseID: snap.ReleaseID, ReceiptSHA256: snap.ReceiptSHA256,
 			FileName: snap.FileName, ObjectKey: snap.ObjectKey, ObjectVersionID: snap.ObjectVersionID,
-			ByteSize: snap.ByteSize, RouteGeneration: routeGen, Status: coverTaskStatusQueued,
-			CreatedAt: now, UpdatedAt: now,
+			ByteSize: snap.ByteSize, RouteGeneration: routeGen, Version: 1, DeliveryGeneration: 1,
+			Status: coverTaskStatusQueued, CreatedAt: now, UpdatedAt: now,
 		}
 		s.tasks[task.ID] = task
 		s.byKey[k] = task.ID

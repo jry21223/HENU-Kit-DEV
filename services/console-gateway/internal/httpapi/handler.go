@@ -92,6 +92,10 @@ type libraryClient interface {
 	UpdateContributionSeason(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	ListReleaseEvidence(context.Context, string, int) (json.RawMessage, error)
 	GetReleaseEvidence(context.Context, string, string) (json.RawMessage, error)
+	ListCoverTasks(context.Context, string, string, int) (json.RawMessage, error)
+	GetCoverTask(context.Context, string, string) (json.RawMessage, error)
+	RetryCoverTask(context.Context, string, string, string, []byte) (json.RawMessage, error)
+	GetCoverTaskRetryOperation(context.Context, string, string) (json.RawMessage, error)
 }
 
 type foodClient interface {
@@ -267,6 +271,10 @@ func New(platformOrigin, clientID, redirectURI string, platform platformClient, 
 	router.Patch("/api/v1/library/contribution-seasons/{id}", handler.updateLibraryContributionSeason)
 	router.Get("/api/v1/library/release-evidence", handler.listLibraryReleaseEvidence)
 	router.Get("/api/v1/library/release-evidence/{delivery_id}", handler.getLibraryReleaseEvidence)
+	router.Get("/api/v1/library/cover-tasks", handler.listLibraryCoverTasks)
+	router.Get("/api/v1/library/cover-tasks/operations/retry", handler.getLibraryCoverTaskRetryOperation)
+	router.Get("/api/v1/library/cover-tasks/{task_id}", handler.getLibraryCoverTask)
+	router.Post("/api/v1/library/cover-tasks/{task_id}/retry", handler.retryLibraryCoverTask)
 	router.Get(contract.FoodFactsRoute, handler.getFoodFacts)
 	router.Get(contract.FoodWorkspaceRoute, handler.getFoodWorkspace)
 	router.Post(contract.FoodCommandRoute, handler.executeFoodCommand)

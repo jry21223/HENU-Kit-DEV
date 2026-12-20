@@ -33,6 +33,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModuleStateView } from "@/components/ModuleStateView";
 import { PendingRecoveryAlert } from "@/components/PendingRecoveryAlert";
+import { CoverTasksPanel } from "@/components/library/CoverTasksPanel";
 import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { useConsole } from "@/lib/console-context";
 import {
@@ -1067,7 +1068,13 @@ export function PlatformPage() {
               {
                 key: "tasks",
                 label: "任务与发布追踪",
-                children: <MaterialsReleaseEvidencePanel />,
+                children: (
+                  <Space orientation="vertical" size={20} style={{ width: "100%" }}>
+                    <CoverTasksPanel />
+                    <Divider style={{ margin: "4px 0" }} />
+                    <MaterialsReleaseEvidencePanel />
+                  </Space>
+                ),
               },
               {
                 key: "accounts",

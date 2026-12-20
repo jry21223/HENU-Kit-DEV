@@ -156,28 +156,7 @@ func (h *service) registerCoverTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *service) getCoverTask(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.require(w, r, "library.read"); !ok {
-		return
-	}
-	if h.coverTasks == nil {
-		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task store is unavailable")
-		return
-	}
-	taskID, err := uuid.Parse(strings.TrimSpace(r.PathValue("task_id")))
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "task_id is invalid")
-		return
-	}
-	task, found, err := h.coverTasks.GetCoverTask(r.Context(), taskID)
-	if err != nil {
-		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task lookup failed")
-		return
-	}
-	if !found {
-		writeError(w, r, http.StatusNotFound, "COVER_TASK_NOT_FOUND", "cover task not found")
-		return
-	}
-	writeData(w, r, http.StatusOK, coverTaskSummary(task))
+	h.getCoverTaskDetail(w, r)
 }
 
 func (h *service) claimCoverTask(w http.ResponseWriter, r *http.Request) {
@@ -722,7 +701,10 @@ func mapTerminalOutcome(outcome, rawReason string) (string, string, bool) {
 		}
 	case "failed":
 		switch reason {
-		case "corrupted_pdf", "invalid_pdf", "oversized_output":
+		case "corrupted_pdf", "invalid_pdf", "oversized_output",
+			"malformed_message", "input_digest_mismatch", "cover_validation_failed",
+			"unknown_message_version", "incompatible_render_version", "unsupported_schema_version",
+			"delivery_exhausted", "worker_timeout", "transient_render_error", "node_disconnected", "staging_upload_failed":
 			return coverTaskStatusQuarantined, reason, true
 		default:
 			return "", "", false

@@ -25,6 +25,43 @@ tags:
     description: Isolated worker-authenticated claim, lease renewal, and commit endpoints for approved remote compute nodes.
 paths:
   /api/v1/cover-tasks:
+    get:
+      tags: [Library Cover Tasks]
+      operationId: listLibraryCoverTasks
+      summary: List sanitized cover tasks with operational status, wait duration, last receipt, and retry eligibility
+      description: >
+        Requires library.read in Library product Scope. Distinguishes undispatched,
+        running, lease_expired, quarantined, outcome_unknown, completed, and skipped
+        tasks without exposing source files, object keys, lease tokens, or signed URLs.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/CoverTaskOperationalStatus"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Sanitized cover task operational list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskListEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
     post:
       tags: [Library Cover Tasks]
       operationId: registerLibraryCoverTask
@@ -68,16 +105,81 @@ paths:
     get:
       tags: [Library Cover Tasks]
       operationId: getLibraryCoverTask
-      summary: Read sanitized status and receipt of one cover task
+      summary: Read sanitized operational detail, last receipt, recent events, and retry eligibility of one cover task
       parameters:
         - $ref: "#/components/parameters/TaskID"
       responses:
         "200":
-          description: Sanitized cover task state without presigned URLs or tokens
+          description: Sanitized cover task detail without presigned URLs, object keys, or tokens
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CoverTaskEnvelope"
+                $ref: "#/components/schemas/CoverTaskDetailEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/{task_id}/retry:
+    post:
+      tags: [Library Cover Tasks]
+      operationId: retryLibraryCoverTask
+      summary: Issue an idempotent, permission-checked retry for one eligible cover task
+      description: >
+        Requires library.manage in Library product Scope and an Idempotency-Key.
+        Allows retry only when the input still matches the active published public-free PDF,
+        there is no active lease, render/schema version is compatible, and the task is safe
+        to recompute. Rejects completed, active-lease, outcome_unknown, bad-input-unfixed,
+        unsupported-format, incompatible-version, stale-input, version-conflict, or unauthorized requests.
+      parameters:
+        - $ref: "#/components/parameters/TaskID"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetryCoverTaskRequest"
+      responses:
+        "200":
+          description: Controlled retry accepted or replayed idempotently with original receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskRetryReceiptEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/operations/retry:
+    get:
+      tags: [Library Cover Tasks]
+      operationId: getLibraryCoverTaskRetryOperation
+      summary: Look up the recorded receipt of a previous cover task retry command by Idempotency-Key
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      responses:
+        "200":
+          description: Original recorded retry receipt for the authenticated operator
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskRetryReceiptEnvelope"
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -310,6 +412,14 @@ components:
         type: string
         minLength: 1
         maxLength: 128
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 200
   responses:
     Error:
       description: Error envelope
@@ -414,14 +524,35 @@ components:
       required: [task_id, material_id, release_id, source_sha256, render_version, route_generation, status, attempt, created_at, updated_at]
       properties:
         task_id: { type: string, format: uuid }
+        task_ref: { type: string }
         material_id: { type: string, format: uuid }
+        material_ref: { type: string }
         release_id: { type: string }
         source_sha256: { type: string }
         render_version: { type: string }
         route_generation: { type: integer }
-        status: { type: string, enum: [queued, leased, completed, skipped, quarantined] }
+        version: { type: integer, minimum: 1 }
+        delivery_generation: { type: integer, minimum: 1 }
+        retry_count: { type: integer, minimum: 0 }
+        status: { type: string, enum: [queued, leased, completed, skipped, quarantined, outcome_unknown] }
+        operational_status: { $ref: "#/components/schemas/CoverTaskOperationalStatus" }
+        lease_state: { type: string, enum: [none, active, expired] }
+        lease_until: { type: string, format: date-time }
+        leased_node_ref: { type: string }
         attempt: { type: integer }
+        source_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        wait_duration_seconds: { type: integer, minimum: 0 }
         outcome_reason: { type: string }
+        actionable_reason_code: { type: string }
+        actionable_reason: { type: string }
+        last_receipt: { $ref: "#/components/schemas/CoverTaskReceipt" }
+        recent_events:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/CoverTaskReceipt" }
+        retry_eligibility: { $ref: "#/components/schemas/CoverTaskRetryEligibility" }
+        last_retry: { $ref: "#/components/schemas/CoverTaskLastRetry" }
         cover_sha256: { type: string }
         cover_bytes: { type: integer }
         cover_width: { type: integer }
@@ -430,6 +561,108 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time }
+    CoverTaskOperationalStatus:
+      type: string
+      enum: [undispatched, running, lease_expired, quarantined, outcome_unknown, completed, skipped]
+    CoverTaskReceipt:
+      type: object
+      required: [event_type, attempt, reason_code, summary, recorded_at]
+      properties:
+        event_type: { type: string }
+        attempt: { type: integer, minimum: 0 }
+        reason_code: { type: string }
+        summary: { type: string }
+        actor_ref: { type: string }
+        recorded_at: { type: string, format: date-time }
+    CoverTaskRetryEligibility:
+      type: object
+      required: [allowed, reason_code, reason, current_input_valid, has_active_lease, version_compatible, safe_to_recompute]
+      properties:
+        allowed: { type: boolean }
+        reason_code: { type: string }
+        reason: { type: string }
+        current_input_valid: { type: boolean }
+        has_active_lease: { type: boolean }
+        version_compatible: { type: boolean }
+        safe_to_recompute: { type: boolean }
+    CoverTaskLastRetry:
+      type: object
+      required: [actor_user_id, reason, requested_at]
+      properties:
+        actor_user_id: { type: string, format: uuid }
+        reason: { type: string }
+        requested_at: { type: string, format: date-time }
+    CoverTaskDetailEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/CoverTaskSummary"
+        request_id: { type: string }
+    CoverTaskListEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [checked_at, counts, tasks]
+          properties:
+            checked_at: { type: string, format: date-time }
+            source_at: { type: string, format: date-time }
+            counts:
+              type: object
+              required: [total, undispatched, running, lease_expired, quarantined, outcome_unknown, completed, skipped]
+              properties:
+                total: { type: integer, minimum: 0 }
+                undispatched: { type: integer, minimum: 0 }
+                running: { type: integer, minimum: 0 }
+                lease_expired: { type: integer, minimum: 0 }
+                quarantined: { type: integer, minimum: 0 }
+                outcome_unknown: { type: integer, minimum: 0 }
+                completed: { type: integer, minimum: 0 }
+                skipped: { type: integer, minimum: 0 }
+            tasks:
+              type: array
+              maxItems: 100
+              items: { $ref: "#/components/schemas/CoverTaskSummary" }
+        request_id: { type: string }
+    RetryCoverTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_version, reason]
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    CoverTaskRetryReceiptEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [operation, status, idempotent_replay, idempotency_key, task_id, task_ref, actor_user_id, reason, previous_version, version, delivery_generation, retry_count, attempt, task_status, operational_status, recorded_at]
+          properties:
+            operation: { type: string, const: cover_task_retry }
+            status: { type: string, enum: [succeeded] }
+            idempotent_replay: { type: boolean }
+            idempotency_key: { type: string }
+            task_id: { type: string, format: uuid }
+            task_ref: { type: string }
+            actor_user_id: { type: string, format: uuid }
+            reason: { type: string }
+            previous_version: { type: integer, minimum: 1 }
+            version: { type: integer, minimum: 1 }
+            delivery_generation: { type: integer, minimum: 1 }
+            retry_count: { type: integer, minimum: 1 }
+            attempt: { type: integer, minimum: 0 }
+            task_status: { type: string, enum: [queued] }
+            operational_status: { type: string, enum: [undispatched] }
+            recorded_at: { type: string, format: date-time }
+        request_id: { type: string }
     CoverTaskEnvelope:
       type: object
       required: [data, request_id]

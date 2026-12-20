@@ -18,23 +18,28 @@ import (
 )
 
 const (
-	coverTaskStatusQueued      = "queued"
-	coverTaskStatusLeased      = "leased"
-	coverTaskStatusCompleted   = "completed"
-	coverTaskStatusSkipped     = "skipped"
-	coverTaskStatusQuarantined = "quarantined"
-	coverRenderCapability      = "cover.render"
+	coverTaskStatusQueued         = "queued"
+	coverTaskStatusLeased         = "leased"
+	coverTaskStatusCompleted      = "completed"
+	coverTaskStatusSkipped        = "skipped"
+	coverTaskStatusQuarantined    = "quarantined"
+	coverTaskStatusOutcomeUnknown = "outcome_unknown"
+	coverRenderCapability         = "cover.render"
 )
 
 var (
-	ErrCoverTaskNotFound         = errors.New("cover task not found")
-	ErrCoverTaskFinalized        = errors.New("cover task is already finalized")
-	ErrCoverLeaseHeld            = errors.New("cover task lease is currently held")
-	ErrCoverLeaseExpired         = errors.New("cover task lease has expired")
-	ErrCoverStaleAttempt         = errors.New("cover task attempt or lease token is stale")
-	ErrCoverRouteGenerationStale = errors.New("cover task route generation is stale")
-	ErrCoverEligibilityChanged   = errors.New("material eligibility changed since task registration")
-	ErrCoverArtifactConflict     = errors.New("cover task already completed with a different artifact")
+	ErrCoverTaskNotFound             = errors.New("cover task not found")
+	ErrCoverTaskFinalized            = errors.New("cover task is already finalized")
+	ErrCoverLeaseHeld                = errors.New("cover task lease is currently held")
+	ErrCoverLeaseExpired             = errors.New("cover task lease has expired")
+	ErrCoverStaleAttempt             = errors.New("cover task attempt or lease token is stale")
+	ErrCoverRouteGenerationStale     = errors.New("cover task route generation is stale")
+	ErrCoverEligibilityChanged       = errors.New("material eligibility changed since task registration")
+	ErrCoverArtifactConflict         = errors.New("cover task already completed with a different artifact")
+	ErrCoverTaskVersionConflict      = errors.New("cover task version has changed")
+	ErrCoverRetryIdempotencyConflict = errors.New("retry idempotency key already used with different payload")
+	ErrCoverRetryNotAllowed          = errors.New("cover task is not eligible for retry")
+	ErrCoverTaskOutcomeUnknown       = errors.New("cover task outcome is unknown and frozen for verification")
 )
 
 type NodeEligibility struct {
@@ -110,6 +115,9 @@ type CoverTask struct {
 	ObjectVersionID        string
 	ByteSize               int64
 	RouteGeneration        int
+	Version                int
+	DeliveryGeneration     int
+	RetryCount             int
 	Status                 string
 	Attempt                int
 	LeasedNodeID           string
@@ -125,9 +133,54 @@ type CoverTask struct {
 	CoverHeight            int
 	OutcomeReason          string
 	LastError              string
+	LastRetryActorID       string
+	LastRetryReason        string
+	LastRetryAt            *time.Time
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
 	CompletedAt            *time.Time
+}
+
+type CoverTaskEvent struct {
+	ID          uuid.UUID
+	TaskID      uuid.UUID
+	Attempt     int
+	NodeID      string
+	ActorUserID string
+	EventType   string
+	Reason      string
+	CreatedAt   time.Time
+}
+
+type CoverTaskRetryReceipt struct {
+	Operation          string    `json:"operation"`
+	Status             string    `json:"status"`
+	IdempotentReplay   bool      `json:"idempotent_replay"`
+	IdempotencyKey     string    `json:"idempotency_key"`
+	TaskID             string    `json:"task_id"`
+	TaskRef            string    `json:"task_ref"`
+	ActorUserID        string    `json:"actor_user_id"`
+	Reason             string    `json:"reason"`
+	PreviousVersion    int       `json:"previous_version"`
+	Version            int       `json:"version"`
+	DeliveryGeneration int       `json:"delivery_generation"`
+	RetryCount         int       `json:"retry_count"`
+	Attempt            int       `json:"attempt"`
+	TaskStatus         string    `json:"task_status"`
+	OperationalStatus  string    `json:"operational_status"`
+	RecordedAt         time.Time `json:"recorded_at"`
+}
+
+type RetryCoverTaskParams struct {
+	TaskID                 uuid.UUID
+	ActorUserID            uuid.UUID
+	IdempotencyKey         string
+	RequestHash            string
+	RequestID              string
+	ExpectedVersion        int
+	Reason                 string
+	CurrentRouteGeneration int
+	Now                    time.Time
 }
 
 type CommitRenderedParams struct {
@@ -166,15 +219,20 @@ type CoverTaskStore interface {
 	LookupActiveMaterialCover(ctx context.Context, materialID uuid.UUID) (string, bool, error)
 	RegisterCoverTask(ctx context.Context, snapshot publicMaterialSnapshot, renderVersion string, routeGeneration int, now time.Time) (CoverTask, bool, error)
 	GetCoverTask(ctx context.Context, taskID uuid.UUID) (CoverTask, bool, error)
+	ListCoverTasks(ctx context.Context, limit int) ([]CoverTask, error)
+	ListCoverTaskEvents(ctx context.Context, taskID uuid.UUID, limit int) ([]CoverTaskEvent, error)
 	ClaimCoverTask(ctx context.Context, taskID uuid.UUID, nodeID, leaseTokenHash string, leaseUntil, now time.Time, currentRouteGeneration int) (CoverTask, error)
 	RenewCoverTaskLease(ctx context.Context, taskID uuid.UUID, nodeID string, attempt int, leaseTokenHash string, leaseUntil, now time.Time) (CoverTask, error)
 	CommitCoverTaskRendered(ctx context.Context, params CommitRenderedParams) (CoverTask, bool, error)
 	CommitCoverTaskTerminal(ctx context.Context, params CommitTerminalParams) (CoverTask, bool, error)
+	RetryCoverTask(ctx context.Context, params RetryCoverTaskParams) (CoverTask, CoverTaskRetryReceipt, error)
+	GetCoverTaskRetryOperation(ctx context.Context, actorUserID uuid.UUID, idempotencyKey string) (CoverTaskRetryReceipt, bool, error)
 	RecordCoverTaskRejection(ctx context.Context, taskID uuid.UUID, attempt int, nodeID, reason string, now time.Time)
 	GetCoverRoute(ctx context.Context, now time.Time) (CoverRouteStatus, error)
 	UpdateCoverRoute(ctx context.Context, params UpdateCoverRouteParams) (CoverRouteStatus, error)
 	ReconcileActiveReleaseCovers(ctx context.Context, params CoverReconcileParams) (CoverReconcileReport, error)
 	ActiveCoverStagingKeys(ctx context.Context, now time.Time) (map[string]struct{}, error)
+	RecordCoverTaskOperatorRejection(ctx context.Context, taskID uuid.UUID, attempt int, actorUserID uuid.UUID, reason string, now time.Time)
 }
 
 type pgCoverTaskStore struct {
@@ -224,22 +282,28 @@ func (s *pgCoverTaskStore) LookupActiveMaterialCover(ctx context.Context, materi
 const coverTaskColumns = `
 	id, source_sha256, render_version, material_id, release_id, receipt_sha256,
 	file_name, object_key, object_version_id, byte_size, route_generation,
+	version, delivery_generation, retry_count,
 	status, attempt, COALESCE(leased_node_id, ''), COALESCE(lease_token_hash, ''),
 	lease_until, COALESCE(staging_object_key, ''), COALESCE(staging_object_version_id, ''),
 	COALESCE(cover_object_key, ''), COALESCE(cover_object_version_id, ''),
 	COALESCE(cover_sha256, ''), COALESCE(cover_bytes, 0), COALESCE(cover_width, 0),
-	COALESCE(cover_height, 0), outcome_reason, last_error, created_at, updated_at, completed_at`
+	COALESCE(cover_height, 0), outcome_reason, last_error,
+	COALESCE(last_retry_actor_id::text, ''), last_retry_reason, last_retry_at,
+	created_at, updated_at, completed_at`
 
 func scanCoverTask(row pgx.Row) (CoverTask, error) {
 	var t CoverTask
 	err := row.Scan(
 		&t.ID, &t.SourceSHA256, &t.RenderVersion, &t.MaterialID, &t.ReleaseID, &t.ReceiptSHA256,
 		&t.FileName, &t.ObjectKey, &t.ObjectVersionID, &t.ByteSize, &t.RouteGeneration,
+		&t.Version, &t.DeliveryGeneration, &t.RetryCount,
 		&t.Status, &t.Attempt, &t.LeasedNodeID, &t.LeaseTokenHash,
 		&t.LeaseUntil, &t.StagingObjectKey, &t.StagingObjectVersionID,
 		&t.CoverObjectKey, &t.CoverObjectVersionID,
 		&t.CoverSHA256, &t.CoverBytes, &t.CoverWidth,
-		&t.CoverHeight, &t.OutcomeReason, &t.LastError, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
+		&t.CoverHeight, &t.OutcomeReason, &t.LastError,
+		&t.LastRetryActorID, &t.LastRetryReason, &t.LastRetryAt,
+		&t.CreatedAt, &t.UpdatedAt, &t.CompletedAt,
 	)
 	return t, err
 }
@@ -368,6 +432,7 @@ func (s *pgCoverTaskStore) ClaimCoverTask(ctx context.Context, taskID uuid.UUID,
 		UPDATE library_cover_tasks
 		SET status = 'leased',
 		    attempt = $2,
+		    version = version + 1,
 		    leased_node_id = $3,
 		    lease_token_hash = $4,
 		    lease_until = $5,
@@ -520,6 +585,7 @@ func (s *pgCoverTaskStore) CommitCoverTaskRendered(ctx context.Context, params C
 	updated, err := scanCoverTask(tx.QueryRow(ctx, `
 		UPDATE library_cover_tasks
 		SET status = 'completed',
+		    version = version + 1,
 		    staging_object_version_id = NULLIF($2, ''),
 		    cover_object_key = $3,
 		    cover_object_version_id = NULLIF($4, ''),
@@ -596,9 +662,10 @@ func (s *pgCoverTaskStore) CommitCoverTaskTerminal(ctx context.Context, params C
 	updated, err := scanCoverTask(tx.QueryRow(ctx, `
 		UPDATE library_cover_tasks
 		SET status = $2,
+		    version = version + 1,
 		    outcome_reason = $3,
-		    last_error = CASE WHEN $2 = 'quarantined' THEN $3 ELSE '' END,
-		    completed_at = $4,
+		    last_error = CASE WHEN $2 IN ('quarantined', 'outcome_unknown') THEN $3 ELSE '' END,
+		    completed_at = CASE WHEN $2 = 'outcome_unknown' THEN NULL ELSE $4 END,
 		    updated_at = $4
 		WHERE id = $1
 		RETURNING `+coverTaskColumns,
@@ -638,7 +705,10 @@ func (s *pgCoverTaskStore) RecordCoverTaskRejection(ctx context.Context, taskID 
 }
 
 func isTerminalCoverTaskStatus(status string) bool {
-	return status == coverTaskStatusCompleted || status == coverTaskStatusSkipped || status == coverTaskStatusQuarantined
+	return status == coverTaskStatusCompleted ||
+		status == coverTaskStatusSkipped ||
+		status == coverTaskStatusQuarantined ||
+		status == coverTaskStatusOutcomeUnknown
 }
 
 func buildCoverStagingObjectKey(taskID uuid.UUID, attempt int, sourceSHA256 string) string {

@@ -189,3 +189,36 @@ export function readPendingPointOperation(operatorID: string) {
 }
 export function writePendingPointOperation(value: PendingPointOperation) { return write(pointKey, value); }
 export function clearPendingPointOperation() { clear(pointKey); clear("henukit.account-points.pending-command"); }
+
+export type PendingCoverTaskRetryOperation = {
+  version: 1;
+  operator_id: string;
+  operation: "cover_task_retry";
+  idempotency_key: string;
+  resource_id: string;
+  expected_version: number;
+};
+
+const coverTaskRetryKey = "henukit.console.pending-cover-task-retry-operation.v1";
+
+function validCoverTaskRetry(value: unknown, operatorID: string): value is PendingCoverTaskRetryOperation {
+  if (!validCommon(value, operatorID)) return false;
+  const item = value as PendingCoverTaskRetryOperation;
+  return uuidPattern.test(item.resource_id)
+    && item.operation === "cover_task_retry"
+    && Number.isSafeInteger(item.expected_version)
+    && item.expected_version > 0
+    && Object.keys(item).every((key) =>
+      ["version", "operator_id", "operation", "idempotency_key", "resource_id", "expected_version"].includes(key),
+    );
+}
+
+export function readPendingCoverTaskRetryOperation(operatorID: string) {
+  return read(coverTaskRetryKey, operatorID, validCoverTaskRetry);
+}
+export function writePendingCoverTaskRetryOperation(value: PendingCoverTaskRetryOperation) {
+  return write(coverTaskRetryKey, value);
+}
+export function clearPendingCoverTaskRetryOperation() {
+  clear(coverTaskRetryKey);
+}

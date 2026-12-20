@@ -255,6 +255,22 @@ func (f *fakeLibrary) GetReleaseEvidence(_ context.Context, actor, _ string) (js
 	f.actor = actor
 	return f.result, nil
 }
+func (f *fakeLibrary) ListCoverTasks(_ context.Context, actor, _ string, _ int) (json.RawMessage, error) {
+	f.actor = actor
+	return json.RawMessage(`{"checked_at":"2026-12-20T12:00:00Z","counts":{"total":0,"undispatched":0,"running":0,"lease_expired":0,"quarantined":0,"outcome_unknown":0,"completed":0,"skipped":0},"tasks":[]}`), nil
+}
+func (f *fakeLibrary) GetCoverTask(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
+func (f *fakeLibrary) RetryCoverTask(_ context.Context, actor, _, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) GetCoverTaskRetryOperation(_ context.Context, actor, key string) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
 
 func (f *fakeNotice) Snapshot(_ context.Context, actor string) (json.RawMessage, error) {
 	f.actor = actor
