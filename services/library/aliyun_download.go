@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aliyun/alibabacloud-oss-go-sdk-v2/oss"
@@ -23,6 +26,7 @@ const (
 )
 
 type AliyunDownloadStore struct {
+	staticID        string
 	internalClient  *oss.Client
 	publicClient    *oss.Client
 	anonymousClient *http.Client
@@ -35,31 +39,31 @@ type DownloadOSSConfig struct {
 	InternalEndpoint string
 	PublicEndpoint   string
 	ECSRAMRole       string
+	AccessKeyFile    string
 }
 
 func NewAliyunDownloadStore(config DownloadOSSConfig) (*AliyunDownloadStore, error) {
-	if config.Bucket != fixedDownloadBucket || config.Region != fixedDownloadRegion || config.InternalEndpoint != fixedDownloadInternalEndpoint || config.PublicEndpoint != fixedDownloadPublicEndpoint || strings.TrimSpace(config.ECSRAMRole) == "" {
+	if config.Bucket != fixedDownloadBucket || config.Region != fixedDownloadRegion || (config.InternalEndpoint != fixedDownloadInternalEndpoint && config.InternalEndpoint != fixedDownloadPublicEndpoint) || config.PublicEndpoint != fixedDownloadPublicEndpoint {
 		return nil, errors.New("fixed OSS download configuration is invalid")
 	}
-	credential, credentialErr := openapicred.NewCredential(new(openapicred.Config).
-		SetType("ecs_ram_role").SetRoleName(config.ECSRAMRole).SetDisableIMDSv1(true))
-	provider := osscred.CredentialsProviderFunc(func(context.Context) (osscred.Credentials, error) {
-		if credentialErr != nil {
-			return osscred.Credentials{}, errors.New("could not initialize ECS RAM role credentials")
-		}
-		value, err := credential.GetCredential()
+	provider, err := ossProvider(config.ECSRAMRole, config.AccessKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	var staticID string
+	if config.AccessKeyFile != "" {
+		// The file provider is already loaded. Never resolve ECS metadata at startup.
+		value, err := provider.GetCredentials(context.Background())
 		if err != nil {
-			return osscred.Credentials{}, errors.New("could not refresh ECS RAM role credentials")
+			return nil, err
 		}
-		if value.AccessKeyId == nil || value.AccessKeySecret == nil || value.SecurityToken == nil {
-			return osscred.Credentials{}, errors.New("ECS RAM role returned incomplete temporary credentials")
-		}
-		return osscred.Credentials{AccessKeyID: *value.AccessKeyId, AccessKeySecret: *value.AccessKeySecret, SecurityToken: *value.SecurityToken}, nil
-	})
+		staticID = value.AccessKeyID
+	}
 	base := oss.LoadDefaultConfig().WithCredentialsProvider(provider).WithRegion(config.Region).WithSignatureVersion(oss.SignatureVersionV4)
 	internalConfig := base.Copy()
 	publicConfig := base.Copy()
 	return &AliyunDownloadStore{
+		staticID:        staticID,
 		internalClient:  oss.NewClient(internalConfig.WithEndpoint(config.InternalEndpoint)),
 		publicClient:    oss.NewClient(publicConfig.WithEndpoint(config.PublicEndpoint)),
 		anonymousClient: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -147,4 +151,51 @@ func safeDownloadToken(value string) string {
 		}
 	}
 	return value
+}
+
+func ossProvider(role, keyFile string) (osscred.CredentialsProvider, error) {
+	if keyFile != "" {
+		invalid := errors.New("OSS access key requires an absolute path to a regular 0400 file with ID and secret on separate lines")
+		if !filepath.IsAbs(keyFile) {
+			return nil, invalid
+		}
+		f, err := os.OpenFile(keyFile, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return nil, invalid
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || info.Mode() != 0400 || info.Size() > 4096 {
+			return nil, invalid
+		}
+		data, err := io.ReadAll(io.LimitReader(f, 4097))
+		if err != nil || len(data) > 4096 {
+			return nil, invalid
+		}
+		id, secret, ok := strings.Cut(strings.TrimSuffix(string(data), "\n"), "\n")
+		if !ok || id == "" || secret == "" || strings.ContainsAny(id+secret, " \t\r\n\x00") {
+			return nil, invalid
+		}
+		return osscred.CredentialsProviderFunc(func(context.Context) (osscred.Credentials, error) {
+			return osscred.Credentials{AccessKeyID: id, AccessKeySecret: secret}, nil
+		}), nil
+	}
+	if strings.TrimSpace(role) == "" {
+		return nil, errors.New("OSS RAM role or key file required")
+	}
+	credential, credentialErr := openapicred.NewCredential(new(openapicred.Config).
+		SetType("ecs_ram_role").SetRoleName(role).SetDisableIMDSv1(true))
+	return osscred.CredentialsProviderFunc(func(context.Context) (osscred.Credentials, error) {
+		if credentialErr != nil {
+			return osscred.Credentials{}, errors.New("could not initialize ECS RAM role credentials")
+		}
+		value, err := credential.GetCredential()
+		if err != nil {
+			return osscred.Credentials{}, errors.New("could not refresh ECS RAM role credentials")
+		}
+		if value.AccessKeyId == nil || value.AccessKeySecret == nil || value.SecurityToken == nil {
+			return osscred.Credentials{}, errors.New("ECS RAM role returned incomplete temporary credentials")
+		}
+		return osscred.Credentials{AccessKeyID: *value.AccessKeyId, AccessKeySecret: *value.AccessKeySecret, SecurityToken: *value.SecurityToken}, nil
+	}), nil
 }

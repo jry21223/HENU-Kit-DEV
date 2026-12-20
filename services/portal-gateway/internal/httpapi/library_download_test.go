@@ -16,6 +16,14 @@ import (
 const libraryDownloadSecret = "library-download-gateway-secret-at-least-32-bytes"
 
 func TestLibraryDownloadUsesExactOwnerCommandAndReturnsBoundedRedirect(t *testing.T) {
+	t.Run("ECS", func(t *testing.T) { checkDownloadRedirect(t, nil) })
+	t.Run("static", func(t *testing.T) {
+		t.Setenv("LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED", "1")
+		checkDownloadRedirect(t, func(q url.Values) { q.Del("x-oss-security-token") })
+	})
+}
+
+func checkDownloadRedirect(t *testing.T, mutate func(url.Values)) {
 	signedAt := time.Now().UTC().Truncate(time.Second)
 	expiresAt := signedAt.Add(45 * time.Second).Format(time.RFC3339)
 	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +39,7 @@ func TestLibraryDownloadUsesExactOwnerCommandAndReturnsBoundedRedirect(t *testin
 			"data": map[string]any{
 				"download_start_id": "11111111-1111-4111-8111-111111111111",
 				"method":            "GET",
-				"location":          validOSSLocation(signedAt, 45, nil),
+				"location":          validOSSLocation(signedAt, 45, mutate),
 				"expires_at":        expiresAt,
 			},
 			"request_id": "req_library_owner",

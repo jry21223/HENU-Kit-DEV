@@ -31,7 +31,7 @@ func validCoverOSSURL(signedAt time.Time, path string) string {
 }
 
 func TestFetchCoverValidationAndSecurityBoundaries(t *testing.T) {
-	now := time.Unix(1700000000, 0).UTC()
+	now := time.Now().UTC().Truncate(time.Second)
 	const secret = "library-download-gateway-secret-at-least-32-bytes"
 
 	t.Run("validates path and query rules", func(t *testing.T) {
@@ -143,4 +143,25 @@ func TestFetchCoverValidationAndSecurityBoundaries(t *testing.T) {
 			t.Fatalf("unexpected CoverImage: %+v", img)
 		}
 	})
+}
+
+func TestStaticCoverGrant(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	v4 := strings.Replace(validCoverOSSURL(now, "/covers/a.webp"), "x-oss-security-token=tok&", "", 1)
+	v1 := "https://" + PublicOSSHost + "/covers/a.webp?OSSAccessKeyId=id&Signature=sig&Expires=1700000055"
+	for _, raw := range []string{v4, v1} {
+		t.Setenv("LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED", "")
+		if validSignedCoverGrantURL(raw, now) {
+			t.Fatal("missing opt-in")
+		}
+		t.Setenv("LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED", "1")
+		if !validSignedCoverGrantURL(raw, now) || validSignedCoverGrantURL(raw, now.Add(time.Minute)) || validSignedCoverGrantURL(raw+"&x-oss-security-token=", now) {
+			t.Fatal("invalid static grant handling")
+		}
+	}
+}
+
+func validSignedCoverGrantURL(raw string, now time.Time) bool {
+	_, ok := signedCoverExpiry(raw, now)
+	return ok
 }
