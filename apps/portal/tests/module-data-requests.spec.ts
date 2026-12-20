@@ -103,10 +103,13 @@ test("home renders type counts before a slow compatibility course read", async (
   await page.route(`**${MATERIAL_COUNTS}`, (route) => route.fulfill({ json: COUNTS }));
   await page.goto("/");
   const section = page.locator("section").filter({ has: page.getByRole("heading", { name: "资料库", level: 2 }) });
+  const courseCard = section.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "课程归档", exact: true }),
+  });
   await expect(section.getByRole("article").filter({ hasText: "笔记总结" })).toContainText("收录 2 份");
-  await expect(section.getByRole("article").filter({ hasText: "课程归档" })).toHaveCount(0);
+  await expect(courseCard).toHaveCount(0);
   releaseCourses();
-  await expect(section.getByRole("article").filter({ hasText: "课程归档" })).toContainText("1 门");
+  await expect(courseCard).toContainText("1 门");
 });
 
 test("home keeps type counts visible when the compatibility course read fails", async ({ page }) => {
