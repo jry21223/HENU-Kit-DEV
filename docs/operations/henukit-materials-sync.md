@@ -51,6 +51,28 @@ ref 漂移、漏项、多项、异常/重复路径、相同内容换路径或摘
 和既有 previous-receipt rollback 边界保持不变。对照结果不是发布凭证，必须由现有云端 prepare →
 seal → complete OSS publish → activate 流程重新核验。
 
+### 受控准备结果接驳（默认关闭，仅隔离验证）
+
+隔离环境可通过 `services/deploy-webhook/internal/prepbridge` 与
+`scripts/ops/intake-henukit-materials-preparation.mjs` 验证以受控准备证据替代无特权准备步骤
+（见草案 `docs/adr/0062-controlled-materials-preparation-intake.md`）：
+
+- **默认关闭与获准样本**：试验路径默认关闭（Node 接驳脚本需显式同时传入
+  `--enable-experimental-remote-prep` 与 `HENUKIT_EXPERIMENTAL_CONTROLLED_REMOTE_PREP=1`，
+  Go 协调器 `Config.Enabled` 默认为 `false`）；未启用时保持原云端 `prepare-henukit-materials.mjs`
+  链路完全不变。生产已签名 runtime 与配置文件不作改动。
+- **真实交付对账与互斥**：桥接只接受经 GitHub HMAC 验签并进入 `materials-latest-arrival`
+  队列的真实 delivery（保留一运行一等待及 `superseded/` 终态），断电恢复不伪造交付；存在未决
+  `admin-resync/active` 或 `--admin-request` 时拒绝进入试验路径。
+- **无全局锁等待与按代次收回**：协调器不持有 `/opt/henukit-materials/orchestration.lock` 等待
+  远端节点；节点离线或回执过期时立即递增 `routing_generation` 并收回准备权，此后只允许云端原路径
+  接管，旧代次迟到回执被拒绝。
+- **严校验与独立封存激活**：接驳端严格拒绝未知字段（含候选目录路径与消息指定的发布目标）、
+  摘要篡改、越界/重复路径、非获准节点或样本、来源/ref/SHA/manifest 漂移与未通过的 `#738` 对照报告。
+  通过后仅产出受限 `.attempt.<10 位字母数字>` 关联句柄；正式 `seal-henukit-materials.mjs`
+  仍独立拉取固定源，`materialsoss.PublishRelease` 写齐 `release-commit.json` 精确版本后才允许
+  `activate-henukit-materials.mjs` 与 Library owner 激活（仅有单对象回执或旧 ref 时保持原活动目录）。
+
 ## 启用前
 
 1. 只使用 `docs/operations/henukit-artifact-deployment.md` 的正式流程部署签名 runtime；生产侧
