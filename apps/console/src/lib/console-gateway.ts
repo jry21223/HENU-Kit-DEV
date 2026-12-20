@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 2be12229a7c0b411c9364b1df7b1488cb9cf688b9c68defd13d5db33f2efe0db); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 d192bc747b7ff686d8374bdb6a1262bfea0a7709b25a0fa3a4ff641b380cfb0c); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -325,6 +325,12 @@ export type ConsoleTicketFactsFilter = "unresolved" | "all" | "open" | "in_progr
 export interface ConsoleTicketTransitionRequest {
   expected_version: number;
   status: "in_progress" | "resolved";
+}
+
+export interface ControlPlatformWorkerRequest {
+  action: "pause" | "drain" | "resume";
+  expected_revision: number;
+  reason: string;
 }
 
 export interface CorrectionReviewCommand {
@@ -725,8 +731,20 @@ export interface PlatformAccessGrantInput {
   scope: PlatformScope;
 }
 
+export interface PlatformNode {
+  desired_state: "running" | "paused" | "revoked" | "unknown";
+  id: string;
+  last_heartbeat_at?: string;
+  name: string;
+  processes: Array<PlatformWorkerProcess>;
+  source: string;
+  source_at?: string;
+  status: "online" | "process_disconnected" | "no_capacity" | "unknown";
+  version: string;
+}
+
 export interface PlatformOperationResult {
-  operation: "session_revoke" | "access_update";
+  operation: "session_revoke" | "access_update" | "worker_control";
   resource_id?: string;
   resource_version?: number;
   status: "succeeded" | "unknown";
@@ -826,33 +844,6 @@ export interface PlatformOperationsSession {
   user_id: string;
 }
 
-export type PlatformNodeStatus = "online" | "process_disconnected" | "no_capacity" | "unknown";
-
-export interface PlatformWorkerProcess {
-  id: string;
-  name: string;
-  status: "online" | "disconnected" | "unknown";
-  capability: string;
-  version: string;
-  slots_used: number;
-  slots_total: number;
-  last_heartbeat_at?: string;
-  source_at?: string;
-  desired_state: "running" | "paused" | "revoked" | "unknown";
-}
-
-export interface PlatformNode {
-  id: string;
-  name: string;
-  status: PlatformNodeStatus;
-  version: string;
-  source: string;
-  last_heartbeat_at?: string;
-  source_at?: string;
-  desired_state: "running" | "paused" | "revoked" | "unknown";
-  processes: Array<PlatformWorkerProcess>;
-}
-
 export interface PlatformOperationsSnapshot {
   access_context: ConsoleAccessContext;
   accounts: Array<PlatformOperationsAccount>;
@@ -871,6 +862,23 @@ export interface PlatformScope {
   product_code?: string;
   resource_id?: string;
   resource_type?: string;
+}
+
+export interface PlatformWorkerProcess {
+  active_leases?: number;
+  capability: string;
+  desired_state: "running" | "paused" | "draining" | "revoked" | "unknown";
+  desired_state_reason?: string;
+  desired_state_updated_at?: string;
+  id: string;
+  last_heartbeat_at?: string;
+  name: string;
+  revision?: number;
+  slots_total: number;
+  slots_used: number;
+  source_at?: string;
+  status: "online" | "draining" | "drained" | "disconnected" | "unknown";
+  version: string;
 }
 
 export interface ReviewPayload {
@@ -1112,6 +1120,10 @@ function isConsoleTicketTransitionRequest(value: unknown): value is ConsoleTicke
   return isRecord(value) && "expected_version" in value && typeof value["expected_version"] === "number" && Number.isSafeInteger(value["expected_version"]) && value["expected_version"] >= 1 && "status" in value && typeof value["status"] === "string" && ["in_progress","resolved"].includes(value["status"]) && Object.keys(value).every((key) => ["expected_version","status"].includes(key));
 }
 
+function isControlPlatformWorkerRequest(value: unknown): value is ControlPlatformWorkerRequest {
+  return isRecord(value) && "action" in value && typeof value["action"] === "string" && ["pause","drain","resume"].includes(value["action"]) && "expected_revision" in value && typeof value["expected_revision"] === "number" && Number.isSafeInteger(value["expected_revision"]) && value["expected_revision"] >= 1 && "reason" in value && typeof value["reason"] === "string" && Array.from(value["reason"]).length >= 1 && Array.from(value["reason"]).length <= 200 && Object.keys(value).every((key) => ["action","expected_revision","reason"].includes(key));
+}
+
 function isCorrectionReviewCommand(value: unknown): value is CorrectionReviewCommand {
   return isRecord(value) && "expected_version" in value && isDateTime(value["expected_version"]) && "kind" in value && typeof value["kind"] === "string" && ["correction_resolve","correction_reject"].includes(value["kind"]) && "payload" in value && isReviewPayload(value["payload"]) && "resource_id" in value && isUUID(value["resource_id"]) && Object.keys(value).every((key) => ["expected_version","kind","payload","resource_id"].includes(key));
 }
@@ -1336,8 +1348,12 @@ function isPlatformAccessGrantInput(value: unknown): value is PlatformAccessGran
   return isRecord(value) && "role_code" in value && typeof value["role_code"] === "string" && new RegExp("^[a-z][a-z0-9-]{1,63}$").test(value["role_code"]) && "scope" in value && isPlatformScope(value["scope"]) && Object.keys(value).every((key) => ["role_code","scope"].includes(key));
 }
 
+function isPlatformNode(value: unknown): value is PlatformNode {
+  return isRecord(value) && "desired_state" in value && typeof value["desired_state"] === "string" && ["running","paused","revoked","unknown"].includes(value["desired_state"]) && "id" in value && typeof value["id"] === "string" && Array.from(value["id"]).length >= 1 && Array.from(value["id"]).length <= 120 && (!("last_heartbeat_at" in value) || isDateTime(value["last_heartbeat_at"])) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && "processes" in value && Array.isArray(value["processes"]) && value["processes"].length <= 20 && value["processes"].every((item) => isPlatformWorkerProcess(item)) && "source" in value && typeof value["source"] === "string" && Array.from(value["source"]).length >= 1 && Array.from(value["source"]).length <= 120 && (!("source_at" in value) || isDateTime(value["source_at"])) && "status" in value && typeof value["status"] === "string" && ["online","process_disconnected","no_capacity","unknown"].includes(value["status"]) && "version" in value && typeof value["version"] === "string" && Array.from(value["version"]).length >= 1 && Array.from(value["version"]).length <= 120 && Object.keys(value).every((key) => ["desired_state","id","last_heartbeat_at","name","processes","source","source_at","status","version"].includes(key));
+}
+
 function isPlatformOperationResult(value: unknown): value is PlatformOperationResult {
-  return isRecord(value) && "operation" in value && typeof value["operation"] === "string" && ["session_revoke","access_update"].includes(value["operation"]) && (!("resource_id" in value) || isUUID(value["resource_id"])) && (!("resource_version" in value) || typeof value["resource_version"] === "number" && Number.isSafeInteger(value["resource_version"]) && value["resource_version"] >= 1) && "status" in value && typeof value["status"] === "string" && ["succeeded","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["operation","resource_id","resource_version","status"].includes(key));
+  return isRecord(value) && "operation" in value && typeof value["operation"] === "string" && ["session_revoke","access_update","worker_control"].includes(value["operation"]) && (!("resource_id" in value) || isUUID(value["resource_id"])) && (!("resource_version" in value) || typeof value["resource_version"] === "number" && Number.isSafeInteger(value["resource_version"]) && value["resource_version"] >= 1) && "status" in value && typeof value["status"] === "string" && ["succeeded","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["operation","resource_id","resource_version","status"].includes(key));
 }
 
 function isPlatformOperationsAccount(value: unknown): value is PlatformOperationsAccount {
@@ -1380,20 +1396,16 @@ function isPlatformOperationsSession(value: unknown): value is PlatformOperation
   return isRecord(value) && (!("client_id" in value) || typeof value["client_id"] === "string") && (!("display_name" in value) || typeof value["display_name"] === "string" && Array.from(value["display_name"]).length <= 80) && "email" in value && typeof value["email"] === "string" && Array.from(value["email"]).length <= 320 && "expires_at" in value && isDateTime(value["expires_at"]) && "id" in value && isUUID(value["id"]) && "kind" in value && typeof value["kind"] === "string" && ["core","client_exchange"].includes(value["kind"]) && "last_seen_at" in value && isDateTime(value["last_seen_at"]) && (!("revoked_at" in value) || isDateTime(value["revoked_at"])) && "user_id" in value && isUUID(value["user_id"]) && Object.keys(value).every((key) => ["client_id","display_name","email","expires_at","id","kind","last_seen_at","revoked_at","user_id"].includes(key));
 }
 
-function isPlatformWorkerProcess(value: unknown): value is PlatformWorkerProcess {
-  return isRecord(value) && typeof value["id"] === "string" && typeof value["name"] === "string" && typeof value["status"] === "string" && ["online", "disconnected", "unknown"].includes(value["status"] as string) && typeof value["capability"] === "string" && typeof value["version"] === "string" && typeof value["slots_used"] === "number" && Number.isSafeInteger(value["slots_used"]) && typeof value["slots_total"] === "number" && Number.isSafeInteger(value["slots_total"]) && (!(("last_heartbeat_at" in value) && typeof value["last_heartbeat_at"] !== "string")) && (!(("source_at" in value) && typeof value["source_at"] !== "string")) && typeof value["desired_state"] === "string" && ["running", "paused", "revoked", "unknown"].includes(value["desired_state"] as string);
-}
-
-function isPlatformNode(value: unknown): value is PlatformNode {
-  return isRecord(value) && typeof value["id"] === "string" && typeof value["name"] === "string" && typeof value["status"] === "string" && ["online", "process_disconnected", "no_capacity", "unknown"].includes(value["status"] as string) && typeof value["version"] === "string" && typeof value["source"] === "string" && (!(("last_heartbeat_at" in value) && typeof value["last_heartbeat_at"] !== "string")) && (!(("source_at" in value) && typeof value["source_at"] !== "string")) && typeof value["desired_state"] === "string" && ["running", "paused", "revoked", "unknown"].includes(value["desired_state"] as string) && Array.isArray(value["processes"]) && value["processes"].every((item) => isPlatformWorkerProcess(item));
-}
-
 function isPlatformOperationsSnapshot(value: unknown): value is PlatformOperationsSnapshot {
-  return isRecord(value) && "access_context" in value && isConsoleAccessContext(value["access_context"]) && "accounts" in value && Array.isArray(value["accounts"]) && value["accounts"].length <= 20 && value["accounts"].every((item) => isPlatformOperationsAccount(item)) && "audit" in value && Array.isArray(value["audit"]) && value["audit"].length <= 20 && value["audit"].every((item) => isPlatformOperationsAuditEvent(item)) && "dependencies" in value && isPlatformOperationsDependencies(value["dependencies"]) && "generated_at" in value && isDateTime(value["generated_at"]) && "inbox_items" in value && Array.isArray(value["inbox_items"]) && value["inbox_items"].length <= 20 && value["inbox_items"].every((item) => isPlatformOperationsInboxItem(item)) && "mail" in value && isPlatformOperationsMailStatus(value["mail"]) && "pagination" in value && isPlatformOperationsPagination(value["pagination"]) && "sessions" in value && Array.isArray(value["sessions"]) && value["sessions"].length <= 20 && value["sessions"].every((item) => isPlatformOperationsSession(item)) && (!(("nodes" in value) && (!Array.isArray(value["nodes"]) || value["nodes"].length > 20 || !value["nodes"].every((item) => isPlatformNode(item))))) && Object.keys(value).every((key) => ["access_context","accounts","audit","dependencies","generated_at","inbox_items","mail","nodes","pagination","sessions"].includes(key));
+  return isRecord(value) && "access_context" in value && isConsoleAccessContext(value["access_context"]) && "accounts" in value && Array.isArray(value["accounts"]) && value["accounts"].length <= 20 && value["accounts"].every((item) => isPlatformOperationsAccount(item)) && "audit" in value && Array.isArray(value["audit"]) && value["audit"].length <= 20 && value["audit"].every((item) => isPlatformOperationsAuditEvent(item)) && "dependencies" in value && isPlatformOperationsDependencies(value["dependencies"]) && "generated_at" in value && isDateTime(value["generated_at"]) && "inbox_items" in value && Array.isArray(value["inbox_items"]) && value["inbox_items"].length <= 20 && value["inbox_items"].every((item) => isPlatformOperationsInboxItem(item)) && "mail" in value && isPlatformOperationsMailStatus(value["mail"]) && (!("nodes" in value) || Array.isArray(value["nodes"]) && value["nodes"].length <= 20 && value["nodes"].every((item) => isPlatformNode(item))) && "pagination" in value && isPlatformOperationsPagination(value["pagination"]) && "sessions" in value && Array.isArray(value["sessions"]) && value["sessions"].length <= 20 && value["sessions"].every((item) => isPlatformOperationsSession(item)) && Object.keys(value).every((key) => ["access_context","accounts","audit","dependencies","generated_at","inbox_items","mail","nodes","pagination","sessions"].includes(key));
 }
 
 function isPlatformScope(value: unknown): value is PlatformScope {
   return isRecord(value) && "kind" in value && typeof value["kind"] === "string" && ["platform","product","resource"].includes(value["kind"]) && (!("product_code" in value) || typeof value["product_code"] === "string") && (!("resource_id" in value) || typeof value["resource_id"] === "string") && (!("resource_type" in value) || typeof value["resource_type"] === "string") && Object.keys(value).every((key) => ["kind","product_code","resource_id","resource_type"].includes(key));
+}
+
+function isPlatformWorkerProcess(value: unknown): value is PlatformWorkerProcess {
+  return isRecord(value) && (!("active_leases" in value) || typeof value["active_leases"] === "number" && Number.isSafeInteger(value["active_leases"]) && value["active_leases"] >= 0) && "capability" in value && typeof value["capability"] === "string" && Array.from(value["capability"]).length >= 1 && Array.from(value["capability"]).length <= 120 && "desired_state" in value && typeof value["desired_state"] === "string" && ["running","paused","draining","revoked","unknown"].includes(value["desired_state"]) && (!("desired_state_reason" in value) || typeof value["desired_state_reason"] === "string" && Array.from(value["desired_state_reason"]).length >= 1 && Array.from(value["desired_state_reason"]).length <= 200) && (!("desired_state_updated_at" in value) || isDateTime(value["desired_state_updated_at"])) && "id" in value && typeof value["id"] === "string" && Array.from(value["id"]).length >= 1 && Array.from(value["id"]).length <= 120 && (!("last_heartbeat_at" in value) || isDateTime(value["last_heartbeat_at"])) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && (!("revision" in value) || typeof value["revision"] === "number" && Number.isSafeInteger(value["revision"]) && value["revision"] >= 1) && "slots_total" in value && typeof value["slots_total"] === "number" && Number.isSafeInteger(value["slots_total"]) && value["slots_total"] >= 0 && "slots_used" in value && typeof value["slots_used"] === "number" && Number.isSafeInteger(value["slots_used"]) && value["slots_used"] >= 0 && (!("source_at" in value) || isDateTime(value["source_at"])) && "status" in value && typeof value["status"] === "string" && ["online","draining","drained","disconnected","unknown"].includes(value["status"]) && "version" in value && typeof value["version"] === "string" && Array.from(value["version"]).length >= 1 && Array.from(value["version"]).length <= 120 && Object.keys(value).every((key) => ["active_leases","capability","desired_state","desired_state_reason","desired_state_updated_at","id","last_heartbeat_at","name","revision","slots_total","slots_used","source_at","status","version"].includes(key));
 }
 
 function isReviewPayload(value: unknown): value is ReviewPayload {
@@ -1513,7 +1525,7 @@ export type PlatformOperationWriteResult =
   | { state: "succeeded" | "unknown"; result: PlatformOperationResult }
   | { state: "signed_out" | "denied" | "conflict" | "invalid" | "not_found" | "unavailable" };
 
-async function writePlatformOperation(path: string, body: unknown, idempotencyKey: string): Promise<PlatformOperationWriteResult> {
+async function writePlatformOperation(path: string, operation: "session_revoke" | "access_update" | "worker_control", body: unknown, idempotencyKey: string): Promise<PlatformOperationWriteResult> {
   try {
     const response = await consoleRequest(path, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": idempotencyKey }, body: JSON.stringify(body) });
     if (response.status === 401) return { state: "signed_out" };
@@ -1521,24 +1533,28 @@ async function writePlatformOperation(path: string, body: unknown, idempotencyKe
     if (response.status === 404) return { state: "not_found" };
     if (response.status === 409) return { state: "conflict" };
     if (response.status === 400) return { state: "invalid" };
-    if (!response.ok) return { state: "unknown" as const, result: { operation: path.includes("access-updates") ? "access_update" : "session_revoke", status: "unknown" } };
+    if (!response.ok) return { state: "unknown" as const, result: { operation, status: "unknown" } };
     const envelope: unknown = await readConsoleJSON(response);
-    if (!isSuccessEnvelope(envelope) || !isPlatformOperationResult(envelope.data)) return { state: "unknown" as const, result: { operation: path.includes("access-updates") ? "access_update" : "session_revoke", status: "unknown" } };
+    if (!isSuccessEnvelope(envelope) || !isPlatformOperationResult(envelope.data)) return { state: "unknown" as const, result: { operation, status: "unknown" } };
     return { state: envelope.data.status, result: envelope.data };
   } catch {
-    return { state: "unknown" as const, result: { operation: path.includes("access-updates") ? "access_update" : "session_revoke", status: "unknown" } };
+    return { state: "unknown" as const, result: { operation, status: "unknown" } };
   }
 }
 
 export function revokePlatformSession(sessionID: string, idempotencyKey: string): Promise<PlatformOperationWriteResult> {
-  return writePlatformOperation("/api/v1/operations/sessions/{session_id}/revocations".replace("{session_id}", encodeURIComponent(sessionID)), { expected_active: true }, idempotencyKey);
+  return writePlatformOperation("/api/v1/operations/sessions/{session_id}/revocations".replace("{session_id}", encodeURIComponent(sessionID)), "session_revoke", { expected_active: true }, idempotencyKey);
 }
 
 export function updatePlatformAccess(userID: string, input: UpdatePlatformAccessRequest, idempotencyKey: string): Promise<PlatformOperationWriteResult> {
-  return writePlatformOperation("/api/v1/operations/users/{user_id}/access-updates".replace("{user_id}", encodeURIComponent(userID)), input, idempotencyKey);
+  return writePlatformOperation("/api/v1/operations/users/{user_id}/access-updates".replace("{user_id}", encodeURIComponent(userID)), "access_update", input, idempotencyKey);
 }
 
-export async function resolvePlatformOperation(operation: "session_revoke" | "access_update", idempotencyKey: string): Promise<PlatformOperationWriteResult> {
+export function controlPlatformWorker(workerID: string, input: ControlPlatformWorkerRequest, idempotencyKey: string): Promise<PlatformOperationWriteResult> {
+  return writePlatformOperation("/api/v1/operations/workers/{worker_id}/controls".replace("{worker_id}", encodeURIComponent(workerID)), "worker_control", input, idempotencyKey);
+}
+
+export async function resolvePlatformOperation(operation: "session_revoke" | "access_update" | "worker_control", idempotencyKey: string): Promise<PlatformOperationWriteResult> {
   try {
     const path = "/api/v1/operations/results/{operation}".replace("{operation}", operation);
     const response = await consoleRequest(path, { credentials: "same-origin", headers: { Accept: "application/json", "Idempotency-Key": idempotencyKey } });

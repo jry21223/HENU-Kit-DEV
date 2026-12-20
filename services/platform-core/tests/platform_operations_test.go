@@ -689,3 +689,198 @@ func seedPlatformOperationsFacts(t *testing.T, fixture inboxFixture) {
 		t.Fatalf("seed Platform Operations Inbox facts: %v", err)
 	}
 }
+
+func TestPlatformOperationsWorkerControlPauseDrainResumeAuditIdempotencyAndRevocation(t *testing.T) {
+	fixture := newInboxFixture(t)
+	grantPlatformOperations(t, fixture)
+
+	nodeID := uuid.New()
+	workerA := uuid.New()
+	workerB := uuid.New()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	sendHeartbeat := func(slotsA int, reqID string) {
+		t.Helper()
+		hbBody := fmt.Sprintf(`{
+			"node_id":%q,"name":"wsl-home","version":"1.2.0","source":"wsl-private","source_at":%q,
+			"processes":[
+				{"id":%q,"name":"cover-worker-a","capability":"cover.render","version":"1.2.0","slots_used":%d,"slots_total":2},
+				{"id":%q,"name":"cover-worker-b","capability":"cover.render","version":"1.2.0","slots_used":0,"slots_total":2}
+			]
+		}`, nodeID, now, workerA, slotsA, workerB)
+		resp := sendInboxRequest(t, fixture, http.MethodPost, "/api/v1/platform-nodes/heartbeats", hbBody, "", "nonce_"+uuid.NewString(), reqID)
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			payload, _ := io.ReadAll(resp.Body)
+			t.Fatalf("heartbeat = %d: %s, want 202", resp.StatusCode, payload)
+		}
+	}
+
+	readWorkerStatus := func(workerID string) (nodeStatus, procStatus, desired string, rev int64) {
+		t.Helper()
+		resp := sendInboxRequest(t, fixture, http.MethodGet, "/api/v1/platform-operations", "", "", "nonce_"+uuid.NewString(), "req_worker_snap_"+uuid.NewString()[:8])
+		defer resp.Body.Close()
+		payload, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("snapshot = %d: %s, want 200", resp.StatusCode, payload)
+		}
+		var env struct {
+			Data struct {
+				Nodes []struct {
+					ID        string `json:"id"`
+					Status    string `json:"status"`
+					Processes []struct {
+						ID           string `json:"id"`
+						Status       string `json:"status"`
+						DesiredState string `json:"desired_state"`
+						Revision     int64  `json:"revision"`
+					} `json:"processes"`
+				} `json:"nodes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(payload, &env); err != nil {
+			t.Fatalf("decode snapshot: %v", err)
+		}
+		for _, n := range env.Data.Nodes {
+			if n.ID != nodeID.String() {
+				continue
+			}
+			for _, p := range n.Processes {
+				if p.ID == workerID {
+					return n.Status, p.Status, p.DesiredState, p.Revision
+				}
+			}
+		}
+		t.Fatalf("worker %s not found in snapshot: %s", workerID, payload)
+		return "", "", "", 0
+	}
+
+	// Register node with workerA carrying 1 in-flight slot and workerB idle.
+	sendHeartbeat(1, "req_hb_initial")
+
+	controlPath := "/api/v1/platform-operations/workers/" + workerA.String() + "/controls"
+	pauseKey := "idem_pause_" + uuid.NewString()
+	pauseBody := `{"action":"pause","expected_revision":1,"reason":"switch host to gaming"}`
+
+	// 1. Pause workerA -> revision 2.
+	paused := decodePlatformOperation(t, sendInboxRequest(t, fixture, http.MethodPost, controlPath, pauseBody, pauseKey, "nonce_"+uuid.NewString(), "req_worker_pause"), http.StatusOK)
+	if paused.Status != "succeeded" || paused.Operation != "worker_control" || paused.ResourceID != workerA.String() || paused.ResourceVersion != 2 {
+		t.Fatalf("pause result = %+v", paused)
+	}
+
+	// 2. Idempotent replay with same key & body returns exact original result.
+	replayed := decodePlatformOperation(t, sendInboxRequest(t, fixture, http.MethodPost, controlPath, pauseBody, pauseKey, "nonce_"+uuid.NewString(), "req_worker_pause_replay"), http.StatusOK)
+	if replayed != paused {
+		t.Fatalf("idempotent replay = %+v, want %+v", replayed, paused)
+	}
+
+	// 3. Reusing same key with different payload returns 409 IDEMPOTENCY_CONFLICT.
+	conflictReplay := sendInboxRequest(t, fixture, http.MethodPost, controlPath, `{"action":"drain","expected_revision":1,"reason":"changed"}`, pauseKey, "nonce_"+uuid.NewString(), "req_worker_idem_conflict")
+	conflictReplay.Body.Close()
+	if conflictReplay.StatusCode != http.StatusConflict {
+		t.Fatalf("idempotency conflict status = %d, want 409", conflictReplay.StatusCode)
+	}
+
+	// 4. Stale expected_revision with a new key returns 409 VERSION_CONFLICT.
+	stale := sendInboxRequest(t, fixture, http.MethodPost, controlPath, `{"action":"drain","expected_revision":1,"reason":"stale rev"}`, "idem_stale_"+uuid.NewString(), "nonce_"+uuid.NewString(), "req_worker_stale")
+	stale.Body.Close()
+	if stale.StatusCode != http.StatusConflict {
+		t.Fatalf("stale revision status = %d, want 409", stale.StatusCode)
+	}
+
+	// 5. Resolve operation status by original idempotency key.
+	statusPath := "/api/v1/platform-operations/operations/worker_control"
+	resolved := decodePlatformOperation(t, sendInboxRequest(t, fixture, http.MethodGet, statusPath, "", pauseKey, "nonce_"+uuid.NewString(), "req_worker_status"), http.StatusOK)
+	if resolved != paused {
+		t.Fatalf("resolved worker_control status = %+v, want %+v", resolved, paused)
+	}
+
+	// 6. Heartbeat preserves paused desired_state and revision; with slots_used=1 status is draining, with slots_used=0 status is drained.
+	sendHeartbeat(1, "req_hb_while_draining")
+	nStatus, pStatus, desired, rev := readWorkerStatus(workerA.String())
+	if nStatus != "online" || pStatus != "draining" || desired != "paused" || rev != 2 {
+		t.Fatalf("while in-flight: node=%q proc=%q desired=%q rev=%d, want online/draining/paused/2", nStatus, pStatus, desired, rev)
+	}
+
+	sendHeartbeat(0, "req_hb_drained")
+	nStatus, pStatus, desired, rev = readWorkerStatus(workerA.String())
+	if nStatus != "online" || pStatus != "drained" || desired != "paused" || rev != 2 {
+		t.Fatalf("after in-flight zero: node=%q proc=%q desired=%q rev=%d, want online/drained/paused/2", nStatus, pStatus, desired, rev)
+	}
+
+	// 7. Transition paused -> draining -> running (resume).
+	drained := decodePlatformOperation(t, sendInboxRequest(t, fixture, http.MethodPost, controlPath, `{"action":"drain","expected_revision":2,"reason":"drain before maintenance"}`, "idem_drain_"+uuid.NewString(), "nonce_"+uuid.NewString(), "req_worker_drain"), http.StatusOK)
+	if drained.ResourceVersion != 3 {
+		t.Fatalf("drain revision = %d, want 3", drained.ResourceVersion)
+	}
+	resumed := decodePlatformOperation(t, sendInboxRequest(t, fixture, http.MethodPost, controlPath, `{"action":"resume","expected_revision":3,"reason":"maintenance finished"}`, "idem_resume_"+uuid.NewString(), "nonce_"+uuid.NewString(), "req_worker_resume"), http.StatusOK)
+	if resumed.ResourceVersion != 4 {
+		t.Fatalf("resume revision = %d, want 4", resumed.ResourceVersion)
+	}
+	nStatus, pStatus, desired, rev = readWorkerStatus(workerA.String())
+	if nStatus != "online" || pStatus != "online" || desired != "running" || rev != 4 {
+		t.Fatalf("after resume: node=%q proc=%q desired=%q rev=%d, want online/online/running/4", nStatus, pStatus, desired, rev)
+	}
+
+	// 8. Audit table records 3 immutable entries for worker_process with operator, reason, and desired_state.
+	var auditCount int
+	var lastAuditPayload []byte
+	if err := fixture.pool.QueryRow(context.Background(), `
+		SELECT count(*),
+		       (SELECT result_payload FROM platform_operations_audit_events WHERE resource_kind = 'worker_process' AND resource_id = $1 ORDER BY created_at DESC LIMIT 1)
+		FROM platform_operations_audit_events
+		WHERE resource_kind = 'worker_process' AND resource_id = $1 AND actor_user_id = $2
+	`, workerA, fixture.userID).Scan(&auditCount, &lastAuditPayload); err != nil {
+		t.Fatalf("query worker control audit: %v", err)
+	}
+	if auditCount != 3 || !strings.Contains(string(lastAuditPayload), `"maintenance finished"`) || !strings.Contains(string(lastAuditPayload), `"running"`) {
+		t.Fatalf("audit count=%d payload=%s", auditCount, lastAuditPayload)
+	}
+
+	// 9. Revoking the node permanently blocks resume (409).
+	revokeResp := sendInboxRequest(t, fixture, http.MethodPost, "/api/v1/platform-nodes/"+nodeID.String()+"/revocations", "", "", "nonce_"+uuid.NewString(), "req_node_revoke")
+	revokeResp.Body.Close()
+	if revokeResp.StatusCode != http.StatusOK {
+		t.Fatalf("node revoke = %d, want 200", revokeResp.StatusCode)
+	}
+	revokedResume := sendInboxRequest(t, fixture, http.MethodPost, controlPath, `{"action":"resume","expected_revision":5,"reason":"try resume revoked"}`, "idem_revoked_"+uuid.NewString(), "nonce_"+uuid.NewString(), "req_worker_revoked_resume")
+	revokedResume.Body.Close()
+	if revokedResume.StatusCode != http.StatusConflict {
+		t.Fatalf("resume revoked node worker = %d, want 409", revokedResume.StatusCode)
+	}
+
+	// 10. Revoking operator permission blocks replaying/querying original idempotency key (403).
+	if _, err := fixture.pool.Exec(context.Background(), `UPDATE user_role_grants SET status = 'revoked', revoked_at = now() WHERE user_id = $1`, fixture.userID); err != nil {
+		t.Fatalf("revoke operator grant: %v", err)
+	}
+	deniedStatus := sendInboxRequest(t, fixture, http.MethodGet, statusPath, "", pauseKey, "nonce_"+uuid.NewString(), "req_worker_status_denied")
+	deniedStatus.Body.Close()
+	if deniedStatus.StatusCode != http.StatusForbidden {
+		t.Fatalf("revoked operator operation lookup = %d, want 403", deniedStatus.StatusCode)
+	}
+	deniedReplay := sendInboxRequest(t, fixture, http.MethodPost, controlPath, pauseBody, pauseKey, "nonce_"+uuid.NewString(), "req_worker_replay_denied")
+	deniedReplay.Body.Close()
+	if deniedReplay.StatusCode != http.StatusForbidden {
+		t.Fatalf("revoked operator replay = %d, want 403", deniedReplay.StatusCode)
+	}
+}
+
+func TestPlatformOperationsWorkerControlDeniesProductScope(t *testing.T) {
+	fixture := newInboxFixture(t)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		`INSERT INTO permission_codes (code, description) VALUES ('platform.operations.write', 'Write Platform Operations') ON CONFLICT DO NOTHING`,
+		`INSERT INTO role_permissions (role_id, permission_code) SELECT id, 'platform.operations.write' FROM authorization_roles WHERE code = 'operations-operator' ON CONFLICT DO NOTHING`,
+	} {
+		if _, err := fixture.pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("seed product-scoped write grant: %v", err)
+		}
+	}
+	path := "/api/v1/platform-operations/workers/" + uuid.NewString() + "/controls"
+	resp := sendInboxRequest(t, fixture, http.MethodPost, path, `{"action":"pause","expected_revision":1,"reason":"unauthorized scope"}`, "idem_scope_"+uuid.NewString(), "nonce_"+uuid.NewString(), "req_worker_scope_denied")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		payload, _ := io.ReadAll(resp.Body)
+		t.Fatalf("product-scoped worker control = %d: %s, want 403", resp.StatusCode, payload)
+	}
+}

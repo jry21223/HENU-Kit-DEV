@@ -36,6 +36,8 @@ func main() {
 			err = errors.New("probe lease held by another worker; wait for expiry before retrying")
 		case errors.Is(err, probe.ErrStaleClaim):
 			err = errors.New("probe claim expired or was superseded; retry the delivery")
+		case errors.Is(err, probe.ErrWorkerPausedOrDraining):
+			err = errors.New("probe worker is paused, draining, or revoked; leave work for another eligible worker")
 		case err != errDisabled && err != errUsage && err != errEmpty && err != probe.ErrPullTimeout:
 			err = errors.New("probe operation failed; check the isolated database, broker and task status before retrying")
 		}

@@ -13,6 +13,7 @@ const (
 	AccountSearchRoute                  = "/api/v1/operations/accounts/search"
 	RevokeSessionRoute                  = "/api/v1/operations/sessions/{session_id}/revocations"
 	UpdateAccessRoute                   = "/api/v1/operations/users/{user_id}/access-updates"
+	ControlWorkerRoute                  = "/api/v1/operations/workers/{worker_id}/controls"
 	OperationStatusRoute                = "/api/v1/operations/results/{operation}"
 	AccountLookupRoute                  = "/api/v1/operations/account-lookups"
 	NoticeSnapshotRoute                 = "/api/v1/notices"
@@ -45,7 +46,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "2be12229a7c0b411c9364b1df7b1488cb9cf688b9c68defd13d5db33f2efe0db"
+	SourceSHA256                        = "d192bc747b7ff686d8374bdb6a1262bfea0a7709b25a0fa3a4ff641b380cfb0c"
 )
 
 type ConsoleAccessContext struct {
@@ -372,6 +373,12 @@ type ConsoleTicketFactsFilter string
 type ConsoleTicketTransitionRequest struct {
 	ExpectedVersion int64  `json:"expected_version"`
 	Status          string `json:"status"`
+}
+
+type ControlPlatformWorkerRequest struct {
+	Action           string `json:"action"`
+	ExpectedRevision int64  `json:"expected_revision"`
+	Reason           string `json:"reason"`
 }
 
 type CorrectionReviewCommand struct {
@@ -772,6 +779,18 @@ type PlatformAccessGrantInput struct {
 	Scope    PlatformScope `json:"scope"`
 }
 
+type PlatformNode struct {
+	DesiredState    string                  `json:"desired_state"`
+	ID              string                  `json:"id"`
+	LastHeartbeatAt *time.Time              `json:"last_heartbeat_at,omitempty"`
+	Name            string                  `json:"name"`
+	Processes       []PlatformWorkerProcess `json:"processes"`
+	Source          string                  `json:"source"`
+	SourceAt        *time.Time              `json:"source_at,omitempty"`
+	Status          string                  `json:"status"`
+	Version         string                  `json:"version"`
+}
+
 type PlatformOperationResult struct {
 	Operation       string  `json:"operation"`
 	ResourceID      *string `json:"resource_id,omitempty"`
@@ -873,31 +892,6 @@ type PlatformOperationsSession struct {
 	UserID      string     `json:"user_id"`
 }
 
-type PlatformWorkerProcess struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Status          string     `json:"status"`
-	Capability      string     `json:"capability"`
-	Version         string     `json:"version"`
-	SlotsUsed       int        `json:"slots_used"`
-	SlotsTotal      int        `json:"slots_total"`
-	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
-	SourceAt        *time.Time `json:"source_at,omitempty"`
-	DesiredState    string     `json:"desired_state"`
-}
-
-type PlatformNode struct {
-	ID              string                  `json:"id"`
-	Name            string                  `json:"name"`
-	Status          string                  `json:"status"`
-	Version         string                  `json:"version"`
-	Source          string                  `json:"source"`
-	LastHeartbeatAt *time.Time              `json:"last_heartbeat_at,omitempty"`
-	SourceAt        *time.Time              `json:"source_at,omitempty"`
-	DesiredState    string                  `json:"desired_state"`
-	Processes       []PlatformWorkerProcess `json:"processes"`
-}
-
 type PlatformOperationsSnapshot struct {
 	AccessContext ConsoleAccessContext           `json:"access_context"`
 	Accounts      []PlatformOperationsAccount    `json:"accounts"`
@@ -916,6 +910,23 @@ type PlatformScope struct {
 	ProductCode  *string `json:"product_code,omitempty"`
 	ResourceID   *string `json:"resource_id,omitempty"`
 	ResourceType *string `json:"resource_type,omitempty"`
+}
+
+type PlatformWorkerProcess struct {
+	ActiveLeases          *int64     `json:"active_leases,omitempty"`
+	Capability            string     `json:"capability"`
+	DesiredState          string     `json:"desired_state"`
+	DesiredStateReason    *string    `json:"desired_state_reason,omitempty"`
+	DesiredStateUpdatedAt *time.Time `json:"desired_state_updated_at,omitempty"`
+	ID                    string     `json:"id"`
+	LastHeartbeatAt       *time.Time `json:"last_heartbeat_at,omitempty"`
+	Name                  string     `json:"name"`
+	Revision              *int64     `json:"revision,omitempty"`
+	SlotsTotal            int64      `json:"slots_total"`
+	SlotsUsed             int64      `json:"slots_used"`
+	SourceAt              *time.Time `json:"source_at,omitempty"`
+	Status                string     `json:"status"`
+	Version               string     `json:"version"`
 }
 
 type ReviewPayload struct {

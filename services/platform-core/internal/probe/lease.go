@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"henukit.dev/platform-core/internal/platformoperations"
 )
 
 const ClaimLease = time.Second
 
 var (
-	ErrLeaseHeld  = errors.New("probe task lease is held by another worker")
-	ErrStaleClaim = errors.New("probe task claim is stale or superseded")
+	ErrLeaseHeld              = errors.New("probe task lease is held by another worker")
+	ErrStaleClaim             = errors.New("probe task claim is stale or superseded")
+	ErrWorkerPausedOrDraining = errors.New("probe worker is paused, draining, or revoked and cannot acquire a new lease")
 )
 
 type Claim struct {
@@ -44,6 +47,9 @@ func CommitClaim(ctx context.Context, db *pgx.Conn, claim Claim, apply func(pgx.
 func claimTask(ctx context.Context, tx pgx.Tx, taskID, workerID string, now time.Time, lease time.Duration) (Claim, error) {
 	if workerID == "" || len(workerID) > 128 {
 		return Claim{}, errors.New("invalid probe worker identity")
+	}
+	if err := verifyWorkerCanClaim(ctx, tx, workerID); err != nil {
+		return Claim{}, err
 	}
 	var claim Claim
 	var leaseUntil time.Time
@@ -99,5 +105,56 @@ func completeClaim(ctx context.Context, tx pgx.Tx, claim Claim, receipt func() e
 	if worker != claim.WorkerID || attempt != claim.Attempt || !leaseUntil.After(time.Now()) {
 		return ErrStaleClaim
 	}
+	if err := verifyWorkerNotRevoked(ctx, tx, claim.WorkerID); err != nil {
+		return err
+	}
 	return receipt()
+}
+
+func verifyWorkerCanClaim(ctx context.Context, tx pgx.Tx, workerID string) error {
+	parsedWorkerID, err := uuid.Parse(workerID)
+	if err != nil {
+		return nil
+	}
+	var nodeDesired, processDesired string
+	err = tx.QueryRow(ctx, `
+		SELECT n.desired_state, p.desired_state
+		FROM platform_node_processes p
+		JOIN platform_nodes n ON n.id = p.node_id
+		WHERE p.id = $1
+		FOR SHARE OF p`, parsedWorkerID).Scan(&nodeDesired, &processDesired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !platformoperations.CanWorkerAcquireLease(nodeDesired, processDesired) {
+		return ErrWorkerPausedOrDraining
+	}
+	return nil
+}
+
+func verifyWorkerNotRevoked(ctx context.Context, tx pgx.Tx, workerID string) error {
+	parsedWorkerID, err := uuid.Parse(workerID)
+	if err != nil {
+		return nil
+	}
+	var nodeDesired, processDesired string
+	err = tx.QueryRow(ctx, `
+		SELECT n.desired_state, p.desired_state
+		FROM platform_node_processes p
+		JOIN platform_nodes n ON n.id = p.node_id
+		WHERE p.id = $1
+		FOR SHARE OF p`, parsedWorkerID).Scan(&nodeDesired, &processDesired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if nodeDesired == "revoked" || processDesired == "revoked" {
+		return ErrWorkerPausedOrDraining
+	}
+	return nil
 }

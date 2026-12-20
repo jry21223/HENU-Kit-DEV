@@ -40,16 +40,19 @@ import {
   type ConsoleRoleCatalogEntry,
 } from "@/lib/console-extensions";
 import {
+  controlPlatformWorker,
   fetchPlatformOperations,
   resolvePlatformOperation,
   revokePlatformSession,
   searchPlatformOperationAccounts,
   updatePlatformAccess,
   type PlatformAccessGrantInput,
+  type PlatformNode,
   type PlatformOperationWriteResult,
   type PlatformOperationsAuditEvent,
   type PlatformOperationsPageRequest,
   type PlatformOperationsSnapshot,
+  type PlatformWorkerProcess,
 } from "@/lib/console-gateway";
 import { localDateTime } from "@/lib/format";
 import {
@@ -99,6 +102,7 @@ const REASON_LABELS: Record<string, string> = {
   ACCOUNT_NOT_ACTIVE: "账户未激活",
   ACCESS_UPDATE_SUCCEEDED: "访问设置更新成功",
   SESSION_REVOKE_SUCCEEDED: "会话撤销成功",
+  WORKER_CONTROL_SUCCEEDED: "Worker 控制命令执行成功",
   PERMISSION_GRANTED: "权限授予",
 };
 
@@ -178,11 +182,94 @@ export function platformNodeStatusLabel(status: string): string {
 export function platformProcessStatusLabel(status: string): string {
   const labels: Record<string, string> = {
     online: "在线",
+    draining: "排空中",
+    drained: "已排空",
     disconnected: "失联",
     unknown: "未知",
   };
   return labels[status] ?? labels.unknown;
 }
+
+export function platformDesiredStateLabel(desired: string): string {
+  const labels: Record<string, string> = {
+    running: "运行",
+    paused: "暂停接单",
+    draining: "排空中",
+    revoked: "已撤权",
+    unknown: "未知",
+  };
+  return labels[desired] ?? labels.unknown;
+}
+
+export type WorkerControlAction = "pause" | "drain" | "resume";
+
+export function platformWorkerControlActions(
+  node: Pick<PlatformNode, "desired_state">,
+  process: Pick<PlatformWorkerProcess, "desired_state">,
+  canWrite: boolean,
+): WorkerControlAction[] {
+  if (!canWrite) return [];
+  if (node.desired_state === "revoked" || process.desired_state === "revoked") {
+    return [];
+  }
+  if (process.desired_state === "running") {
+    return ["pause", "drain"];
+  }
+  if (process.desired_state === "paused") {
+    return ["drain", "resume"];
+  }
+  if (process.desired_state === "draining") {
+    return ["pause", "resume"];
+  }
+  return [];
+}
+
+export function platformWorkerStatusSummary(
+  node: Pick<PlatformNode, "desired_state" | "last_heartbeat_at">,
+  process: Pick<
+    PlatformWorkerProcess,
+    "status" | "desired_state" | "slots_used" | "active_leases" | "last_heartbeat_at"
+  >,
+  formatTime: (value: string) => string = localDateTime,
+): string {
+  if (node.desired_state === "revoked" || process.desired_state === "revoked") {
+    return "已撤权（拒绝新租约与恢复）";
+  }
+  if (process.status === "disconnected") {
+    const confirmedAt = process.last_heartbeat_at ?? node.last_heartbeat_at;
+    const confirmedText = confirmedAt ? formatTime(confirmedAt) : "未知";
+    return `期望 ${platformDesiredStateLabel(process.desired_state)} · 离线（最后确认 ${confirmedText}）`;
+  }
+  if (process.status === "draining") {
+    const inFlight = Math.max(process.slots_used, process.active_leases ?? 0);
+    return `排空中（在途 ${inFlight}，等待完成或租约过期）`;
+  }
+  if (process.status === "drained") {
+    return "已排空（无新租约，在途已清零）";
+  }
+  if (process.status === "online") {
+    return "在线（可接单）";
+  }
+  return "状态未知";
+}
+
+function workerProcessStatusTag(status: string) {
+  const map: Record<string, { label: string; color: string }> = {
+    online: { label: "在线", color: "success" },
+    draining: { label: "排空中", color: "processing" },
+    drained: { label: "已排空", color: "gold" },
+    disconnected: { label: "失联", color: "warning" },
+    unknown: { label: "未知", color: "default" },
+  };
+  const info = map[status] ?? { label: platformProcessStatusLabel(status), color: "default" };
+  return <Tag color={info.color}>{info.label}</Tag>;
+}
+
+const WORKER_ACTION_LABELS: Record<WorkerControlAction, string> = {
+  pause: "暂停",
+  drain: "排空",
+  resume: "恢复",
+};
 
 function nodeStatusTag(status: string) {
   const labels: Record<string, { label: string; color: string }> = {
@@ -220,6 +307,14 @@ type ConfirmAction =
       expectedRevision: number;
       status: "active" | "suspended" | "deleted";
       grants: PlatformAccessGrantInput[];
+    }
+  | {
+      kind: "worker_control";
+      resourceId: string;
+      targetLabel: string;
+      changeSummary: string;
+      action: WorkerControlAction;
+      expectedRevision: number;
     };
 
 export function PlatformPage() {
@@ -254,6 +349,7 @@ export function PlatformPage() {
 
   // 确认弹窗 & 幂等恢复
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [workerControlReason, setWorkerControlReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingPlatformOperation | undefined>();
 
@@ -344,12 +440,20 @@ export function PlatformPage() {
         clearPendingPlatformOperation();
         message.error(
           result.state === "conflict"
-            ? "目标账户权限刚刚有变动，请刷新后重试。"
+            ? command.operation === "worker_control"
+              ? "目标 Worker 状态或修订版本已变更，或节点已撤权，请刷新后重试。"
+              : "目标账户权限刚刚有变动，请刷新后重试。"
             : result.state === "denied"
               ? "当前账户没有执行该写操作的权限。"
-              : result.state === "invalid"
-                ? "提交的角色或权限范围格式无效，请检查后重试。"
-                : "操作未完成，请稍后刷新重试。",
+              : result.state === "not_found"
+                ? command.operation === "worker_control"
+                  ? "未找到目标 Worker 进程，请刷新后重试。"
+                  : "目标资源不存在，请刷新后重试。"
+                : result.state === "invalid"
+                  ? command.operation === "worker_control"
+                    ? "控制参数无效，请填写操作原因并刷新后重试。"
+                    : "提交的角色或权限范围格式无效，请检查后重试。"
+                  : "操作未完成，请稍后刷新重试。",
         );
       }
     },
@@ -493,7 +597,20 @@ export function PlatformPage() {
 
   const executeConfirmed = async () => {
     if (!confirmAction || !operatorId || busy || pending) return;
-    const key = `idem_console_${confirmAction.kind === "session_revoke" ? "revoke" : "access"}_${crypto.randomUUID()}`;
+    const trimmedWorkerReason = workerControlReason.trim();
+    if (confirmAction.kind === "worker_control") {
+      if (!trimmedWorkerReason || Array.from(trimmedWorkerReason).length > 200) {
+        message.warning("请填写 1 至 200 字的操作原因。");
+        return;
+      }
+    }
+    const keyPrefix =
+      confirmAction.kind === "session_revoke"
+        ? "revoke"
+        : confirmAction.kind === "access_update"
+          ? "access"
+          : "worker";
+    const key = `idem_console_${keyPrefix}_${crypto.randomUUID()}`;
     const command: PendingPlatformOperation = {
       version: 1,
       operator_id: operatorId,
@@ -507,20 +624,31 @@ export function PlatformPage() {
     }
     const action = confirmAction;
     setConfirmAction(null);
+    setWorkerControlReason("");
     setPending(command);
     setBusy(true);
     const res =
       action.kind === "session_revoke"
         ? await revokePlatformSession(action.resourceId, key)
-        : await updatePlatformAccess(
-            action.resourceId,
-            {
-              expected_revision: action.expectedRevision,
-              status: action.status,
-              grants: action.grants,
-            },
-            key,
-          );
+        : action.kind === "access_update"
+          ? await updatePlatformAccess(
+              action.resourceId,
+              {
+                expected_revision: action.expectedRevision,
+                status: action.status,
+                grants: action.grants,
+              },
+              key,
+            )
+          : await controlPlatformWorker(
+              action.resourceId,
+              {
+                action: action.action,
+                expected_revision: action.expectedRevision,
+                reason: trimmedWorkerReason,
+              },
+              key,
+            );
     if (!mountedRef.current) return;
     handleWriteOutcome(res, command, false);
     setBusy(false);
@@ -738,19 +866,81 @@ export function PlatformPage() {
       ),
     },
     {
-      title: "进程 / 能力 / 槽位",
+      title: "进程 / 能力 / 槽位与控制",
       key: "processes",
       render: (_, node) => (
-        <Space orientation="vertical" size={2}>
-          {node.processes.length === 0 ? <Typography.Text type="secondary">未接入进程</Typography.Text> : node.processes.map((process) => (
-            <Typography.Text key={process.id}>
-              {process.name} ({process.version}) · {process.capability} · {process.slots_used}/{process.slots_total} 槽位 {platformProcessStatusLabel(process.status)}
-            </Typography.Text>
-          ))}
+        <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+          {node.processes.length === 0 ? (
+            <Typography.Text type="secondary">未接入进程</Typography.Text>
+          ) : (
+            node.processes.map((process) => {
+              const actions = platformWorkerControlActions(node, process, canWrite);
+              const revision = process.revision ?? 1;
+              return (
+                <div key={process.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <Space size={6} wrap>
+                    <Typography.Text strong>
+                      {process.name} ({process.version})
+                    </Typography.Text>
+                    <Typography.Text type="secondary">
+                      {process.capability} · {process.slots_used}/{process.slots_total} 槽位 · r{revision}
+                    </Typography.Text>
+                    {workerProcessStatusTag(process.status)}
+                    <Tag>{`期望：${platformDesiredStateLabel(process.desired_state)}`}</Tag>
+                  </Space>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {platformWorkerStatusSummary(node, process)}
+                    {process.desired_state_reason ? ` · 原因：${process.desired_state_reason}` : ""}
+                  </Typography.Text>
+                  <Space size={6} wrap>
+                    {node.desired_state === "revoked" || process.desired_state === "revoked" ? (
+                      <Tag color="error">已撤权 · 不可恢复</Tag>
+                    ) : actions.length > 0 ? (
+                      actions.map((action) => (
+                        <Button
+                          key={action}
+                          size="small"
+                          danger={action === "drain"}
+                          disabled={busy || Boolean(pending)}
+                          onClick={() => {
+                            setWorkerControlReason("");
+                            setConfirmAction({
+                              kind: "worker_control",
+                              resourceId: process.id,
+                              action,
+                              expectedRevision: revision,
+                              targetLabel: `${node.name} / ${process.name} (${process.capability}) · r${revision}`,
+                              changeSummary:
+                                action === "pause"
+                                  ? "暂停接单：立即阻止新租约与预取执行，在途任务按租约收尾。"
+                                  : action === "drain"
+                                    ? "排空进程：停止新租约并等待所有在途任务完成或租约过期后进入已排空。"
+                                    : "恢复接单：将期望状态切回运行，允许重新领取合格任务。",
+                            });
+                          }}
+                        >
+                          {WORKER_ACTION_LABELS[action]}
+                        </Button>
+                      ))
+                    ) : (
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        仅查看
+                      </Typography.Text>
+                    )}
+                  </Space>
+                </div>
+              );
+            })
+          )}
         </Space>
       ),
     },
-    { title: "期望状态", dataIndex: "desired_state", width: 110, render: (value: string) => value === "running" ? "运行" : value === "paused" ? "暂停接单" : value === "revoked" ? "已撤权" : "未知" },
+    {
+      title: "节点期望状态",
+      dataIndex: "desired_state",
+      width: 120,
+      render: (value: string) => platformDesiredStateLabel(value),
+    },
   ];
 
   const auditColumns: ColumnsType<PlatformOperationsAuditEvent> = [
@@ -1458,14 +1648,28 @@ export function PlatformPage() {
       <Modal
         open={Boolean(confirmAction)}
         title={
-          confirmAction?.kind === "session_revoke" ? "确认强制下线该登录会话？" : "确认更新用户权限与状态？"
+          confirmAction?.kind === "session_revoke"
+            ? "确认强制下线该登录会话？"
+            : confirmAction?.kind === "worker_control"
+              ? confirmAction.action === "pause"
+                ? "确认暂停该 Worker 进程？"
+                : confirmAction.action === "drain"
+                  ? "确认排空该 Worker 进程？"
+                  : "确认恢复该 Worker 进程？"
+              : "确认更新用户权限与状态？"
         }
         okText="确认执行"
         cancelText="取消"
-        okButtonProps={{ danger: true }}
+        okButtonProps={{
+          danger: confirmAction?.kind !== "worker_control" || confirmAction.action !== "resume",
+          disabled: confirmAction?.kind === "worker_control" && workerControlReason.trim().length === 0,
+        }}
         confirmLoading={busy}
         onOk={() => void executeConfirmed()}
-        onCancel={() => setConfirmAction(null)}
+        onCancel={() => {
+          setConfirmAction(null);
+          setWorkerControlReason("");
+        }}
       >
         {confirmAction && (
           <Space orientation="vertical" size={10} style={{ width: "100%", marginTop: 8 }}>
@@ -1473,6 +1677,21 @@ export function PlatformPage() {
               <Descriptions.Item label="操作对象">{confirmAction.targetLabel}</Descriptions.Item>
               <Descriptions.Item label="变更内容">{confirmAction.changeSummary}</Descriptions.Item>
             </Descriptions>
+            {confirmAction.kind === "worker_control" && (
+              <div>
+                <Typography.Text strong style={{ display: "block", marginBottom: 6 }}>
+                  操作原因（将写入审计日志）
+                </Typography.Text>
+                <Input.TextArea
+                  rows={3}
+                  maxLength={200}
+                  showCount
+                  placeholder="例如：本机进入维护窗口，先暂停接单并等待在途收尾"
+                  value={workerControlReason}
+                  onChange={(e) => setWorkerControlReason(e.target.value)}
+                />
+              </div>
+            )}
             {confirmAction.kind === "access_update" && confirmAction.status === "deleted" && (
               <Alert
                 type="warning"

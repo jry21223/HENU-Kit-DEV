@@ -80,16 +80,27 @@ var (
 )
 
 type WorkerProcess struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Status          string     `json:"status"`
-	Capability      string     `json:"capability"`
-	Version         string     `json:"version"`
-	SlotsUsed       int        `json:"slots_used"`
-	SlotsTotal      int        `json:"slots_total"`
-	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
-	SourceAt        *time.Time `json:"source_at,omitempty"`
-	DesiredState    string     `json:"desired_state"`
+	ID                    string     `json:"id"`
+	Name                  string     `json:"name"`
+	Status                string     `json:"status"`
+	Capability            string     `json:"capability"`
+	Version               string     `json:"version"`
+	SlotsUsed             int        `json:"slots_used"`
+	SlotsTotal            int        `json:"slots_total"`
+	ActiveLeases          int        `json:"active_leases,omitempty"`
+	LastHeartbeatAt       *time.Time `json:"last_heartbeat_at,omitempty"`
+	SourceAt              *time.Time `json:"source_at,omitempty"`
+	DesiredState          string     `json:"desired_state"`
+	Revision              int64      `json:"revision,omitempty"`
+	DesiredStateReason    *string    `json:"desired_state_reason,omitempty"`
+	DesiredStateUpdatedAt *time.Time `json:"desired_state_updated_at,omitempty"`
+}
+
+type WorkerControlInput struct {
+	WriteInput
+	Action           string
+	ExpectedRevision int64
+	Reason           string
 }
 
 type Node struct {
@@ -347,6 +358,50 @@ func validBoundedText(value string, maxRunes int) bool {
 	return trimmed != "" && utf8.RuneCountInString(trimmed) <= maxRunes
 }
 
+func validWorkerControlAction(action string) bool {
+	return action == "pause" || action == "drain" || action == "resume"
+}
+
+func NextWorkerDesiredState(nodeDesired, processDesired, action string) (string, error) {
+	if !validWorkerControlAction(action) {
+		return "", ErrInvalid
+	}
+	if nodeDesired == "revoked" || processDesired == "revoked" {
+		return "", ErrConflict
+	}
+	if nodeDesired != "running" && nodeDesired != "paused" {
+		return "", ErrConflict
+	}
+	switch processDesired {
+	case "running", "paused", "draining":
+	default:
+		return "", ErrConflict
+	}
+	switch action {
+	case "pause":
+		if processDesired == "paused" {
+			return "", ErrConflict
+		}
+		return "paused", nil
+	case "drain":
+		if processDesired == "draining" {
+			return "", ErrConflict
+		}
+		return "draining", nil
+	case "resume":
+		if processDesired == "running" {
+			return "", ErrConflict
+		}
+		return "running", nil
+	default:
+		return "", ErrInvalid
+	}
+}
+
+func CanWorkerAcquireLease(nodeDesired, processDesired string) bool {
+	return nodeDesired == "running" && processDesired == "running"
+}
+
 func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) error {
 	nodeID, err := uuid.Parse(input.NodeID)
 	if err != nil || !validBoundedText(input.Name, 120) || !validBoundedText(input.Version, 120) || !validBoundedText(input.Source, 120) || len(input.Processes) > 20 {
@@ -356,6 +411,7 @@ func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) err
 		return ErrInvalid
 	}
 	seen := make(map[uuid.UUID]struct{}, len(input.Processes))
+	processIDs := make([]uuid.UUID, 0, len(input.Processes))
 	for _, process := range input.Processes {
 		processID, parseErr := uuid.Parse(process.ID)
 		if parseErr != nil || !validBoundedText(process.Name, 120) || !validBoundedText(process.Capability, 120) || !validBoundedText(process.Version, 120) || process.SlotsUsed < 0 || process.SlotsTotal < 0 || process.SlotsUsed > process.SlotsTotal {
@@ -365,6 +421,7 @@ func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) err
 			return ErrInvalid
 		}
 		seen[processID] = struct{}{}
+		processIDs = append(processIDs, processID)
 	}
 	if s.database == nil {
 		return ErrDependency
@@ -386,6 +443,16 @@ func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) err
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return ErrDependency
 	}
+	if len(processIDs) > 0 {
+		var foreignID uuid.UUID
+		conflictErr := tx.QueryRow(ctx, `SELECT id FROM platform_node_processes WHERE id = ANY($1::uuid[]) AND node_id <> $2 LIMIT 1`, processIDs, nodeID).Scan(&foreignID)
+		if conflictErr == nil {
+			return ErrConflict
+		}
+		if !errors.Is(conflictErr, pgx.ErrNoRows) {
+			return ErrDependency
+		}
+	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO platform_nodes (id, name, version, source, desired_state, last_heartbeat_at, source_at, updated_at)
 		VALUES ($1, $2, $3, $4, 'running', $5, $6, $5)
@@ -395,14 +462,31 @@ func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) err
 	if err != nil {
 		return ErrDependency
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM platform_node_processes WHERE node_id = $1`, nodeID); err != nil {
-		return ErrDependency
+	if len(processIDs) == 0 {
+		if _, err = tx.Exec(ctx, `DELETE FROM platform_node_processes WHERE node_id = $1`, nodeID); err != nil {
+			return ErrDependency
+		}
+	} else {
+		if _, err = tx.Exec(ctx, `DELETE FROM platform_node_processes WHERE node_id = $1 AND NOT (id = ANY($2::uuid[]))`, nodeID, processIDs); err != nil {
+			return ErrDependency
+		}
 	}
 	for _, process := range input.Processes {
 		processID, _ := uuid.Parse(process.ID)
 		if _, err = tx.Exec(ctx, `
-			INSERT INTO platform_node_processes (id, node_id, name, status, capability, version, slots_used, slots_total, last_heartbeat_at, source_at, desired_state)
-			VALUES ($1, $2, $3, 'online', $4, $5, $6, $7, $8, $9, $10)`, processID, nodeID, strings.TrimSpace(process.Name), strings.TrimSpace(process.Capability), strings.TrimSpace(process.Version), process.SlotsUsed, process.SlotsTotal, now, input.SourceAt.UTC(), processDesired); err != nil {
+			INSERT INTO platform_node_processes (id, node_id, name, status, capability, version, slots_used, slots_total, last_heartbeat_at, source_at, desired_state, revision, updated_at)
+			VALUES ($1, $2, $3, 'online', $4, $5, $6, $7, $8, $9, $10, 1, $8)
+			ON CONFLICT (id) DO UPDATE SET
+			  name = EXCLUDED.name,
+			  status = CASE WHEN platform_node_processes.desired_state = 'revoked' THEN 'unknown' ELSE 'online' END,
+			  capability = EXCLUDED.capability,
+			  version = EXCLUDED.version,
+			  slots_used = EXCLUDED.slots_used,
+			  slots_total = EXCLUDED.slots_total,
+			  last_heartbeat_at = EXCLUDED.last_heartbeat_at,
+			  source_at = EXCLUDED.source_at,
+			  updated_at = EXCLUDED.updated_at`,
+			processID, nodeID, strings.TrimSpace(process.Name), strings.TrimSpace(process.Capability), strings.TrimSpace(process.Version), process.SlotsUsed, process.SlotsTotal, now, input.SourceAt.UTC(), processDesired); err != nil {
 			return ErrDependency
 		}
 	}
@@ -429,7 +513,7 @@ func (s *Service) RevokeNode(ctx context.Context, nodeID string) error {
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, "UPDATE platform_node_processes SET desired_state = 'revoked', status = 'unknown', updated_at = now() WHERE node_id = $1", parsed); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE platform_node_processes SET desired_state = 'revoked', status = 'unknown', revision = revision + 1, desired_state_updated_at = now(), updated_at = now() WHERE node_id = $1", parsed); err != nil {
 		return ErrDependency
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -459,6 +543,18 @@ func deriveNodeRuntime(node *Node, now time.Time) {
 			process.Status = "disconnected"
 			continue
 		}
+		if process.DesiredState == "paused" || process.DesiredState == "draining" {
+			if process.SlotsUsed > 0 || process.ActiveLeases > 0 {
+				process.Status = "draining"
+			} else {
+				process.Status = "drained"
+			}
+			continue
+		}
+		if process.DesiredState != "running" {
+			process.Status = "unknown"
+			continue
+		}
 		process.Status = "online"
 	}
 }
@@ -479,7 +575,7 @@ func nodeStatus(desired string, processes []WorkerProcess, now, heartbeatAt time
 		}
 	}
 	for _, process := range processes {
-		if process.DesiredState != "revoked" && process.SlotsUsed < process.SlotsTotal {
+		if CanWorkerAcquireLease(desired, process.DesiredState) && process.SlotsUsed < process.SlotsTotal {
 			return "online"
 		}
 	}
@@ -497,11 +593,21 @@ func (s *Service) listNodes(ctx context.Context, snapshotAt time.Time) ([]Node, 
 			WHERE created_at <= $1
 			ORDER BY last_heartbeat_at DESC, id ASC
 			LIMIT $2
+		),
+		active_leases AS (
+			SELECT pc.worker_id, count(*)::integer AS lease_count
+			FROM probe_claims pc
+			LEFT JOIN probe_receipts pr ON pr.task_id = pc.task_id
+			WHERE pr.task_id IS NULL AND pc.lease_until > now()
+			GROUP BY pc.worker_id
 		)
 		SELECT n.id, n.name, n.version, n.source, n.desired_state, n.last_heartbeat_at, n.source_at,
 			p.id, p.name, p.status, p.capability, p.version, p.slots_used, p.slots_total,
-			p.last_heartbeat_at, p.source_at, p.desired_state
-		FROM bounded_nodes n LEFT JOIN platform_node_processes p ON p.node_id = n.id
+			COALESCE(al.lease_count, 0), p.last_heartbeat_at, p.source_at, p.desired_state,
+			p.revision, p.desired_state_reason, p.desired_state_updated_at
+		FROM bounded_nodes n
+		LEFT JOIN platform_node_processes p ON p.node_id = n.id
+		LEFT JOIN active_leases al ON al.worker_id = p.id::text
 		ORDER BY n.last_heartbeat_at DESC, n.id ASC, p.id ASC`, snapshotAt, platformOperationsPageSize)
 	if err != nil {
 		return nil, ErrDependency
@@ -513,10 +619,11 @@ func (s *Service) listNodes(ctx context.Context, snapshotAt time.Time) ([]Node, 
 	for rows.Next() {
 		var nodeID, name, version, source, desired string
 		var heartbeatAt, sourceAt time.Time
-		var processID, processName, processStatus, capability, processVersion, processDesired *string
-		var slotsUsed, slotsTotal *int
-		var processHeartbeat, processSourceAt *time.Time
-		if err := rows.Scan(&nodeID, &name, &version, &source, &desired, &heartbeatAt, &sourceAt, &processID, &processName, &processStatus, &capability, &processVersion, &slotsUsed, &slotsTotal, &processHeartbeat, &processSourceAt, &processDesired); err != nil {
+		var processID, processName, processStatus, capability, processVersion, processDesired, desiredReason *string
+		var slotsUsed, slotsTotal, activeLeases *int
+		var revision *int64
+		var processHeartbeat, processSourceAt, desiredUpdatedAt *time.Time
+		if err := rows.Scan(&nodeID, &name, &version, &source, &desired, &heartbeatAt, &sourceAt, &processID, &processName, &processStatus, &capability, &processVersion, &slotsUsed, &slotsTotal, &activeLeases, &processHeartbeat, &processSourceAt, &processDesired, &revision, &desiredReason, &desiredUpdatedAt); err != nil {
 			return nil, ErrDependency
 		}
 		index, exists := byID[nodeID]
@@ -526,7 +633,27 @@ func (s *Service) listNodes(ctx context.Context, snapshotAt time.Time) ([]Node, 
 			result = append(result, Node{ID: nodeID, Name: name, Version: version, Source: source, DesiredState: desired, LastHeartbeatAt: &heartbeatAt, SourceAt: &sourceAt, Processes: []WorkerProcess{}})
 		}
 		if processID != nil {
-			result[index].Processes = append(result[index].Processes, WorkerProcess{ID: *processID, Name: *processName, Status: *processStatus, Capability: *capability, Version: *processVersion, SlotsUsed: *slotsUsed, SlotsTotal: *slotsTotal, LastHeartbeatAt: processHeartbeat, SourceAt: processSourceAt, DesiredState: *processDesired})
+			proc := WorkerProcess{
+				ID:                    *processID,
+				Name:                  *processName,
+				Status:                *processStatus,
+				Capability:            *capability,
+				Version:               *processVersion,
+				SlotsUsed:             *slotsUsed,
+				SlotsTotal:            *slotsTotal,
+				LastHeartbeatAt:       processHeartbeat,
+				SourceAt:              processSourceAt,
+				DesiredState:          *processDesired,
+				DesiredStateReason:    desiredReason,
+				DesiredStateUpdatedAt: desiredUpdatedAt,
+			}
+			if activeLeases != nil {
+				proc.ActiveLeases = *activeLeases
+			}
+			if revision != nil {
+				proc.Revision = *revision
+			}
+			result[index].Processes = append(result[index].Processes, proc)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -1157,9 +1284,72 @@ func (s *Service) UpdateAccess(ctx context.Context, input AccessUpdateInput) (Op
 	})
 }
 
+func (s *Service) ControlWorker(ctx context.Context, input WorkerControlInput) (OperationResult, error) {
+	if !validWriteInput(input.WriteInput) || input.ExpectedRevision < 1 || !validWorkerControlAction(input.Action) || !validBoundedText(input.Reason, 200) {
+		return OperationResult{}, ErrInvalid
+	}
+	workerID, err := uuid.Parse(input.ResourceID)
+	if err != nil {
+		return OperationResult{}, ErrInvalid
+	}
+	if s.database == nil {
+		return OperationResult{}, ErrDependency
+	}
+	actorID, _ := uuid.Parse(input.ActorUserID)
+	workerUUID := pgtype.UUID{Bytes: workerID, Valid: true}
+	reason := strings.TrimSpace(input.Reason)
+	return s.writeWithTx(ctx, input.WriteInput, "worker_control", "worker_process", workerUUID, func(tx pgx.Tx, _ *store.Queries) (int64, map[string]any, error) {
+		var currentDesired, nodeDesired string
+		var currentRevision int64
+		err := tx.QueryRow(ctx, `
+			SELECT p.desired_state, p.revision, n.desired_state
+			FROM platform_node_processes p
+			JOIN platform_nodes n ON n.id = p.node_id
+			WHERE p.id = $1
+			FOR UPDATE OF p`, workerID).Scan(&currentDesired, &currentRevision, &nodeDesired)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, ErrNotFound
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		if currentRevision != input.ExpectedRevision {
+			return 0, nil, ErrConflict
+		}
+		nextDesired, err := NextWorkerDesiredState(nodeDesired, currentDesired, input.Action)
+		if err != nil {
+			return 0, nil, err
+		}
+		var nextRevision int64
+		err = tx.QueryRow(ctx, `
+			UPDATE platform_node_processes
+			SET desired_state = $1,
+			    revision = revision + 1,
+			    desired_state_reason = $2,
+			    desired_state_updated_at = now(),
+			    desired_state_updated_by = $3,
+			    updated_at = now()
+			WHERE id = $4 AND revision = $5
+			RETURNING revision`, nextDesired, reason, actorID, workerID, input.ExpectedRevision).Scan(&nextRevision)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, ErrConflict
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		auditDetails := map[string]any{
+			"action":                 input.Action,
+			"previous_desired_state": currentDesired,
+			"desired_state":          nextDesired,
+			"reason":                 reason,
+		}
+		return nextRevision, auditDetails, nil
+	})
+}
+
 func (s *Service) OperationStatus(ctx context.Context, serviceID, actorUserID, operation, idempotencyKey string) (OperationResult, error) {
 	actorID, err := uuid.Parse(actorUserID)
-	if err != nil || serviceID == "" || operation != "session_revoke" && operation != "access_update" || len(idempotencyKey) < 8 || len(idempotencyKey) > 200 {
+	if err != nil || serviceID == "" || (operation != "session_revoke" && operation != "access_update" && operation != "worker_control") || len(idempotencyKey) < 8 || len(idempotencyKey) > 200 {
 		return OperationResult{}, ErrInvalid
 	}
 	actorUUID := pgtype.UUID{Bytes: actorID, Valid: true}
@@ -1178,6 +1368,13 @@ func (s *Service) OperationStatus(ctx context.Context, serviceID, actorUserID, o
 }
 
 func (s *Service) write(ctx context.Context, input WriteInput, operation, resourceKind string, resourceID pgtype.UUID, mutate func(*store.Queries) (int64, error)) (OperationResult, error) {
+	return s.writeWithTx(ctx, input, operation, resourceKind, resourceID, func(_ pgx.Tx, queries *store.Queries) (int64, map[string]any, error) {
+		version, err := mutate(queries)
+		return version, nil, err
+	})
+}
+
+func (s *Service) writeWithTx(ctx context.Context, input WriteInput, operation, resourceKind string, resourceID pgtype.UUID, mutate func(pgx.Tx, *store.Queries) (int64, map[string]any, error)) (OperationResult, error) {
 	parsedActorID, _ := uuid.Parse(input.ActorUserID)
 	actorID := pgtype.UUID{Bytes: parsedActorID, Valid: true}
 	tx, err := s.database.BeginTx(ctx, pgx.TxOptions{})
@@ -1207,7 +1404,7 @@ func (s *Service) write(ctx context.Context, input WriteInput, operation, resour
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return OperationResult{}, err
 	}
-	resourceVersion, err := mutate(queries)
+	resourceVersion, auditDetails, err := mutate(tx, queries)
 	if err != nil {
 		return OperationResult{}, err
 	}
@@ -1216,7 +1413,23 @@ func (s *Service) write(ctx context.Context, input WriteInput, operation, resour
 	if err != nil {
 		return OperationResult{}, err
 	}
-	if err := queries.CreatePlatformOperationAudit(ctx, store.CreatePlatformOperationAuditParams{ActorUserID: actorID, RequestID: input.RequestID, Operation: operation, ResourceKind: resourceKind, ResourceID: resourceID, ResultPayload: payload}); err != nil {
+	auditPayload := payload
+	if len(auditDetails) > 0 {
+		merged := map[string]any{
+			"operation":        result.Operation,
+			"status":           result.Status,
+			"resource_id":      result.ResourceID,
+			"resource_version": result.ResourceVersion,
+		}
+		for key, value := range auditDetails {
+			merged[key] = value
+		}
+		auditPayload, err = json.Marshal(merged)
+		if err != nil {
+			return OperationResult{}, err
+		}
+	}
+	if err := queries.CreatePlatformOperationAudit(ctx, store.CreatePlatformOperationAuditParams{ActorUserID: actorID, RequestID: input.RequestID, Operation: operation, ResourceKind: resourceKind, ResourceID: resourceID, ResultPayload: auditPayload}); err != nil {
 		return OperationResult{}, err
 	}
 	if err := queries.CreatePlatformOperationIdempotency(ctx, store.CreatePlatformOperationIdempotencyParams{ServiceID: input.ServiceID, ActorUserID: actorID, Operation: operation, IdempotencyKey: input.IdempotencyKey, RequestHash: input.RequestHash, ResponsePayload: payload}); err != nil {

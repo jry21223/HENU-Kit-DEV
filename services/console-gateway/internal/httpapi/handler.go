@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -54,6 +55,7 @@ type platformClient interface {
 	SearchPlatformOperationAccounts(context.Context, string, []byte) (json.RawMessage, error)
 	RevokeSession(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	UpdateAccess(context.Context, string, string, string, []byte) (json.RawMessage, error)
+	ControlWorker(context.Context, string, string, string, []byte) (json.RawMessage, error)
 	OperationStatus(context.Context, string, string, string) (json.RawMessage, error)
 	AccountLookup(context.Context, string, []byte) (json.RawMessage, error)
 	UserIdentities(context.Context, string, string, []string) (json.RawMessage, error)
@@ -238,6 +240,7 @@ func New(platformOrigin, clientID, redirectURI string, platform platformClient, 
 	router.Post(contract.AccountSearchRoute, handler.searchPlatformOperationAccounts)
 	router.Post(contract.RevokeSessionRoute, handler.revokePlatformSession)
 	router.Post(contract.UpdateAccessRoute, handler.updatePlatformAccess)
+	router.Post(contract.ControlWorkerRoute, handler.controlPlatformWorker)
 	router.Get(contract.OperationStatusRoute, handler.getPlatformOperationStatus)
 	router.Post(contract.AccountLookupRoute, handler.lookupAccount)
 	router.Get(contract.NoticeSnapshotRoute, handler.getNotices)
@@ -1296,9 +1299,54 @@ func (h *Handler) updatePlatformAccess(writer http.ResponseWriter, request *http
 	writeJSON(writer, request, http.StatusOK, data)
 }
 
+func (h *Handler) controlPlatformWorker(writer http.ResponseWriter, request *http.Request) {
+	value, ok := h.readSession(writer, request)
+	if !ok {
+		return
+	}
+	if !sameOriginAllowed(request) {
+		writeError(writer, request, http.StatusForbidden, "ORIGIN_DENIED", "请求来源无效，请从控制台重新提交")
+		return
+	}
+	if err := h.platform.CheckPlatformOperationsWrite(request.Context(), value.ExchangeToken); err != nil {
+		h.handlePlatformSessionError(writer, request, err)
+		return
+	}
+	workerID, err := uuid.Parse(chi.URLParam(request, "worker_id"))
+	if err != nil || request.URL.RawQuery != "" {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "目标 Worker 标识无效，请刷新后重试")
+		return
+	}
+	var input contract.ControlPlatformWorkerRequest
+	body, ok := decodeOperationInput(writer, request, &input)
+	if !ok {
+		return
+	}
+	trimmedReason := strings.TrimSpace(input.Reason)
+	if (input.Action != "pause" && input.Action != "drain" && input.Action != "resume") || input.ExpectedRevision < 1 || trimmedReason == "" || utf8.RuneCountInString(trimmedReason) > 200 {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "Worker 控制参数无效，请填写操作原因并选择受支持的动作")
+		return
+	}
+	data, err := h.platform.ControlWorker(request.Context(), value.ExchangeToken, workerID.String(), request.Header.Get("Idempotency-Key"), body)
+	if err != nil {
+		h.handlePlatformSessionError(writer, request, err)
+		return
+	}
+	writeJSON(writer, request, http.StatusOK, data)
+}
+
 func (h *Handler) getPlatformOperationStatus(writer http.ResponseWriter, request *http.Request) {
 	value, ok := h.readSession(writer, request)
 	if !ok {
+		return
+	}
+	if err := h.platform.CheckPlatformOperationsWrite(request.Context(), value.ExchangeToken); err != nil {
+		h.handlePlatformSessionError(writer, request, err)
+		return
+	}
+	operation := chi.URLParam(request, "operation")
+	if operation != "session_revoke" && operation != "access_update" && operation != "worker_control" {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "请求内容不完整，请检查后重试")
 		return
 	}
 	key := request.Header.Get("Idempotency-Key")
@@ -1306,7 +1354,7 @@ func (h *Handler) getPlatformOperationStatus(writer http.ResponseWriter, request
 		writeError(writer, request, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", "请求内容不完整，请检查后重试")
 		return
 	}
-	data, err := h.platform.OperationStatus(request.Context(), value.ExchangeToken, chi.URLParam(request, "operation"), key)
+	data, err := h.platform.OperationStatus(request.Context(), value.ExchangeToken, operation, key)
 	if err != nil {
 		h.handlePlatformSessionError(writer, request, err)
 		return

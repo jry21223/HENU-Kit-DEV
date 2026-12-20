@@ -16,6 +16,20 @@ describe("pending Console operations", () => {
     expect(readPendingPlatformOperation(operatorID)).toBeUndefined();
   });
 
+  it("binds pending worker_control recovery to the original operator and blocks cross-operator replay", () => {
+    const command = {
+      version: 1 as const,
+      operator_id: operatorID,
+      operation: "worker_control" as const,
+      idempotency_key: "idem_console_worker_11111111-1111-4111-8111-111111111111",
+      resource_id: "371f1c6f-7b10-4c92-91a2-b39bf5af5302",
+    };
+    expect(writePendingPlatformOperation(command)).toBe(true);
+    expect(readPendingPlatformOperation(operatorID)).toEqual(command);
+    expect(readPendingPlatformOperation(otherOperatorID)).toBeUndefined();
+    expect(readPendingPlatformOperation(operatorID)).toBeUndefined();
+  });
+
   it("preserves the exact Notice distribution command and rejects malformed storage", () => {
     writePendingNoticeOperation({ version: 1, operator_id: operatorID, operation: "distribution", idempotency_key: "idem_notice_distribution_11111111-1111-4111-8111-111111111111", resource_id: "471f1c6f-7b10-4c92-91a2-b39bf5af5302", target_label: "暑期安排", distribution: { channel: "email", audience: { kind: "college", value: "software-college" }, expected_revision: 2 } });
     expect(readPendingNoticeOperation(operatorID)?.distribution).toEqual({ channel: "email", audience: { kind: "college", value: "software-college" }, expected_revision: 2 });

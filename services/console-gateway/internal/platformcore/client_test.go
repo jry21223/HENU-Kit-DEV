@@ -126,6 +126,39 @@ func TestPlatformOperationsForwardSessionOnlyInHeaderAndSignExactPath(t *testing
 	}
 }
 
+func TestControlWorkerAndWorkerOperationStatusForwardSignedHeaders(t *testing.T) {
+	const secret = "test-console-client-secret-with-entropy"
+	const sessionToken = "exchange_token_with_at_least_32_characters"
+	const workerID = "22222222-2222-4222-8222-222222222222"
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		paths = append(paths, request.Method+" "+request.URL.Path)
+		if request.Header.Get("X-Session-Exchange-Token") != sessionToken || request.Header.Get("Idempotency-Key") != "idem_worker_ctrl_1" {
+			t.Errorf("missing expected headers: token=%q key=%q", request.Header.Get("X-Session-Exchange-Token"), request.Header.Get("Idempotency-Key"))
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"operation": "worker_control", "status": "succeeded", "resource_id": workerID, "resource_version": 2}})
+	}))
+	defer server.Close()
+	client, _ := New(server.URL, "console-gateway", secret, "active-key", server.Client())
+	if _, err := client.ControlWorker(t.Context(), sessionToken, "not-a-uuid", "idem_worker_ctrl_1", []byte(`{}`)); err != ErrInvalid {
+		t.Fatalf("invalid worker id error = %v, want ErrInvalid", err)
+	}
+	res, err := client.ControlWorker(t.Context(), sessionToken, workerID, "idem_worker_ctrl_1", []byte(`{"action":"pause","expected_revision":1,"reason":"maintenance"}`))
+	if err != nil || !strings.Contains(string(res), `"worker_control"`) {
+		t.Fatalf("ControlWorker = %s err=%v", res, err)
+	}
+	statusRes, err := client.OperationStatus(t.Context(), sessionToken, "worker_control", "idem_worker_ctrl_1")
+	if err != nil || !strings.Contains(string(statusRes), `"worker_control"`) {
+		t.Fatalf("OperationStatus(worker_control) = %s err=%v", statusRes, err)
+	}
+	if _, err := client.OperationStatus(t.Context(), sessionToken, "arbitrary_op", "idem_worker_ctrl_1"); err != ErrInvalid {
+		t.Fatalf("OperationStatus(arbitrary_op) = %v, want ErrInvalid", err)
+	}
+	if len(paths) != 2 || paths[0] != "POST /api/v1/platform-operations/workers/"+workerID+"/controls" || paths[1] != "GET /api/v1/platform-operations/operations/worker_control" {
+		t.Fatalf("forwarded paths = %v", paths)
+	}
+}
+
 func TestClientRejectsPlaintextRemotePlatformCore(t *testing.T) {
 	if _, err := New("http://platform-core.example", "console-gateway", "secret-with-enough-entropy", "active-key", nil); err == nil {
 		t.Fatal("expected plaintext remote Platform Core URL to be rejected")

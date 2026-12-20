@@ -1101,6 +1101,48 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
+  /platform-operations/workers/{worker_id}/controls:
+    post:
+      tags: [Platform Operations]
+      operationId: controlPlatformOperationWorker
+      summary: Pause, drain, or resume a registered worker process with optimistic versioning and audit
+      security:
+        - clientSecret: []
+          serviceHmac: []
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/ServiceId"
+        - $ref: "#/components/parameters/KeyId"
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Nonce"
+        - $ref: "#/components/parameters/SessionExchangeToken"
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControlPlatformWorkerRequest" }
+      responses:
+        "200":
+          description: Worker desired state updated, or the original idempotent result
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/PlatformOperationResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
   /platform-operations/operations/{operation}:
     get:
       tags: [Platform Operations]
@@ -1113,7 +1155,7 @@ paths:
         - name: operation
           in: path
           required: true
-          schema: { type: string, enum: [session_revoke, access_update] }
+          schema: { type: string, enum: [session_revoke, access_update, worker_control] }
         - $ref: "#/components/parameters/ServiceId"
         - $ref: "#/components/parameters/KeyId"
         - $ref: "#/components/parameters/Timestamp"
@@ -1904,12 +1946,21 @@ components:
         role_code: { type: string, pattern: '^[a-z][a-z0-9-]{1,63}$' }
         scope: { $ref: "#/components/schemas/AuthorizationScope" }
 
+    ControlPlatformWorkerRequest:
+      type: object
+      additionalProperties: false
+      required: [action, expected_revision, reason]
+      properties:
+        action: { type: string, enum: [pause, drain, resume] }
+        expected_revision: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 200 }
+
     PlatformOperationResult:
       type: object
       additionalProperties: false
       required: [operation, status]
       properties:
-        operation: { type: string, enum: [session_revoke, access_update] }
+        operation: { type: string, enum: [session_revoke, access_update, worker_control] }
         status: { type: string, enum: [succeeded, unknown] }
         resource_id: { type: string, format: uuid }
         resource_version: { type: integer, format: int64, minimum: 1 }

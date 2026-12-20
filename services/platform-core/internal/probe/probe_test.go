@@ -88,3 +88,84 @@ func TestRegistrationIsAtomicAndIdempotent(t *testing.T) {
 		t.Fatal("different inputs coalesced")
 	}
 }
+
+func TestPausedWorkerCannotAcquireNewLeaseWhileInFlightCompletesAndResumedWorkerReclaims(t *testing.T) {
+	ctx := t.Context()
+	db := openDB(t)
+
+	nodeID := uuid.New()
+	workerA := uuid.New()
+	workerB := uuid.New()
+	now := time.Now().UTC()
+
+	_, err := db.Exec(ctx, `
+		INSERT INTO platform_nodes (id, name, version, source, desired_state, last_heartbeat_at, source_at)
+		VALUES ($1, 'wsl-dual', '1.0.0', 'wsl-private', 'running', $2, $2)
+	`, nodeID, now)
+	check(t, err)
+	for _, w := range []struct {
+		id   uuid.UUID
+		name string
+	}{{workerA, "worker-a"}, {workerB, "worker-b"}} {
+		_, err = db.Exec(ctx, `
+			INSERT INTO platform_node_processes (id, node_id, name, status, capability, version, slots_used, slots_total, last_heartbeat_at, source_at, desired_state, revision)
+			VALUES ($1, $2, $3, 'online', 'cover.render', '1.0.0', 0, 2, $4, $4, 'running', 1)
+		`, w.id, nodeID, w.name, now)
+		check(t, err)
+	}
+
+	ns := uuid.NewString()
+	t1, err := probe.Register(ctx, db, probe.Key{Namespace: ns, Object: 1, Input: 1})
+	check(t, err)
+	t2, err := probe.Register(ctx, db, probe.Key{Namespace: ns, Object: 2, Input: 1})
+	check(t, err)
+	t3, err := probe.Register(ctx, db, probe.Key{Namespace: ns, Object: 3, Input: 1})
+	check(t, err)
+	t4, err := probe.Register(ctx, db, probe.Key{Namespace: ns, Object: 4, Input: 1})
+	check(t, err)
+
+	// Worker A claims task 1 while running (in-flight).
+	inFlight, err := probe.ClaimTask(ctx, db, t1.TaskID, workerA.String(), time.Second)
+	check(t, err)
+
+	// Pause Worker A.
+	_, err = db.Exec(ctx, `UPDATE platform_node_processes SET desired_state = 'paused', revision = revision + 1 WHERE id = $1`, workerA)
+	check(t, err)
+
+	// Paused Worker A cannot acquire a new lease on task 2 (even if prefetched).
+	if _, err := probe.ClaimTask(ctx, db, t2.TaskID, workerA.String(), time.Second); !errors.Is(err, probe.ErrWorkerPausedOrDraining) {
+		t.Fatalf("paused worker claim = %v, want ErrWorkerPausedOrDraining", err)
+	}
+
+	// Eligible sibling Worker B takes task 2 and completes it.
+	siblingClaim, err := probe.ClaimTask(ctx, db, t2.TaskID, workerB.String(), time.Second)
+	check(t, err)
+	check(t, probe.CommitClaim(ctx, db, siblingClaim, func(tx pgx.Tx) error {
+		return store.New(tx).CompleteProbe(ctx, siblingClaim.TaskID)
+	}))
+
+	// Worker A's already-claimed in-flight task 1 finishes cleanly within its lease.
+	check(t, probe.CommitClaim(ctx, db, inFlight, func(tx pgx.Tx) error {
+		return store.New(tx).CompleteProbe(ctx, inFlight.TaskID)
+	}))
+
+	// Resume Worker A -> can acquire new lease on task 3 and commit.
+	_, err = db.Exec(ctx, `UPDATE platform_node_processes SET desired_state = 'running', revision = revision + 1 WHERE id = $1`, workerA)
+	check(t, err)
+	resumedClaim, err := probe.ClaimTask(ctx, db, t3.TaskID, workerA.String(), time.Second)
+	check(t, err)
+	check(t, probe.CommitClaim(ctx, db, resumedClaim, func(tx pgx.Tx) error {
+		return store.New(tx).CompleteProbe(ctx, resumedClaim.TaskID)
+	}))
+
+	// Revoke node -> Worker A cannot acquire new lease on task 4 and cannot commit existing claim.
+	preRevokeClaim, err := probe.ClaimTask(ctx, db, t4.TaskID, workerA.String(), time.Second)
+	check(t, err)
+	_, err = db.Exec(ctx, `UPDATE platform_nodes SET desired_state = 'revoked' WHERE id = $1`, nodeID)
+	check(t, err)
+	if err := probe.CommitClaim(ctx, db, preRevokeClaim, func(tx pgx.Tx) error {
+		return store.New(tx).CompleteProbe(ctx, preRevokeClaim.TaskID)
+	}); !errors.Is(err, probe.ErrWorkerPausedOrDraining) {
+		t.Fatalf("revoked worker commit = %v, want ErrWorkerPausedOrDraining", err)
+	}
+}

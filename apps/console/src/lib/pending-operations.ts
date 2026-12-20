@@ -3,7 +3,7 @@ import type { FoodCommandKind, NoticeDistributionRequest } from "./console-gatew
 export type PendingPlatformOperation = {
   version: 1;
   operator_id: string;
-  operation: "session_revoke" | "access_update";
+  operation: "session_revoke" | "access_update" | "worker_control";
   idempotency_key: string;
   resource_id: string;
 };
@@ -64,7 +64,7 @@ function clear(key: string) {
 function validPlatform(value: unknown, operatorID: string): value is PendingPlatformOperation {
   if (!validCommon(value, operatorID)) return false;
   const item = value as unknown as PendingPlatformOperation;
-  return uuidPattern.test(item.resource_id) && (item.operation === "session_revoke" || item.operation === "access_update");
+  return uuidPattern.test(item.resource_id) && (item.operation === "session_revoke" || item.operation === "access_update" || item.operation === "worker_control");
 }
 
 function validNotice(value: unknown, operatorID: string): value is PendingNoticeOperation {
