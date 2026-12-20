@@ -70,34 +70,70 @@ function countByType(materials: ReadonlyArray<{ type: string }>): TypeCounts {
 export default function SectionLibrary() {
   const sectionRef = useRef<HTMLElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
-  const [cards, setCards] = useState<LibraryCard[] | null>(null);
+  const [counts, setCounts] = useState<TypeCounts | null>(null);
   const [totalCount, setTotalCount] = useState<number | null>(null);
+  const [courses, setCourses] = useState<CourseSummary[] | null>(null);
   const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [courseError, setCourseError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const countsRequest = useRef(0);
+  const coursesRequest = useRef(0);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      // 首页只要各类型数量，不下载完整目录（#555）；课程不可用不阻塞资料统计。
-      const [{ counts }, coursesResp] = await Promise.all([
-        fetchLibraryMaterialCounts(),
-        fetchLibraryCourses().catch(() => null),
-      ]);
-      setCards(buildCards(counts.byType, coursesResp?.courses ?? []));
-      setTotalCount(counts.materialCount);
-      return;
-    } catch (e) {
-      // 生产环境禁止静默回退 mock；只有允许 mock 的开发环境才走静态数据。
-      // 失败后不在背后自动重试，重试交给用户点「重试」。
-      if (mockAllowed) {
-        setCards(buildCards(countByType(STATIC_MATERIALS), []));
-        setTotalCount(STATIC_MATERIALS.length);
-        return;
-      }
-      setCards([]);
-      // 原始 message 可能是 "Not Found" 或带接口路径的英文，只展示映射后的中文提示。
-      setError({ message: formatPortalError(e), requestId: portalErrorRequestId(e) });
-    }
+  const readCourses = useCallback((request: number) => {
+    void fetchLibraryCourses()
+      .then((response) => {
+        if (coursesRequest.current !== request) return;
+        setCourses(response?.courses ?? []);
+      })
+      .catch((e: unknown) => {
+        if (coursesRequest.current !== request) return;
+        setCourses([]);
+        setCourseError({
+          message: "课程归档暂时不可用，资料类型仍可浏览，请稍后重试。",
+          requestId: portalErrorRequestId(e),
+        });
+      });
   }, []);
+
+  const load = useCallback(() => {
+    const countsRead = ++countsRequest.current;
+    const coursesRead = ++coursesRequest.current;
+    setCounts(null);
+    setTotalCount(null);
+    setCourses(null);
+    setError(null);
+    setCourseError(null);
+
+    if (mockAllowed) {
+      setCounts(countByType(STATIC_MATERIALS));
+      setTotalCount(STATIC_MATERIALS.length);
+      setCourses([]);
+      return;
+    }
+
+    // These are independent homepage capabilities. A slow compatibility course read
+    // must not hold the type-count cards (or the practice entry) hostage.
+    void fetchLibraryMaterialCounts()
+      .then(({ counts: nextCounts }) => {
+        if (countsRequest.current !== countsRead) return;
+        setCounts(nextCounts.byType);
+        setTotalCount(nextCounts.materialCount);
+      })
+      .catch((e: unknown) => {
+        if (countsRequest.current !== countsRead) return;
+        // Never turn an unavailable count into a convincing zero.
+        setCounts(null);
+        setError({ message: formatPortalError(e), requestId: portalErrorRequestId(e) });
+      });
+
+    readCourses(coursesRead);
+  }, [readCourses]);
+
+  const cards = counts ? buildCards(counts, courses ?? []) : null;
+  const retryCourses = useCallback(() => {
+    setCourses(null);
+    setCourseError(null);
+    readCourses(++coursesRequest.current);
+  }, [readCourses]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -183,10 +219,19 @@ export default function SectionLibrary() {
           {error ? (
             <ErrorBanner message={error.message} requestId={error.requestId} onRetry={load} />
           ) : (
-            <div
-              ref={trackRef}
-              className="flex w-max gap-5 py-2 will-change-transform"
-            >
+            <>
+              {courseError ? (
+                <ErrorBanner
+                  message={courseError.message}
+                  requestId={courseError.requestId}
+                  onRetry={retryCourses}
+                  className="mb-5"
+                />
+              ) : null}
+              <div
+                ref={trackRef}
+                className="flex w-max gap-5 py-2 will-change-transform"
+              >
               {cards === null
                 ? // 加载占位：保持整屏布局稳定，不展示虚构数字
                   [0, 1, 2].map((i) => (
@@ -232,7 +277,8 @@ export default function SectionLibrary() {
                   </div>
                 </div>
               ) : null}
-            </div>
+              </div>
+            </>
           )}
         </div>
 
