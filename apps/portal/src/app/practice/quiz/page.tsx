@@ -770,7 +770,7 @@ export default function QuizPage() {
                     <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
                     {result.correct ? "回答正确" : "回答错误"}
                   </p>
-                  <p className="font-mono text-xs text-ink/60">本题答案已由服务端确认，成绩已记录。</p>
+                  <p className="font-mono text-xs text-ink/60">本题已确认，成绩已记录。</p>
                 </div>
               ) : answerError ? (
                 <p className="border border-accent px-4 py-3 font-mono text-xs text-accent-text">

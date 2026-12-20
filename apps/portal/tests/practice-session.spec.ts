@@ -212,7 +212,7 @@ test("Practice quiz recovers from a truncated answer receipt and matches complet
 
   await page.getByRole("button", { name: "查看结算 →", exact: true }).click();
   await expect(page.getByText("本组结算")).toBeVisible();
-  await expect(page.getByText("100%")).toBeVisible();
+  await expect(page.getByText("100%").first()).toBeVisible();
   await expect(page.getByText("1/1")).toBeVisible();
   await expect(page.getByText("当前没有错误题目。")).toBeVisible();
 });
