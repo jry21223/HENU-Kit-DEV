@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { EmptyBlock, ErrorBanner, LoadingBlock } from "./data-state";
+
+vi.mock("next/navigation", () => ({ usePathname: () => "/library" }));
 
 /**
  * 空状态说明为什么没有内容，并可带一个下一步（链接或按钮）；中文不追加英文后缀、
@@ -77,8 +79,7 @@ describe("LoadingBlock", () => {
 });
 
 /**
- * 加载失败横幅只展示一条主信息，外加「重试」；有请求编号时显示为「错误编号」，
- * 方便用户提工单时附上（#533）。
+ * 加载失败横幅提供独立的重试和工单入口。有请求编号时显示并带入工单。
  */
 describe("ErrorBanner", () => {
   it("shows one message and a retry, without a fixed headline or a second sentence", () => {
@@ -94,6 +95,7 @@ describe("ErrorBanner", () => {
     expect(html).not.toContain("数据源不可用");
     expect(html).not.toContain("服务暂时不可用，请稍后再来。");
     expect(html).not.toContain("错误编号");
+    expect(html).toContain('href="/account/tickets?source=%2Flibrary"');
   });
 
   it("shows the request id as an error number the user can quote", () => {
@@ -103,6 +105,8 @@ describe("ErrorBanner", () => {
 
     expect(html).toContain("错误编号");
     expect(html).toContain("req_edge404");
+    expect(html).toContain('href="/account/tickets?source=%2Flibrary&amp;request_id=req_edge404"');
+    expect(html).toContain(">提交工单</a>");
   });
 
   it("offers no retry when the caller cannot retry", () => {
