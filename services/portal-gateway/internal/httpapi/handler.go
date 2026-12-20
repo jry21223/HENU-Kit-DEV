@@ -39,6 +39,7 @@ import (
 
 // Handler is the Portal Gateway HTTP handler.
 type Handler struct {
+	status             *statusMonitor
 	sessionCodec       *session.Codec
 	platform           *platformcore.Client
 	displayNames       *practice.DisplayNamesResolver
@@ -204,6 +205,7 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		return platform.DisplayNames(ctx, userIDs, requestID)
 	})
 	return &Handler{
+		status:             newStatusMonitor(cfg),
 		sessionCodec:       codec,
 		platform:           platform,
 		displayNames:       displayNames,
@@ -239,6 +241,7 @@ func (h *Handler) Router() chi.Router {
 	r.Use(requestID)
 
 	r.Get("/api/v1/healthz", h.healthz)
+	r.Get("/api/v1/status", h.publicStatus)
 	r.Get("/api/v1/auth/login", h.login)
 	r.Get("/api/v1/auth/callback", h.callback)
 	r.Get("/api/v1/session", h.getSession)

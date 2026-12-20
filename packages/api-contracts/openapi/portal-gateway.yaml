@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Portal Gateway
-  version: 0.3.0
+  version: 0.4.0
   description: >
     Default-read BFF for HENU Kit Portal (henukit.cn). It authenticates users
     via Platform Core OAuth and proxies GET requests to product services with
@@ -14,6 +14,25 @@ servers:
     description: Production
 
 paths:
+  /api/v1/status:
+    get:
+      operationId: getPublicStatus
+      summary: Read a sanitized service snapshot without credentials
+      security: []
+      responses:
+        "200":
+          description: Snapshot available, including when modules are unavailable
+          headers:
+            X-Request-Id:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicStatus'
+        "429":
+          description: Request rate limited by the edge, retry later
   /api/v1/healthz:
     get:
       operationId: healthz
@@ -1302,6 +1321,44 @@ components:
         default: weekly
 
   schemas:
+    PublicStatus:
+      type: object
+      additionalProperties: false
+      required: [overall_status, checked_at, cache_ttl_seconds, request_id, modules, http_status_guide]
+      properties:
+        overall_status:
+          type: string
+          description: Identity outage takes precedence over partial degradation.
+          enum: [operational, degraded, outage]
+        checked_at: { type: string, format: date-time }
+        cache_ttl_seconds: { type: integer, enum: [5] }
+        request_id: { type: string }
+        modules:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, status, reason_code]
+            properties:
+              id:
+                type: string
+                enum: [gateway, identity, portal, account, library, practice, food, career, notice]
+              name: { type: string }
+              status: { type: string, enum: [operational, degraded, outage] }
+              reason_code:
+                type: string
+                enum: [OK, UPSTREAM_TIMEOUT, UPSTREAM_UNAVAILABLE, DEPENDENCY_DEGRADED]
+        http_status_guide:
+          type: object
+          additionalProperties: false
+          required: [server_error, auth_required, forbidden, client_error, rate_limited]
+          properties:
+            server_error: { type: array, items: { type: integer, enum: [500, 502, 503, 504, 520, 521, 522, 523, 524, 525] } }
+            auth_required: { type: array, items: { type: integer, enum: [401] } }
+            forbidden: { type: array, items: { type: integer, enum: [403] } }
+            client_error: { type: array, items: { type: integer, enum: [400, 404, 409, 422] } }
+            rate_limited: { type: array, items: { type: integer, enum: [429] } }
     PortalSession:
       type: object
       required: [user_id, expires_at]
