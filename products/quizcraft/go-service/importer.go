@@ -56,7 +56,24 @@ type ImportedQuestion struct {
 	AnswerSHA256      string `json:"answer_sha256"`
 }
 
-const ImportRulesVersion = "quizcraft-json-v1"
+const (
+	ImportRulesVersion           = "quizcraft-json-v1"
+	DefaultPrecheckMaxInputBytes = 2 << 20
+	DefaultPrecheckMaxQuestions  = 5000
+	DefaultPrecheckMaxErrors     = 200
+)
+
+var (
+	ErrPrecheckInputTooLarge    = errors.New("precheck input exceeds maximum byte limit")
+	ErrPrecheckTooManyQuestions = errors.New("precheck input exceeds maximum question limit")
+)
+
+type PrecheckLimits struct {
+	MaxInputBytes  int
+	MaxQuestions   int
+	MaxErrors      int
+	SanitizeErrors bool
+}
 
 type ImportReport struct {
 	Accepted        bool               `json:"accepted"`
@@ -141,15 +158,31 @@ func (s *Service) PrecheckJSON(ctx context.Context, bankKey string, source []byt
 	return s.importJSON(ctx, bankKey, source, importOptions{validateOnly: true, expectedBankID: expectedBankID, sourceSHA256: sourceSHA256})
 }
 
+// PrecheckJSONWithLimits applies the exact read-only import validation while
+// enforcing bounded input size, question count, context cancellation, error
+// count limits, and sanitized error messages that never echo raw JSON content.
+func (s *Service) PrecheckJSONWithLimits(ctx context.Context, bankKey string, source []byte, expectedBankID uuid.UUID, sourceSHA256 string, limits PrecheckLimits) (ImportReport, error) {
+	return s.importJSON(ctx, bankKey, source, importOptions{validateOnly: true, expectedBankID: expectedBankID, sourceSHA256: sourceSHA256, limits: limits})
+}
+
 type importOptions struct {
 	activate       bool
 	validateOnly   bool
 	sourceSHA256   string
 	expectedBankID uuid.UUID
+	limits         PrecheckLimits
 	beforeCommit   func(pgx.Tx, ImportReport) error
 }
 
 func (s *Service) importJSON(ctx context.Context, bankKey string, source []byte, options importOptions) (ImportReport, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return ImportReport{}, err
+		}
+	}
+	if options.limits.MaxInputBytes > 0 && len(source) > options.limits.MaxInputBytes {
+		return ImportReport{}, ErrPrecheckInputTooLarge
+	}
 	sourceSHA256 := hash(source)
 	if options.sourceSHA256 != "" {
 		sourceSHA256 = options.sourceSHA256
@@ -171,12 +204,23 @@ func (s *Service) importJSON(ctx context.Context, bankKey string, source []byte,
 	decoder := json.NewDecoder(bytes.NewReader(source))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&document); err != nil {
-		report.Errors = append(report.Errors, validation("$", "invalid_json", err.Error()))
+		message := err.Error()
+		if options.limits.SanitizeErrors {
+			message = "source JSON document is malformed or contains unsupported fields"
+		}
+		report.Errors = append(report.Errors, validation("$", "invalid_json", message))
 		return report, ImportValidationError{len(report.Errors)}
 	}
 	if err := ensureJSONEOF(decoder); err != nil {
-		report.Errors = append(report.Errors, validation("$", "trailing_json", err.Error()))
+		message := err.Error()
+		if options.limits.SanitizeErrors {
+			message = "only one JSON document is allowed"
+		}
+		report.Errors = append(report.Errors, validation("$", "trailing_json", message))
 		return report, ImportValidationError{len(report.Errors)}
+	}
+	if options.limits.MaxQuestions > 0 && len(document.Questions) > options.limits.MaxQuestions {
+		return ImportReport{}, ErrPrecheckTooManyQuestions
 	}
 	if strings.TrimSpace(document.Meta.Name) == "" {
 		report.Errors = append(report.Errors, validation("meta.name", "required", "bank name is required"))
@@ -194,6 +238,11 @@ func (s *Service) importJSON(ctx context.Context, bankKey string, source []byte,
 		report.Errors = append(report.Errors, validation("bank_id", "bank_identity_conflict", "bank_id does not match the stable bank key"))
 	}
 	for index, input := range document.Questions {
+		if ctx != nil && index%64 == 0 {
+			if err := ctx.Err(); err != nil {
+				return ImportReport{}, err
+			}
+		}
 		path := fmt.Sprintf("questions[%d]", index)
 		sourceID := strings.TrimSpace(input.ID)
 		kind := strings.TrimSpace(input.Type)
@@ -280,7 +329,11 @@ func (s *Service) importJSON(ctx context.Context, bankKey string, source []byte,
 	bankVersionID := stableID(bankID, "version:"+report.ContentSHA256)
 	report.BankVersionID = bankVersionID.String()
 	if len(report.Errors) > 0 {
-		return report, ImportValidationError{len(report.Errors)}
+		totalErrors := len(report.Errors)
+		if options.limits.MaxErrors > 0 && len(report.Errors) > options.limits.MaxErrors {
+			report.Errors = report.Errors[:options.limits.MaxErrors]
+		}
+		return report, ImportValidationError{totalErrors}
 	}
 	if options.validateOnly {
 		report.Safe = true

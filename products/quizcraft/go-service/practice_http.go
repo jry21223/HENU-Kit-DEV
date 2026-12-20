@@ -43,21 +43,27 @@ type PracticeHTTPConfig struct {
 	CatalogKeys               map[string]string
 	// Portal command credentials are a deliberately separate, write-capable
 	// service identity. They must never share the read-only catalog key ring.
-	PortalCommandClientID   string
-	PortalCommandKeys       map[string]string
-	PortalCommandsEnabled   bool
-	PlatformCoreURL         string
-	PlatformClientID        string
-	PlatformClientSecret    string
-	PlatformKeyID           string
-	PublicURL               string
-	SessionEncryptionKey    []byte
-	InboxExchangeToken      string
-	WorkerContext           context.Context
-	AllowTestWorkshopClaims bool
-	WritesDisabled          bool
-	ReleaseSHA              string
-	CutoverEvidenceSecret   []byte
+	PortalCommandClientID    string
+	PortalCommandKeys        map[string]string
+	PortalCommandsEnabled    bool
+	PlatformCoreURL          string
+	PlatformClientID         string
+	PlatformClientSecret     string
+	PlatformKeyID            string
+	PublicURL                string
+	SessionEncryptionKey     []byte
+	InboxExchangeToken       string
+	WorkerContext            context.Context
+	AllowTestWorkshopClaims  bool
+	WritesDisabled           bool
+	ReleaseSHA               string
+	CutoverEvidenceSecret    []byte
+	NodePrecheckEnabled      bool
+	NodePrecheckClientID     string
+	NodePrecheckKeys         map[string]string
+	NodePrecheckAllowedBanks []string
+	NodePrecheckEligibility  NodeEligibilityChecker
+	NodePrecheckCoordinator  *NodePrecheckCoordinator
 }
 
 type practiceHTTP struct {
@@ -86,6 +92,10 @@ type practiceHTTP struct {
 	writesDisabled            bool
 	releaseSHA                string
 	cutoverEvidenceSecret     []byte
+	nodePrecheckClientID      string
+	nodePrecheckKeys          map[string]string
+	nodePrecheck              *NodePrecheckCoordinator
+	nodePrecheckNonceRecorder func(ctx context.Context, client, keyID, nonce string) (bool, error)
 }
 
 type practiceActor struct {
@@ -200,6 +210,9 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	if err := validateConsoleManagementConfig(config); err != nil {
 		return nil, err
 	}
+	if err := validateNodePrecheckConfig(config); err != nil {
+		return nil, err
+	}
 	platformValues := []bool{config.PlatformCoreURL != "", config.PlatformClientID != "", config.PlatformClientSecret != "", config.PlatformKeyID != "", config.PublicURL != "", len(config.SessionEncryptionKey) != 0}
 	platformCount := 0
 	for _, configured := range platformValues {
@@ -258,7 +271,20 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	if releaseSHA == "" {
 		releaseSHA = "development"
 	}
-	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret}
+	nodeCoordinator := config.NodePrecheckCoordinator
+	if nodeCoordinator == nil {
+		var coordErr error
+		nodeCoordinator, coordErr = NewNodePrecheckCoordinator(NodePrecheckConfig{
+			Enabled:                  config.NodePrecheckEnabled,
+			AllowedSyntheticBankKeys: config.NodePrecheckAllowedBanks,
+			Eligibility:              config.NodePrecheckEligibility,
+			Now:                      now,
+		})
+		if coordErr != nil {
+			return nil, coordErr
+		}
+	}
+	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret, nodePrecheckClientID: config.NodePrecheckClientID, nodePrecheckKeys: config.NodePrecheckKeys, nodePrecheck: nodeCoordinator}
 	if platformCount == len(platformValues) {
 		platform, err := newPlatformClient(config.PlatformCoreURL, config.PlatformClientID, config.PlatformClientSecret, config.PlatformKeyID, client)
 		if err != nil {
@@ -308,6 +334,9 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	// entry. Removing this frozen API is a separate breaking-contract release.
 	if config.ConsoleManagementEnabled {
 		service.registerConsoleManagement(router)
+	}
+	if config.NodePrecheckEnabled {
+		service.registerNodePrecheck(router)
 	}
 	router.Get("/api/v1/workshop/banks", service.listWorkshopBanks)
 	router.Get("/api/v1/workshop/catalog", service.listWorkshopCatalog)

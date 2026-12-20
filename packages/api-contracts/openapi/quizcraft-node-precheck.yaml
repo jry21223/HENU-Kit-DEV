@@ -1,0 +1,248 @@
+openapi: 3.0.3
+info:
+  title: QuizCraft restricted-node JSON precheck boundary
+  version: 0.1.0
+  description: |
+    Default-off, strictly read-only worker contract owned by QuizCraft.
+    Restricted nodes execute only allowlisted synthetic bank JSON prechecks via
+    short-lived, single-task read-only object grants bound to bank_id,
+    source_sha256, payload_sha256, rules_version, route_generation, and lease
+    attempt. Nodes never receive database access, real unapproved banks, draft
+    write rights, or student facts. Messages, logs, and results omit question
+    text, options, answers, and analysis.
+servers:
+  - url: https://quizcraft.internal
+paths:
+  /api/v1/node/precheck/tasks/{task_id}/claim:
+    parameters:
+      - $ref: '#/components/parameters/TaskID'
+      - $ref: '#/components/parameters/NodeID'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/KeyID'
+      - $ref: '#/components/parameters/ServiceID'
+    post:
+      summary: Claim an expiring precheck task lease and receive a short-lived read-only object grant
+      tags: [NodePrecheck]
+      operationId: nodePrecheckClaimTask
+      security: [{ nodeBasic: [], nodeSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [worker_id]
+              properties:
+                worker_id: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200':
+          description: Lease and short-lived single-task read grant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimEnvelope' }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/node/precheck/tasks/{task_id}/renew:
+    parameters:
+      - $ref: '#/components/parameters/TaskID'
+      - $ref: '#/components/parameters/NodeID'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/KeyID'
+      - $ref: '#/components/parameters/ServiceID'
+    post:
+      summary: Renew an active precheck task lease against the cloud clock
+      tags: [NodePrecheck]
+      operationId: nodePrecheckRenewLease
+      security: [{ nodeBasic: [], nodeSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [worker_id, attempt, route_generation]
+              properties:
+                worker_id: { type: string, minLength: 1, maxLength: 128 }
+                attempt: { type: integer, format: int64, minimum: 1 }
+                route_generation: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: Renewed lease deadline
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RenewEnvelope' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/node/precheck/objects/{object_ref}:
+    parameters:
+      - name: object_ref
+        in: path
+        required: true
+        schema: { type: string, minLength: 8, maxLength: 128 }
+      - $ref: '#/components/parameters/NodeID'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/KeyID'
+      - $ref: '#/components/parameters/ServiceID'
+      - name: X-Object-Grant
+        in: header
+        required: true
+        schema: { type: string, minLength: 16, maxLength: 512 }
+    get:
+      summary: Read one ephemeral synthetic JSON object using a single-task short-lived grant
+      tags: [NodePrecheck]
+      operationId: nodePrecheckReadObject
+      security: [{ nodeBasic: [], nodeSignature: [] }]
+      responses:
+        '200':
+          description: Bounded synthetic JSON payload bytes
+          headers:
+            X-Payload-SHA256:
+              required: true
+              schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/node/precheck/tasks/{task_id}/result:
+    parameters:
+      - $ref: '#/components/parameters/TaskID'
+      - $ref: '#/components/parameters/NodeID'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/KeyID'
+      - $ref: '#/components/parameters/ServiceID'
+    post:
+      summary: Commit a redacted read-only ImportReport for the active lease attempt
+      tags: [NodePrecheck]
+      operationId: nodePrecheckSubmitResult
+      security: [{ nodeBasic: [], nodeSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResultSubmission' }
+      responses:
+        '200':
+          description: Verified and committed redacted task receipt
+          content:
+            application/json:
+              schema: { $ref: './quizcraft-console-management.yaml#/components/schemas/NodePrecheckTaskEnvelope' }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
+        '413': { description: Result body exceeds maximum allowed report size, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ErrorEnvelope' } } } }
+        '422': { description: Report rejected and isolated due to integrity or rules mismatch, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ErrorEnvelope' } } } }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/node/precheck/tasks/{task_id}/isolate:
+    parameters:
+      - $ref: '#/components/parameters/TaskID'
+      - $ref: '#/components/parameters/NodeID'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/KeyID'
+      - $ref: '#/components/parameters/ServiceID'
+    post:
+      summary: Record a bounded worker-side failure without leaking raw question content
+      tags: [NodePrecheck]
+      operationId: nodePrecheckIsolateTask
+      security: [{ nodeBasic: [], nodeSignature: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [worker_id, attempt, route_generation, reason_code]
+              properties:
+                worker_id: { type: string, minLength: 1, maxLength: 128 }
+                attempt: { type: integer, format: int64, minimum: 1 }
+                route_generation: { type: integer, format: int64, minimum: 1 }
+                reason_code: { type: string, pattern: '^[A-Z0-9_]{3,64}$' }
+      responses:
+        '200':
+          description: Task isolated with redacted reason code
+          content:
+            application/json:
+              schema: { $ref: './quizcraft-console-management.yaml#/components/schemas/NodePrecheckTaskEnvelope' }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+components:
+  securitySchemes:
+    nodeBasic: { type: http, scheme: basic }
+    nodeSignature: { type: apiKey, in: header, name: X-Signature }
+  parameters:
+    TaskID: { name: task_id, in: path, required: true, schema: { type: string, format: uuid } }
+    NodeID: { name: X-Node-Id, in: header, required: true, schema: { type: string, format: uuid } }
+    Timestamp: { name: X-Timestamp, in: header, required: true, schema: { type: string, pattern: '^[0-9]+$' } }
+    Nonce: { name: X-Nonce, in: header, required: true, schema: { type: string, minLength: 32, maxLength: 32 } }
+    KeyID: { name: X-Key-Id, in: header, required: true, schema: { type: string } }
+    ServiceID: { name: X-Service-Id, in: header, required: true, schema: { type: string } }
+  schemas:
+    ClaimPayload:
+      type: object
+      required: [task_id, message_id, bank_id, bank_key, object_ref, source_sha256, payload_sha256, payload_bytes, rules_version, route_generation, attempt, node_id, worker_id, lease_until, object_grant_token, object_grant_expires_at]
+      properties:
+        task_id: { type: string, format: uuid }
+        message_id: { type: string, format: uuid }
+        bank_id: { type: string, format: uuid }
+        bank_key: { type: string }
+        object_ref: { type: string }
+        source_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        payload_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        payload_bytes: { type: integer, minimum: 1 }
+        rules_version: { type: string }
+        route_generation: { type: integer, format: int64, minimum: 1 }
+        attempt: { type: integer, format: int64, minimum: 1 }
+        node_id: { type: string, format: uuid }
+        worker_id: { type: string }
+        lease_until: { type: string, format: date-time }
+        object_grant_token: { type: string }
+        object_grant_expires_at: { type: string, format: date-time }
+    ClaimEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { $ref: './quizcraft.yaml#/components/schemas/RequestID' }
+        data: { $ref: '#/components/schemas/ClaimPayload' }
+    RenewEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { $ref: './quizcraft.yaml#/components/schemas/RequestID' }
+        data:
+          type: object
+          required: [task_id, attempt, lease_until]
+          properties:
+            task_id: { type: string, format: uuid }
+            attempt: { type: integer, format: int64, minimum: 1 }
+            lease_until: { type: string, format: date-time }
+    ResultSubmission:
+      type: object
+      required: [worker_id, attempt, route_generation, payload_sha256, rules_version, report]
+      properties:
+        worker_id: { type: string, minLength: 1, maxLength: 128 }
+        attempt: { type: integer, format: int64, minimum: 1 }
+        route_generation: { type: integer, format: int64, minimum: 1 }
+        payload_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        rules_version: { type: string }
+        report: { $ref: './quizcraft.yaml#/components/schemas/ImportReport' }

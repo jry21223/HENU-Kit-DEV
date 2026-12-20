@@ -30,9 +30,65 @@ func (p *managementPlatform) CheckQuizcraft(_ context.Context, token, permission
 }
 func TestQuizcraftPrecheckUsesReadPermission(t *testing.T) {
 	bank := uuid.NewString()
+	taskID := uuid.NewString()
 	permission, resource, ok := quizcraftapi.Match("POST", "/banks/"+bank+"/precheck")
 	if !ok || permission != "quizcraft.workshop.read" || resource != bank {
 		t.Fatalf("precheck route = %q %q %v", permission, resource, ok)
+	}
+	for _, tc := range []struct {
+		method string
+		path   string
+		wantOK bool
+	}{
+		{"GET", "/banks/" + bank + "/precheck/tasks", true},
+		{"POST", "/banks/" + bank + "/precheck/tasks", true},
+		{"GET", "/banks/" + bank + "/precheck/tasks/" + taskID, true},
+		{"POST", "/banks/" + bank + "/precheck/tasks/" + taskID + "/fallback", true},
+		{"DELETE", "/banks/" + bank + "/precheck/tasks/" + taskID, false},
+		{"GET", "/banks/" + bank + "/precheck/tasks/not-a-uuid", false},
+		{"POST", "/banks/" + bank + "/precheck/tasks/" + taskID + "/unknown", false},
+		{"POST", "/node/precheck/tasks/" + taskID + "/claim", false},
+	} {
+		perm, res, matched := quizcraftapi.Match(tc.method, tc.path)
+		if matched != tc.wantOK {
+			t.Fatalf("Match(%s, %s) matched=%v, want %v", tc.method, tc.path, matched, tc.wantOK)
+		}
+		if tc.wantOK && (perm != "quizcraft.workshop.read" || res != bank) {
+			t.Fatalf("Match(%s, %s) = (%q, %q), want (quizcraft.workshop.read, %q)", tc.method, tc.path, perm, res, bank)
+		}
+	}
+}
+
+func TestQuizcraftIsolatedPrecheckTaskAccepts202UnderReadPermission(t *testing.T) {
+	bank := uuid.NewString()
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/console/workshop/banks/"+bank+"/precheck/tasks" || r.Header.Get("X-Permission-Code") != "quizcraft.workshop.read" || r.Header.Get("X-Resource-Id") != bank {
+			t.Errorf("unexpected owner request: %s %s %s", r.URL.Path, r.Header.Get("X-Permission-Code"), r.Header.Get("X-Resource-Id"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"request_id":"req_precheck","data":{"status":"queued"}}`)
+	}))
+	defer owner.Close()
+	client, err := quizcraftapi.New(owner.URL, "console-management", "management-dedicated-secret-at-least-32-bytes", "management-1", owner.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
+	platform := &managementPlatform{}
+	h, err := New("https://account.test", "console-gateway", "https://console.test/api/v1/auth/callback", platform, nil, fakeOverview{}, redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}), codec, nil, nil, nil, nil, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := codec.Encode(session.Value{UserID: "171f1c6f-7b10-4c92-91a2-b39bf5af5302", ExchangeToken: "exchange_token_with_at_least_32_characters", ExpiresAt: time.Now().Add(time.Minute)})
+	r := httptest.NewRequest("POST", "https://console.test/api/v1/quizcraft/workshop/banks/"+bank+"/precheck/tasks", strings.NewReader(`{"expected_version":1,"source_sha256":"`+strings.Repeat("a", 64)+`","questions":[]}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "https://console.test")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s, want 202", w.Code, w.Body.String())
 	}
 }
 

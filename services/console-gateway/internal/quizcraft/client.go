@@ -72,6 +72,24 @@ func Match(method, path string) (permission, bank string, ok bool) {
 			return "quizcraft.workshop.publish", bank, true
 		}
 	}
+	if len(parts) >= 4 && parts[2] == "precheck" && parts[3] == "tasks" {
+		if len(parts) == 4 && (method == "GET" || method == "POST") {
+			return "quizcraft.workshop.read", bank, true
+		}
+		if len(parts) >= 5 {
+			taskID, err := uuid.Parse(parts[4])
+			if err != nil || taskID == uuid.Nil || taskID.String() != parts[4] {
+				return "", "", false
+			}
+			if len(parts) == 5 && method == "GET" {
+				return "quizcraft.workshop.read", bank, true
+			}
+			if len(parts) == 6 && parts[5] == "fallback" && method == "POST" {
+				return "quizcraft.workshop.read", bank, true
+			}
+		}
+		return "", "", false
+	}
 	if len(parts) >= 4 && parts[2] == "versions" {
 		version, err := uuid.Parse(parts[3])
 		if err != nil || version == uuid.Nil || version.String() != parts[3] {
@@ -124,7 +142,7 @@ func (c *Client) Request(ctx context.Context, method, path, actor, permission, b
 		return 0, nil, errors.New("invalid QuizCraft management response")
 	}
 	switch res.StatusCode {
-	case 200, 201, 400, 401, 403, 404, 409, 413, 422, 503:
+	case 200, 201, 202, 400, 401, 403, 404, 409, 413, 422, 503:
 		return res.StatusCode, raw, nil
 	default:
 		return 0, nil, errors.New("unexpected QuizCraft management status")
