@@ -105,6 +105,8 @@ test("Practice quiz submits to Gateway and retries the same server-owned answer 
   await page.getByRole("button", { name: /甲/ }).click();
   await page.getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.locator("p[role='alert']")).toContainText("服务暂时不可用，请稍后再试。");
+  await expect(page.getByTestId("practice-verdict")).toContainText("本题尚未确认，成绩未记录");
+  await expect(page.getByTestId("practice-verdict")).not.toContainText("回答正确");
   await expect(page.getByRole("button", { name: /甲/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: /乙/ })).toBeDisabled();
   await page.getByRole("button", { name: "重试提交", exact: true }).click();
