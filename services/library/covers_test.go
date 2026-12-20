@@ -41,7 +41,7 @@ func TestExtractSafeOSSCoverKey(t *testing.T) {
 
 	now := time.Unix(1700000000, 0).UTC()
 	if !validCoverSignedURL(SignedDownload{
-		URL:       "https://henukit.oss-cn-beijing.aliyuncs.com/covers/a.webp?x-oss-signature=1",
+		URL:       "https://henukit.oss-cn-beijing.aliyuncs.com/covers/a.webp?x-oss-signature=1&x-oss-credential=test&x-oss-security-token=tok&x-oss-signature-version=OSS4-HMAC-SHA256&x-oss-date=20231114T221320Z&x-oss-expires=30",
 		ExpiresAt: now.Add(30 * time.Second),
 	}, now, "covers/a.webp") {
 		t.Fatal("expected valid cover signed URL")

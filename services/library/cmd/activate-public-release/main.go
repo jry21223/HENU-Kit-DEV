@@ -52,12 +52,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return failWith("activation bundle is invalid")
 	}
 	role := os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
-	if databaseURL == "" || role == "" {
+	endpoint := os.Getenv("HENUKIT_MATERIALS_OSS_ENDPOINT")
+	if endpoint == "" {
+		endpoint = "oss-cn-beijing-internal.aliyuncs.com"
+	}
+	if databaseURL == "" {
 		return failWith("Library activation configuration is incomplete")
 	}
 	store, err := library.NewAliyunDownloadStore(library.DownloadOSSConfig{
 		Bucket: "henukit", Region: "cn-beijing",
-		InternalEndpoint: "https://oss-cn-beijing-internal.aliyuncs.com",
+		InternalEndpoint: "https://" + endpoint,
+		AccessKeyFile:    os.Getenv("HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE"),
 		PublicEndpoint:   "https://oss-cn-beijing.aliyuncs.com",
 		ECSRAMRole:       role,
 	})

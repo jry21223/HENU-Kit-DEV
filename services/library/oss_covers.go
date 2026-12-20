@@ -99,14 +99,14 @@ func validFormalCoverObjectKey(key string) bool {
 	return strings.EqualFold(path.Ext(cleaned), ".webp")
 }
 
-func (s *AliyunDownloadStore) PresignCoverSourceGet(ctx context.Context, key, versionID string, ttl time.Duration) (SignedDownload, error) {
+func (s *AliyunWriteStore) PresignCoverSourceGet(ctx context.Context, key, versionID string, ttl time.Duration) (SignedDownload, error) {
 	if !validCoverSourceObjectKey(key) || !safeObjectVersionID(versionID) || ttl <= 0 || ttl > time.Minute {
 		return SignedDownload{}, errors.New("cover source presign parameters are invalid")
 	}
-	return s.PresignGet(ctx, key, versionID, "", ttl)
+	return s.source.PresignGet(ctx, key, versionID, "", ttl)
 }
 
-func (s *AliyunDownloadStore) PresignCoverStagingPut(ctx context.Context, key, contentType string, ttl time.Duration) (SignedUpload, error) {
+func (s *AliyunWriteStore) PresignCoverStagingPut(ctx context.Context, key, contentType string, ttl time.Duration) (SignedUpload, error) {
 	if !validCoverStagingObjectKey(key) || contentType != "image/webp" || ttl <= 0 || ttl > coverStagingPutTTL {
 		return SignedUpload{}, errors.New("cover staging upload presign parameters are invalid")
 	}
@@ -157,7 +157,7 @@ func (s *AliyunDownloadStore) PresignCoverStagingPut(ctx context.Context, key, c
 	}, nil
 }
 
-func (s *AliyunDownloadStore) HeadCoverStaging(ctx context.Context, key, versionID string) (StagedObjectHead, bool, error) {
+func (s *AliyunWriteStore) HeadCoverStaging(ctx context.Context, key, versionID string) (StagedObjectHead, bool, error) {
 	if !validCoverStagingObjectKey(key) {
 		return StagedObjectHead{}, false, errors.New("cover staging object key is invalid")
 	}
@@ -184,7 +184,7 @@ func (s *AliyunDownloadStore) HeadCoverStaging(ctx context.Context, key, version
 	}, true, nil
 }
 
-func (s *AliyunDownloadStore) OpenCoverStaging(ctx context.Context, key, versionID string) (io.ReadCloser, string, bool, error) {
+func (s *AliyunWriteStore) OpenCoverStaging(ctx context.Context, key, versionID string) (io.ReadCloser, string, bool, error) {
 	if !validCoverStagingObjectKey(key) {
 		return nil, "", false, errors.New("cover staging object key is invalid")
 	}
@@ -208,7 +208,7 @@ func (s *AliyunDownloadStore) OpenCoverStaging(ctx context.Context, key, version
 	return result.Body, oss.ToString(result.VersionId), true, nil
 }
 
-func (s *AliyunDownloadStore) PutFormalCover(ctx context.Context, key, contentType string, body []byte, sha256Hex string) (FormalCoverObject, error) {
+func (s *AliyunWriteStore) PutFormalCover(ctx context.Context, key, contentType string, body []byte, sha256Hex string) (FormalCoverObject, error) {
 	if !validFormalCoverObjectKey(key) || contentType != "image/webp" || len(body) == 0 || len(body) > MaxCoverBytes || !digestPattern.MatchString(sha256Hex) {
 		return FormalCoverObject{}, errors.New("formal cover object parameters are invalid")
 	}
@@ -248,7 +248,7 @@ func (s *AliyunDownloadStore) PutFormalCover(ctx context.Context, key, contentTy
 	}, nil
 }
 
-func (s *AliyunDownloadStore) ListCoverStaging(ctx context.Context, limit int) ([]StagedCoverObjectInfo, error) {
+func (s *AliyunWriteStore) ListCoverStaging(ctx context.Context, limit int) ([]StagedCoverObjectInfo, error) {
 	if limit <= 0 {
 		limit = defaultStagingCleanLimit
 	}
@@ -282,7 +282,7 @@ func (s *AliyunDownloadStore) ListCoverStaging(ctx context.Context, limit int) (
 	return items, nil
 }
 
-func (s *AliyunDownloadStore) DeleteCoverStaging(ctx context.Context, key string) error {
+func (s *AliyunWriteStore) DeleteCoverStaging(ctx context.Context, key string) error {
 	if !validCoverStagingObjectKey(key) {
 		return errors.New("cover staging delete key is invalid")
 	}
@@ -297,4 +297,22 @@ func (s *AliyunDownloadStore) DeleteCoverStaging(ctx context.Context, key string
 		return safeDownloadOSSFailure("delete_cover_staging", err)
 	}
 	return nil
+}
+
+// Only the write store implements submission and cover mutation interfaces.
+// Original material reads always use the download identity.
+type AliyunWriteStore struct {
+	*AliyunDownloadStore
+	source *AliyunDownloadStore
+}
+
+func NewAliyunWriteStore(config DownloadOSSConfig, source *AliyunDownloadStore) (*AliyunWriteStore, error) {
+	client, err := NewAliyunDownloadStore(config)
+	if err != nil {
+		return nil, err
+	}
+	if source == nil || (client.staticID != "" && client.staticID == source.staticID) {
+		return nil, errors.New("OSS writes require an identity separate from the static download key")
+	}
+	return &AliyunWriteStore{AliyunDownloadStore: client, source: source}, nil
 }

@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -113,12 +115,65 @@ func validateCoverObjectKey(key string) (string, bool) {
 }
 
 func validCoverSignedURL(signed SignedDownload, issuedAt time.Time, coverKey string) bool {
-	if signed.URL == "" || signed.ExpiresAt.Before(issuedAt) || signed.ExpiresAt.After(issuedAt.Add(time.Minute)) {
+	if _, ok := validateCoverObjectKey(coverKey); !ok {
 		return false
 	}
 	parsed, err := url.Parse(signed.URL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host != publicOSSHost || parsed.Path != "/"+coverKey {
+	if err != nil || parsed.Scheme != "https" || parsed.Host != publicOSSHost || parsed.User != nil || parsed.Fragment != "" || parsed.Path != "/"+coverKey {
 		return false
 	}
-	return true
+	expiry, ok := coverExpiry(parsed.RawQuery, issuedAt)
+	return ok && expiry.Equal(signed.ExpiresAt.UTC().Truncate(time.Second))
+}
+
+func staticGrantsEnabled() bool {
+	return os.Getenv("LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED") == "1"
+}
+
+// Keep the Library and Portal Gateway cover grant boundaries identical.
+func coverExpiry(raw string, now time.Time) (time.Time, bool) {
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	for _, values := range q {
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+			return time.Time{}, false
+		}
+	}
+	if q.Has("response-cache-control") {
+		if q.Get("response-cache-control") != "private, no-store" {
+			return time.Time{}, false
+		}
+		q.Del("response-cache-control")
+	}
+	var expiry time.Time
+	if q.Has("OSSAccessKeyId") {
+		if !staticGrantsEnabled() || len(q) != 3 || !q.Has("Signature") {
+			return time.Time{}, false
+		}
+		seconds, err := strconv.ParseInt(q.Get("Expires"), 10, 64)
+		if err != nil {
+			return time.Time{}, false
+		}
+		expiry = time.Unix(seconds, 0)
+	} else {
+		if !q.Has("x-oss-security-token") && !staticGrantsEnabled() {
+			return time.Time{}, false
+		}
+		q.Del("x-oss-security-token")
+		if len(q) != 5 || !q.Has("x-oss-signature") || !q.Has("x-oss-credential") || q.Get("x-oss-signature-version") != "OSS4-HMAC-SHA256" {
+			return time.Time{}, false
+		}
+		signedAt, err := time.Parse("20060102T150405Z", q.Get("x-oss-date"))
+		if err != nil || signedAt.After(now.Add(5*time.Second)) {
+			return time.Time{}, false
+		}
+		ttl, err := strconv.Atoi(q.Get("x-oss-expires"))
+		if err != nil || ttl < 1 || ttl > 60 {
+			return time.Time{}, false
+		}
+		expiry = signedAt.Add(time.Duration(ttl) * time.Second)
+	}
+	return expiry, expiry.After(now) && !expiry.After(now.Add(time.Minute))
 }

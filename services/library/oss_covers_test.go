@@ -61,10 +61,11 @@ func TestPresignCoverStagingAndSourceBounds(t *testing.T) {
 		WithRegion("cn-beijing").
 		WithSignatureVersion(oss.SignatureVersionV4).
 		WithEndpoint("https://oss-cn-beijing.aliyuncs.com")
-	store := &AliyunDownloadStore{
+	client := &AliyunDownloadStore{
 		publicClient: oss.NewClient(cfg),
 		bucket:       "henukit",
 	}
+	store := &AliyunWriteStore{AliyunDownloadStore: client, source: client}
 
 	sha := strings.Repeat("a", 64)
 	stagingKey := "cover-staging/task-1/attempt-1/" + sha + ".webp"

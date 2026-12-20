@@ -721,27 +721,22 @@ func (s *memCoverObjectStore) PresignGet(_ context.Context, key, versionID, cont
 		expiresSec = 1
 	}
 	expiresAt := issuedAt.Add(time.Duration(expiresSec) * time.Second)
+	q := url.Values{}
 	if contentDisposition != "" {
-		q := url.Values{}
 		q.Set("versionId", versionID)
 		q.Set("response-cache-control", "private, no-store")
 		q.Set("response-content-disposition", contentDisposition)
-		q.Set("x-oss-signature-version", "OSS4-HMAC-SHA256")
-		q.Set("x-oss-date", issuedAt.Format("20060102T150405Z"))
-		q.Set("x-oss-expires", strconv.Itoa(expiresSec))
-		q.Set("x-oss-credential", "test-cred/20261220/cn-beijing/oss/aliyun_v4_request")
-		q.Set("x-oss-security-token", "test-sts-token")
-		q.Set("x-oss-signature", strings.Repeat("a", 64))
-		return SignedDownload{
-			URL:       "https://" + publicOSSHost + "/" + key + "?" + q.Encode(),
-			ExpiresAt: expiresAt,
-		}, nil
 	}
-	u := "https://" + publicOSSHost + "/" + key + "?x-oss-signature=sig"
-	if versionID != "" {
-		u += "&versionId=" + versionID
-	}
-	return SignedDownload{URL: u, ExpiresAt: s.now().UTC().Add(ttl)}, nil
+	q.Set("x-oss-signature-version", "OSS4-HMAC-SHA256")
+	q.Set("x-oss-date", issuedAt.Format("20060102T150405Z"))
+	q.Set("x-oss-expires", strconv.Itoa(expiresSec))
+	q.Set("x-oss-credential", "test-cred/20261220/cn-beijing/oss/aliyun_v4_request")
+	q.Set("x-oss-security-token", "test-sts-token")
+	q.Set("x-oss-signature", strings.Repeat("a", 64))
+	return SignedDownload{
+		URL:       "https://" + publicOSSHost + "/" + key + "?" + q.Encode(),
+		ExpiresAt: expiresAt,
+	}, nil
 }
 
 func (s *memCoverObjectStore) PresignCoverSourceGet(_ context.Context, key, versionID string, ttl time.Duration) (SignedDownload, error) {

@@ -24,12 +24,26 @@ func main() {
 	ossBucket, ossRegion := os.Getenv("LIBRARY_OSS_BUCKET"), os.Getenv("LIBRARY_OSS_REGION")
 	ossInternalEndpoint, ossPublicEndpoint, ossRAMRole := os.Getenv("LIBRARY_OSS_INTERNAL_ENDPOINT"), os.Getenv("LIBRARY_OSS_PUBLIC_ENDPOINT"), os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
 	// ADR-0037: STUDY_LEGACY_API_URL / STUDY_LEGACY_ADMIN_TOKEN removed with the adapter.
-	if databaseURL == "" || redisURL == "" || clientID == "" || keyID == "" || secret == "" || downloadClientID == "" || downloadKeyID == "" || downloadSecret == "" || ossBucket == "" || ossRegion == "" || ossInternalEndpoint == "" || ossPublicEndpoint == "" || ossRAMRole == "" {
+	if databaseURL == "" || redisURL == "" || clientID == "" || keyID == "" || secret == "" || downloadClientID == "" || downloadKeyID == "" || downloadSecret == "" || ossBucket == "" || ossRegion == "" || ossInternalEndpoint == "" || ossPublicEndpoint == "" {
 		log.Fatal("Library service configuration is incomplete")
 	}
-	downloadStore, err := library.NewAliyunDownloadStore(library.DownloadOSSConfig{Bucket: ossBucket, Region: ossRegion, InternalEndpoint: ossInternalEndpoint, PublicEndpoint: ossPublicEndpoint, ECSRAMRole: ossRAMRole})
+	ossConfig := library.DownloadOSSConfig{AccessKeyFile: os.Getenv("LIBRARY_OSS_ACCESS_KEY_FILE"), Bucket: ossBucket, Region: ossRegion, InternalEndpoint: ossInternalEndpoint, PublicEndpoint: ossPublicEndpoint, ECSRAMRole: ossRAMRole}
+	downloadStore, err := library.NewAliyunDownloadStore(ossConfig)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if ossConfig.AccessKeyFile != "" && os.Getenv("LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED") != "1" {
+		log.Fatal("static OSS downloads require LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED=1")
+	}
+	var submissions library.SubmissionObjectStore
+	var covers library.CoverObjectStore
+	ossConfig.AccessKeyFile = os.Getenv("LIBRARY_OSS_WRITE_ACCESS_KEY_FILE")
+	if ossConfig.AccessKeyFile != "" || ossRAMRole != "" {
+		writer, writeErr := library.NewAliyunWriteStore(ossConfig, downloadStore)
+		if writeErr != nil {
+			log.Fatal(writeErr)
+		}
+		submissions, covers = writer, writer
 	}
 	pool, err := pgxpool.New(context.Background(), databaseURL)
 	if err != nil {
@@ -80,8 +94,8 @@ func main() {
 		DownloadClientID:          downloadClientID,
 		DownloadKeys:              map[string]string{downloadKeyID: downloadSecret},
 		DownloadStore:             downloadStore,
-		SubmissionStore:           downloadStore,
-		CoverStore:                downloadStore,
+		SubmissionStore:           submissions,
+		CoverStore:                covers,
 		NodeEligibility:           nodeEligibility,
 		CoverWorkerClientID:       coverWorkerClientID,
 		CoverWorkerKeys:           coverWorkerKeys,

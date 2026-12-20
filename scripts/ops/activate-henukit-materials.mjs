@@ -86,7 +86,7 @@ function validateOptions(options) {
   for (const forbidden of ["ALIBABA_CLOUD_ACCESS_KEY_ID", "ALIBABA_CLOUD_ACCESS_KEY_SECRET", "ALIBABA_CLOUD_SECURITY_TOKEN", "LIBRARY_OSS_BUCKET", "LIBRARY_OSS_REGION", "LIBRARY_OSS_INTERNAL_ENDPOINT", "LIBRARY_OSS_PUBLIC_ENDPOINT", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
     if (process.env[forbidden]) fail(`forbidden activation environment: ${forbidden}`);
   }
-  if (!process.env.LIBRARY_DATABASE_URL || !process.env.LIBRARY_OSS_ECS_RAM_ROLE) fail("fixed Library activation configuration is incomplete");
+  if (!process.env.LIBRARY_DATABASE_URL || (!process.env.LIBRARY_OSS_ECS_RAM_ROLE && !process.env.HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE)) fail("fixed Library activation configuration is incomplete");
 }
 
 function assertDirectory(path, label, owner) {
@@ -716,6 +716,8 @@ function main() {
   const libraryEnvironment = {
     PATH: "/usr/bin:/bin",
     LIBRARY_DATABASE_URL: process.env.LIBRARY_DATABASE_URL,
+    HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE: process.env.HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE,
+    HENUKIT_MATERIALS_OSS_ENDPOINT: process.env.HENUKIT_MATERIALS_OSS_ENDPOINT,
     LIBRARY_OSS_ECS_RAM_ROLE: process.env.LIBRARY_OSS_ECS_RAM_ROLE,
   };
   if (!existingJournal) {

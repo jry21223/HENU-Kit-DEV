@@ -255,6 +255,9 @@ func validateSignedDownload(signed SignedDownload, issuedAt time.Time, snapshot 
 		}
 	}
 	for _, name := range []string{"x-oss-signature", "x-oss-security-token", "x-oss-credential"} {
+		if name == "x-oss-security-token" && !query.Has(name) && staticGrantsEnabled() {
+			continue
+		}
 		if _, ok := single(name); !ok {
 			return time.Time{}, false
 		}

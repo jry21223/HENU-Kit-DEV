@@ -214,6 +214,9 @@ func (c *Client) Start(ctx context.Context, materialID, requestID string) (Grant
 		return returnValue, ok && len(values) == 1 && strings.TrimSpace(returnValue) != ""
 	}
 	for _, name := range []string{"versionId", "x-oss-signature", "x-oss-security-token", "x-oss-credential"} {
+		if name == "x-oss-security-token" && !query.Has(name) && staticGrantsEnabled() {
+			continue
+		}
 		if _, ok := requireSingle(name); !ok {
 			return Grant{}, ErrInvalid
 		}
