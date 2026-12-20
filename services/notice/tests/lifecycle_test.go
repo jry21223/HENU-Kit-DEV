@@ -236,8 +236,8 @@ func TestNoticeLifecycleIsImmutableScopedIdempotentAndAudited(t *testing.T) {
 		t.Fatalf("failed distribution = %s/%d/%q audits=%d", failedStatus, failedAttempts, lastError, failedAudits)
 	}
 	failedSnapshot := send(t, server.URL, actor, "notice.read", http.MethodGet, "/api/v1/console-notices", "", "")
-	if !bytes.Contains(failedSnapshot, []byte(`"distribution_status":"failed"`)) {
-		t.Fatalf("latest failed delivery omitted from owner snapshot: %s", failedSnapshot)
+	if !bytes.Contains(failedSnapshot, []byte(`"distribution_status":"failed"`)) || !bytes.Contains(failedSnapshot, []byte(`"distribution_attempt_count":3`)) {
+		t.Fatalf("failed delivery status or retry count omitted from owner snapshot: %s", failedSnapshot)
 	}
 
 	denied := sendStatus(t, server.URL, actor, "notice.read", "resource", http.MethodGet, "/api/v1/console-notices", "", "")
