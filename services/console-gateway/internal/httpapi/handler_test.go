@@ -601,6 +601,108 @@ func TestPlatformOperationsUsesServerSessionAndForwardsIdempotency(t *testing.T)
 	}
 }
 
+func TestPlatformOperationsPreservesPersistedNodeSnapshotFields(t *testing.T) {
+	redisClient := testRedis(t)
+	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
+	token := "exchange_token_with_at_least_32_characters"
+	fake := &fakePlatform{
+		exchange: platformcore.Exchange{ExchangeToken: token},
+		operations: json.RawMessage(`{
+			"accounts":[],
+			"sessions":[],
+			"mail":{"pending":0,"processing":0,"retry_due":0,"accepted":0,"delivered":0,"failed":0,"dead_letters":0},
+			"inbox_items":[],
+			"nodes":[
+				{
+					"id":"11111111-1111-4111-8111-111111111111",
+					"name":"wsl-home",
+					"status":"online",
+					"version":"1.2.0",
+					"source":"wsl-private",
+					"last_heartbeat_at":"2026-12-20T00:10:00Z",
+					"source_at":"2026-12-20T00:09:59Z",
+					"desired_state":"running",
+					"processes":[
+						{
+							"id":"22222222-2222-4222-8222-222222222222",
+							"name":"cover-worker",
+							"status":"online",
+							"capability":"cover.render",
+							"version":"1.2.0",
+							"slots_used":1,
+							"slots_total":2,
+							"last_heartbeat_at":"2026-12-20T00:10:00Z",
+							"source_at":"2026-12-20T00:09:59Z",
+							"desired_state":"running"
+						}
+					]
+				},
+				{
+					"id":"33333333-3333-4333-8333-333333333333",
+					"name":"wsl-revoked",
+					"status":"unknown",
+					"version":"1.1.0",
+					"source":"wsl-private",
+					"last_heartbeat_at":"2026-12-20T00:00:00Z",
+					"source_at":"2026-12-20T00:00:00Z",
+					"desired_state":"revoked",
+					"processes":[
+						{
+							"id":"44444444-4444-4444-8444-444444444444",
+							"name":"quiz-precheck",
+							"status":"unknown",
+							"capability":"quizcraft.precheck",
+							"version":"1.1.0",
+							"slots_used":0,
+							"slots_total":1,
+							"last_heartbeat_at":"2026-12-20T00:00:00Z",
+							"source_at":"2026-12-20T00:00:00Z",
+							"desired_state":"revoked"
+						}
+					]
+				}
+			],
+			"audit":[],
+			"pagination":{"accounts":{"page":1,"next_page":null,"next_cursor":null},"sessions":{"page":1,"next_page":null,"next_cursor":null},"inbox_items":{"page":1,"next_page":null,"next_cursor":null},"audit":{"page":1,"next_page":null,"next_cursor":null}},
+			"dependencies":{"postgres":"ready","redis":"ready"},
+			"generated_at":"2026-12-20T00:10:01Z"
+		}`),
+	}
+	handler, _ := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback", fake, nil, fakeOverview{}, redisClient, codec, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	server := httptest.NewTLSServer(handler)
+	defer server.Close()
+	encoded, _ := codec.Encode(session.Value{UserID: "171f1c6f-7b10-4c92-91a2-b39bf5af5302", ExchangeToken: token, ExpiresAt: time.Now().Add(time.Minute)})
+
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/operations", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: encoded})
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET /api/v1/operations = %d: %s", resp.StatusCode, body)
+	}
+	var envelope struct {
+		Data contract.PlatformOperationsSnapshot `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if len(envelope.Data.Nodes) != 2 {
+		t.Fatalf("nodes len = %d, want 2", len(envelope.Data.Nodes))
+	}
+	first := envelope.Data.Nodes[0]
+	if first.Status != "online" || first.Version != "1.2.0" || first.Source != "wsl-private" || first.LastHeartbeatAt == nil || first.SourceAt == nil || len(first.Processes) != 1 || first.Processes[0].Capability != "cover.render" || first.Processes[0].SlotsUsed != 1 || first.Processes[0].SlotsTotal != 2 {
+		t.Fatalf("first node mismatch: %+v", first)
+	}
+	second := envelope.Data.Nodes[1]
+	if second.Status != "unknown" || second.DesiredState != "revoked" || len(second.Processes) != 1 || second.Processes[0].Status != "unknown" || second.Processes[0].DesiredState != "revoked" {
+		t.Fatalf("second node mismatch: %+v", second)
+	}
+}
+
 func TestPlatformOperationsAccountSearchKeepsIdentityTextInBody(t *testing.T) {
 	redisClient := testRedis(t)
 	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))

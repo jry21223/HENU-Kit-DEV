@@ -175,6 +175,15 @@ export function platformNodeStatusLabel(status: string): string {
   return labels[status] ?? labels.unknown;
 }
 
+export function platformProcessStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    online: "在线",
+    disconnected: "失联",
+    unknown: "未知",
+  };
+  return labels[status] ?? labels.unknown;
+}
+
 function nodeStatusTag(status: string) {
   const labels: Record<string, { label: string; color: string }> = {
     online: { label: "节点在线", color: "success" },
@@ -720,6 +729,11 @@ export function PlatformPage() {
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {node.last_heartbeat_at ? `最后心跳 ${localDateTime(node.last_heartbeat_at)}` : "最后心跳未知"}
           </Typography.Text>
+          {node.source_at ? (
+            <div style={{ fontSize: 12, color: "#64748b" }}>
+              来源时间 {localDateTime(node.source_at)}
+            </div>
+          ) : null}
         </div>
       ),
     },
@@ -730,7 +744,7 @@ export function PlatformPage() {
         <Space orientation="vertical" size={2}>
           {node.processes.length === 0 ? <Typography.Text type="secondary">未接入进程</Typography.Text> : node.processes.map((process) => (
             <Typography.Text key={process.id}>
-              {process.name} · {process.capability} · {process.slots_used}/{process.slots_total} 槽位 {process.status === "online" ? "在线" : "失联"}
+              {process.name} ({process.version}) · {process.capability} · {process.slots_used}/{process.slots_total} 槽位 {platformProcessStatusLabel(process.status)}
             </Typography.Text>
           ))}
         </Space>

@@ -12,6 +12,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -341,9 +342,14 @@ func New(queries *store.Queries, database *pgxpool.Pool, redisClient *redis.Clie
 	return &Service{queries: queries, database: database, redis: redisClient, verificationKey: append([]byte(nil), verificationKey...), allowedDomains: domains, emailCodec: emailCodec}
 }
 
+func validBoundedText(value string, maxRunes int) bool {
+	trimmed := strings.TrimSpace(value)
+	return trimmed != "" && utf8.RuneCountInString(trimmed) <= maxRunes
+}
+
 func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) error {
 	nodeID, err := uuid.Parse(input.NodeID)
-	if err != nil || strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Version) == "" || strings.TrimSpace(input.Source) == "" || len(input.Processes) > 20 {
+	if err != nil || !validBoundedText(input.Name, 120) || !validBoundedText(input.Version, 120) || !validBoundedText(input.Source, 120) || len(input.Processes) > 20 {
 		return ErrInvalid
 	}
 	if input.SourceAt.IsZero() || input.SourceAt.After(time.Now().UTC().Add(time.Minute)) || input.SourceAt.Before(time.Now().UTC().Add(-heartbeatFreshness*2)) {
@@ -352,7 +358,7 @@ func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) err
 	seen := make(map[uuid.UUID]struct{}, len(input.Processes))
 	for _, process := range input.Processes {
 		processID, parseErr := uuid.Parse(process.ID)
-		if parseErr != nil || strings.TrimSpace(process.Name) == "" || strings.TrimSpace(process.Capability) == "" || strings.TrimSpace(process.Version) == "" || process.SlotsUsed < 0 || process.SlotsTotal < 0 || process.SlotsUsed > process.SlotsTotal {
+		if parseErr != nil || !validBoundedText(process.Name, 120) || !validBoundedText(process.Capability, 120) || !validBoundedText(process.Version, 120) || process.SlotsUsed < 0 || process.SlotsTotal < 0 || process.SlotsUsed > process.SlotsTotal {
 			return ErrInvalid
 		}
 		if _, exists := seen[processID]; exists {
@@ -369,12 +375,23 @@ func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) err
 		return ErrDependency
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	processDesired := "running"
+	var existingDesired string
+	err = tx.QueryRow(ctx, `SELECT desired_state FROM platform_nodes WHERE id = $1 FOR UPDATE`, nodeID).Scan(&existingDesired)
+	if err == nil {
+		if existingDesired == "revoked" {
+			return ErrConflict
+		}
+		processDesired = existingDesired
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return ErrDependency
+	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO platform_nodes (id, name, version, source, desired_state, last_heartbeat_at, source_at, updated_at)
 		VALUES ($1, $2, $3, $4, 'running', $5, $6, $5)
 		ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version,
 		  source = EXCLUDED.source, last_heartbeat_at = EXCLUDED.last_heartbeat_at,
-		  source_at = EXCLUDED.source_at, updated_at = EXCLUDED.updated_at`, nodeID, input.Name, input.Version, input.Source, now, input.SourceAt.UTC())
+		  source_at = EXCLUDED.source_at, updated_at = EXCLUDED.updated_at`, nodeID, strings.TrimSpace(input.Name), strings.TrimSpace(input.Version), strings.TrimSpace(input.Source), now, input.SourceAt.UTC())
 	if err != nil {
 		return ErrDependency
 	}
@@ -384,8 +401,8 @@ func (s *Service) RecordHeartbeat(ctx context.Context, input HeartbeatInput) err
 	for _, process := range input.Processes {
 		processID, _ := uuid.Parse(process.ID)
 		if _, err = tx.Exec(ctx, `
-			INSERT INTO platform_node_processes (id, node_id, name, status, capability, version, slots_used, slots_total, last_heartbeat_at, source_at)
-			VALUES ($1, $2, $3, 'online', $4, $5, $6, $7, $8, $9)`, processID, nodeID, process.Name, process.Capability, process.Version, process.SlotsUsed, process.SlotsTotal, now, input.SourceAt.UTC()); err != nil {
+			INSERT INTO platform_node_processes (id, node_id, name, status, capability, version, slots_used, slots_total, last_heartbeat_at, source_at, desired_state)
+			VALUES ($1, $2, $3, 'online', $4, $5, $6, $7, $8, $9, $10)`, processID, nodeID, strings.TrimSpace(process.Name), strings.TrimSpace(process.Capability), strings.TrimSpace(process.Version), process.SlotsUsed, process.SlotsTotal, now, input.SourceAt.UTC(), processDesired); err != nil {
 			return ErrDependency
 		}
 	}
@@ -400,14 +417,50 @@ func (s *Service) RevokeNode(ctx context.Context, nodeID string) error {
 	if err != nil || s.database == nil {
 		return ErrInvalid
 	}
-	result, err := s.database.Exec(ctx, "UPDATE platform_nodes SET desired_state = 'revoked', updated_at = now() WHERE id = $1", parsed)
+	tx, err := s.database.Begin(ctx)
+	if err != nil {
+		return ErrDependency
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	result, err := tx.Exec(ctx, "UPDATE platform_nodes SET desired_state = 'revoked', updated_at = now() WHERE id = $1", parsed)
 	if err != nil {
 		return ErrDependency
 	}
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	if _, err := tx.Exec(ctx, "UPDATE platform_node_processes SET desired_state = 'revoked', status = 'unknown', updated_at = now() WHERE node_id = $1", parsed); err != nil {
+		return ErrDependency
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ErrDependency
+	}
 	return nil
+}
+
+func deriveNodeRuntime(node *Node, now time.Time) {
+	if node == nil {
+		return
+	}
+	var heartbeatAt time.Time
+	if node.LastHeartbeatAt != nil {
+		heartbeatAt = *node.LastHeartbeatAt
+	}
+	nodeExpired := node.LastHeartbeatAt == nil || heartbeatAt.Before(now.Add(-heartbeatFreshness))
+	node.Status = nodeStatus(node.DesiredState, node.Processes, now, heartbeatAt)
+	for index := range node.Processes {
+		process := &node.Processes[index]
+		if node.DesiredState == "revoked" || process.DesiredState == "revoked" {
+			process.DesiredState = "revoked"
+			process.Status = "unknown"
+			continue
+		}
+		if nodeExpired || process.LastHeartbeatAt == nil || process.LastHeartbeatAt.Before(now.Add(-heartbeatFreshness)) {
+			process.Status = "disconnected"
+			continue
+		}
+		process.Status = "online"
+	}
 }
 
 func nodeStatus(desired string, processes []WorkerProcess, now, heartbeatAt time.Time) string {
@@ -438,11 +491,18 @@ func (s *Service) listNodes(ctx context.Context, snapshotAt time.Time) ([]Node, 
 		return nil, ErrDependency
 	}
 	rows, err := s.database.Query(ctx, `
+		WITH bounded_nodes AS (
+			SELECT id, name, version, source, desired_state, last_heartbeat_at, source_at
+			FROM platform_nodes
+			WHERE created_at <= $1
+			ORDER BY last_heartbeat_at DESC, id ASC
+			LIMIT $2
+		)
 		SELECT n.id, n.name, n.version, n.source, n.desired_state, n.last_heartbeat_at, n.source_at,
 			p.id, p.name, p.status, p.capability, p.version, p.slots_used, p.slots_total,
 			p.last_heartbeat_at, p.source_at, p.desired_state
-		FROM platform_nodes n LEFT JOIN platform_node_processes p ON p.node_id = n.id
-		WHERE n.created_at <= $1 ORDER BY n.id, p.id`, snapshotAt)
+		FROM bounded_nodes n LEFT JOIN platform_node_processes p ON p.node_id = n.id
+		ORDER BY n.last_heartbeat_at DESC, n.id ASC, p.id ASC`, snapshotAt, platformOperationsPageSize)
 	if err != nil {
 		return nil, ErrDependency
 	}
@@ -473,13 +533,7 @@ func (s *Service) listNodes(ctx context.Context, snapshotAt time.Time) ([]Node, 
 		return nil, ErrDependency
 	}
 	for index := range result {
-		result[index].Status = nodeStatus(result[index].DesiredState, result[index].Processes, now, *result[index].LastHeartbeatAt)
-		for processIndex := range result[index].Processes {
-			process := &result[index].Processes[processIndex]
-			if process.DesiredState == "revoked" || process.LastHeartbeatAt == nil || process.LastHeartbeatAt.Before(now.Add(-heartbeatFreshness)) {
-				process.Status = "disconnected"
-			}
-		}
+		deriveNodeRuntime(&result[index], now)
 	}
 	return result, nil
 }
