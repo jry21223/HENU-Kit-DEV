@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -104,7 +105,7 @@ func ApplyVersionedMigrations(ctx context.Context, database *pgxpool.Pool, direc
 	if database == nil {
 		return SchemaMigrationReport{}, errors.New("quizcraft_v2 target database is required")
 	}
-	sources, err := readMigrationSources(directory)
+	sources, err := readMigrationSources(os.DirFS(directory), directory)
 	if err != nil {
 		return SchemaMigrationReport{}, err
 	}
@@ -423,8 +424,8 @@ func preHistorySchemaFingerprint(ctx context.Context, reader relationReader) (st
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func readMigrationSources(directory string) ([]migrationSource, error) {
-	entries, err := os.ReadDir(directory)
+func readMigrationSources(files fs.FS, directory string) ([]migrationSource, error) {
+	entries, err := fs.ReadDir(files, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -442,8 +443,7 @@ func readMigrationSources(directory string) ([]migrationSource, error) {
 			return nil, fmt.Errorf("duplicate migration version %s", matches[1])
 		}
 		seenVersions[matches[1]] = true
-		path := filepath.Join(directory, entry.Name())
-		source, err := os.ReadFile(path)
+		source, err := fs.ReadFile(files, entry.Name())
 		if err != nil {
 			return nil, err
 		}

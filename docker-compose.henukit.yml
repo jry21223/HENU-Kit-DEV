@@ -568,21 +568,15 @@ services:
       CAREER_CLIENT_SECRET: ${CAREER_CLIENT_SECRET:-replace-career-service-secret-32bytes!!}
       CAREER_KEY_ID: ${CAREER_KEY_ID:-career-key-1}
       PORTAL_ORIGIN: ${PORTAL_ORIGIN:-http://localhost:8088}
+    # Redis and Platform Core are the only startup dependencies: they hold
+    # short-lived request coordination and identity/authentication state.
+    # Product services stay request-scoped so a failed optional product cannot
+    # prevent the student entry and unrelated routes from starting.
     depends_on:
       redis:
         condition: service_healthy
-      portal-api:
-        condition: service_started
       platform-core:
         condition: service_started
-      food:
-        condition: service_healthy
-      account-portfolio:
-        condition: service_healthy
-      library:
-        condition: service_healthy
-      career-opportunities:
-        condition: service_healthy
     expose:
       - "8084"
 
@@ -684,7 +678,10 @@ services:
       timeout: 5s
       retries: 12
 
+  # Management is an optional profile: Portal and its student-facing gateway
+  # must remain startable when the Console deployment is intentionally absent.
   console-gateway:
+    profiles: [management]
     build:
       context: ./services/console-gateway
     environment:
@@ -767,6 +764,7 @@ services:
       - "8082"
 
   console:
+    profiles: [management]
     build:
       context: .
       dockerfile: apps/console/Dockerfile
@@ -780,10 +778,10 @@ services:
   nginx:
     image: nginx:1.27-alpine
     depends_on:
-      - portal
-      - portal-gateway
-      - console
-      - console-gateway
+      portal:
+        condition: service_started
+      portal-gateway:
+        condition: service_started
     ports:
       # The host TLS terminator is the only trusted source of forwarded
       # protocol metadata. Do not expose this hop directly to the network.

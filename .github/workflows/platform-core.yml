@@ -118,11 +118,21 @@ jobs:
             000019_career_digest_mail \
             000020_mail_outbox_allow_bulk_priority \
             000021_qq_bindings \
-            000022_career_campus_access; do
+            000022_career_campus_access \
+            000024_probe \
+            000025_probe_claims \
+            000026_probe_dead_letters \
+            000027_platform_node_heartbeats \
+            000028_platform_worker_controls; do
             psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f "services/platform-core/db/migrations/${migration}.up.sql"
             psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f "services/platform-core/db/migrations/${migration}.up.sql"
           done
-          test "$(psql -h localhost -U platform_core -d platform_core_test -Atc "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='mail_outbox' AND column_name='recipient_user_id') AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname='mail_outbox_kind_check' AND pg_get_constraintdef(oid) LIKE '%career_digest%') AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname='mail_outbox_priority_check' AND pg_get_constraintdef(oid) LIKE '%bulk%') AND (SELECT count(*) = 4 FROM permission_codes WHERE code IN ('career.read', 'career.manage', 'campus.read', 'campus.moderate') AND status = 'active')")" = t
+          test "$(psql -h localhost -U platform_core -d platform_core_test -Atc "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='mail_outbox' AND column_name='recipient_user_id') AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname='mail_outbox_kind_check' AND pg_get_constraintdef(oid) LIKE '%career_digest%') AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname='mail_outbox_priority_check' AND pg_get_constraintdef(oid) LIKE '%bulk%') AND (SELECT count(*) = 4 FROM permission_codes WHERE code IN ('career.read', 'career.manage', 'campus.read', 'campus.moderate') AND status = 'active') AND to_regclass('public.probe_tasks') IS NOT NULL AND to_regclass('public.probe_claims') IS NOT NULL AND to_regclass('public.probe_dead_letters') IS NOT NULL AND to_regclass('public.platform_nodes') IS NOT NULL AND to_regclass('public.platform_node_processes') IS NOT NULL")" = t
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000028_platform_worker_controls.down.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000027_platform_node_heartbeats.down.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000026_probe_dead_letters.down.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000025_probe_claims.down.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000024_probe.down.sql
           psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000022_career_campus_access.down.sql
           psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000021_qq_bindings.down.sql
           psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000020_mail_outbox_allow_bulk_priority.down.sql
@@ -177,6 +187,11 @@ jobs:
           psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000020_mail_outbox_allow_bulk_priority.up.sql
           psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000021_qq_bindings.up.sql
           psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000022_career_campus_access.up.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000024_probe.up.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000025_probe_claims.up.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000026_probe_dead_letters.up.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000027_platform_node_heartbeats.up.sql
+          psql -h localhost -U platform_core -d platform_core_test -v ON_ERROR_STOP=1 -f services/platform-core/db/migrations/000028_platform_worker_controls.up.sql
 
       - name: Verify QQ binding client provisioning
         env:

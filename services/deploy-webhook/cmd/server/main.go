@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"henukit.dev/deploy-webhook/internal/materialsevidence"
 	"henukit.dev/deploy-webhook/internal/runner"
 	"henukit.dev/deploy-webhook/internal/state"
 	"henukit.dev/deploy-webhook/internal/webhook"
@@ -222,7 +223,27 @@ func runMaterials(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	return runStore(logger, store, materialsOrchestrationCommand, "HENUKIT_MATERIALS_PREPARATION_TIMEOUT", 2*time.Hour, nil, nil, nil, nil, nil, nil, lock)
+	return runStoreWithHook(logger, store, materialsOrchestrationCommand, "HENUKIT_MATERIALS_PREPARATION_TIMEOUT", 2*time.Hour, materialsProjectionHook(config.StateDir, logger), nil, nil, nil, nil, nil, nil, lock)
+}
+
+func materialsProjectionHook(stateDir string, logger *slog.Logger) func(context.Context) {
+	outPath := strings.TrimSpace(os.Getenv("HENUKIT_MATERIALS_EVIDENCE_PROJECTION_FILE"))
+	if outPath == "" {
+		return nil
+	}
+	return func(context.Context) {
+		proj := materialsevidence.BuildProjection(materialsevidence.BuildInput{
+			WebhookStateDir:      stateDir,
+			SealedRoot:           envOr("HENUKIT_MATERIALS_SEALED_ROOT", "/opt/henukit-materials/sealed"),
+			OSSAuditRoot:         envOr("HENUKIT_MATERIALS_OSS_AUDIT_ROOT", "/opt/henukit-materials/oss-audit"),
+			PublicRoot:           envOr("HENUKIT_MATERIALS_PUBLIC_ROOT", "/opt/henukit-materials/public"),
+			AdminResyncRoot:      envOr("HENUKIT_MATERIALS_ADMIN_RESYNC_ROOT", "/opt/henukit-materials/admin-resync"),
+			ReadbackRoot:         strings.TrimSpace(os.Getenv("HENUKIT_MATERIALS_READBACK_ROOT")),
+			AppVersion:           strings.TrimSpace(os.Getenv("HENUKIT_APP_VERSION")),
+			MaterialsToolVersion: strings.TrimSpace(os.Getenv("HENUKIT_MATERIALS_TOOL_VERSION")),
+		})
+		materialsevidence.WriteProjectionFileBestEffort(outPath, proj, logger)
+	}
 }
 
 // The public binary must not bypass control even when invoked outside systemd.
@@ -267,6 +288,10 @@ func materialsControlLock() (*os.File, error) {
 }
 
 func runStore(logger *slog.Logger, store *state.Store, command, timeoutName string, fallbackTimeout time.Duration, inheritedFiles ...*os.File) error {
+	return runStoreWithHook(logger, store, command, timeoutName, fallbackTimeout, nil, inheritedFiles...)
+}
+
+func runStoreWithHook(logger *slog.Logger, store *state.Store, command, timeoutName string, fallbackTimeout time.Duration, projectionHook func(context.Context), inheritedFiles ...*os.File) error {
 	if err := store.RecoverInterrupted(); err != nil {
 		return fmt.Errorf("recover interrupted deployment: %w", err)
 	}
@@ -283,6 +308,9 @@ func runStore(logger *slog.Logger, store *state.Store, command, timeoutName stri
 	)
 	if err != nil {
 		return err
+	}
+	if projectionHook != nil {
+		deploymentRunner.SetProjectionHook(projectionHook)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

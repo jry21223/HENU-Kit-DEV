@@ -1,0 +1,868 @@
+openapi: 3.1.0
+info:
+  title: HENU Kit Library Cover Tasks Pilot API
+  version: 0.2.0
+  description: >
+    Frozen contract for Issue #736/#737 controlled cover generation pilot on
+    isolated synthetic active public-free PDF samples. Library owns active-release
+    missing-cover reconciliation, (source_sha256, render_version) deduplication
+    and safe cover reuse, route generation drain/offline cutback, bounded
+    cover-staging/ orphan cleanup, short-lived exact-version source read grants,
+    single-object staging upload grants under cover-staging/, independent cloud
+    verification (format, bounds, 2 MiB cap, source digest, and current
+    eligibility), and cloud-only promotion to immutable private covers/ objects
+    mapped via library_material_covers. Production rollout remains disabled by
+    default until ADR-0031/0061 exceptions are explicitly approved.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://library.internal
+tags:
+  - name: Library Cover Tasks
+    description: Console-authenticated cover task registration and sanitized inspection.
+  - name: Library Internal Cover Worker
+    description: Isolated worker-authenticated claim, lease renewal, and commit endpoints for approved remote compute nodes.
+paths:
+  /api/v1/cover-tasks:
+    get:
+      tags: [Library Cover Tasks]
+      operationId: listLibraryCoverTasks
+      summary: List sanitized cover tasks with operational status, wait duration, last receipt, and retry eligibility
+      description: >
+        Requires library.read in Library product Scope. Distinguishes undispatched,
+        running, lease_expired, quarantined, outcome_unknown, completed, and skipped
+        tasks without exposing source files, object keys, lease tokens, or signed URLs.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/CoverTaskOperationalStatus"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Sanitized cover task operational list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskListEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [Library Cover Tasks]
+      operationId: registerLibraryCoverTask
+      summary: Register a cover rendering task for one active published public-free PDF sample
+      description: >
+        Idempotently registers a cover task keyed by (source_sha256, render_version)
+        for an active published public_free PDF snapshot. Rejects non-PDF files,
+        inactive or withdrawn materials, and source OSS digest mismatches.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterCoverTaskRequest"
+      responses:
+        "200":
+          description: Existing cover task for (source_sha256, render_version) returned idempotently
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskEnvelope"
+        "201":
+          description: New cover task registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/{task_id}:
+    get:
+      tags: [Library Cover Tasks]
+      operationId: getLibraryCoverTask
+      summary: Read sanitized operational detail, last receipt, recent events, and retry eligibility of one cover task
+      parameters:
+        - $ref: "#/components/parameters/TaskID"
+      responses:
+        "200":
+          description: Sanitized cover task detail without presigned URLs, object keys, or tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskDetailEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/{task_id}/retry:
+    post:
+      tags: [Library Cover Tasks]
+      operationId: retryLibraryCoverTask
+      summary: Issue an idempotent, permission-checked retry for one eligible cover task
+      description: >
+        Requires library.manage in Library product Scope and an Idempotency-Key.
+        Allows retry only when the input still matches the active published public-free PDF,
+        there is no active lease, render/schema version is compatible, and the task is safe
+        to recompute. Rejects completed, active-lease, outcome_unknown, bad-input-unfixed,
+        unsupported-format, incompatible-version, stale-input, version-conflict, or unauthorized requests.
+      parameters:
+        - $ref: "#/components/parameters/TaskID"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetryCoverTaskRequest"
+      responses:
+        "200":
+          description: Controlled retry accepted or replayed idempotently with original receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskRetryReceiptEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/operations/retry:
+    get:
+      tags: [Library Cover Tasks]
+      operationId: getLibraryCoverTaskRetryOperation
+      summary: Look up the recorded receipt of a previous cover task retry command by Idempotency-Key
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      responses:
+        "200":
+          description: Original recorded retry receipt for the authenticated operator
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskRetryReceiptEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/reconcile:
+    post:
+      tags: [Library Cover Tasks]
+      operationId: reconcileLibraryCoverTasks
+      summary: Reconcile the active public release and queue tasks only for missing supported PDF covers
+      description: >
+        Reads the active published public_free catalog without modifying historical
+        snapshots, reuses valid existing covers matching (source_sha256, render_version),
+        deduplicates identical source digests across paths, skips unsupported formats
+        and already-isolated tasks, and queues tasks only for missing PDF covers.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReconcileCoverTasksRequest"
+      responses:
+        "200":
+          description: Active release cover reconciliation summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverReconcileReportEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/route:
+    get:
+      tags: [Library Cover Tasks]
+      operationId: getLibraryCoverRoute
+      summary: Read current cover route mode, route generation, render version, and task queue counts
+      responses:
+        "200":
+          description: Current cover route status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverRouteStatusEnvelope"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [Library Cover Tasks]
+      operationId: updateLibraryCoverRoute
+      summary: Drain, switch back to offline backfill, or update render version with monotonic route generation fencing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCoverRouteRequest"
+      responses:
+        "200":
+          description: Updated cover route status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverRouteStatusEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/cover-tasks/staging/cleanup:
+    post:
+      tags: [Library Cover Tasks]
+      operationId: cleanupLibraryCoverStaging
+      summary: Delete expired orphaned objects strictly under cover-staging/ without touching covers/ or releases/
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CleanupCoverStagingRequest"
+      responses:
+        "200":
+          description: Bounded staging cleanup summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverStagingCleanupEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/internal/cover-tasks/{task_id}/claim:
+    post:
+      tags: [Library Internal Cover Worker]
+      operationId: claimLibraryCoverTask
+      summary: Claim a cover task lease and obtain bounded exact-version source GET and single staging PUT grants
+      parameters:
+        - $ref: "#/components/parameters/TaskID"
+        - $ref: "#/components/parameters/NodeIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimCoverTaskRequest"
+      responses:
+        "200":
+          description: Lease granted with bounded source read and staging write grants
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskClaimEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/internal/cover-tasks/{task_id}/renew:
+    post:
+      tags: [Library Internal Cover Worker]
+      operationId: renewLibraryCoverTaskLease
+      summary: Renew an active cover task lease using the cloud clock
+      parameters:
+        - $ref: "#/components/parameters/TaskID"
+        - $ref: "#/components/parameters/NodeIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenewCoverTaskLeaseRequest"
+      responses:
+        "200":
+          description: Active lease extended
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskRenewEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /api/v1/internal/cover-tasks/{task_id}/commit:
+    post:
+      tags: [Library Internal Cover Worker]
+      operationId: commitLibraryCoverTask
+      summary: Independently verify staged WebP output or terminal skip/failure and atomically commit cover mapping
+      parameters:
+        - $ref: "#/components/parameters/TaskID"
+        - $ref: "#/components/parameters/NodeIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommitCoverTaskRequest"
+      responses:
+        "200":
+          description: Verified outcome committed or identical completed receipt replayed idempotently
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskCommitEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+components:
+  parameters:
+    TaskID:
+      name: task_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    NodeIDHeader:
+      name: X-Node-Id
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 200
+  responses:
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, request_id]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+              request_id: { type: string }
+  schemas:
+    RegisterCoverTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [material_id]
+      properties:
+        material_id:
+          type: string
+          format: uuid
+        render_version:
+          type: string
+          pattern: "^[a-z0-9._-]{1,32}$"
+          default: v1
+    ClaimCoverTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [node_id]
+      properties:
+        node_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        lease_seconds:
+          type: integer
+          minimum: 15
+          maximum: 120
+    RenewCoverTaskLeaseRequest:
+      type: object
+      additionalProperties: false
+      required: [node_id, attempt, lease_token]
+      properties:
+        node_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        attempt:
+          type: integer
+          minimum: 1
+        lease_token:
+          type: string
+          minLength: 16
+          maxLength: 256
+        lease_seconds:
+          type: integer
+          minimum: 15
+          maximum: 120
+    CommitCoverTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [node_id, attempt, lease_token, route_generation, outcome, source_sha256]
+      properties:
+        node_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        attempt:
+          type: integer
+          minimum: 1
+        lease_token:
+          type: string
+          minLength: 16
+          maxLength: 256
+        route_generation:
+          type: integer
+          minimum: 1
+        outcome:
+          type: string
+          enum: [rendered, skipped, failed]
+        source_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        staging_object_key:
+          type: string
+          maxLength: 1024
+        staging_object_version_id:
+          type: string
+          maxLength: 1024
+        cover_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        reason:
+          type: string
+          maxLength: 128
+    CoverTaskSummary:
+      type: object
+      required: [task_id, material_id, release_id, source_sha256, render_version, route_generation, status, attempt, created_at, updated_at]
+      properties:
+        task_id: { type: string, format: uuid }
+        task_ref: { type: string }
+        material_id: { type: string, format: uuid }
+        material_ref: { type: string }
+        release_id: { type: string }
+        source_sha256: { type: string }
+        render_version: { type: string }
+        route_generation: { type: integer }
+        version: { type: integer, minimum: 1 }
+        delivery_generation: { type: integer, minimum: 1 }
+        retry_count: { type: integer, minimum: 0 }
+        status: { type: string, enum: [queued, leased, completed, skipped, quarantined, outcome_unknown] }
+        operational_status: { $ref: "#/components/schemas/CoverTaskOperationalStatus" }
+        lease_state: { type: string, enum: [none, active, expired] }
+        lease_until: { type: string, format: date-time }
+        leased_node_ref: { type: string }
+        attempt: { type: integer }
+        source_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        wait_duration_seconds: { type: integer, minimum: 0 }
+        outcome_reason: { type: string }
+        actionable_reason_code: { type: string }
+        actionable_reason: { type: string }
+        last_receipt: { $ref: "#/components/schemas/CoverTaskReceipt" }
+        recent_events:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/CoverTaskReceipt" }
+        retry_eligibility: { $ref: "#/components/schemas/CoverTaskRetryEligibility" }
+        last_retry: { $ref: "#/components/schemas/CoverTaskLastRetry" }
+        cover_sha256: { type: string }
+        cover_bytes: { type: integer }
+        cover_width: { type: integer }
+        cover_height: { type: integer }
+        created: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+    CoverTaskOperationalStatus:
+      type: string
+      enum: [undispatched, running, lease_expired, quarantined, outcome_unknown, completed, skipped]
+    CoverTaskReceipt:
+      type: object
+      required: [event_type, attempt, reason_code, summary, recorded_at]
+      properties:
+        event_type: { type: string }
+        attempt: { type: integer, minimum: 0 }
+        reason_code: { type: string }
+        summary: { type: string }
+        actor_ref: { type: string }
+        recorded_at: { type: string, format: date-time }
+    CoverTaskRetryEligibility:
+      type: object
+      required: [allowed, reason_code, reason, current_input_valid, has_active_lease, version_compatible, safe_to_recompute]
+      properties:
+        allowed: { type: boolean }
+        reason_code: { type: string }
+        reason: { type: string }
+        current_input_valid: { type: boolean }
+        has_active_lease: { type: boolean }
+        version_compatible: { type: boolean }
+        safe_to_recompute: { type: boolean }
+    CoverTaskLastRetry:
+      type: object
+      required: [actor_user_id, reason, requested_at]
+      properties:
+        actor_user_id: { type: string, format: uuid }
+        reason: { type: string }
+        requested_at: { type: string, format: date-time }
+    CoverTaskDetailEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/CoverTaskSummary"
+        request_id: { type: string }
+    CoverTaskListEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [checked_at, counts, tasks]
+          properties:
+            checked_at: { type: string, format: date-time }
+            source_at: { type: string, format: date-time }
+            counts:
+              type: object
+              required: [total, undispatched, running, lease_expired, quarantined, outcome_unknown, completed, skipped]
+              properties:
+                total: { type: integer, minimum: 0 }
+                undispatched: { type: integer, minimum: 0 }
+                running: { type: integer, minimum: 0 }
+                lease_expired: { type: integer, minimum: 0 }
+                quarantined: { type: integer, minimum: 0 }
+                outcome_unknown: { type: integer, minimum: 0 }
+                completed: { type: integer, minimum: 0 }
+                skipped: { type: integer, minimum: 0 }
+            tasks:
+              type: array
+              maxItems: 100
+              items: { $ref: "#/components/schemas/CoverTaskSummary" }
+        request_id: { type: string }
+    RetryCoverTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_version, reason]
+      properties:
+        expected_version:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+    CoverTaskRetryReceiptEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [operation, status, idempotent_replay, idempotency_key, task_id, task_ref, actor_user_id, reason, previous_version, version, delivery_generation, retry_count, attempt, task_status, operational_status, recorded_at]
+          properties:
+            operation: { type: string, const: cover_task_retry }
+            status: { type: string, enum: [succeeded] }
+            idempotent_replay: { type: boolean }
+            idempotency_key: { type: string }
+            task_id: { type: string, format: uuid }
+            task_ref: { type: string }
+            actor_user_id: { type: string, format: uuid }
+            reason: { type: string }
+            previous_version: { type: integer, minimum: 1 }
+            version: { type: integer, minimum: 1 }
+            delivery_generation: { type: integer, minimum: 1 }
+            retry_count: { type: integer, minimum: 1 }
+            attempt: { type: integer, minimum: 0 }
+            task_status: { type: string, enum: [queued] }
+            operational_status: { type: string, enum: [undispatched] }
+            recorded_at: { type: string, format: date-time }
+        request_id: { type: string }
+    CoverTaskEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/CoverTaskSummary"
+        request_id: { type: string }
+    CoverTaskClaimEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [task_id, attempt, lease_token, lease_until, route_generation, source_sha256, render_version, source_grant, staging_upload]
+          properties:
+            task_id: { type: string, format: uuid }
+            attempt: { type: integer }
+            lease_token: { type: string }
+            lease_until: { type: string, format: date-time }
+            route_generation: { type: integer }
+            source_sha256: { type: string }
+            render_version: { type: string }
+            source_grant:
+              type: object
+              required: [method, location, expires_at, object_version_id, byte_size]
+              properties:
+                method: { type: string, enum: [GET] }
+                location: { type: string, format: uri }
+                expires_at: { type: string, format: date-time }
+                object_version_id: { type: string }
+                byte_size: { type: integer }
+            staging_upload:
+              type: object
+              required: [object_key, method, location, headers, expires_at]
+              properties:
+                object_key: { type: string }
+                method: { type: string, enum: [PUT] }
+                location: { type: string, format: uri }
+                headers:
+                  type: object
+                  additionalProperties: { type: string }
+                expires_at: { type: string, format: date-time }
+        request_id: { type: string }
+    CoverTaskRenewEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [task_id, attempt, lease_until]
+          properties:
+            task_id: { type: string, format: uuid }
+            attempt: { type: integer }
+            lease_until: { type: string, format: date-time }
+        request_id: { type: string }
+    CoverTaskCommitEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [task_id, material_id, release_id, source_sha256, render_version, status, attempt, idempotent_replay]
+          properties:
+            task_id: { type: string, format: uuid }
+            material_id: { type: string, format: uuid }
+            release_id: { type: string }
+            source_sha256: { type: string }
+            render_version: { type: string }
+            status: { type: string, enum: [completed, skipped, quarantined] }
+            attempt: { type: integer }
+            outcome_reason: { type: string }
+            cover_sha256: { type: string }
+            cover_bytes: { type: integer }
+            cover_width: { type: integer }
+            cover_height: { type: integer }
+            idempotent_replay: { type: boolean }
+            completed_at: { type: string, format: date-time }
+        request_id: { type: string }
+    ReconcileCoverTasksRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        render_version:
+          type: string
+          pattern: "^[a-z0-9._-]{1,32}$"
+    CoverReconcileReport:
+      type: object
+      required:
+        - release_id
+        - render_version
+        - route_generation
+        - scanned_materials
+        - supported_materials
+        - unique_source_digests
+        - reused_existing_covers
+        - skipped_unsupported
+        - deduplicated_same_sha
+        - skipped_existing_tasks
+        - skipped_terminal_tasks
+        - refreshed_queued_tasks
+        - created_tasks
+        - created_task_ids
+        - reconciled_at
+      properties:
+        release_id: { type: string }
+        render_version: { type: string }
+        route_generation: { type: integer }
+        scanned_materials: { type: integer }
+        supported_materials: { type: integer }
+        unique_source_digests: { type: integer }
+        reused_existing_covers: { type: integer }
+        skipped_unsupported: { type: integer }
+        deduplicated_same_sha: { type: integer }
+        skipped_existing_tasks: { type: integer }
+        skipped_terminal_tasks: { type: integer }
+        refreshed_queued_tasks: { type: integer }
+        created_tasks: { type: integer }
+        created_task_ids:
+          type: array
+          items: { type: string, format: uuid }
+        reconciled_at: { type: string, format: date-time }
+    CoverReconcileReportEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/CoverReconcileReport"
+        request_id: { type: string }
+    UpdateCoverRouteRequest:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [active, draining, offline]
+        render_version:
+          type: string
+          pattern: "^[a-z0-9._-]{1,32}$"
+        expected_generation:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          maxLength: 256
+    CoverRouteStatus:
+      type: object
+      required:
+        - mode
+        - route_generation
+        - render_version
+        - in_flight_leases
+        - queued_tasks
+        - completed_tasks
+        - skipped_tasks
+        - quarantined_tasks
+        - updated_at
+      properties:
+        mode: { type: string, enum: [active, draining, offline] }
+        route_generation: { type: integer }
+        render_version: { type: string }
+        in_flight_leases: { type: integer }
+        queued_tasks: { type: integer }
+        completed_tasks: { type: integer }
+        skipped_tasks: { type: integer }
+        quarantined_tasks: { type: integer }
+        reason: { type: string }
+        updated_at: { type: string, format: date-time }
+    CoverRouteStatusEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/CoverRouteStatus"
+        request_id: { type: string }
+    CleanupCoverStagingRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        older_than_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+    CoverStagingCleanupEnvelope:
+      type: object
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          required: [scanned, deleted, skipped_active_lease, skipped_unexpired, failed, cutoff_at, cleaned_at]
+          properties:
+            scanned: { type: integer }
+            deleted: { type: integer }
+            skipped_active_lease: { type: integer }
+            skipped_unexpired: { type: integer }
+            failed: { type: integer }
+            cutoff_at: { type: string, format: date-time }
+            cleaned_at: { type: string, format: date-time }
+        request_id: { type: string }

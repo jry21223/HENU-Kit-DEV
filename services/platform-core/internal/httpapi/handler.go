@@ -114,6 +114,8 @@ func New(flow *identity.Service, verificationFlow *verification.Service, continu
 	router.Post(contract.UpdateOperationsInboxRoute, handler.updateOperationsInboxItem)
 	router.Get(contract.OperationsInboxOperationStatusRoute, handler.getOperationsInboxOperationStatus)
 	router.Get(contract.PlatformOperationsRoute, handler.getPlatformOperations)
+	router.Post(contract.PlatformNodeHeartbeatRoute, handler.recordPlatformNodeHeartbeat)
+	router.Post(contract.PlatformNodeRevokeRoute, handler.revokePlatformNode)
 	router.Post(contract.PlatformOperationsAccountLookupRoute, handler.lookupPlatformOperationAccount)
 	router.Post(contract.PlatformOperationsAccountSearchRoute, handler.searchPlatformOperationAccounts)
 	router.Post(contract.ConsoleUserIdentityResolutionRoute, handler.resolveConsoleUserIdentities)
@@ -121,6 +123,7 @@ func New(flow *identity.Service, verificationFlow *verification.Service, continu
 	router.Post(contract.PlatformOperationsMembershipAccountsRoute, handler.listPlatformOperationMembershipAccounts)
 	router.Post(contract.RevokePlatformOperationSessionRoute, handler.revokePlatformOperationSession)
 	router.Post(contract.UpdatePlatformOperationAccessRoute, handler.updatePlatformOperationAccess)
+	router.Post(contract.ControlPlatformOperationWorkerRoute, handler.controlPlatformOperationWorker)
 	router.Get(contract.PlatformOperationsRoute+"/roles", handler.listPlatformOperationRoles)
 	router.Post(contract.PlatformOperationsRoute+"/inbox/{item_id}/updates", handler.updatePlatformInboxItem)
 	router.Get(contract.PlatformOperationStatusRoute, handler.getPlatformOperationStatus)
@@ -183,6 +186,61 @@ func (h *Handler) revokeCurrentSession(writer http.ResponseWriter, request *http
 	}
 	http.SetCookie(writer, h.expiredBrowserCookie(profile.core, profile.secure))
 	auditFrom(request.Context()).subjectUserID = maskSubject(userID)
+	writeSuccess(writer, request, http.StatusOK, map[string]bool{"revoked": true})
+}
+
+type platformNodeHeartbeatRequest struct {
+	NodeID    string                         `json:"node_id"`
+	Name      string                         `json:"name"`
+	Version   string                         `json:"version"`
+	Source    string                         `json:"source"`
+	SourceAt  time.Time                      `json:"source_at"`
+	Processes []platformNodeProcessHeartbeat `json:"processes"`
+}
+
+type platformNodeProcessHeartbeat struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Capability string `json:"capability"`
+	Version    string `json:"version"`
+	SlotsUsed  int    `json:"slots_used"`
+	SlotsTotal int    `json:"slots_total"`
+}
+
+func (h *Handler) recordPlatformNodeHeartbeat(writer http.ResponseWriter, request *http.Request) {
+	rawBody, body, ok := decodeInboxBody[platformNodeHeartbeatRequest](writer, request)
+	if !ok {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "Platform node heartbeat is invalid")
+		return
+	}
+	decision, err := h.authorizeInbox(request, rawBody, "platform.operations.write", "platform", "", "", "")
+	if err != nil {
+		h.writeFlowError(writer, request, err)
+		return
+	}
+	processes := make([]platformoperations.HeartbeatProcess, 0, len(body.Processes))
+	for _, process := range body.Processes {
+		processes = append(processes, platformoperations.HeartbeatProcess{ID: process.ID, Name: process.Name, Capability: process.Capability, Version: process.Version, SlotsUsed: process.SlotsUsed, SlotsTotal: process.SlotsTotal})
+	}
+	if err := h.platformOps.RecordHeartbeat(request.Context(), platformoperations.HeartbeatInput{NodeID: body.NodeID, Name: body.Name, Version: body.Version, Source: body.Source, SourceAt: body.SourceAt, Processes: processes}); err != nil {
+		h.writePlatformOperationError(writer, request, err)
+		return
+	}
+	auditFrom(request.Context()).subjectUserID = maskSubject(decision.ActorUserID)
+	writeSuccess(writer, request, http.StatusAccepted, map[string]bool{"accepted": true})
+}
+
+func (h *Handler) revokePlatformNode(writer http.ResponseWriter, request *http.Request) {
+	decision, err := h.authorizeInbox(request, nil, "platform.operations.write", "platform", "", "", "")
+	if err != nil {
+		h.writeFlowError(writer, request, err)
+		return
+	}
+	if err := h.platformOps.RevokeNode(request.Context(), chi.URLParam(request, "node_id")); err != nil {
+		h.writePlatformOperationError(writer, request, err)
+		return
+	}
+	auditFrom(request.Context()).subjectUserID = maskSubject(decision.ActorUserID)
 	writeSuccess(writer, request, http.StatusOK, map[string]bool{"revoked": true})
 }
 
@@ -486,6 +544,43 @@ func (h *Handler) updatePlatformOperationAccess(writer http.ResponseWriter, requ
 			RequestHash: hash[:], ResourceID: chi.URLParam(request, "user_id"),
 		},
 		ExpectedRevision: body.ExpectedRevision, Status: body.Status, Grants: grants,
+	})
+	if err != nil {
+		h.writePlatformOperationError(writer, request, err)
+		return
+	}
+	auditFrom(request.Context()).subjectUserID = maskSubject(decision.ActorUserID)
+	writeSuccess(writer, request, http.StatusOK, result)
+}
+
+func (h *Handler) controlPlatformOperationWorker(writer http.ResponseWriter, request *http.Request) {
+	rawBody, body, ok := decodeInboxBody[struct {
+		Action           string `json:"action"`
+		ExpectedRevision int64  `json:"expected_revision"`
+		Reason           string `json:"reason"`
+	}](writer, request)
+	if !ok {
+		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "Platform Operation request is invalid")
+		return
+	}
+	decision, err := h.authorizeInbox(request, rawBody, "platform.operations.write", "platform", "", "", "")
+	if err != nil {
+		h.writeFlowError(writer, request, err)
+		return
+	}
+	hash := sha256.Sum256(append([]byte(chi.URLParam(request, "worker_id")+"\x00"), rawBody...))
+	result, err := h.platformOps.ControlWorker(request.Context(), platformoperations.WorkerControlInput{
+		WriteInput: platformoperations.WriteInput{
+			ServiceID:      request.Header.Get(contract.ServiceIDHeader),
+			ActorUserID:    decision.ActorUserID,
+			RequestID:      requestIDFrom(request.Context()),
+			IdempotencyKey: request.Header.Get(contract.IdempotencyKeyHeader),
+			RequestHash:    hash[:],
+			ResourceID:     chi.URLParam(request, "worker_id"),
+		},
+		Action:           body.Action,
+		ExpectedRevision: body.ExpectedRevision,
+		Reason:           body.Reason,
 	})
 	if err != nil {
 		h.writePlatformOperationError(writer, request, err)

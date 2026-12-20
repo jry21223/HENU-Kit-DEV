@@ -221,6 +221,193 @@ paths:
         '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
         '422': { description: Import rejected without content writes, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ImportReportEnvelope' } } } }
         '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/quizcraft/workshop/banks/{bank_id}/precheck:
+    post:
+      summary: Read-only JSON import precheck; never creates a draft or lifecycle record
+      tags: [Workshop]
+      operationId: consoleManagementGatewayPrecheckWorkshopBank
+      security: [{ consoleSession: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - $ref: './quizcraft.yaml#/components/parameters/BankID'
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: './quizcraft.yaml#/components/schemas/BankImportRequest' }, { type: object, required: [expected_version] }] } } } }
+      responses:
+        '200': { description: Validation report; safe is false when import-rule errors are present, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ImportReportEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/console/workshop/banks/{bank_id}/precheck:
+    parameters:
+      - { $ref: '#/components/parameters/Actor' }
+      - { $ref: '#/components/parameters/Permission' }
+      - { $ref: '#/components/parameters/BankScope' }
+      - { $ref: '#/components/parameters/Timestamp' }
+      - { $ref: '#/components/parameters/Nonce' }
+      - { $ref: '#/components/parameters/KeyID' }
+      - { $ref: '#/components/parameters/ServiceID' }
+      - $ref: './quizcraft.yaml#/components/parameters/BankID'
+    post:
+      summary: Read-only JSON import precheck; never creates a draft or lifecycle record
+      tags: [Workshop]
+      operationId: consoleManagementOwnerPrecheckWorkshopBank
+      security: [{ managementBasic: [], managementSignature: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: './quizcraft.yaml#/components/schemas/BankImportRequest' }, { type: object, required: [expected_version] }] } } } }
+      responses:
+        '200': { description: Validation report, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ImportReportEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/quizcraft/workshop/banks/{bank_id}/precheck/tasks:
+    get:
+      summary: List redacted isolated precheck tasks for one bank; never returns question content or answers
+      tags: [Workshop]
+      operationId: consoleManagementGatewayListWorkshopPrecheckTasks
+      security: [{ consoleSession: [] }]
+      parameters:
+        - $ref: './quizcraft.yaml#/components/parameters/BankID'
+      responses:
+        '200': { description: Redacted isolated precheck tasks, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskListEnvelope' } } } }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+    post:
+      summary: Enqueue a default-off restricted-node precheck task for an allowlisted synthetic bank; never writes drafts or publication state
+      tags: [Workshop]
+      operationId: consoleManagementGatewayCreateWorkshopPrecheckTask
+      security: [{ consoleSession: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - $ref: './quizcraft.yaml#/components/parameters/BankID'
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: './quizcraft.yaml#/components/schemas/BankImportRequest' }, { type: object, required: [expected_version] }] } } } }
+      responses:
+        '202': { description: Isolated precheck task accepted with redacted metadata, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '413': { description: Request body exceeds 2 MiB, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ErrorEnvelope' } } } }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/console/workshop/banks/{bank_id}/precheck/tasks:
+    parameters:
+      - { $ref: '#/components/parameters/Actor' }
+      - { $ref: '#/components/parameters/Permission' }
+      - { $ref: '#/components/parameters/BankScope' }
+      - { $ref: '#/components/parameters/Timestamp' }
+      - { $ref: '#/components/parameters/Nonce' }
+      - { $ref: '#/components/parameters/KeyID' }
+      - { $ref: '#/components/parameters/ServiceID' }
+      - $ref: './quizcraft.yaml#/components/parameters/BankID'
+    get:
+      summary: List redacted isolated precheck tasks for one bank
+      tags: [Workshop]
+      operationId: consoleManagementOwnerListWorkshopPrecheckTasks
+      security: [{ managementBasic: [], managementSignature: [] }]
+      responses:
+        '200': { description: Redacted isolated precheck tasks, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskListEnvelope' } } } }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+    post:
+      summary: Enqueue a default-off restricted-node precheck task for an allowlisted synthetic bank
+      tags: [Workshop]
+      operationId: consoleManagementOwnerCreateWorkshopPrecheckTask
+      security: [{ managementBasic: [], managementSignature: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: './quizcraft.yaml#/components/schemas/BankImportRequest' }, { type: object, required: [expected_version] }] } } } }
+      responses:
+        '202': { description: Isolated precheck task accepted with redacted metadata, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '413': { description: Request body exceeds 2 MiB, content: { application/json: { schema: { $ref: './quizcraft.yaml#/components/schemas/ErrorEnvelope' } } } }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/quizcraft/workshop/banks/{bank_id}/precheck/tasks/{task_id}:
+    get:
+      summary: Read one redacted isolated precheck task and its read-only validation report
+      tags: [Workshop]
+      operationId: consoleManagementGatewayGetWorkshopPrecheckTask
+      security: [{ consoleSession: [] }]
+      parameters:
+        - $ref: './quizcraft.yaml#/components/parameters/BankID'
+        - $ref: '#/components/parameters/PrecheckTaskID'
+      responses:
+        '200': { description: Redacted isolated precheck task view, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskEnvelope' } } } }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/console/workshop/banks/{bank_id}/precheck/tasks/{task_id}:
+    parameters:
+      - { $ref: '#/components/parameters/Actor' }
+      - { $ref: '#/components/parameters/Permission' }
+      - { $ref: '#/components/parameters/BankScope' }
+      - { $ref: '#/components/parameters/Timestamp' }
+      - { $ref: '#/components/parameters/Nonce' }
+      - { $ref: '#/components/parameters/KeyID' }
+      - { $ref: '#/components/parameters/ServiceID' }
+      - $ref: './quizcraft.yaml#/components/parameters/BankID'
+      - $ref: '#/components/parameters/PrecheckTaskID'
+    get:
+      summary: Read one redacted isolated precheck task and its read-only validation report
+      tags: [Workshop]
+      operationId: consoleManagementOwnerGetWorkshopPrecheckTask
+      security: [{ managementBasic: [], managementSignature: [] }]
+      responses:
+        '200': { description: Redacted isolated precheck task view, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskEnvelope' } } } }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/quizcraft/workshop/banks/{bank_id}/precheck/tasks/{task_id}/fallback:
+    post:
+      summary: Execute an unfinished or route-revoked precheck task via cloud read-only precheck
+      tags: [Workshop]
+      operationId: consoleManagementGatewayFallbackWorkshopPrecheckTask
+      security: [{ consoleSession: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - $ref: './quizcraft.yaml#/components/parameters/BankID'
+        - $ref: '#/components/parameters/PrecheckTaskID'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckFallbackRequest' } } } }
+      responses:
+        '200': { description: Completed cloud fallback precheck task view, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
+  /api/v1/console/workshop/banks/{bank_id}/precheck/tasks/{task_id}/fallback:
+    parameters:
+      - { $ref: '#/components/parameters/Actor' }
+      - { $ref: '#/components/parameters/Permission' }
+      - { $ref: '#/components/parameters/BankScope' }
+      - { $ref: '#/components/parameters/Timestamp' }
+      - { $ref: '#/components/parameters/Nonce' }
+      - { $ref: '#/components/parameters/KeyID' }
+      - { $ref: '#/components/parameters/ServiceID' }
+      - $ref: './quizcraft.yaml#/components/parameters/BankID'
+      - $ref: '#/components/parameters/PrecheckTaskID'
+    post:
+      summary: Execute an unfinished or route-revoked precheck task via cloud read-only precheck
+      tags: [Workshop]
+      operationId: consoleManagementOwnerFallbackWorkshopPrecheckTask
+      security: [{ managementBasic: [], managementSignature: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckFallbackRequest' } } } }
+      responses:
+        '200': { description: Completed cloud fallback precheck task view, content: { application/json: { schema: { $ref: '#/components/schemas/NodePrecheckTaskEnvelope' } } } }
+        '400': { $ref: './quizcraft.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './quizcraft.yaml#/components/responses/NotFound' }
+        '409': { $ref: './quizcraft.yaml#/components/responses/Conflict' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
   /api/v1/quizcraft/workshop/banks/{bank_id}/versions/{bank_version_id}:
     get:
       summary: Read one immutable version with full questions for human validation
@@ -453,3 +640,49 @@ components:
     Nonce: { name: X-Nonce, in: header, required: true, schema: { type: string, minLength: 32, maxLength: 32 } }
     KeyID: { name: X-Key-Id, in: header, required: true, schema: { type: string } }
     ServiceID: { name: X-Service-Id, in: header, required: true, schema: { type: string } }
+    PrecheckTaskID: { name: task_id, in: path, required: true, schema: { type: string, format: uuid } }
+  schemas:
+    NodePrecheckFallbackRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 200 }
+    NodePrecheckTask:
+      type: object
+      required: [task_id, message_id, bank_id, bank_key, source_sha256, payload_sha256, payload_bytes, rules_version, permission, route_generation, status, execution_path, attempt, route_revoked, fallback_available, created_at, updated_at]
+      properties:
+        task_id: { type: string, format: uuid }
+        message_id: { type: string, format: uuid }
+        bank_id: { type: string, format: uuid }
+        bank_key: { type: string }
+        source_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        payload_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        payload_bytes: { type: integer, minimum: 1 }
+        rules_version: { type: string }
+        permission: { type: string, enum: [quizcraft.workshop.read] }
+        route_generation: { type: integer, format: int64, minimum: 1 }
+        status: { type: string, enum: [queued, leased, completed, isolated] }
+        execution_path: { type: string, enum: [pending, restricted_node, cloud_fallback] }
+        attempt: { type: integer, format: int64, minimum: 0 }
+        node_id: { type: string, format: uuid }
+        lease_until: { type: string, format: date-time }
+        route_revoked: { type: boolean }
+        fallback_available: { type: boolean }
+        isolation_reason: { type: string }
+        report: { $ref: './quizcraft.yaml#/components/schemas/ImportReport' }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    NodePrecheckTaskEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { $ref: './quizcraft.yaml#/components/schemas/RequestID' }
+        data: { $ref: '#/components/schemas/NodePrecheckTask' }
+    NodePrecheckTaskListEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { $ref: './quizcraft.yaml#/components/schemas/RequestID' }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/NodePrecheckTask' }

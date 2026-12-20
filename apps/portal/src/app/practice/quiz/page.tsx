@@ -208,6 +208,7 @@ export default function QuizPage() {
   const [lockedDrafts, setLockedDrafts] = useState<Record<string, unknown>>({});
   const [answerErrors, setAnswerErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [streak, setStreak] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   // Correction feedback (signed-in only; Gateway returns 401 for guests).
@@ -387,15 +388,17 @@ export default function QuizPage() {
   };
 
   const submit = () => {
-    if (!session || !question || result || submitting || !hasAnswer(question, selected)) return;
+    if (!session || !question || result || submitting || submittingRef.current || !hasAnswer(question, selected)) return;
+    submittingRef.current = true;
+    const targetKey = currentKey;
     const submittedAnswer = selected;
     if (!answerLocked) {
-      setLockedDrafts((current) => ({ ...current, [currentKey]: submittedAnswer }));
+      setLockedDrafts((current) => ({ ...current, [targetKey]: submittedAnswer }));
     }
     setSubmitting(true);
     setAnswerErrors((current) => {
       const next = { ...current };
-      delete next[currentKey];
+      delete next[targetKey];
       return next;
     });
     const idempotencyKey = idempotencyKeyFor(
@@ -414,7 +417,7 @@ export default function QuizPage() {
     )
       .then((response) => {
         const serverResult = response.data;
-        setAnswers((current) => ({ ...current, [currentKey]: serverResult }));
+        setAnswers((current) => (Object.hasOwn(current, targetKey) ? current : { ...current, [targetKey]: serverResult }));
         setStreak((current) => (serverResult.correct ? current + 1 : 0));
         if (!serverResult.correct && cardRef.current) {
           gsap.fromTo(
@@ -425,8 +428,11 @@ export default function QuizPage() {
         }
         animateExplanation();
       })
-      .catch((error: unknown) => setAnswerErrors((current) => ({ ...current, [currentKey]: formatPortalError(error) })))
-      .finally(() => setSubmitting(false));
+      .catch((error: unknown) => setAnswerErrors((current) => ({ ...current, [targetKey]: formatPortalError(error) })))
+      .finally(() => {
+        submittingRef.current = false;
+        setSubmitting(false);
+      });
   };
 
   const refreshFeedbackStatus = async (id: string) => {
@@ -752,18 +758,25 @@ export default function QuizPage() {
               </p>
             )}
             {/* The live region stays mounted so the verdict is announced when it arrives. */}
-            <div role="status" data-testid="practice-verdict" className={result ? "mt-5" : undefined}>
-              {result && (
-                <p
-                  className={cn(
-                    "inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-sm",
-                    result.correct ? OPTION_FEEDBACK_CLASS.correct : OPTION_FEEDBACK_CLASS.wrong
-                  )}
-                >
-                  <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
-                  {result.correct ? "回答正确" : "回答错误"}
+            <div role="status" data-testid="practice-verdict" className={result || answerError ? "mt-5" : undefined}>
+              {result ? (
+                <div className="space-y-2">
+                  <p
+                    className={cn(
+                      "inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-sm",
+                      result.correct ? OPTION_FEEDBACK_CLASS.correct : OPTION_FEEDBACK_CLASS.wrong
+                    )}
+                  >
+                    <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
+                    {result.correct ? "回答正确" : "回答错误"}
+                  </p>
+                  <p className="font-mono text-xs text-ink/60">本题已确认，成绩已记录。</p>
+                </div>
+              ) : answerError ? (
+                <p className="border border-accent px-4 py-3 font-mono text-xs text-accent-text">
+                  本题尚未确认，成绩未记录。请重试提交；恢复后会用同一身份核对这次作答。
                 </p>
-              )}
+              ) : null}
             </div>
             <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-4" : "mt-5")}><QuestionMarkdown content={question.content} /></div>
 

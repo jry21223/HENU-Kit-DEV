@@ -1062,16 +1062,19 @@ components:
       allOf:
         - $ref: '#/components/schemas/QuestionReference'
         - type: object
-          required: [source_question_id, content_sha256, answer_sha256]
+          required: [position, source_question_id, content_sha256, answer_sha256]
           properties:
+            position: { type: integer, minimum: 1 }
             source_question_id: { type: string }
             content_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
             answer_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     ImportReport:
       type: object
-      required: [accepted, source_sha256, question_count, answered_count, unanswered_count, type_counts, chapter_counts, questions, errors]
+      required: [accepted, safe, rules_version, source_sha256, question_count, answered_count, unanswered_count, type_counts, chapter_counts, questions, errors]
       properties:
         accepted: { type: boolean }
+        safe: { type: boolean, description: True only when the read-only precheck found no import-rule errors. }
+        rules_version: { type: string, example: quizcraft-json-v1 }
         bank_id: { type: string, format: uuid }
         bank_version_id: { type: string, format: uuid }
         source_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }

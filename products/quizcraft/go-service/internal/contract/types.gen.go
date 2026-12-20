@@ -794,11 +794,15 @@ type ImportReport struct {
 		Message string `json:"message"`
 		Path    string `json:"path"`
 	} `json:"errors"`
-	QuestionCount   int                      `json:"question_count"`
-	Questions       []ImportedQuestionReport `json:"questions"`
-	SourceSha256    string                   `json:"source_sha256"`
-	TypeCounts      map[string]int           `json:"type_counts"`
-	UnansweredCount int                      `json:"unanswered_count"`
+	QuestionCount int                      `json:"question_count"`
+	Questions     []ImportedQuestionReport `json:"questions"`
+	RulesVersion  string                   `json:"rules_version"`
+
+	// Safe True only when the read-only precheck found no import-rule errors.
+	Safe            bool           `json:"safe"`
+	SourceSha256    string         `json:"source_sha256"`
+	TypeCounts      map[string]int `json:"type_counts"`
+	UnansweredCount int            `json:"unanswered_count"`
 }
 
 // ImportReportEnvelope defines model for ImportReportEnvelope.
@@ -823,6 +827,7 @@ type ImportedQuestionInput struct {
 type ImportedQuestionReport struct {
 	AnswerSha256  string `json:"answer_sha256"`
 	ContentSha256 string `json:"content_sha256"`
+	Position      int    `json:"position"`
 
 	// QuestionId Stable identity independent of edits.
 	QuestionId openapi_types.UUID `json:"question_id"`

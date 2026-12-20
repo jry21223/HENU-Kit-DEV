@@ -10,35 +10,39 @@ import (
 	"os"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	quizcraft "henukit.dev/quizcraft"
 )
 
 var buildReleaseSHA = "development"
 
 func main() {
-	databaseURL := requiredEnv("DATABASE_URL")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
-	fail(err)
-	defer pool.Close()
-	fail(pool.Ping(ctx))
-	fail(quizcraft.RequireQuizcraftV2Target(ctx, pool))
-	if len(os.Args) == 2 && os.Args[1] == "verify-practice" {
-		report, err := quizcraft.VerifyPracticeFlow(ctx, pool)
-		fail(err)
+	verify := len(os.Args) == 2 && os.Args[1] == "verify-practice"
+	if !verify && len(os.Args) != 1 {
+		fail(fmt.Errorf("unknown QuizCraft command"))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	pool, report := startPractice(ctx, os.Getenv("DATABASE_URL"), verify, os.Getenv("QUIZCRAFT_WRITES_ENABLED") == "1")
+	cancel()
+	if verify {
+		if pool == nil {
+			os.Exit(1)
+		}
+		pool.Close()
 		fmt.Printf("practice flow verified for bank %s question %s\n", report.BankID, report.QuestionID)
 		return
 	}
-	if len(os.Args) != 1 {
-		fail(fmt.Errorf("unknown QuizCraft command"))
-	}
-	authSecret := requiredEnv("QUIZCRAFT_AUTH_HMAC_SECRET")
 	address := os.Getenv("QUIZCRAFT_HTTP_ADDR")
 	if address == "" {
 		address = ":8080"
 	}
+	if pool == nil {
+		// Compose restarts exited containers indefinitely. Stay fail-closed
+		// without any further database traffic until an operator restarts us.
+		serve(address, http.HandlerFunc(quizcraft.PracticeUnavailable))
+		return
+	}
+	defer pool.Close()
+	authSecret := requiredEnv("QUIZCRAFT_AUTH_HMAC_SECRET")
 	summaryKeys := map[string]string{}
 	if keyID := os.Getenv("QUIZCRAFT_SUMMARY_KEY_ID"); keyID != "" {
 		summaryKeys[keyID] = os.Getenv("QUIZCRAFT_SUMMARY_CLIENT_SECRET")
@@ -80,9 +84,13 @@ func main() {
 		CutoverEvidenceSecret: []byte(requiredEnv("QUIZCRAFT_CUTOVER_EVIDENCE_SECRET")),
 	})
 	fail(err)
+	serve(address, handler)
+}
+
+func serve(address string, handler http.Handler) {
 	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Printf("QuizCraft Practice shadow service listening on %s", address)
-	err = server.ListenAndServe()
+	err := server.ListenAndServe()
 	if !errors.Is(err, http.ErrServerClosed) {
 		fail(err)
 	}

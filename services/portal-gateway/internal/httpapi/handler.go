@@ -639,7 +639,14 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	// covers the verification code TTL plus reading mail while staying short
 	// enough to keep replay exposure bounded.
 	key := fmt.Sprintf("portal:oauth-state:%s:%s", stateHash, browserHash)
-	h.redis.Set(r.Context(), key, payload, oauthFlowTTL)
+	if err := h.redis.Set(r.Context(), key, payload, oauthFlowTTL).Err(); err != nil {
+		// Redis holds single-use OAuth state and PKCE replay protection; fail
+		// closed before redirecting or setting cookies when coordination is down.
+		log.Printf("portal-gateway oauth state write failed request_id=%s", requestIDOf(w, r))
+		setPrivateResponseHeaders(w)
+		writeError(w, r, http.StatusServiceUnavailable, "STATE_UNAVAILABLE", "登录暂时不可用，请稍后再试")
+		return
+	}
 
 	cookies := h.browserCookies(r)
 	http.SetCookie(w, &http.Cookie{
@@ -1042,7 +1049,7 @@ func (h *Handler) createPracticeFeedback(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusUnauthorized, contract.ErrorEnvelope{Error: "not authenticated", Message: "请先登录后再提交纠错", RequestID: requestIDOf(w, r)})
 		return
 	}
-	if !practice.ValidUUID(value.UserID) {
+	if !validPortalActorID(value.UserID) {
 		writeJSON(w, http.StatusUnauthorized, contract.ErrorEnvelope{Error: "not authenticated", Message: "登录已过期，请重新登录", RequestID: requestIDOf(w, r)})
 		return
 	}
@@ -1129,6 +1136,13 @@ func (h *Handler) writePracticeCommandFailure(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// validPortalActorID enforces the canonical unpadded, non-nil UUID actor
+// policy shared by Portal Practice commands (ADR-0018) and self-service reads
+// (ADR-0052).
+func validPortalActorID(userID string) bool {
+	return practice.ValidUUID(userID) && strings.TrimSpace(userID) == userID && userID != "00000000-0000-0000-0000-000000000000"
+}
+
 // practiceCommandActor resolves the actor for a browser practice command. A
 // valid Portal Session cookie yields the signed-in actor; an invalid one is a
 // 401. An absent cookie is a genuine guest request when guestAllowed,
@@ -1136,7 +1150,7 @@ func (h *Handler) writePracticeCommandFailure(w http.ResponseWriter, r *http.Req
 func (h *Handler) practiceCommandActor(r *http.Request, guestAllowed bool) (string, *http.Cookie, int, error) {
 	if _, err := r.Cookie(h.browserCookies(r).session); err == nil {
 		value, sessionErr := h.readSession(r)
-		if sessionErr != nil || !practice.ValidUUID(value.UserID) {
+		if sessionErr != nil || !validPortalActorID(value.UserID) {
 			return "", nil, http.StatusUnauthorized, errors.New("invalid Portal Session")
 		}
 		return value.UserID, coreAnonymousCookie(r), 0, nil
@@ -1182,7 +1196,7 @@ func (h *Handler) practiceSelfServiceReadActor(r *http.Request) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if !practice.ValidUUID(value.UserID) || strings.TrimSpace(value.UserID) != value.UserID || value.UserID == "00000000-0000-0000-0000-000000000000" {
+	if !validPortalActorID(value.UserID) {
 		return "", errors.New("invalid Portal Session actor")
 	}
 	return value.UserID, nil

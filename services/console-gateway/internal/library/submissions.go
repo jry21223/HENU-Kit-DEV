@@ -174,7 +174,7 @@ func (c *Client) requestJSON(
 			return nil, ErrUnauthorized
 		case http.StatusForbidden:
 			return nil, ErrForbidden
-		case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict:
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity:
 			var parsed struct {
 				Error struct {
 					Code    string `json:"code"`

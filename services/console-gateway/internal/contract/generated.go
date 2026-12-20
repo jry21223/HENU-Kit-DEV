@@ -13,6 +13,7 @@ const (
 	AccountSearchRoute                  = "/api/v1/operations/accounts/search"
 	RevokeSessionRoute                  = "/api/v1/operations/sessions/{session_id}/revocations"
 	UpdateAccessRoute                   = "/api/v1/operations/users/{user_id}/access-updates"
+	ControlWorkerRoute                  = "/api/v1/operations/workers/{worker_id}/controls"
 	OperationStatusRoute                = "/api/v1/operations/results/{operation}"
 	AccountLookupRoute                  = "/api/v1/operations/account-lookups"
 	NoticeSnapshotRoute                 = "/api/v1/notices"
@@ -45,7 +46,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "2be12229a7c0b411c9364b1df7b1488cb9cf688b9c68defd13d5db33f2efe0db"
+	SourceSHA256                        = "00dc332aeb863d87b850b94d407b8697dad9b553fbfc7e34c2faf623d38c47a1"
 )
 
 type ConsoleAccessContext struct {
@@ -374,6 +375,12 @@ type ConsoleTicketTransitionRequest struct {
 	Status          string `json:"status"`
 }
 
+type ControlPlatformWorkerRequest struct {
+	Action           string `json:"action"`
+	ExpectedRevision int64  `json:"expected_revision"`
+	Reason           string `json:"reason"`
+}
+
 type CorrectionReviewCommand struct {
 	ExpectedVersion time.Time     `json:"expected_version"`
 	Kind            string        `json:"kind"`
@@ -422,6 +429,105 @@ type CourseUpdateCommand struct {
 	Kind            string                `json:"kind"`
 	Payload         CourseMutationPayload `json:"payload"`
 	ResourceID      string                `json:"resource_id"`
+}
+
+type CoverTaskDetail struct {
+	ActionableReason     string                     `json:"actionable_reason"`
+	ActionableReasonCode string                     `json:"actionable_reason_code"`
+	Attempt              int64                      `json:"attempt"`
+	CheckedAt            time.Time                  `json:"checked_at"`
+	CompletedAt          *time.Time                 `json:"completed_at,omitempty"`
+	CoverBytes           *int64                     `json:"cover_bytes,omitempty"`
+	CoverHeight          *int64                     `json:"cover_height,omitempty"`
+	CoverSha256          *string                    `json:"cover_sha256,omitempty"`
+	CoverWidth           *int64                     `json:"cover_width,omitempty"`
+	CreatedAt            time.Time                  `json:"created_at"`
+	DeliveryGeneration   int64                      `json:"delivery_generation"`
+	LastReceipt          CoverTaskReceipt           `json:"last_receipt"`
+	LastRetry            *CoverTaskLastRetry        `json:"last_retry,omitempty"`
+	LeaseState           string                     `json:"lease_state"`
+	LeaseUntil           *time.Time                 `json:"lease_until,omitempty"`
+	LeasedNodeRef        *string                    `json:"leased_node_ref,omitempty"`
+	MaterialID           string                     `json:"material_id"`
+	MaterialRef          string                     `json:"material_ref"`
+	OperationalStatus    CoverTaskOperationalStatus `json:"operational_status"`
+	OutcomeReason        *string                    `json:"outcome_reason,omitempty"`
+	RecentEvents         []CoverTaskReceipt         `json:"recent_events,omitempty"`
+	ReleaseID            string                     `json:"release_id"`
+	RenderVersion        string                     `json:"render_version"`
+	RetryCount           int64                      `json:"retry_count"`
+	RetryEligibility     CoverTaskRetryEligibility  `json:"retry_eligibility"`
+	RouteGeneration      int64                      `json:"route_generation"`
+	SourceAt             time.Time                  `json:"source_at"`
+	SourceSha256         string                     `json:"source_sha256"`
+	Status               string                     `json:"status"`
+	TaskID               string                     `json:"task_id"`
+	TaskRef              string                     `json:"task_ref"`
+	UpdatedAt            time.Time                  `json:"updated_at"`
+	Version              int64                      `json:"version"`
+	WaitDurationSeconds  int64                      `json:"wait_duration_seconds"`
+}
+
+type CoverTaskLastRetry struct {
+	ActorUserID string    `json:"actor_user_id"`
+	Reason      string    `json:"reason"`
+	RequestedAt time.Time `json:"requested_at"`
+}
+
+type CoverTaskListSnapshot struct {
+	CheckedAt time.Time `json:"checked_at"`
+	Counts    struct {
+		Completed      int64 `json:"completed"`
+		LeaseExpired   int64 `json:"lease_expired"`
+		OutcomeUnknown int64 `json:"outcome_unknown"`
+		Quarantined    int64 `json:"quarantined"`
+		Running        int64 `json:"running"`
+		Skipped        int64 `json:"skipped"`
+		Total          int64 `json:"total"`
+		Undispatched   int64 `json:"undispatched"`
+	} `json:"counts"`
+	SourceAt *time.Time        `json:"source_at,omitempty"`
+	Tasks    []CoverTaskDetail `json:"tasks"`
+}
+
+type CoverTaskOperationalStatus string
+
+type CoverTaskReceipt struct {
+	ActorRef   *string   `json:"actor_ref,omitempty"`
+	Attempt    int64     `json:"attempt"`
+	EventType  string    `json:"event_type"`
+	ReasonCode string    `json:"reason_code"`
+	RecordedAt time.Time `json:"recorded_at"`
+	Summary    string    `json:"summary"`
+}
+
+type CoverTaskRetryEligibility struct {
+	Allowed           bool   `json:"allowed"`
+	CurrentInputValid bool   `json:"current_input_valid"`
+	HasActiveLease    bool   `json:"has_active_lease"`
+	Reason            string `json:"reason"`
+	ReasonCode        string `json:"reason_code"`
+	SafeToRecompute   bool   `json:"safe_to_recompute"`
+	VersionCompatible bool   `json:"version_compatible"`
+}
+
+type CoverTaskRetryReceipt struct {
+	ActorUserID        string    `json:"actor_user_id"`
+	Attempt            int64     `json:"attempt"`
+	DeliveryGeneration int64     `json:"delivery_generation"`
+	IDempotencyKey     string    `json:"idempotency_key"`
+	IDempotentReplay   bool      `json:"idempotent_replay"`
+	Operation          string    `json:"operation"`
+	OperationalStatus  string    `json:"operational_status"`
+	PreviousVersion    int64     `json:"previous_version"`
+	Reason             string    `json:"reason"`
+	RecordedAt         time.Time `json:"recorded_at"`
+	RetryCount         int64     `json:"retry_count"`
+	Status             string    `json:"status"`
+	TaskID             string    `json:"task_id"`
+	TaskRef            string    `json:"task_ref"`
+	TaskStatus         string    `json:"task_status"`
+	Version            int64     `json:"version"`
 }
 
 type CreateConsoleLibraryContributionSeasonRequest struct {
@@ -723,6 +829,92 @@ type MaterialUpdatePayload struct {
 	Type           *string `json:"type,omitempty"`
 }
 
+type MaterialsReleaseDeliveryEvidence struct {
+	AcceptedAt                   *time.Time                        `json:"accepted_at,omitempty"`
+	CorrelationKind              string                            `json:"correlation_kind"`
+	DeliveryID                   string                            `json:"delivery_id"`
+	Guidance                     string                            `json:"guidance"`
+	ReceiptSha256                *string                           `json:"receipt_sha256,omitempty"`
+	RecommendedAction            MaterialsReleaseRecommendedAction `json:"recommended_action"`
+	Ref                          string                            `json:"ref"`
+	ReleaseCommitSha256          *string                           `json:"release_commit_sha256,omitempty"`
+	ReleaseID                    *string                           `json:"release_id,omitempty"`
+	Repository                   string                            `json:"repository"`
+	RunbookRef                   string                            `json:"runbook_ref"`
+	SourceSha                    string                            `json:"source_sha"`
+	Stages                       MaterialsReleaseStages            `json:"stages"`
+	State                        MaterialsReleaseEvidenceState     `json:"state"`
+	UpdatedAt                    *time.Time                        `json:"updated_at,omitempty"`
+	WebhookSucceededNotPublished bool                              `json:"webhook_succeeded_not_published"`
+}
+
+type MaterialsReleaseEvidenceDetail struct {
+	CheckedAt        time.Time                        `json:"checked_at"`
+	Delivery         MaterialsReleaseDeliveryEvidence `json:"delivery"`
+	NonBlocking      bool                             `json:"non_blocking"`
+	ProjectedAt      *time.Time                       `json:"projected_at,omitempty"`
+	ProjectionNote   string                           `json:"projection_note"`
+	ProjectionStatus MaterialsReleaseProjectionStatus `json:"projection_status"`
+	ReadOnly         bool                             `json:"read_only"`
+	SourceAt         *time.Time                       `json:"source_at,omitempty"`
+	Versions         MaterialsReleaseEvidenceVersions `json:"versions"`
+}
+
+type MaterialsReleaseEvidenceSnapshot struct {
+	CheckedAt        time.Time                          `json:"checked_at"`
+	Deliveries       []MaterialsReleaseDeliveryEvidence `json:"deliveries"`
+	NonBlocking      bool                               `json:"non_blocking"`
+	ProjectedAt      *time.Time                         `json:"projected_at,omitempty"`
+	ProjectionNote   string                             `json:"projection_note"`
+	ProjectionStatus MaterialsReleaseProjectionStatus   `json:"projection_status"`
+	ReadOnly         bool                               `json:"read_only"`
+	SourceAt         *time.Time                         `json:"source_at,omitempty"`
+	Versions         MaterialsReleaseEvidenceVersions   `json:"versions"`
+}
+
+type MaterialsReleaseEvidenceState string
+
+type MaterialsReleaseEvidenceVersions struct {
+	ActiveMaterialsReceiptSha256 *string `json:"active_materials_receipt_sha256,omitempty"`
+	ActiveMaterialsReleaseID     string  `json:"active_materials_release_id"`
+	AppVersion                   string  `json:"app_version"`
+	MaterialsToolVersion         string  `json:"materials_tool_version"`
+}
+
+type MaterialsReleaseProjectionStatus string
+
+type MaterialsReleaseRecommendedAction string
+
+type MaterialsReleaseStageEvidence struct {
+	ActiveReleaseID               *string                     `json:"active_release_id,omitempty"`
+	AssetCount                    *int64                      `json:"asset_count,omitempty"`
+	AttemptLocator                *string                     `json:"attempt_locator,omitempty"`
+	CompleteCommit                *bool                       `json:"complete_commit,omitempty"`
+	DownloadStartsSinceActivation *int64                      `json:"download_starts_since_activation,omitempty"`
+	JournalPhase                  *string                     `json:"journal_phase,omitempty"`
+	MaintenanceActive             *bool                       `json:"maintenance_active,omitempty"`
+	ObservedAt                    *time.Time                  `json:"observed_at,omitempty"`
+	ReceiptSha256                 *string                     `json:"receipt_sha256,omitempty"`
+	ReleaseCommitSha256           *string                     `json:"release_commit_sha256,omitempty"`
+	ReleaseID                     *string                     `json:"release_id,omitempty"`
+	ReviewedAssets                *int64                      `json:"reviewed_assets,omitempty"`
+	SingleObjectReceiptCount      *int64                      `json:"single_object_receipt_count,omitempty"`
+	Status                        MaterialsReleaseStageStatus `json:"status"`
+	Summary                       string                      `json:"summary"`
+	VerifiedReleaseID             *string                     `json:"verified_release_id,omitempty"`
+}
+
+type MaterialsReleaseStageStatus string
+
+type MaterialsReleaseStages struct {
+	Accepted         MaterialsReleaseStageEvidence `json:"accepted"`
+	Activation       MaterialsReleaseStageEvidence `json:"activation"`
+	DownloadReadback MaterialsReleaseStageEvidence `json:"download_readback"`
+	OssCommit        MaterialsReleaseStageEvidence `json:"oss_commit"`
+	Prepared         MaterialsReleaseStageEvidence `json:"prepared"`
+	Sealed           MaterialsReleaseStageEvidence `json:"sealed"`
+}
+
 type NoticeAudience struct {
 	Kind  *string `json:"kind,omitempty"`
 	Value *string `json:"value,omitempty"`
@@ -752,24 +944,37 @@ type NoticeSource struct {
 }
 
 type NoticeVersion struct {
-	Body               string       `json:"body"`
-	ContentHash        string       `json:"content_hash"`
-	CreatedAt          time.Time    `json:"created_at"`
-	DistributionCount  int64        `json:"distribution_count"`
-	DistributionStatus *string      `json:"distribution_status,omitempty"`
-	ID                 string       `json:"id"`
-	Revision           int64        `json:"revision"`
-	Source             NoticeSource `json:"source"`
-	SourcePublishedAt  *time.Time   `json:"source_published_at,omitempty"`
-	SourceUrl          string       `json:"source_url"`
-	State              string       `json:"state"`
-	Title              string       `json:"title"`
-	Version            int64        `json:"version"`
+	Body                     string       `json:"body"`
+	ContentHash              string       `json:"content_hash"`
+	CreatedAt                time.Time    `json:"created_at"`
+	DistributionAttemptCount *int64       `json:"distribution_attempt_count,omitempty"`
+	DistributionCount        int64        `json:"distribution_count"`
+	DistributionStatus       *string      `json:"distribution_status,omitempty"`
+	ID                       string       `json:"id"`
+	Revision                 int64        `json:"revision"`
+	Source                   NoticeSource `json:"source"`
+	SourcePublishedAt        *time.Time   `json:"source_published_at,omitempty"`
+	SourceUrl                string       `json:"source_url"`
+	State                    string       `json:"state"`
+	Title                    string       `json:"title"`
+	Version                  int64        `json:"version"`
 }
 
 type PlatformAccessGrantInput struct {
 	RoleCode string        `json:"role_code"`
 	Scope    PlatformScope `json:"scope"`
+}
+
+type PlatformNode struct {
+	DesiredState    string                  `json:"desired_state"`
+	ID              string                  `json:"id"`
+	LastHeartbeatAt *time.Time              `json:"last_heartbeat_at,omitempty"`
+	Name            string                  `json:"name"`
+	Processes       []PlatformWorkerProcess `json:"processes"`
+	Source          string                  `json:"source"`
+	SourceAt        *time.Time              `json:"source_at,omitempty"`
+	Status          string                  `json:"status"`
+	Version         string                  `json:"version"`
 }
 
 type PlatformOperationResult struct {
@@ -881,6 +1086,7 @@ type PlatformOperationsSnapshot struct {
 	GeneratedAt   time.Time                      `json:"generated_at"`
 	InboxItems    []PlatformOperationsInboxItem  `json:"inbox_items"`
 	Mail          PlatformOperationsMailStatus   `json:"mail"`
+	Nodes         []PlatformNode                 `json:"nodes,omitempty"`
 	Pagination    PlatformOperationsPagination   `json:"pagination"`
 	Sessions      []PlatformOperationsSession    `json:"sessions"`
 }
@@ -890,6 +1096,28 @@ type PlatformScope struct {
 	ProductCode  *string `json:"product_code,omitempty"`
 	ResourceID   *string `json:"resource_id,omitempty"`
 	ResourceType *string `json:"resource_type,omitempty"`
+}
+
+type PlatformWorkerProcess struct {
+	ActiveLeases          *int64     `json:"active_leases,omitempty"`
+	Capability            string     `json:"capability"`
+	DesiredState          string     `json:"desired_state"`
+	DesiredStateReason    *string    `json:"desired_state_reason,omitempty"`
+	DesiredStateUpdatedAt *time.Time `json:"desired_state_updated_at,omitempty"`
+	ID                    string     `json:"id"`
+	LastHeartbeatAt       *time.Time `json:"last_heartbeat_at,omitempty"`
+	Name                  string     `json:"name"`
+	Revision              *int64     `json:"revision,omitempty"`
+	SlotsTotal            int64      `json:"slots_total"`
+	SlotsUsed             int64      `json:"slots_used"`
+	SourceAt              *time.Time `json:"source_at,omitempty"`
+	Status                string     `json:"status"`
+	Version               string     `json:"version"`
+}
+
+type RetryCoverTaskRequest struct {
+	ExpectedVersion int64  `json:"expected_version"`
+	Reason          string `json:"reason"`
 }
 
 type ReviewPayload struct {

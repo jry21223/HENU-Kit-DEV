@@ -43,21 +43,27 @@ type PracticeHTTPConfig struct {
 	CatalogKeys               map[string]string
 	// Portal command credentials are a deliberately separate, write-capable
 	// service identity. They must never share the read-only catalog key ring.
-	PortalCommandClientID   string
-	PortalCommandKeys       map[string]string
-	PortalCommandsEnabled   bool
-	PlatformCoreURL         string
-	PlatformClientID        string
-	PlatformClientSecret    string
-	PlatformKeyID           string
-	PublicURL               string
-	SessionEncryptionKey    []byte
-	InboxExchangeToken      string
-	WorkerContext           context.Context
-	AllowTestWorkshopClaims bool
-	WritesDisabled          bool
-	ReleaseSHA              string
-	CutoverEvidenceSecret   []byte
+	PortalCommandClientID    string
+	PortalCommandKeys        map[string]string
+	PortalCommandsEnabled    bool
+	PlatformCoreURL          string
+	PlatformClientID         string
+	PlatformClientSecret     string
+	PlatformKeyID            string
+	PublicURL                string
+	SessionEncryptionKey     []byte
+	InboxExchangeToken       string
+	WorkerContext            context.Context
+	AllowTestWorkshopClaims  bool
+	WritesDisabled           bool
+	ReleaseSHA               string
+	CutoverEvidenceSecret    []byte
+	NodePrecheckEnabled      bool
+	NodePrecheckClientID     string
+	NodePrecheckKeys         map[string]string
+	NodePrecheckAllowedBanks []string
+	NodePrecheckEligibility  NodeEligibilityChecker
+	NodePrecheckCoordinator  *NodePrecheckCoordinator
 }
 
 type practiceHTTP struct {
@@ -86,6 +92,10 @@ type practiceHTTP struct {
 	writesDisabled            bool
 	releaseSHA                string
 	cutoverEvidenceSecret     []byte
+	nodePrecheckClientID      string
+	nodePrecheckKeys          map[string]string
+	nodePrecheck              *NodePrecheckCoordinator
+	nodePrecheckNonceRecorder func(ctx context.Context, client, keyID, nonce string) (bool, error)
 }
 
 type practiceActor struct {
@@ -200,6 +210,9 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	if err := validateConsoleManagementConfig(config); err != nil {
 		return nil, err
 	}
+	if err := validateNodePrecheckConfig(config); err != nil {
+		return nil, err
+	}
 	platformValues := []bool{config.PlatformCoreURL != "", config.PlatformClientID != "", config.PlatformClientSecret != "", config.PlatformKeyID != "", config.PublicURL != "", len(config.SessionEncryptionKey) != 0}
 	platformCount := 0
 	for _, configured := range platformValues {
@@ -258,7 +271,20 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	if releaseSHA == "" {
 		releaseSHA = "development"
 	}
-	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret}
+	nodeCoordinator := config.NodePrecheckCoordinator
+	if nodeCoordinator == nil {
+		var coordErr error
+		nodeCoordinator, coordErr = NewNodePrecheckCoordinator(NodePrecheckConfig{
+			Enabled:                  config.NodePrecheckEnabled,
+			AllowedSyntheticBankKeys: config.NodePrecheckAllowedBanks,
+			Eligibility:              config.NodePrecheckEligibility,
+			Now:                      now,
+		})
+		if coordErr != nil {
+			return nil, coordErr
+		}
+	}
+	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret, nodePrecheckClientID: config.NodePrecheckClientID, nodePrecheckKeys: config.NodePrecheckKeys, nodePrecheck: nodeCoordinator}
 	if platformCount == len(platformValues) {
 		platform, err := newPlatformClient(config.PlatformCoreURL, config.PlatformClientID, config.PlatformClientSecret, config.PlatformKeyID, client)
 		if err != nil {
@@ -280,7 +306,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		}
 	}
 	router := chi.NewRouter()
-	router.Get("/healthz", service.health)
+	router.Get("/healthz", service.readiness)
 	router.Get("/readyz", service.readiness)
 	if len(service.cutoverEvidenceSecret) != 0 {
 		router.With(service.authenticateCutoverEvidence).Get("/api/v1/cutover-evidence", service.cutoverEvidence)
@@ -308,6 +334,9 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	// entry. Removing this frozen API is a separate breaking-contract release.
 	if config.ConsoleManagementEnabled {
 		service.registerConsoleManagement(router)
+	}
+	if config.NodePrecheckEnabled {
+		service.registerNodePrecheck(router)
 	}
 	router.Get("/api/v1/workshop/banks", service.listWorkshopBanks)
 	router.Get("/api/v1/workshop/catalog", service.listWorkshopCatalog)
@@ -800,13 +829,16 @@ func (service *practiceHTTP) createFavoritesSessionForActor(writer http.Response
 	writeRawJSON(writer, http.StatusCreated, encoded)
 }
 
-func (service *practiceHTTP) health(writer http.ResponseWriter, _ *http.Request) {
-	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: map[string]string{"status": "ok"}})
+// PracticeUnavailable exposes no details about the failed database check.
+func PracticeUnavailable(writer http.ResponseWriter, _ *http.Request) {
+	writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "Practice is temporarily unavailable. Please try again later.")
 }
 
 func (service *practiceHTTP) readiness(writer http.ResponseWriter, request *http.Request) {
-	if err := service.database.Ping(request.Context()); err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft database is not ready")
+	ctx, cancel := context.WithTimeout(request.Context(), 2*time.Second)
+	defer cancel()
+	if err := CheckPracticeReadiness(ctx, service.database); err != nil {
+		PracticeUnavailable(writer, request)
 		return
 	}
 	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: map[string]string{"status": "ok"}})
@@ -1019,7 +1051,7 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 		writeError(writer, http.StatusBadRequest, "invalid_request", "question IDs and answer are required")
 		return
 	}
-	requestHash := hashCanonical(append([]byte(sessionID.String()+":"), raw...))
+	requestHash := answerSubmissionRequestHash(sessionID, raw)
 	tx, err := service.database.BeginTx(request.Context(), pgx.TxOptions{})
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
@@ -1027,6 +1059,10 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 	}
 	defer func() { _ = tx.Rollback(request.Context()) }()
 	queries := store.New(tx)
+	if err = lockIdempotency(request.Context(), queries, actor.key, "submit_practice_answer", idempotencyKey); err != nil {
+		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
+		return
+	}
 	if err = queries.LockSubmission(request.Context(), sessionID.String()); err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
 		return
@@ -1623,12 +1659,28 @@ func jsonFieldPresent(raw []byte, field string) bool {
 	return present
 }
 
-func hashCanonical(raw []byte) string {
+func canonicalJSONBytes(raw []byte) []byte {
 	var value any
 	if json.Unmarshal(raw, &value) == nil {
-		raw, _ = json.Marshal(value)
+		if encoded, err := json.Marshal(value); err == nil {
+			return encoded
+		}
 	}
-	sum := sha256.Sum256(raw)
+	return raw
+}
+
+func hashCanonical(raw []byte) string {
+	sum := sha256.Sum256(canonicalJSONBytes(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func answerSubmissionRequestHash(sessionID uuid.UUID, raw []byte) string {
+	canonical := canonicalJSONBytes(raw)
+	prefix := sessionID.String() + ":"
+	payload := make([]byte, 0, len(prefix)+len(canonical))
+	payload = append(payload, prefix...)
+	payload = append(payload, canonical...)
+	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
 }
 

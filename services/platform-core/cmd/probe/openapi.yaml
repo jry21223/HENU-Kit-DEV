@@ -1,0 +1,45 @@
+openapi: 3.1.0
+info:
+  title: Platform Core isolated synthetic probe
+  version: 1.0.0
+  description: Local command and JetStream payloads only. No network API.
+paths: {}
+x-command:
+  register: "Positive int32 object and input version. Processing version 1. Returns Status."
+  status: "Same business key as register. Returns Status."
+  publish: "One pending task. Returns the PubAck stream sequence."
+  publish-event: "One pending event. Returns the PubAck stream sequence."
+  work: "Shared pull consumer. Returns the committed receipt UUID."
+  alpha: "First independent event subscription. Returns the task UUID."
+  beta: "Second independent event subscription. Returns the task UUID."
+components:
+  schemas:
+    Envelope:
+      type: object
+      additionalProperties: false
+      required: [message_id, task_id, type, object_ref, input_version, processing_version, schema_version, correlation_id, created_at, route_generation]
+      properties:
+        message_id: {type: string, format: uuid}
+        task_id: {type: string, format: uuid}
+        type: {type: string, enum: [probe.task, probe.completed]}
+        object_ref: {type: integer, minimum: 1, format: int32}
+        input_version: {type: integer, minimum: 1, format: int32}
+        processing_version: {type: integer, const: 1}
+        schema_version: {type: integer, const: 1}
+        correlation_id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        route_generation: {type: integer, const: 1}
+    Status:
+      type: object
+      additionalProperties: false
+      required: [task_id, message_id, task_sequence, receipt_id, event_sequence, subscribers]
+      properties:
+        task_id: {type: string, format: uuid}
+        message_id: {type: string, format: uuid}
+        task_sequence: {type: integer, minimum: 0, description: Zero until PubAck is recorded.}
+        receipt_id: {type: string, description: Empty until the result is committed.}
+        event_sequence: {type: integer, minimum: 0}
+        subscribers:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [alpha, beta]}

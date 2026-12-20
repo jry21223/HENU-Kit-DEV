@@ -136,7 +136,7 @@ func (s *lifecycleStore) summary(ctx context.Context) (map[string]int64, error) 
 }
 
 func (s *lifecycleStore) snapshot(ctx context.Context) ([]map[string]any, error) {
-	rows, err := s.database.Query(ctx, `SELECT v.id,s.id,s.code,s.name,v.version,v.title,v.body,v.source_url,v.content_hash,l.state,l.revision,v.source_published_at,v.created_at,(SELECT count(*) FROM notice_distributions d WHERE d.notice_version_id=v.id),COALESCE((SELECT status FROM notice_distributions d WHERE d.notice_version_id=v.id ORDER BY created_at DESC LIMIT 1),'') FROM notice_versions v JOIN notice_sources s ON s.id=v.source_id JOIN notice_lifecycles l ON l.notice_version_id=v.id ORDER BY v.created_at DESC LIMIT 50`)
+	rows, err := s.database.Query(ctx, `SELECT v.id,s.id,s.code,s.name,v.version,v.title,v.body,v.source_url,v.content_hash,l.state,l.revision,v.source_published_at,v.created_at,(SELECT count(*) FROM notice_distributions d WHERE d.notice_version_id=v.id),COALESCE((SELECT status FROM notice_distributions d WHERE d.notice_version_id=v.id ORDER BY created_at DESC LIMIT 1),''),COALESCE((SELECT attempt_count FROM notice_distributions d WHERE d.notice_version_id=v.id ORDER BY created_at DESC LIMIT 1),0) FROM notice_versions v JOIN notice_sources s ON s.id=v.source_id JOIN notice_lifecycles l ON l.notice_version_id=v.id ORDER BY v.created_at DESC LIMIT 50`)
 	if err != nil {
 		return nil, err
 	}
@@ -146,10 +146,10 @@ func (s *lifecycleStore) snapshot(ctx context.Context) ([]map[string]any, error)
 		var versionID, sourceID uuid.UUID
 		var code, name, title, body, sourceURL, contentHash, state, distributionStatus string
 		var version int
-		var revision, distributionCount int64
+		var revision, distributionCount, distributionAttempts int64
 		var publishedAt *time.Time
 		var createdAt time.Time
-		if err := rows.Scan(&versionID, &sourceID, &code, &name, &version, &title, &body, &sourceURL, &contentHash, &state, &revision, &publishedAt, &createdAt, &distributionCount, &distributionStatus); err != nil {
+		if err := rows.Scan(&versionID, &sourceID, &code, &name, &version, &title, &body, &sourceURL, &contentHash, &state, &revision, &publishedAt, &createdAt, &distributionCount, &distributionStatus, &distributionAttempts); err != nil {
 			return nil, err
 		}
 		item := map[string]any{"id": versionID.String(), "source": map[string]any{"id": sourceID.String(), "code": code, "name": name}, "version": version, "title": title, "body": body, "source_url": sourceURL, "content_hash": contentHash, "state": state, "revision": revision, "created_at": createdAt, "distribution_count": distributionCount}
@@ -158,6 +158,7 @@ func (s *lifecycleStore) snapshot(ctx context.Context) ([]map[string]any, error)
 		}
 		if distributionStatus != "" {
 			item["distribution_status"] = distributionStatus
+			item["distribution_attempt_count"] = distributionAttempts
 		}
 		items = append(items, item)
 	}

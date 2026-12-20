@@ -541,7 +541,7 @@ func TestRequireEmptyTargetRejectsFactsInAnyQuizCraftTable(t *testing.T) {
 }
 
 func TestCutoverWriteGateKeepsReadsOpenAndRejectsMutations(t *testing.T) {
-	pool := practicePool(t)
+	pool := isolatedQuizcraftV2Database(t)
 	report := importPracticeBank(t, pool, "cutover-gate-"+uuid.NewString())
 	handler, err := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{
 		Database:        pool,

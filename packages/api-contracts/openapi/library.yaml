@@ -758,6 +758,194 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-evidence:
+    get:
+      tags: [Library]
+      operationId: listConsoleLibraryReleaseEvidence
+      summary: Read sanitized, read-only materials publication evidence projected from isolated runner receipts
+      description: >-
+        Requires library.read in Library product Scope. Reads only the isolated
+        non-root runner projection reconciled with Library activation and
+        download-start facts. Never accesses root files, triggers publication,
+        or exposes generic retry actions. Projection failure degrades honestly
+        without blocking materials publication or catalog reads.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: Read-only materials publication evidence snapshot
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/MaterialsReleaseEvidenceSnapshot" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-evidence/{delivery_id}:
+    get:
+      tags: [Library]
+      operationId: getConsoleLibraryReleaseEvidence
+      summary: Look up one materials publication delivery by delivery identity
+      description: >-
+        Requires library.read in Library product Scope. Strictly read-only;
+        unknown commits point only to runbook verification instructions.
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,127}$' }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: Read-only materials publication evidence for one delivery
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/MaterialsReleaseEvidenceDetail" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/cover-tasks:
+    get:
+      tags: [Library]
+      operationId: listConsoleLibraryCoverTasks
+      summary: List sanitized cover tasks with operational status, wait duration, last receipt, and retry eligibility
+      description: >-
+        Requires library.read in Library product Scope. Distinguishes undispatched,
+        running, lease_expired, quarantined, outcome_unknown, completed, and skipped
+        tasks without exposing source files, object keys, lease tokens, or signed URLs.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/CoverTaskOperationalStatus" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: Sanitized cover task operational list
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/CoverTaskListSnapshot" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/cover-tasks/{task_id}:
+    get:
+      tags: [Library]
+      operationId: getConsoleLibraryCoverTask
+      summary: Read sanitized operational detail, last receipt, recent events, and retry eligibility of one cover task
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: Sanitized cover task detail without presigned URLs, object keys, or tokens
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/CoverTaskDetail" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/cover-tasks/{task_id}/retry:
+    post:
+      tags: [Library]
+      operationId: retryConsoleLibraryCoverTask
+      summary: Issue an idempotent, permission-checked retry for one eligible cover task
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryConsoleManagePermission"
+        - $ref: "#/components/parameters/ProductScope"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetryCoverTaskRequest" }
+      responses:
+        "200":
+          description: Controlled retry accepted or replayed idempotently
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/CoverTaskRetryReceipt" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/cover-tasks/operations/retry:
+    get:
+      tags: [Library]
+      operationId: getConsoleLibraryCoverTaskRetryOperation
+      summary: Look up the original recorded receipt of a cover task retry command by Idempotency-Key
+      parameters:
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryConsoleManagePermission"
+        - $ref: "#/components/parameters/ProductScope"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Original recorded retry receipt for the authenticated operator
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/CoverTaskRetryReceipt" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/internal/submissions/{id}/ingest-payload:
     post:
       tags: [Library Internal Ingest]
@@ -1675,6 +1863,239 @@ components:
         operation: { $ref: "#/components/schemas/LibraryCommandKind" }
         resource_id: { type: string, format: uuid }
         state: { type: string, enum: [succeeded, unknown] }
+    MaterialsReleaseProjectionStatus:
+      type: string
+      enum: [ok, missing, unreadable, stale]
+    MaterialsReleaseEvidenceState:
+      type: string
+      enum:
+        - waiting
+        - missing_receipt
+        - single_object_only
+        - in_maintenance
+        - unknown_commit
+        - recovering
+        - verified
+        - superseded
+        - failed_before_maintenance
+    MaterialsReleaseRecommendedAction:
+      type: string
+      enum: [wait, inspect, recover_by_runbook, none]
+    MaterialsReleaseStageStatus:
+      type: string
+      enum: [confirmed, pending, missing, partial, maintenance, unknown, recovering, failed, superseded]
+    MaterialsReleaseEvidenceVersions:
+      type: object
+      additionalProperties: false
+      required: [app_version, materials_tool_version, active_materials_release_id]
+      properties:
+        app_version: { type: string, minLength: 1, maxLength: 120 }
+        materials_tool_version: { type: string, minLength: 1, maxLength: 120 }
+        active_materials_release_id: { type: string, maxLength: 120 }
+        active_materials_receipt_sha256: { type: string, maxLength: 64 }
+    MaterialsReleaseStageEvidence:
+      type: object
+      additionalProperties: false
+      required: [status, summary]
+      properties:
+        status: { $ref: "#/components/schemas/MaterialsReleaseStageStatus" }
+        observed_at: { type: string, format: date-time }
+        summary: { type: string, maxLength: 400 }
+        attempt_locator: { type: string, maxLength: 64 }
+        release_id: { type: string, maxLength: 120 }
+        receipt_sha256: { type: string, maxLength: 64 }
+        reviewed_assets: { type: integer, minimum: 0 }
+        single_object_receipt_count: { type: integer, minimum: 0 }
+        complete_commit: { type: boolean }
+        asset_count: { type: integer, minimum: 0 }
+        release_commit_sha256: { type: string, maxLength: 64 }
+        maintenance_active: { type: boolean }
+        journal_phase: { type: string, maxLength: 64 }
+        active_release_id: { type: string, maxLength: 120 }
+        verified_release_id: { type: string, maxLength: 120 }
+        download_starts_since_activation: { type: integer, minimum: 0 }
+    MaterialsReleaseStages:
+      type: object
+      additionalProperties: false
+      required: [accepted, prepared, sealed, oss_commit, activation, download_readback]
+      properties:
+        accepted: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        prepared: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        sealed: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        oss_commit: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        activation: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+        download_readback: { $ref: "#/components/schemas/MaterialsReleaseStageEvidence" }
+    MaterialsReleaseDeliveryEvidence:
+      type: object
+      additionalProperties: false
+      required: [delivery_id, correlation_kind, repository, ref, source_sha, state, recommended_action, guidance, runbook_ref, webhook_succeeded_not_published, stages]
+      properties:
+        delivery_id: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9-]{0,127}$' }
+        correlation_kind: { type: string, enum: [webhook_delivery, admin_request] }
+        repository: { type: string, maxLength: 200 }
+        ref: { type: string, maxLength: 200 }
+        source_sha: { type: string, maxLength: 64 }
+        release_id: { type: string, maxLength: 120 }
+        receipt_sha256: { type: string, maxLength: 64 }
+        release_commit_sha256: { type: string, maxLength: 64 }
+        state: { $ref: "#/components/schemas/MaterialsReleaseEvidenceState" }
+        recommended_action: { $ref: "#/components/schemas/MaterialsReleaseRecommendedAction" }
+        guidance: { type: string, maxLength: 600 }
+        runbook_ref: { type: string, maxLength: 200 }
+        webhook_succeeded_not_published: { type: boolean }
+        accepted_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        stages: { $ref: "#/components/schemas/MaterialsReleaseStages" }
+    MaterialsReleaseEvidenceSnapshot:
+      type: object
+      additionalProperties: false
+      required: [read_only, non_blocking, projection_status, projection_note, checked_at, versions, deliveries]
+      properties:
+        read_only: { type: boolean, const: true }
+        non_blocking: { type: boolean, const: true }
+        projection_status: { $ref: "#/components/schemas/MaterialsReleaseProjectionStatus" }
+        projection_note: { type: string, maxLength: 400 }
+        projected_at: { type: string, format: date-time }
+        source_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        versions: { $ref: "#/components/schemas/MaterialsReleaseEvidenceVersions" }
+        deliveries: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/MaterialsReleaseDeliveryEvidence" } }
+    MaterialsReleaseEvidenceDetail:
+      type: object
+      additionalProperties: false
+      required: [read_only, non_blocking, projection_status, projection_note, checked_at, versions, delivery]
+      properties:
+        read_only: { type: boolean, const: true }
+        non_blocking: { type: boolean, const: true }
+        projection_status: { $ref: "#/components/schemas/MaterialsReleaseProjectionStatus" }
+        projection_note: { type: string, maxLength: 400 }
+        projected_at: { type: string, format: date-time }
+        source_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        versions: { $ref: "#/components/schemas/MaterialsReleaseEvidenceVersions" }
+        delivery: { $ref: "#/components/schemas/MaterialsReleaseDeliveryEvidence" }
+    CoverTaskOperationalStatus:
+      type: string
+      enum: [undispatched, running, lease_expired, quarantined, outcome_unknown, completed, skipped]
+    CoverTaskReceipt:
+      type: object
+      additionalProperties: false
+      required: [event_type, attempt, reason_code, summary, recorded_at]
+      properties:
+        event_type: { type: string, maxLength: 64 }
+        attempt: { type: integer, minimum: 0 }
+        reason_code: { type: string, maxLength: 128 }
+        summary: { type: string, maxLength: 400 }
+        actor_ref: { type: string, maxLength: 128 }
+        recorded_at: { type: string, format: date-time }
+    CoverTaskRetryEligibility:
+      type: object
+      additionalProperties: false
+      required: [allowed, reason_code, reason, current_input_valid, has_active_lease, version_compatible, safe_to_recompute]
+      properties:
+        allowed: { type: boolean }
+        reason_code: { type: string, maxLength: 128 }
+        reason: { type: string, maxLength: 400 }
+        current_input_valid: { type: boolean }
+        has_active_lease: { type: boolean }
+        version_compatible: { type: boolean }
+        safe_to_recompute: { type: boolean }
+    CoverTaskLastRetry:
+      type: object
+      additionalProperties: false
+      required: [actor_user_id, reason, requested_at]
+      properties:
+        actor_user_id: { type: string, format: uuid }
+        reason: { type: string, maxLength: 500 }
+        requested_at: { type: string, format: date-time }
+    CoverTaskDetail:
+      type: object
+      additionalProperties: false
+      required: [task_id, task_ref, material_id, material_ref, release_id, source_sha256, render_version, route_generation, version, delivery_generation, retry_count, status, operational_status, lease_state, attempt, source_at, checked_at, wait_duration_seconds, actionable_reason_code, actionable_reason, last_receipt, retry_eligibility, created_at, updated_at]
+      properties:
+        task_id: { type: string, format: uuid }
+        task_ref: { type: string, maxLength: 64 }
+        material_id: { type: string, format: uuid }
+        material_ref: { type: string, maxLength: 255 }
+        release_id: { type: string, maxLength: 120 }
+        source_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        render_version: { type: string, maxLength: 32 }
+        route_generation: { type: integer, minimum: 1 }
+        version: { type: integer, minimum: 1 }
+        delivery_generation: { type: integer, minimum: 1 }
+        retry_count: { type: integer, minimum: 0 }
+        status: { type: string, enum: [queued, leased, completed, skipped, quarantined, outcome_unknown] }
+        operational_status: { $ref: "#/components/schemas/CoverTaskOperationalStatus" }
+        lease_state: { type: string, enum: [none, active, expired] }
+        lease_until: { type: string, format: date-time }
+        leased_node_ref: { type: string, maxLength: 128 }
+        attempt: { type: integer, minimum: 0 }
+        source_at: { type: string, format: date-time }
+        checked_at: { type: string, format: date-time }
+        wait_duration_seconds: { type: integer, minimum: 0 }
+        outcome_reason: { type: string, maxLength: 128 }
+        actionable_reason_code: { type: string, maxLength: 128 }
+        actionable_reason: { type: string, maxLength: 400 }
+        last_receipt: { $ref: "#/components/schemas/CoverTaskReceipt" }
+        recent_events: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/CoverTaskReceipt" } }
+        retry_eligibility: { $ref: "#/components/schemas/CoverTaskRetryEligibility" }
+        last_retry: { $ref: "#/components/schemas/CoverTaskLastRetry" }
+        cover_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        cover_bytes: { type: integer, minimum: 1 }
+        cover_width: { type: integer, minimum: 1 }
+        cover_height: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+    CoverTaskListSnapshot:
+      type: object
+      additionalProperties: false
+      required: [checked_at, counts, tasks]
+      properties:
+        checked_at: { type: string, format: date-time }
+        source_at: { type: string, format: date-time }
+        counts:
+          type: object
+          additionalProperties: false
+          required: [total, undispatched, running, lease_expired, quarantined, outcome_unknown, completed, skipped]
+          properties:
+            total: { type: integer, minimum: 0 }
+            undispatched: { type: integer, minimum: 0 }
+            running: { type: integer, minimum: 0 }
+            lease_expired: { type: integer, minimum: 0 }
+            quarantined: { type: integer, minimum: 0 }
+            outcome_unknown: { type: integer, minimum: 0 }
+            completed: { type: integer, minimum: 0 }
+            skipped: { type: integer, minimum: 0 }
+        tasks: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/CoverTaskDetail" } }
+    RetryCoverTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_version, reason]
+      properties:
+        expected_version: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    CoverTaskRetryReceipt:
+      type: object
+      additionalProperties: false
+      required: [operation, status, idempotent_replay, idempotency_key, task_id, task_ref, actor_user_id, reason, previous_version, version, delivery_generation, retry_count, attempt, task_status, operational_status, recorded_at]
+      properties:
+        operation: { type: string, const: cover_task_retry }
+        status: { type: string, enum: [succeeded] }
+        idempotent_replay: { type: boolean }
+        idempotency_key: { type: string, minLength: 8, maxLength: 200 }
+        task_id: { type: string, format: uuid }
+        task_ref: { type: string, maxLength: 64 }
+        actor_user_id: { type: string, format: uuid }
+        reason: { type: string, maxLength: 500 }
+        previous_version: { type: integer, minimum: 1 }
+        version: { type: integer, minimum: 1 }
+        delivery_generation: { type: integer, minimum: 1 }
+        retry_count: { type: integer, minimum: 1 }
+        attempt: { type: integer, minimum: 0 }
+        task_status: { type: string, enum: [queued] }
+        operational_status: { type: string, enum: [undispatched] }
+        recorded_at: { type: string, format: date-time }
   responses:
     BadRequest: { description: Invalid or out-of-bound Library request, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     Unauthorized: { description: Invalid service or actor identity, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }

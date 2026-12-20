@@ -21,38 +21,61 @@ import (
 var requestIDPattern = regexp.MustCompile(`^req_[A-Za-z0-9_-]+$`)
 
 type Config struct {
-	Database                 *pgxpool.Pool
-	Redis                    redis.UniversalClient
-	ClientID                 string
-	Keys                     map[string]string
-	HTTPClient               *http.Client
-	DownloadClientID         string
-	DownloadKeys             map[string]string
-	DownloadStore            DownloadObjectStore
-	SubmissionStore          SubmissionObjectStore
-	WorkflowDispatcher       WorkflowDispatcher
-	SubmissionCallbackSecret string
-	LeaderboardSalt          string
-	ExposeCatalogAttribution bool
-	RateLimits               *SubmissionRateLimitConfig
-	Now                      func() time.Time
+	Database                  *pgxpool.Pool
+	Redis                     redis.UniversalClient
+	ClientID                  string
+	Keys                      map[string]string
+	HTTPClient                *http.Client
+	DownloadClientID          string
+	DownloadKeys              map[string]string
+	DownloadStore             DownloadObjectStore
+	SubmissionStore           SubmissionObjectStore
+	CoverStore                CoverObjectStore
+	CoverTaskStore            CoverTaskStore
+	NodeEligibility           NodeEligibilityChecker
+	CoverWorkerClientID       string
+	CoverWorkerKeys           map[string]string
+	CoverRouteGeneration      int
+	WorkflowDispatcher        WorkflowDispatcher
+	SubmissionCallbackSecret  string
+	LeaderboardSalt           string
+	ExposeCatalogAttribution  bool
+	RateLimits                *SubmissionRateLimitConfig
+	Now                       func() time.Time
+	ReleaseEvidenceProjection string
+	ReleaseEvidenceReader     ReleaseEvidenceReader
+	ReleaseEvidenceFacts      ReleaseEvidenceFactStore
+	ReleaseEvidenceStaleAfter time.Duration
+	AppVersion                string
+	MaterialsToolVersion      string
 }
 
 type service struct {
-	database                 *pgxpool.Pool
-	redis                    redis.UniversalClient
-	clientID                 string
-	keys                     map[string]string
-	now                      func() time.Time
-	downloadClientID         string
-	downloadKeys             map[string]string
-	downloadStore            DownloadObjectStore
-	submissionStore          SubmissionObjectStore
-	workflowDispatcher       WorkflowDispatcher
-	submissionCallbackSecret string
-	leaderboardSalt          string
-	exposeCatalogAttribution bool
-	rateLimits               SubmissionRateLimitConfig
+	database                  *pgxpool.Pool
+	redis                     redis.UniversalClient
+	clientID                  string
+	keys                      map[string]string
+	now                       func() time.Time
+	downloadClientID          string
+	downloadKeys              map[string]string
+	downloadStore             DownloadObjectStore
+	submissionStore           SubmissionObjectStore
+	coverStore                CoverObjectStore
+	coverTasks                CoverTaskStore
+	nodeEligibility           NodeEligibilityChecker
+	coverWorkerClientID       string
+	coverWorkerKeys           map[string]string
+	coverRouteGeneration      int
+	workflowDispatcher        WorkflowDispatcher
+	submissionCallbackSecret  string
+	leaderboardSalt           string
+	exposeCatalogAttribution  bool
+	rateLimits                SubmissionRateLimitConfig
+	releaseEvidenceReader     ReleaseEvidenceReader
+	releaseEvidenceFacts      ReleaseEvidenceFactStore
+	releaseEvidenceStaleAfter time.Duration
+	appVersion                string
+	materialsToolVersion      string
 }
 
 type actor struct{ userID, permission string }
@@ -76,6 +99,17 @@ func New(config Config) (http.Handler, error) {
 	if keyRingsOverlap(config.Keys, config.DownloadKeys) {
 		return nil, errors.New("library download service secret must be independent")
 	}
+	if config.CoverWorkerClientID != "" || len(config.CoverWorkerKeys) > 0 {
+		if config.CoverWorkerClientID == "" || len(config.CoverWorkerKeys) == 0 || len(config.CoverWorkerKeys) > 2 || !validKeyRing(config.CoverWorkerKeys) {
+			return nil, errors.New("library cover worker key ring is invalid")
+		}
+		if config.CoverWorkerClientID == config.ClientID || config.CoverWorkerClientID == config.DownloadClientID {
+			return nil, errors.New("library cover worker capability must be independent")
+		}
+		if keyRingsOverlap(config.CoverWorkerKeys, config.Keys) || keyRingsOverlap(config.CoverWorkerKeys, config.DownloadKeys) {
+			return nil, errors.New("library cover worker secret must be independent")
+		}
+	}
 	nowFn := config.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -86,25 +120,58 @@ func New(config Config) (http.Handler, error) {
 			subStore = store
 		}
 	}
+	coverStore := config.CoverStore
+	if coverStore == nil {
+		if store, ok := config.DownloadStore.(CoverObjectStore); ok {
+			coverStore = store
+		}
+	}
+	coverTasks := config.CoverTaskStore
+	if coverTasks == nil {
+		coverTasks = newPGCoverTaskStore(config.Database)
+	}
+	routeGen := config.CoverRouteGeneration
+	if routeGen <= 0 {
+		routeGen = 1
+	}
 	rateLimits := defaultSubmissionRateLimits()
 	if config.RateLimits != nil {
 		rateLimits = *config.RateLimits
 	}
+	evidenceReader := config.ReleaseEvidenceReader
+	if evidenceReader == nil && strings.TrimSpace(config.ReleaseEvidenceProjection) != "" {
+		evidenceReader = fileReleaseEvidenceReader(config.ReleaseEvidenceProjection)
+	}
+	evidenceFacts := config.ReleaseEvidenceFacts
+	if evidenceFacts == nil && config.Database != nil {
+		evidenceFacts = dbReleaseEvidenceFactStore{pool: config.Database}
+	}
 	h := &service{
-		database:                 config.Database,
-		redis:                    config.Redis,
-		clientID:                 config.ClientID,
-		keys:                     config.Keys,
-		now:                      nowFn,
-		downloadClientID:         config.DownloadClientID,
-		downloadKeys:             config.DownloadKeys,
-		downloadStore:            config.DownloadStore,
-		submissionStore:          subStore,
-		workflowDispatcher:       config.WorkflowDispatcher,
-		submissionCallbackSecret: strings.TrimSpace(config.SubmissionCallbackSecret),
-		leaderboardSalt:          strings.TrimSpace(config.LeaderboardSalt),
-		exposeCatalogAttribution: config.ExposeCatalogAttribution,
-		rateLimits:               rateLimits,
+		database:                  config.Database,
+		redis:                     config.Redis,
+		clientID:                  config.ClientID,
+		keys:                      config.Keys,
+		now:                       nowFn,
+		downloadClientID:          config.DownloadClientID,
+		downloadKeys:              config.DownloadKeys,
+		downloadStore:             config.DownloadStore,
+		submissionStore:           subStore,
+		coverStore:                coverStore,
+		coverTasks:                coverTasks,
+		nodeEligibility:           config.NodeEligibility,
+		coverWorkerClientID:       config.CoverWorkerClientID,
+		coverWorkerKeys:           config.CoverWorkerKeys,
+		coverRouteGeneration:      routeGen,
+		workflowDispatcher:        config.WorkflowDispatcher,
+		submissionCallbackSecret:  strings.TrimSpace(config.SubmissionCallbackSecret),
+		leaderboardSalt:           strings.TrimSpace(config.LeaderboardSalt),
+		exposeCatalogAttribution:  config.ExposeCatalogAttribution,
+		rateLimits:                rateLimits,
+		releaseEvidenceReader:     evidenceReader,
+		releaseEvidenceFacts:      evidenceFacts,
+		releaseEvidenceStaleAfter: config.ReleaseEvidenceStaleAfter,
+		appVersion:                strings.TrimSpace(config.AppVersion),
+		materialsToolVersion:      strings.TrimSpace(config.MaterialsToolVersion),
 	}
 	router := chi.NewRouter()
 	router.Use(h.requestContext)
@@ -127,6 +194,23 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(consoleContributionSeasonsRoute, h.listConsoleContributionSeasons)
 		protected.Post(consoleContributionSeasonsRoute, h.createConsoleContributionSeason)
 		protected.Patch(consoleContributionSeasonUpdateRoute, h.updateConsoleContributionSeason)
+		protected.Get(coverTasksRoute, h.listCoverTasks)
+		protected.Post(coverTasksRoute, h.registerCoverTask)
+		protected.Post(coverTasksReconcileRoute, h.reconcileCoverTasks)
+		protected.Get(coverTasksRouteControlRoute, h.getCoverRoute)
+		protected.Post(coverTasksRouteControlRoute, h.updateCoverRoute)
+		protected.Post(coverTasksStagingCleanupRoute, h.cleanupCoverStaging)
+		protected.Get(coverTaskRetryOperationRoute, h.getCoverTaskRetryOperation)
+		protected.Get(coverTaskDetailRoute, h.getCoverTask)
+		protected.Post(coverTaskRetryRoute, h.retryCoverTask)
+		protected.Get(consoleReleaseEvidenceRoute, h.listConsoleReleaseEvidence)
+		protected.Get(consoleReleaseEvidenceDetailRoute, h.getConsoleReleaseEvidence)
+	})
+	router.Group(func(worker chi.Router) {
+		worker.Use(h.authenticateCoverWorker)
+		worker.Post(internalCoverTaskClaimRoute, h.claimCoverTask)
+		worker.Post(internalCoverTaskRenewRoute, h.renewCoverTaskLease)
+		worker.Post(internalCoverTaskCommitRoute, h.commitCoverTask)
 	})
 	router.Group(func(download chi.Router) {
 		download.Use(h.authenticateDownload)

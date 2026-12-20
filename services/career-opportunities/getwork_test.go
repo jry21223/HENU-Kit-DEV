@@ -26,6 +26,9 @@ func TestGetWorkEmptyRegistryYieldsNoJobs(t *testing.T) {
 	if result.SourceCount != 0 || result.JobCount != 0 {
 		t.Fatalf("empty registry produced source_count=%d job_count=%d", result.SourceCount, result.JobCount)
 	}
+	if result.Summary != "暂无可用的岗位来源" {
+		t.Fatalf("empty registry summary = %q, want an explicit empty-result summary", result.Summary)
+	}
 	payload := result.Payload.(map[string]any)
 	if jobs := payload["jobs"].([]Job); len(jobs) != 0 {
 		t.Fatalf("empty registry produced jobs: %v", jobs)

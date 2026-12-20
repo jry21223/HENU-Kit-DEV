@@ -88,6 +88,24 @@ test("the materials mount stays an explicit bind when runtime packaging disables
   );
 });
 
+test("Portal remains independently startable without the management profile", () => {
+  const rendered = execFileSync(
+    "docker",
+    [
+      "compose", "-f", "docker-compose.henukit.yml", "config", "--format", "json",
+      "--no-interpolate", "--no-path-resolution",
+    ],
+    { cwd: repoRoot, encoding: "utf8", env: composeEnv },
+  );
+  const { services } = JSON.parse(rendered);
+  assert.deepEqual(services.console.profiles, ["management"]);
+  assert.deepEqual(services["console-gateway"].profiles, ["management"]);
+  assert.equal(services.portal.depends_on.console, undefined);
+  assert.equal(services.portal.depends_on["console-gateway"], undefined);
+  assert.equal(services.nginx.depends_on.console, undefined);
+  assert.equal(services.nginx.depends_on["console-gateway"], undefined);
+});
+
 const composeEnv = {
   PATH: process.env.PATH,
   HOME: process.env.HOME,
@@ -173,6 +191,33 @@ test("the no-interpolate production contract removes every profiled crawler serv
   assert.equal(contract.services["career-opportunities"].depends_on["getwork-mcp"], undefined);
   const environment = serviceEnvironment(contract.services["career-opportunities"]);
   assert.equal(environment.CAREER_GETWORK_ENABLED, "${CAREER_GETWORK_ENABLED:-0}");
+});
+
+test("the no-interpolate production contract retains baseline Console services while keeping student entry decoupled", () => {
+  const contract = productionContract();
+  for (const baselineService of [
+    "console",
+    "console-gateway",
+    "platform-core",
+    "platform-mail-worker",
+    "platform-smtp-provider",
+    "portal",
+    "portal-summary",
+    "portal-api",
+    "portal-gateway",
+    "nginx",
+  ]) {
+    assert.ok(contract.services[baselineService], `production release contract must retain baseline service ${baselineService}`);
+    assert.equal(contract.services[baselineService].profiles, undefined, `${baselineService} must not stay profiled in release contract`);
+  }
+  assert.equal(contract.services.nginx.depends_on.console, undefined);
+  assert.equal(contract.services.nginx.depends_on["console-gateway"], undefined);
+  assert.equal(contract.services.portal.depends_on.console, undefined);
+  assert.equal(contract.services.portal.depends_on["console-gateway"], undefined);
+  assert.deepEqual(Object.keys(contract.services["portal-gateway"].depends_on).sort(), [
+    "platform-core",
+    "redis",
+  ]);
 });
 
 test("runtime binaries omit VCS metadata so unchanged materials remain rollback-compatible", () => {

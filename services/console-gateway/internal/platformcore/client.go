@@ -107,8 +107,15 @@ func (c *Client) UpdateAccess(ctx context.Context, exchangeToken, userID, idempo
 	return c.operationRequest(ctx, http.MethodPost, "/api/v1/platform-operations/users/"+userID+"/access-updates", exchangeToken, idempotencyKey, body)
 }
 
+func (c *Client) ControlWorker(ctx context.Context, exchangeToken, workerID, idempotencyKey string, body []byte) (json.RawMessage, error) {
+	if _, err := uuid.Parse(workerID); err != nil {
+		return nil, ErrInvalid
+	}
+	return c.operationRequest(ctx, http.MethodPost, "/api/v1/platform-operations/workers/"+workerID+"/controls", exchangeToken, idempotencyKey, body)
+}
+
 func (c *Client) OperationStatus(ctx context.Context, exchangeToken, operation, idempotencyKey string) (json.RawMessage, error) {
-	if operation != "session_revoke" && operation != "access_update" {
+	if operation != "session_revoke" && operation != "access_update" && operation != "worker_control" {
 		return nil, ErrInvalid
 	}
 	return c.operationRequest(ctx, http.MethodGet, "/api/v1/platform-operations/operations/"+operation, exchangeToken, idempotencyKey, nil)

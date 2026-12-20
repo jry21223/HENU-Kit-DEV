@@ -105,6 +105,8 @@ test("Practice quiz submits to Gateway and retries the same server-owned answer 
   await page.getByRole("button", { name: /甲/ }).click();
   await page.getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.locator("p[role='alert']")).toContainText("服务暂时不可用，请稍后再试。");
+  await expect(page.getByTestId("practice-verdict")).toContainText("本题尚未确认，成绩未记录");
+  await expect(page.getByTestId("practice-verdict")).not.toContainText("回答正确");
   await expect(page.getByRole("button", { name: /甲/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: /乙/ })).toBeDisabled();
   await page.getByRole("button", { name: "重试提交", exact: true }).click();
@@ -119,8 +121,100 @@ test("Practice quiz submits to Gateway and retries the same server-owned answer 
     { question_id: questionID, question_version_id: questionVersionID, answer: 0 },
   ]);
 
+  await page.getByRole("button", { name: "查看结算 →", exact: true }).click();
+  await expect(page.getByText("本组结算")).toBeVisible();
+  await expect(page.getByText("0/1")).toBeVisible();
+  await expect(page.getByText("真实章节")).toBeVisible();
+
   const widths = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1);
+});
+
+test("Practice quiz recovers from a truncated answer receipt and matches completion summary to server verdict", async ({ page }) => {
+  const answerKeys: string[] = [];
+  const answerBodies: unknown[] = [];
+  let answerCalls = 0;
+
+  await page.route("**/api/v1/practice/catalog", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        banks: [{
+          bank_id: bankID,
+          bank_version_id: bankVersionID,
+          name: "计算机基础",
+          question_count: 42,
+          available: true,
+          chapters: [{ id: "chapter-1", name: "真实章节" }],
+        }],
+        request_id: "req_truncated_receipt_catalog",
+      }),
+    });
+  });
+  await page.route("**/api/v1/practice/sessions", async (route) => {
+    await route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(realSessionResponse()) });
+  });
+  await page.route(`**/api/v1/practice/sessions/${sessionID}/answers`, async (route) => {
+    answerCalls += 1;
+    answerKeys.push((await route.request().headerValue("idempotency-key")) ?? "");
+    answerBodies.push(route.request().postDataJSON());
+    if (answerCalls === 1) {
+      await route.fulfill({
+        status: 502,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: "practice_command_invalid_response",
+          message: "服务暂时不可用，请稍后再来",
+          request_id: "req_truncated_receipt",
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        request_id: "req_committed_receipt",
+        data: {
+          question_id: questionID,
+          question_version_id: questionVersionID,
+          correct: true,
+          replayed: false,
+          expected_answer: 1,
+          analysis: "重放返回原已落库判题结果。",
+        },
+      }),
+    });
+  });
+
+  await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
+  await page.getByLabel("题数 / COUNT").fill("1");
+  await page.getByRole("button", { name: "开始练习 →" }).click();
+  await expect(page.getByRole("heading", { name: "服务端选择的题目，不含标准答案。" })).toBeVisible();
+
+  await page.getByRole("button", { name: /乙/ }).click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator("p[role='alert']")).toContainText("服务暂时不可用，请稍后再来");
+  await expect(page.getByTestId("practice-verdict")).not.toContainText("回答正确");
+  await expect(page.getByRole("button", { name: /甲/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /乙/ })).toBeDisabled();
+
+  await page.getByRole("button", { name: "重试提交", exact: true }).click();
+  await expect(page.getByTestId("practice-verdict")).toContainText("回答正确");
+  await expect(page.getByText("重放返回原已落库判题结果。")).toBeVisible();
+  expect(answerCalls).toBe(2);
+  expect(answerKeys[0]).toBeTruthy();
+  expect(answerKeys[1]).toBe(answerKeys[0]);
+  expect(answerBodies).toEqual([
+    { question_id: questionID, question_version_id: questionVersionID, answer: 1 },
+    { question_id: questionID, question_version_id: questionVersionID, answer: 1 },
+  ]);
+
+  await page.getByRole("button", { name: "查看结算 →", exact: true }).click();
+  await expect(page.getByText("本组结算")).toBeVisible();
+  await expect(page.getByText("100%").first()).toBeVisible();
+  await expect(page.getByText("1/1")).toBeVisible();
+  await expect(page.getByText("当前没有错误题目。")).toBeVisible();
 });
 
 test("Practice commits all setup modes, ignores stale URL settings, and retries one failed start", async ({ page }) => {

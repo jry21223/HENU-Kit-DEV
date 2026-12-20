@@ -15,6 +15,7 @@ const MODULE_DATA = /^\/api\/v1\/(library|food|campus|career)\//;
 const CAREER = /^\/api\/v1\/career\//;
 const MATERIALS = "/api/v1/library/materials";
 const MATERIAL_COUNTS = "/api/v1/library/material-counts";
+const COURSES = "/api/v1/library/courses";
 
 const NOTE = {
   id: "11111111-1111-4111-8111-111111111111", type: "note", subject: "高等数学",
@@ -92,12 +93,42 @@ test("home reads only the type counts, once, when they load", async ({ page }) =
   expect(requests.filter((path) => path === MATERIALS)).toEqual([]);
 });
 
+test("home renders type counts before a slow compatibility course read", async ({ page }) => {
+  let releaseCourses!: () => void;
+  const coursesReady = new Promise<void>((resolve) => { releaseCourses = resolve; });
+  await page.route(`**${COURSES}`, async (route) => {
+    await coursesReady;
+    await route.fulfill({ json: { courses: [{ id: "course-1", name: "高等数学", subject: "数学", material_count: 2 }], request_id: "req_slow_courses" } });
+  });
+  await page.route(`**${MATERIAL_COUNTS}`, (route) => route.fulfill({ json: COUNTS }));
+  await page.goto("/");
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { name: "资料库", level: 2 }) });
+  const courseCard = section.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "课程归档", exact: true }),
+  });
+  await expect(section.getByRole("article").filter({ hasText: "笔记总结" })).toContainText("收录 2 份");
+  await expect(courseCard).toHaveCount(0);
+  releaseCourses();
+  await expect(courseCard).toContainText("1 门");
+});
+
+test("home keeps type counts visible when the compatibility course read fails", async ({ page }) => {
+  await page.route(`**${COURSES}`, (route) => route.fulfill({ status: 503, json: { error: "course service unavailable", request_id: "req_courses_down" } }));
+  await page.route(`**${MATERIAL_COUNTS}`, (route) => route.fulfill({ json: COUNTS }));
+  await page.goto("/");
+  const section = page.locator("section").filter({ has: page.getByRole("heading", { name: "资料库", level: 2 }) });
+  await expect(section.getByRole("article").filter({ hasText: "笔记总结" })).toContainText("收录 2 份");
+  await expect(section.getByRole("alert")).toContainText("课程归档暂时不可用");
+  await expect(section.getByRole("button", { name: "重试" })).toBeVisible();
+});
+
 test("home reads the type counts once when they fail, and never the full catalog, even on retry", async ({ page }) => {
   await page.route("**/api/v1/library/materials", (route) => route.fulfill({ json: CATALOG }));
   const requests = recordApiRequests(page);
   await page.goto("/");
   const section = page.locator("section").filter({ has: page.getByRole("heading", { name: "资料库", level: 2 }) });
   await expect(section.getByRole("alert")).toBeVisible();
+  await expect(section).not.toContainText("已收录 0 份");
   await settle(page);
 
   expect(requests.filter((path) => path === MATERIAL_COUNTS)).toHaveLength(1);

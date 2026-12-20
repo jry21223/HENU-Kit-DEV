@@ -1127,6 +1127,25 @@ func TestActivationReconciliationRollbackSeasonPinningAndLeaderboard(t *testing.
 	`, "library:submission:"+subA2.String()+":published").Scan(&pubNotifCount); err != nil || pubNotifCount != 1 {
 		t.Fatalf("expected exactly 1 submission_published notification after republish, got %d", pubNotifCount)
 	}
+
+	// Out-of-order late pr_open and pr_failed callbacks after publication/rollback/restore must be rejected
+	// and never enqueue another first-publish or pr_open notification.
+	lateOpenBody := []byte(`{"outcome":"pr_open","github_pr_number":99,"github_pr_url":"https://github.com/jry21223/HENU-Final-Review/pull/99","github_branch":"submission/late"}`)
+	lateOpenResp := sendInternalSubCallback(t, server.URL, subB1.String(), "pr-callback", lateOpenBody, testCallbackSecret, now.Unix(), "nonce_late_open_pub_001")
+	if lateOpenResp.StatusCode != http.StatusConflict {
+		t.Fatalf("late pr_open after published status = %d, want 409", lateOpenResp.StatusCode)
+	}
+	lateFailBody := []byte(`{"outcome":"pr_failed","pr_error":"late out-of-order failure"}`)
+	lateFailResp := sendInternalSubCallback(t, server.URL, subA2.String(), "pr-callback", lateFailBody, testCallbackSecret, now.Unix(), "nonce_late_fail_pub_001")
+	if lateFailResp.StatusCode != http.StatusConflict {
+		t.Fatalf("late pr_failed after published status = %d, want 409", lateFailResp.StatusCode)
+	}
+	var b1PubNotifCount int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM library_notification_outbox WHERE source_event_id = $1
+	`, "library:submission:"+subB1.String()+":published").Scan(&b1PubNotifCount); err != nil || b1PubNotifCount != 1 {
+		t.Fatalf("expected exactly 1 submission_published notification for subB1 after late callbacks, got %d", b1PubNotifCount)
+	}
 }
 
 func TestNotificationOutboxDeliverySigningAndRetry(t *testing.T) {

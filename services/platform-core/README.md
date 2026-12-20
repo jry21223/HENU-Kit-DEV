@@ -75,6 +75,8 @@ Operations Inbox uses `GET/POST /api/v1/operations-inbox/items`, `POST /api/v1/o
 
 `POST /api/v1/platform-operations/account-lookups` lets a platform-read-scoped service caller resolve an exact full email to an account id, display name, and status. The email appears only in the request body: never in URLs, logs, audit rows, or the response, and the Redis rate limit is keyed on the caller rather than the email. A miss returns the same 200 envelope shape as a hit and performs an equivalent index probe so response time cannot reveal whether an account exists. Email normalization and hashing reuse the login/verification path byte-for-byte, so the same mailbox always yields the same lookup hash. The operational snapshot, sessions, and audit events also carry the optional `display_name` (omitted for legacy rows) and audit rows survive the actor's hard deletion via `LEFT JOIN`.
 
+`POST /api/v1/platform-nodes/heartbeats` records a bounded node/process heartbeat under the platform operations write permission. The request is Basic + HMAC authenticated like other service writes and accepts at most 20 processes; the server stores only node identity, version, capability, slot counts, and timestamps. `GET /api/v1/platform-operations` reads these durable records: a fresh process with an available slot is `online`, an expired node/process is `process_disconnected`, an active node with no available slots is `no_capacity`, and a revoked node is `unknown` with revoked desired state. Heartbeats older than 30 seconds are treated as expired without deleting evidence.
+
 ## Verification
 
 From the repository root on Windows:
