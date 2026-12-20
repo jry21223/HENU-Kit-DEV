@@ -27,22 +27,35 @@ func (h *service) publicMaterialCoverGrant(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var coverURL string
-	err = h.database.QueryRow(r.Context(), `
-		SELECT COALESCE(c.cover_url, '')
-		FROM library_public_material_snapshots m
-		JOIN library_public_releases r ON r.release_id = m.release_id
-		LEFT JOIN library_material_covers c ON c.sha256 = m.sha256
-		WHERE r.state = 'active' AND r.activation_digest IS NOT NULL
-		  AND m.material_id = $1 AND m.status = 'published' AND m.access_level = 'public_free'`,
-		materialID,
-	).Scan(&coverURL)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, r, http.StatusNotFound, "COVER_NOT_AVAILABLE", "material cover is unavailable")
-		return
+	var (
+		coverURL string
+		found    bool
+	)
+	if h.coverTasks != nil {
+		coverURL, found, err = h.coverTasks.LookupActiveMaterialCover(r.Context(), materialID)
+	} else {
+		err = h.database.QueryRow(r.Context(), `
+			SELECT COALESCE(c.cover_url, '')
+			FROM library_public_material_snapshots m
+			JOIN library_public_releases r ON r.release_id = m.release_id
+			LEFT JOIN library_material_covers c ON c.sha256 = m.sha256
+			WHERE r.state = 'active' AND r.activation_digest IS NOT NULL
+			  AND m.material_id = $1 AND m.status = 'published' AND m.access_level = 'public_free'`,
+			materialID,
+		).Scan(&coverURL)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+			found = false
+		} else if err == nil {
+			found = true
+		}
 	}
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover grant is temporarily unavailable")
+		return
+	}
+	if !found {
+		writeError(w, r, http.StatusNotFound, "COVER_NOT_AVAILABLE", "material cover is unavailable")
 		return
 	}
 
@@ -83,7 +96,7 @@ func validateCoverObjectKey(key string) (string, bool) {
 	if !strings.HasPrefix(key, "covers/") || strings.Contains(key, "..") || strings.Contains(key, "\\") || strings.Contains(key, "\x00") {
 		return "", false
 	}
-	if strings.Contains(key, "releases/") {
+	if strings.Contains(key, "releases/") || strings.Contains(key, "staging/") {
 		return "", false
 	}
 	cleaned := path.Clean(key)

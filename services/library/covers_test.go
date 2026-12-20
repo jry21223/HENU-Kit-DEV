@@ -29,6 +29,8 @@ func TestExtractSafeOSSCoverKey(t *testing.T) {
 		"https://henukit.oss-cn-beijing.aliyuncs.com/covers/../releases/secret.webp",
 		"https://henukit.oss-cn-beijing.aliyuncs.com/covers/file.pdf",
 		"https://henukit.oss-cn-beijing.aliyuncs.com/covers/a.webp?x=1",
+		"https://henukit.oss-cn-beijing.aliyuncs.com/covers/staging/a.webp",
+		"https://henukit.oss-cn-beijing.aliyuncs.com/cover-staging/t1/a.webp",
 		"https://henukit.oss-cn-beijing.aliyuncs.com/covers/",
 	}
 	for _, raw := range invalid {

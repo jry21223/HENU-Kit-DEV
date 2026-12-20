@@ -30,6 +30,12 @@ type Config struct {
 	DownloadKeys             map[string]string
 	DownloadStore            DownloadObjectStore
 	SubmissionStore          SubmissionObjectStore
+	CoverStore               CoverObjectStore
+	CoverTaskStore           CoverTaskStore
+	NodeEligibility          NodeEligibilityChecker
+	CoverWorkerClientID      string
+	CoverWorkerKeys          map[string]string
+	CoverRouteGeneration     int
 	WorkflowDispatcher       WorkflowDispatcher
 	SubmissionCallbackSecret string
 	LeaderboardSalt          string
@@ -48,6 +54,12 @@ type service struct {
 	downloadKeys             map[string]string
 	downloadStore            DownloadObjectStore
 	submissionStore          SubmissionObjectStore
+	coverStore               CoverObjectStore
+	coverTasks               CoverTaskStore
+	nodeEligibility          NodeEligibilityChecker
+	coverWorkerClientID      string
+	coverWorkerKeys          map[string]string
+	coverRouteGeneration     int
 	workflowDispatcher       WorkflowDispatcher
 	submissionCallbackSecret string
 	leaderboardSalt          string
@@ -76,6 +88,17 @@ func New(config Config) (http.Handler, error) {
 	if keyRingsOverlap(config.Keys, config.DownloadKeys) {
 		return nil, errors.New("library download service secret must be independent")
 	}
+	if config.CoverWorkerClientID != "" || len(config.CoverWorkerKeys) > 0 {
+		if config.CoverWorkerClientID == "" || len(config.CoverWorkerKeys) == 0 || len(config.CoverWorkerKeys) > 2 || !validKeyRing(config.CoverWorkerKeys) {
+			return nil, errors.New("library cover worker key ring is invalid")
+		}
+		if config.CoverWorkerClientID == config.ClientID || config.CoverWorkerClientID == config.DownloadClientID {
+			return nil, errors.New("library cover worker capability must be independent")
+		}
+		if keyRingsOverlap(config.CoverWorkerKeys, config.Keys) || keyRingsOverlap(config.CoverWorkerKeys, config.DownloadKeys) {
+			return nil, errors.New("library cover worker secret must be independent")
+		}
+	}
 	nowFn := config.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -85,6 +108,20 @@ func New(config Config) (http.Handler, error) {
 		if store, ok := config.DownloadStore.(SubmissionObjectStore); ok {
 			subStore = store
 		}
+	}
+	coverStore := config.CoverStore
+	if coverStore == nil {
+		if store, ok := config.DownloadStore.(CoverObjectStore); ok {
+			coverStore = store
+		}
+	}
+	coverTasks := config.CoverTaskStore
+	if coverTasks == nil {
+		coverTasks = newPGCoverTaskStore(config.Database)
+	}
+	routeGen := config.CoverRouteGeneration
+	if routeGen <= 0 {
+		routeGen = 1
 	}
 	rateLimits := defaultSubmissionRateLimits()
 	if config.RateLimits != nil {
@@ -100,6 +137,12 @@ func New(config Config) (http.Handler, error) {
 		downloadKeys:             config.DownloadKeys,
 		downloadStore:            config.DownloadStore,
 		submissionStore:          subStore,
+		coverStore:               coverStore,
+		coverTasks:               coverTasks,
+		nodeEligibility:          config.NodeEligibility,
+		coverWorkerClientID:      config.CoverWorkerClientID,
+		coverWorkerKeys:          config.CoverWorkerKeys,
+		coverRouteGeneration:     routeGen,
 		workflowDispatcher:       config.WorkflowDispatcher,
 		submissionCallbackSecret: strings.TrimSpace(config.SubmissionCallbackSecret),
 		leaderboardSalt:          strings.TrimSpace(config.LeaderboardSalt),
@@ -127,6 +170,14 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(consoleContributionSeasonsRoute, h.listConsoleContributionSeasons)
 		protected.Post(consoleContributionSeasonsRoute, h.createConsoleContributionSeason)
 		protected.Patch(consoleContributionSeasonUpdateRoute, h.updateConsoleContributionSeason)
+		protected.Post(coverTasksRoute, h.registerCoverTask)
+		protected.Get(coverTaskDetailRoute, h.getCoverTask)
+	})
+	router.Group(func(worker chi.Router) {
+		worker.Use(h.authenticateCoverWorker)
+		worker.Post(internalCoverTaskClaimRoute, h.claimCoverTask)
+		worker.Post(internalCoverTaskRenewRoute, h.renewCoverTaskLease)
+		worker.Post(internalCoverTaskCommitRoute, h.commitCoverTask)
 	})
 	router.Group(func(download chi.Router) {
 		download.Use(h.authenticateDownload)

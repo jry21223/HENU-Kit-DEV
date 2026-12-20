@@ -52,6 +52,26 @@ func main() {
 			Token:        dispatchToken,
 		})
 	}
+	var coverWorkerClientID string
+	var coverWorkerKeys map[string]string
+	var nodeEligibility library.NodeEligibilityChecker
+	// Pilot-only opt-in: remains disabled by default until ADR-0031/0061 exceptions are approved.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LIBRARY_COVER_PILOT_ENABLED")), "true") {
+		workerClientID := strings.TrimSpace(os.Getenv("LIBRARY_COVER_WORKER_CLIENT_ID"))
+		workerKeyID := strings.TrimSpace(os.Getenv("LIBRARY_COVER_WORKER_KEY_ID"))
+		workerSecret := strings.TrimSpace(os.Getenv("LIBRARY_COVER_WORKER_SECRET"))
+		if workerClientID == "" || workerKeyID == "" || workerSecret == "" {
+			log.Fatal("LIBRARY_COVER_PILOT_ENABLED requires independent cover worker credentials")
+		}
+		coverWorkerClientID = workerClientID
+		coverWorkerKeys = map[string]string{workerKeyID: workerSecret}
+		if nodeURL := strings.TrimSpace(os.Getenv("LIBRARY_NODE_ELIGIBILITY_URL")); nodeURL != "" {
+			nodeEligibility = &library.PlatformCoreNodeChecker{
+				BaseURL:   nodeURL,
+				AuthToken: strings.TrimSpace(os.Getenv("LIBRARY_NODE_ELIGIBILITY_TOKEN")),
+			}
+		}
+	}
 	handler, err := library.New(library.Config{
 		Database:                 pool,
 		Redis:                    redisClient,
@@ -61,6 +81,10 @@ func main() {
 		DownloadKeys:             map[string]string{downloadKeyID: downloadSecret},
 		DownloadStore:            downloadStore,
 		SubmissionStore:          downloadStore,
+		CoverStore:               downloadStore,
+		NodeEligibility:          nodeEligibility,
+		CoverWorkerClientID:      coverWorkerClientID,
+		CoverWorkerKeys:          coverWorkerKeys,
 		WorkflowDispatcher:       dispatcher,
 		SubmissionCallbackSecret: os.Getenv("HENUKIT_SUBMISSION_CALLBACK_SECRET"),
 		LeaderboardSalt:          os.Getenv("LIBRARY_LEADERBOARD_SALT"),
