@@ -309,6 +309,7 @@ func reconcileOneMissingCoverTx(ctx context.Context, tx pgx.Tx, snap publicMater
 					    object_version_id = $7,
 					    byte_size = $8,
 					    route_generation = $9,
+					    version = version + 1,
 					    status = 'queued',
 					    leased_node_id = NULL,
 					    lease_token_hash = NULL,

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -96,6 +97,7 @@ type memCoverTaskStore struct {
 	events             map[uuid.UUID][]CoverTaskEvent
 	retryOps           map[string]memRetryOpRecord
 	rejections         []memRejection
+	downloadStarts     []uuid.UUID
 	route              CoverRouteState
 	reconcileErr       error
 }
@@ -126,6 +128,25 @@ func (s *memCoverTaskStore) LookupActiveMaterial(_ context.Context, id uuid.UUID
 	defer s.mu.Unlock()
 	m, ok := s.materials[id]
 	return m, ok, nil
+}
+
+func (s *memCoverTaskStore) RecordPublicDownloadStart(_ context.Context, id uuid.UUID, snapshot publicMaterialSnapshot, _, _ time.Time, _ string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.materials[snapshot.MaterialID]
+	if !ok || m.ReleaseID != snapshot.ReleaseID || m.ReceiptSHA256 != snapshot.ReceiptSHA256 ||
+		m.ObjectKey != snapshot.ObjectKey || m.ObjectVersionID != snapshot.ObjectVersionID ||
+		m.SHA256 != snapshot.SHA256 || m.ByteSize != snapshot.ByteSize || m.FileName != snapshot.FileName {
+		return false, nil
+	}
+	s.downloadStarts = append(s.downloadStarts, id)
+	return true, nil
+}
+
+func (s *memCoverTaskStore) downloadStartCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.downloadStarts)
 }
 
 func (s *memCoverTaskStore) LookupActiveMaterialCover(_ context.Context, id uuid.UUID) (string, bool, error) {
@@ -598,6 +619,7 @@ func (s *memCoverTaskStore) ReconcileActiveReleaseCovers(_ context.Context, para
 				existing.ObjectVersionID = snap.ObjectVersionID
 				existing.ByteSize = snap.ByteSize
 				existing.RouteGeneration = routeGen
+				existing.Version++
 				existing.Status = coverTaskStatusQueued
 				existing.LeasedNodeID = ""
 				existing.LeaseTokenHash = ""
@@ -689,10 +711,32 @@ func (s *memCoverObjectStore) Head(_ context.Context, key, versionID string) (Do
 
 func (s *memCoverObjectStore) AnonymousDenied(context.Context, string, string) error { return nil }
 
-func (s *memCoverObjectStore) PresignGet(_ context.Context, key, versionID, _ string, ttl time.Duration) (SignedDownload, error) {
+func (s *memCoverObjectStore) PresignGet(_ context.Context, key, versionID, contentDisposition string, ttl time.Duration) (SignedDownload, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.downloadPres++
+	issuedAt := s.now().UTC().Truncate(time.Second)
+	expiresSec := int(ttl.Seconds())
+	if expiresSec < 1 {
+		expiresSec = 1
+	}
+	expiresAt := issuedAt.Add(time.Duration(expiresSec) * time.Second)
+	if contentDisposition != "" {
+		q := url.Values{}
+		q.Set("versionId", versionID)
+		q.Set("response-cache-control", "private, no-store")
+		q.Set("response-content-disposition", contentDisposition)
+		q.Set("x-oss-signature-version", "OSS4-HMAC-SHA256")
+		q.Set("x-oss-date", issuedAt.Format("20060102T150405Z"))
+		q.Set("x-oss-expires", strconv.Itoa(expiresSec))
+		q.Set("x-oss-credential", "test-cred/20261220/cn-beijing/oss/aliyun_v4_request")
+		q.Set("x-oss-security-token", "test-sts-token")
+		q.Set("x-oss-signature", strings.Repeat("a", 64))
+		return SignedDownload{
+			URL:       "https://" + publicOSSHost + "/" + key + "?" + q.Encode(),
+			ExpiresAt: expiresAt,
+		}, nil
+	}
 	u := "https://" + publicOSSHost + "/" + key + "?x-oss-signature=sig"
 	if versionID != "" {
 		u += "&versionId=" + versionID

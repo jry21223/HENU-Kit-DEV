@@ -178,7 +178,7 @@ func (h *service) claimCoverTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "node_id must match X-Node-Id")
 		return
 	}
-	if !h.checkCoverNodeEligibility(w, r, taskID, 0, nodeID) {
+	if !h.checkCoverNodeEligibility(w, r, taskID, 0, nodeID, false) {
 		return
 	}
 
@@ -282,7 +282,7 @@ func (h *service) renewCoverTaskLease(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "renew payload is invalid")
 		return
 	}
-	if !h.checkCoverNodeEligibility(w, r, taskID, req.Attempt, nodeID) {
+	if !h.checkCoverNodeEligibility(w, r, taskID, req.Attempt, nodeID, true) {
 		return
 	}
 
@@ -339,7 +339,7 @@ func (h *service) commitCoverTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "commit payload is invalid")
 		return
 	}
-	if !h.checkCoverNodeEligibility(w, r, taskID, req.Attempt, nodeID) {
+	if !h.checkCoverNodeEligibility(w, r, taskID, req.Attempt, nodeID, true) {
 		return
 	}
 
@@ -560,7 +560,16 @@ func (h *service) commitCoverTask(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Request, taskID uuid.UUID, attempt int, nodeID string) bool {
+func isNodePausedOrDraining(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "paused", "draining":
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Request, taskID uuid.UUID, attempt int, nodeID string, allowPausedOrDraining bool) bool {
 	if h.nodeEligibility == nil {
 		writeError(w, r, http.StatusServiceUnavailable, "NODE_ELIGIBILITY_UNAVAILABLE", "node eligibility verification is unavailable")
 		return false
@@ -578,6 +587,9 @@ func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Reque
 		return false
 	}
 	if !eligibility.Eligible {
+		if allowPausedOrDraining && isNodePausedOrDraining(eligibility.Reason) {
+			return true
+		}
 		if h.coverTasks != nil {
 			h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, attempt, nodeID, "node_ineligible", h.now().UTC())
 		}

@@ -114,6 +114,10 @@ func isRetryableQuarantineReason(reason string) bool {
 }
 
 func evaluateCoverTaskRetryEligibility(task CoverTask, now time.Time, currentInputValid bool) coverTaskRetryEvaluation {
+	return evaluateCoverTaskRetryEligibilityForRoute(task, now, currentInputValid, coverRouteModeActive)
+}
+
+func evaluateCoverTaskRetryEligibilityForRoute(task CoverTask, now time.Time, currentInputValid bool, routeMode string) coverTaskRetryEvaluation {
 	hasActiveLease := task.Status == coverTaskStatusLeased && task.LeaseUntil != nil && task.LeaseUntil.After(now)
 	versionCompatible := isSupportedCoverRenderVersion(task.RenderVersion) && !isIncompatibleVersionReason(task.OutcomeReason)
 	isPDF := strings.HasSuffix(strings.ToLower(strings.TrimSpace(task.FileName)), ".pdf")
@@ -162,6 +166,9 @@ func evaluateCoverTaskRetryEligibility(task CoverTask, now time.Time, currentInp
 	}
 	if !currentInputValid {
 		return deny(http.StatusConflict, "STALE_INPUT", "关联资料已下架、切换版本或源对象发生变化，当前任务输入已过期，禁止重试。", false)
+	}
+	if trimmedMode := strings.TrimSpace(routeMode); trimmedMode != "" && trimmedMode != coverRouteModeActive {
+		return deny(http.StatusConflict, "COVER_ROUTE_NOT_ACTIVE", "封面远端路由当前处于排空或离线回填模式，暂禁止发起远端重试。", false)
 	}
 	return coverTaskRetryEvaluation{
 		Allowed:           true,
@@ -294,9 +301,9 @@ func describeCoverTaskEvent(eventType, reason string) string {
 	}
 }
 
-func buildCoverTaskDetailPayload(task CoverTask, now time.Time, currentInputValid bool, events []CoverTaskEvent) map[string]any {
+func buildCoverTaskDetailPayload(task CoverTask, now time.Time, currentInputValid bool, routeMode string, events []CoverTaskEvent) map[string]any {
 	opStatus, leaseState := coverTaskOperationalStatus(task, now)
-	eval := evaluateCoverTaskRetryEligibility(task, now, currentInputValid)
+	eval := evaluateCoverTaskRetryEligibilityForRoute(task, now, currentInputValid, routeMode)
 	actionCode, actionReason := coverTaskActionableReason(task, opStatus, eval)
 
 	version := task.Version

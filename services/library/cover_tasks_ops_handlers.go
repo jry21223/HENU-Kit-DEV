@@ -34,6 +34,10 @@ func (h *service) listCoverTasks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := h.now().UTC()
+	routeMode := coverRouteModeActive
+	if route, routeErr := h.currentCoverRoute(r.Context()); routeErr == nil {
+		routeMode = route.Mode
+	}
 	// Fetch up to maxCoverTaskListLimit so counts reflect the bounded operational window.
 	allTasks, err := h.coverTasks.ListCoverTasks(r.Context(), maxCoverTaskListLimit)
 	if err != nil {
@@ -69,7 +73,7 @@ func (h *service) listCoverTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		currentValid := h.isTaskCurrentInputMatching(r.Context(), task)
 		events, _ := h.coverTasks.ListCoverTaskEvents(r.Context(), task.ID, 1)
-		items = append(items, buildCoverTaskDetailPayload(task, now, currentValid, events))
+		items = append(items, buildCoverTaskDetailPayload(task, now, currentValid, routeMode, events))
 	}
 
 	payload := map[string]any{
@@ -115,7 +119,11 @@ func (h *service) getCoverTaskDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	currentValid := h.isTaskCurrentInputMatching(r.Context(), task)
-	writeData(w, r, http.StatusOK, buildCoverTaskDetailPayload(task, h.now().UTC(), currentValid, events))
+	routeMode := coverRouteModeActive
+	if route, routeErr := h.currentCoverRoute(r.Context()); routeErr == nil {
+		routeMode = route.Mode
+	}
+	writeData(w, r, http.StatusOK, buildCoverTaskDetailPayload(task, h.now().UTC(), currentValid, routeMode, events))
 }
 
 func (h *service) retryCoverTask(w http.ResponseWriter, r *http.Request) {

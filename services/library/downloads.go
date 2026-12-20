@@ -131,7 +131,15 @@ func validSnapshotObjectKey(snapshot publicMaterialSnapshot) bool {
 	return true
 }
 
+type publicDownloadRecordStore interface {
+	LookupActiveMaterial(ctx context.Context, materialID uuid.UUID) (publicMaterialSnapshot, bool, error)
+	RecordPublicDownloadStart(ctx context.Context, id uuid.UUID, snapshot publicMaterialSnapshot, issuedAt, expiresAt time.Time, requestID string) (bool, error)
+}
+
 func (h *service) activePublicMaterial(ctx context.Context, materialID uuid.UUID) (publicMaterialSnapshot, bool, error) {
+	if store, ok := h.coverTasks.(publicDownloadRecordStore); ok {
+		return store.LookupActiveMaterial(ctx, materialID)
+	}
 	var snapshot publicMaterialSnapshot
 	err := h.database.QueryRow(ctx, `
 		SELECT m.material_id,m.release_id,r.receipt_sha256,m.file_name,m.object_key,m.object_version_id,m.sha256,m.byte_size
@@ -146,6 +154,9 @@ func (h *service) activePublicMaterial(ctx context.Context, materialID uuid.UUID
 }
 
 func (h *service) recordDownloadStart(ctx context.Context, id uuid.UUID, snapshot publicMaterialSnapshot, issuedAt, expiresAt time.Time, requestID string) (bool, error) {
+	if store, ok := h.coverTasks.(publicDownloadRecordStore); ok {
+		return store.RecordPublicDownloadStart(ctx, id, snapshot, issuedAt, expiresAt, requestID)
+	}
 	result, err := h.database.Exec(ctx, `
 		INSERT INTO library_download_start_events
 			(id,material_id,release_id,receipt_sha256,object_version_id,request_id,issued_at,expires_at)
