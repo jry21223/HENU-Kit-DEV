@@ -338,6 +338,7 @@ test.describe("内页在窄屏下不横向溢出", () => {
 });
 
 test("模块首页的返回箭头回平台首页，并落回读者离开时的位置", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await waitForClientShell(page);
   await scrollTo(page, 1600);
@@ -402,7 +403,9 @@ test("列表的行晚到，返回箭头仍然把读者放回离开时的位置",
     .getByRole("contentinfo")
     .last()
     .evaluate((footer) => Math.round(footer.getBoundingClientRect().height));
-  expect(roomWhileWaiting - headerHeight - footerHeight).toBeLessThan(40);
+  const dock = await page.getByRole("navigation", { name: "底部导航" }).evaluate(el => el.clientHeight);
+  expect(dock).toBe(72);
+  expect(roomWhileWaiting - headerHeight - footerHeight - dock).toBeLessThan(40);
   expect(roomWhileWaiting).toBeLessThan(departedFrom);
 
   await expect(materialCards(page)).toHaveCount(LIBRARY_MATERIALS.length);

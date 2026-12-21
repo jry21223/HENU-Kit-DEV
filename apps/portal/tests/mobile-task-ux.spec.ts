@@ -75,6 +75,7 @@ test("资料目录分批显示，筛选全目录，详情返回保留筛选与�
 });
 
 test("首页解析正文在滚入前后与减少动态模式切换后始终保留", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await mockGuestGateway(page);
   await page.goto("/");
@@ -92,6 +93,7 @@ test("首页解析正文在滚入前后与减少动态模式切换后始终保�
 
 test("减少动态效果时，等待数据的骨架不再循环闪动", async ({ page }) => {
   await mockGuestGateway(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/v1/library/material-counts", async (route) => {

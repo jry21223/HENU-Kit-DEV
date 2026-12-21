@@ -115,7 +115,7 @@ for (const viewport of [
   test(`the home page states the full non-official statement on its first screen at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    const statement = page.locator("main").getByText(FULL_STATEMENT, { exact: true });
+    const statement = page.getByRole("main").getByText(FULL_STATEMENT, { exact: true });
     await expect(statement).toBeVisible();
     const box = await statement.boundingBox();
     expect(box, "声明要在首屏里，不必滚动就能看到").not.toBeNull();

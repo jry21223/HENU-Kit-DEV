@@ -103,16 +103,16 @@ test.describe("首页触摸与偏好设置下的原生滚动", () => {
     test.use({ viewport: { width: 480, height: 800 }, hasTouch: true });
 
     test("滚轮与触摸均为原生滚动", async ({ page }) => {
-      await openHomepage(page);
-      const tops = await moduleTops(page);
-
+      await page.setViewportSize({width: 480, height: 480});
+      await page.goto("/");
+      await expect(page.getByRole("heading",{name:"继续上次的工作"})).toBeVisible();
       await page.mouse.move(200, 300);
       await page.mouse.wheel(0, 120);
       await expect.poll(() => readScrollY(page)).toBeGreaterThan(0);
       const wheelY = await readScrollY(page);
-      expect(wheelY).toBeLessThan(tops[1] / 2);
+      expect(wheelY).toBeLessThan(240);
 
-      await swipeFinger(page, 640, 400, 16);
+      await swipeFinger(page, 340, 160, 16);
       await expect.poll(() => readScrollY(page)).toBeGreaterThan(wheelY);
     });
   });
@@ -163,5 +163,5 @@ test("首页桌面 3D 画布覆盖整个首屏，不在文案旁截断", async (
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(canvas).toHaveCount(0);
-  await expect(hero.locator("[data-blueprint-orbit]")).toBeVisible();
+  await expect(page.getByRole("heading",{name:"继续上次的工作"})).toBeVisible();
 });

@@ -27,16 +27,20 @@ for (const viewport of [
     await page.goto("/");
     await waitForHydration(page);
 
-    const toggle = page.locator("header").getByRole("button", { name: "打开菜单" });
-    const panel = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
-    await toggle.click();
-    await expect(panel).toBeVisible();
-    await expect(panel.getByRole("link", { name: "小河同学的账户概览" })).toBeAttached();
-
-    const { stops, clipped } = await tabThroughScroller(page, panel, { maxPresses: 2 });
-    // 五个模块加账户行。
-    expect(stops).toBe(6);
-    expect(clipped).toEqual([]);
+    await page.getByRole("button", { name: "打开我的" }).click();
+    const panel = page.getByRole("dialog", {name:"我的"});
+    await expect(panel.getByRole("link", { name: "小河同学的账户概览" })).toBeVisible();
+    await page.keyboard.press("Tab");
+    for(let i=0;i<5;i++){
+      await expect.poll(()=>panel.evaluate(el=>{
+        const item=document.activeElement!;
+        const rect=item.getBoundingClientRect();
+        return el.contains(item)&&getComputedStyle(item).outlineStyle!=="none"&&
+          rect.top>=el.getBoundingClientRect().top-1&&rect.bottom<=el.getBoundingClientRect().bottom+1;
+      })).toBe(true);
+      await page.keyboard.press("Tab");
+    }
+    await expect(panel.getByRole("button",{name:"关闭"})).toBeFocused();
   });
 }
 

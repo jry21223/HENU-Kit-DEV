@@ -33,9 +33,9 @@ for (const viewport of VIEWPORTS) {
       await gotoHomeWithContent(page);
       await revealTextBackgrounds(page);
 
-      const screens = page.locator(".snap-screen");
+      const screens = page.locator(viewport.width < 768 ? "main" : ".snap-screen");
       const count = await screens.count();
-      expect(count, "首屏、五个模块和页脚").toBe(7);
+      expect(count, "手机工作台或桌面七屏").toBe(viewport.width < 768 ? 1 : 7);
 
       const violations = new Set<string>();
       for (let index = 0; index < count; index += 1) {

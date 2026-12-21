@@ -3,7 +3,7 @@ import { mockGuestGateway } from "./support/gateway";
 import { libraryCountsFor } from "./support/library-counts";
 
 test.describe("asynchronous homepage animation targets", () => {
-  test.use({ viewport: { width: 375, height: 812 }, contextOptions: { reducedMotion: "no-preference" } });
+  test.use({ viewport: { width: 820, height: 900 }, contextOptions: { reducedMotion: "no-preference" } });
 
   test("waits for real cards and rows before creating their entrance animations", async ({ page }) => {
     const warnings: string[] = [];
@@ -15,7 +15,7 @@ test.describe("asynchronous homepage animation targets", () => {
     const waiting = new Promise<void>((resolve) => { release = resolve; });
     await page.route("**/api/v1/library/material-counts", async (route) => {
       await waiting;
-      await route.fulfill({ json: libraryCountsFor([{ type: "note" }, { type: "exam" }]) });
+      await route.fulfill({ json: libraryCountsFor([{ type: "note" }, { type: "exam" }, { type: "slides" }]) });
     });
     await page.route("**/api/v1/library/courses", (route) => route.fulfill({ json: { courses: [], request_id: "animation-courses" } }));
     await page.route("**/api/v1/food/posts", async (route) => {
@@ -35,7 +35,7 @@ test.describe("asynchronous homepage animation targets", () => {
       release();
       const cards = page.locator("[data-lib-card]");
       const rows = page.locator("[data-rank-row]");
-      await expect(cards).toHaveCount(3);
+      await expect(cards).toHaveCount(4);
       await expect(rows).toHaveCount(1);
       await cards.first().scrollIntoViewIfNeeded();
       await expect(cards.first()).toHaveCSS("opacity", "1");
@@ -91,7 +91,7 @@ test.describe("asynchronous homepage animation targets", () => {
     const waiting = new Promise<void>((resolve) => { release = resolve; });
     await page.route("**/api/v1/library/material-counts", async (route) => {
       await waiting;
-      await route.fulfill({ json: libraryCountsFor([{ type: "note" }, { type: "exam" }]) });
+      await route.fulfill({ json: libraryCountsFor([{ type: "note" }, { type: "exam" }, { type: "slides" }]) });
     });
     await page.route("**/api/v1/library/courses", (route) => route.fulfill({ json: { courses: [], request_id: "retry-courses" } }));
     try {
@@ -100,7 +100,7 @@ test.describe("asynchronous homepage animation targets", () => {
       await expect(library.locator("[data-lib-card]")).toHaveCount(0);
       release();
       const cards = library.locator("[data-lib-card]");
-      await expect(cards).toHaveCount(3);
+      await expect(cards).toHaveCount(4);
       await cards.first().scrollIntoViewIfNeeded();
       await expect(cards.first()).toHaveCSS("opacity", "1");
       const track = cards.first().locator("..");
@@ -124,13 +124,13 @@ test.describe("Homepage task entry", () => {
   test.use({ viewport: { width: 390, height: 800 }, contextOptions: { reducedMotion: "reduce" } });
 
   for (const [name, route] of [
-    ["找资料", "/library"],
-    ["开始刷题", "/practice"],
-    ["看岗位", "/career"],
+    ["资料库", "/library"],
+    ["继续打开", "/practice"],
+    ["求职雷达", "/career"],
   ] as const) {
     test(`${name} is available without scrolling and opens by keyboard`, async ({ page }) => {
       await page.goto("/");
-      const entry = page.getByRole("navigation", { name: "常用功能" }).getByRole("link", { name, exact: true });
+      const entry = page.getByRole("main").getByRole("link", { name });
 
       await expect(entry).toBeInViewport({ ratio: 1 });
       await expect(entry).toHaveAttribute("href", route);
@@ -148,9 +148,10 @@ test.describe("Homepage task entry", () => {
   }
 
   test("five module descriptions and Campus entry explain what is open", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.getByText(/五个模块，陪你处理校园日常/)).toBeVisible();
-    await page.getByRole("button", { name: "打开菜单" }).click();
+
     for (const [name, route] of [
       ["资料库", "/library"],
       ["智能刷题", "/practice"],
@@ -160,7 +161,7 @@ test.describe("Homepage task entry", () => {
     ] as const) {
       await expect(page.locator("header").getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", route);
     }
-    await page.getByRole("button", { name: "关闭菜单" }).click();
+
     await expect(page.getByText("不提供在线支付与资金托管，金额仅供沟通参考。", { exact: true })).toBeVisible();
     await expect(page.getByText(/实名认证|发单有人接|全覆盖|真实订单即将上线|互助接单|发布、接单即将开放|发布、接单和结算暂未开放/)).toHaveCount(0);
 
@@ -173,9 +174,10 @@ test.describe("Homepage task entry", () => {
   });
 
   test("Practice section describes only delivered capabilities", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     // 首屏 marquee 等其他首页位置同样不宣传 AI 刷题 / 推题。
-    await expect(page.locator("main")).not.toContainText(/AI\s*(智能)?(刷题|推题)/);
+    await expect(page.getByRole("main")).not.toContainText(/AI\s*(智能)?(刷题|推题)/);
 
     const practice = page.locator("section").filter({ has: page.getByRole("heading", { level: 2, name: /智能刷题/ }) });
     await expect(practice).toHaveCount(1);

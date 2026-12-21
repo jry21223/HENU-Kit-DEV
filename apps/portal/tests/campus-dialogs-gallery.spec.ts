@@ -234,6 +234,7 @@ test.describe("Campus 弹窗与多图展示", () => {
       route.fulfill({ json: { posts: [], request_id: "req_food_select" } })
     );
     await page.goto("/food", { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("html[data-scroll-memory='ready']", { timeout: 30_000 });
     await expect(page.locator("select")).toHaveCount(0);
     const select = page.getByLabel("排序");
     await expect(select).toBeVisible();

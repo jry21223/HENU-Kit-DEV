@@ -129,7 +129,7 @@ export default function Navbar() {
 
   return (
     <>
-      <header
+      <header data-site-header
         ref={navRef}
         className={cn(
           "fixed inset-x-0 top-0 z-50 bg-paper/95 backdrop-blur-none transition-colors",
