@@ -82,7 +82,7 @@ export function MaterialCover({
             onClick={onOpenPreview}
             disabled={!onOpenPreview}
             aria-label={`放大预览 ${title} 封面`}
-            className="relative block h-full w-full cursor-zoom-in overflow-hidden border border-ink/15 bg-paper text-left shadow-[0_8px_22px_rgba(24,24,27,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default"
+            className="relative flex h-full w-full flex-col cursor-zoom-in overflow-hidden border border-ink/15 bg-paper text-left shadow-[0_8px_22px_rgba(24,24,27,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -92,9 +92,9 @@ export function MaterialCover({
               decoding="async"
               onLoad={() => setImgStatus({ url: coverUrl, status: "loaded" })}
               onError={() => setImgStatus({ url: coverUrl, status: "error" })}
-              className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+              className="min-h-0 w-full flex-1 object-contain"
             />
-            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between p-2">
+            <div className="pointer-events-none order-first flex shrink-0 items-center justify-between p-2">
               <span className="border border-ink bg-ink/90 px-1.5 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
                 {formatBadge || typeName}
               </span>
@@ -105,7 +105,7 @@ export function MaterialCover({
               )}
             </div>
             {onOpenPreview && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between border-t border-ink/15 bg-paper/92 px-2.5 py-1.5 font-mono text-xs text-ink/75 backdrop-blur-xs">
+              <div className="pointer-events-none flex shrink-0 items-center justify-between border-t border-ink/15 px-2.5 py-1.5 font-mono text-xs text-ink/75">
                 <span className="truncate">{typeName} · {subject}</span>
                 <span className="shrink-0 text-ink group-hover:text-accent-text">放大 ↗</span>
               </div>
@@ -197,11 +197,7 @@ export function MaterialCover({
   );
 }
 
-/**
- * 列表与推荐卡片统一的缩略封面组件（方案 1：列表保秩序 + 桌面端 Hover 悬浮真首页）：
- * - 默认统一展示干净克制的淡色分类装帧样式（书脊 + 极简纸面线条 + 弱化格式水印，绝不重复印标题/科目）；
- * - 存在真实 coverUrl 时，仅在桌面支持 hover 的指针环境下，鼠标悬停卡片平滑浮现经过档案垫包装的真实第 1 页。
- */
+/** 书架和推荐共用同一装帧。鼠标悬停时显示首页，无悬停能力的设备直接展示。 */
 export function MaterialCoverThumb({
   title,
   materialType,
@@ -280,8 +276,8 @@ export function MaterialCoverThumb({
       {showImage && coverUrl && (
         <div
           aria-hidden
-          className={`pointer-events-none absolute inset-0 hidden items-center justify-center p-2.5 transition-opacity duration-200 [@media(hover:hover)]:flex ${
-            intentReady ? "opacity-100" : "opacity-0"
+          className={`pointer-events-none absolute inset-0 flex items-center justify-center p-1 transition-opacity duration-200 md:p-2.5 ${
+            intentReady ? "opacity-100" : "[@media(hover:hover)]:opacity-0"
           } ${theme.bg}`}
         >
           <div className="relative h-full w-full overflow-hidden border border-ink/20 bg-paper p-1 shadow-[0_6px_16px_rgba(24,24,27,0.16)]">
@@ -292,13 +288,8 @@ export function MaterialCoverThumb({
               loading="lazy"
               decoding="async"
               onError={() => setImgFailed({ url: coverUrl })}
-              className="h-full w-full object-contain object-top"
+              className="h-full w-full object-contain"
             />
-            {formatBadge && (
-              <span className="absolute right-1.5 top-1.5 border border-ink bg-ink/90 px-1.5 py-0.5 font-mono text-xs font-medium tracking-wider text-paper">
-                {formatBadge}
-              </span>
-            )}
           </div>
         </div>
       )}

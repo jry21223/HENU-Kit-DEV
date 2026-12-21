@@ -145,3 +145,52 @@ for (const viewport of [
     expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 2);
   });
 }
+
+for (const fileFormat of ["pptx", "pdf"]) {
+  test(`landscape ${fileFormat} keeps the entire page between the cover labels`, async ({ page }) => {
+    const material = {
+      ...MATERIAL_WITH_COVER,
+      fileFormat,
+      coverUrl: "/landscape.svg",
+    };
+    await page.route("**/landscape.svg", (route) => route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="361"><rect width="640" height="361" fill="navy"/></svg>',
+    }));
+    await page.route("**/api/v1/library/materials", (route) =>
+      route.fulfill({ json: { materials: [material, MATERIAL_NO_COVER] } })
+    );
+    await page.route(`**/api/v1/library/materials/${material.id}`, (route) =>
+      route.fulfill({ json: { material } })
+    );
+    await page.goto(`/library/item/${material.id}`);
+    const cover = page.locator('[data-library-cover="image"]');
+    const image = cover.locator("img");
+    await image.hover();
+    await expect(image).toHaveCSS("object-fit", "contain");
+    await expect(image).toHaveCSS("scale", "none");
+    const bounds = await image.boundingBox();
+    const pages = await cover.getByText("18 页").boundingBox();
+    const caption = await cover.getByText("放大 ↗").boundingBox();
+    expect(bounds!.y).toBeGreaterThanOrEqual(pages!.y + pages!.height);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(caption!.y);
+  });
+}
+
+test.describe("touch devices", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("related covers are visible without hover", async ({ page }) => {
+    await page.route("**/api/v1/library/materials", (route) =>
+      route.fulfill({ json: { materials: RELATED_ITEMS } })
+    );
+    await page.route(`**/api/v1/library/materials/${MATERIAL_NO_COVER.id}`, (route) =>
+      route.fulfill({ json: { material: MATERIAL_NO_COVER } })
+    );
+    await page.goto(`/library/item/${MATERIAL_NO_COVER.id}`);
+    const preview = page.locator('[data-library-thumb] img').first();
+    await expect(preview).toBeVisible();
+    await expect(preview).toHaveCSS("object-fit", "contain");
+    await expect(preview).toHaveCSS("object-position", "50% 50%");
+  });
+});
