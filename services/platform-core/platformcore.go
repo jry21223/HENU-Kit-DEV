@@ -28,8 +28,15 @@ import (
 	"henukit.dev/platform-core/internal/verification"
 )
 
+type NodeHeartbeatCredential = httpapi.NodeHeartbeatCredential
+
+func ParseNodeHeartbeatCredentials(raw string, eligibilityTokens map[string]string) ([]NodeHeartbeatCredential, error) {
+	return httpapi.ParseNodeHeartbeatCredentials(raw, eligibilityTokens)
+}
+
 type Config struct {
 	NodeEligibilityTokens       map[string]string
+	NodeHeartbeatCredentials    []NodeHeartbeatCredential
 	Database                    *pgxpool.Pool
 	Redis                       *redis.Client
 	CoreCookieName              string
@@ -199,8 +206,11 @@ func New(config Config) (http.Handler, error) {
 	if config.MailDeliveryRetiringToken != "" {
 		deliveryKeys[config.MailDeliveryRetiringKeyID] = []byte(config.MailDeliveryRetiringToken)
 	}
+	if err := httpapi.ValidateNodeHeartbeatCredentials(config.NodeHeartbeatCredentials, config.NodeEligibilityTokens); err != nil {
+		return nil, err
+	}
 	continuations := oauthcontinuation.New(config.Redis)
-	return httpapi.New(flow, verificationFlow, continuations, inbox, platformOperations, queries, config.Database, config.Redis, config.CoreCookieName, config.LocalCoreCookieName, deliveryKeys, deviceKey, trustedProxies, digestMail, config.CareerDigestClientID, careerDigestKeys, config.NodeEligibilityTokens, config.Logger), nil
+	return httpapi.New(flow, verificationFlow, continuations, inbox, platformOperations, queries, config.Database, config.Redis, config.CoreCookieName, config.LocalCoreCookieName, deliveryKeys, deviceKey, trustedProxies, digestMail, config.CareerDigestClientID, careerDigestKeys, config.NodeEligibilityTokens, config.NodeHeartbeatCredentials, config.Logger), nil
 }
 
 func credentialPlaceholder(value string) bool {

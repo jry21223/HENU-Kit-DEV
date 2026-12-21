@@ -208,6 +208,7 @@ func New(config Config) (http.Handler, error) {
 	})
 	router.Group(func(worker chi.Router) {
 		worker.Use(h.authenticateCoverWorker)
+		worker.Post(internalCoverTaskClaimNextRoute, h.claimNextCoverTask)
 		worker.Post(internalCoverTaskClaimRoute, h.claimCoverTask)
 		worker.Post(internalCoverTaskRenewRoute, h.renewCoverTaskLease)
 		worker.Post(internalCoverTaskCommitRoute, h.commitCoverTask)

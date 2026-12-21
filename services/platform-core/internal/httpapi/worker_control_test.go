@@ -12,7 +12,7 @@ import (
 )
 
 func TestControlPlatformOperationWorkerRejectsUnknownFieldsAndMalformedJSON(t *testing.T) {
-	handler := New(nil, nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, "", nil, nil, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	handler := New(nil, nil, nil, nil, nil, nil, nil, nil, "", "", nil, nil, nil, nil, "", nil, nil, nil, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	path := strings.Replace(contract.ControlPlatformOperationWorkerRoute, "{worker_id}", "22222222-2222-4222-8222-222222222222", 1)
 
 	cases := []struct {

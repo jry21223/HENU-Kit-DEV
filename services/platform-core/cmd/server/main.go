@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,12 +38,33 @@ func main() {
 	}
 	redisClient := redis.NewClient(redisOptions)
 	defer func() { _ = redisClient.Close() }()
+	eligibilityTokens := map[string]string{
+		"cover.render":            os.Getenv("PLATFORM_COVER_ELIGIBILITY_TOKEN"),
+		"quizcraft.precheck.json": os.Getenv("PLATFORM_PRECHECK_ELIGIBILITY_TOKEN"),
+	}
+	heartbeatRaw := strings.TrimSpace(os.Getenv("PLATFORM_NODE_HEARTBEAT_CREDENTIALS"))
+	heartbeatFile := strings.TrimSpace(os.Getenv("PLATFORM_NODE_HEARTBEAT_CREDENTIALS_FILE"))
+	if heartbeatRaw != "" && heartbeatFile != "" {
+		logger.Error("invalid configuration", "error", "configure either PLATFORM_NODE_HEARTBEAT_CREDENTIALS or PLATFORM_NODE_HEARTBEAT_CREDENTIALS_FILE, not both")
+		os.Exit(1)
+	}
+	if heartbeatFile != "" {
+		fileBytes, readErr := os.ReadFile(heartbeatFile)
+		if readErr != nil {
+			logger.Error("invalid configuration", "error", "failed to read PLATFORM_NODE_HEARTBEAT_CREDENTIALS_FILE")
+			os.Exit(1)
+		}
+		heartbeatRaw = string(fileBytes)
+	}
+	heartbeatCreds, err := platformcore.ParseNodeHeartbeatCredentials(heartbeatRaw, eligibilityTokens)
+	if err != nil {
+		logger.Error("invalid configuration", "error", err.Error())
+		os.Exit(1)
+	}
 	handler, err := platformcore.New(platformcore.Config{
-		NodeEligibilityTokens: map[string]string{
-			"cover.render":            os.Getenv("PLATFORM_COVER_ELIGIBILITY_TOKEN"),
-			"quizcraft.precheck.json": os.Getenv("PLATFORM_PRECHECK_ELIGIBILITY_TOKEN"),
-		},
-		Database: database, Redis: redisClient, CoreCookieName: settings.CoreCookieName, LocalCoreCookieName: settings.LocalCoreCookieName,
+		NodeEligibilityTokens:    eligibilityTokens,
+		NodeHeartbeatCredentials: heartbeatCreds,
+		Database:                 database, Redis: redisClient, CoreCookieName: settings.CoreCookieName, LocalCoreCookieName: settings.LocalCoreCookieName,
 		CoreSessionTTL:   settings.CoreSessionTTL,
 		AuthorizationTTL: settings.AuthorizationTTL, ExchangeSessionTTL: settings.ExchangeSessionTTL, ExchangeSessionTTLOverrides: settings.ExchangeSessionTTLOverrides,
 		IdempotencyEncryptionKey: settings.IdempotencyEncryptionKey, Logger: logger,

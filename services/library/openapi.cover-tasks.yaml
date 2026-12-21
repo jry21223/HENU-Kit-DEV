@@ -294,6 +294,38 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
+  /api/v1/internal/cover-tasks/claim-next:
+    post:
+      tags: [Library Internal Cover Worker]
+      operationId: claimNextLibraryCoverTask
+      summary: Atomically discover and claim the next eligible queued or lease-expired cover task
+      parameters:
+        - $ref: "#/components/parameters/NodeIDHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimCoverTaskRequest"
+      responses:
+        "200":
+          description: Next eligible cover task claimed with bounded source read and staging write grants
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoverTaskClaimEnvelope"
+        "204":
+          description: No claimable cover task is currently available
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
   /api/v1/internal/cover-tasks/{task_id}/claim:
     post:
       tags: [Library Internal Cover Worker]
