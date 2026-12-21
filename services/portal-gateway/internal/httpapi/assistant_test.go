@@ -81,7 +81,7 @@ func TestAssistantStreamAndQuota(t *testing.T) {
 			t.Error("changed request")
 		}
 		checkChatHeaders(t, r.Header, "")
-		for _, key := range []string{"Cookie", "Authorization", "X-Henubot-Extra", "X-Henubot-Personal-Token"} {
+		for _, key := range []string{"Accept-Encoding", "Cookie", "Authorization", "X-Henubot-Extra", "X-Henubot-Personal-Token"} {
 			if r.Header.Values(key) != nil {
 				t.Error("forwarded", key)
 			}
@@ -138,5 +138,18 @@ func TestAssistantDisconnect(t *testing.T) {
 	case <-canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("upstream still connected")
+	}
+}
+
+func TestAssistantQuotaRepairsMissingExpiry(t *testing.T) {
+	h := chatHandler(t, "http://unused.test")
+	ctx := t.Context()
+	key := "portal:assistant:chat:" + mcpTestActor
+	if err := h.redis.Set(ctx, key, 6, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	serveMCP(t, h, chatRequest(t, h, mcpTestActor), 429)
+	if ttl, err := h.redis.TTL(ctx, key).Result(); err != nil || ttl != time.Minute {
+		t.Fatalf("quota TTL = %v, err = %v", ttl, err)
 	}
 }

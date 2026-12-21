@@ -334,7 +334,7 @@ test("assistant static export wins over Portal and both proxy hops stream chat",
   assert.match(compose, /HENUKIT_ASSISTANT_OUT[^\n]+:\/srv\/assistant:ro/);
   assert.match(nginx, /location = \/assistant \{[^}]*absolute_redirect off;[^}]*return 308 \/assistant\/\$is_args\$args;/);
   assert.match(nginx, /location \^~ \/assistant\/_next\/ \{[^}]*root \/srv;[^}]*immutable/);
-  assert.match(nginx, /location \^~ \/assistant\/ \{[^}]*root \/srv;[^}]*index index.html;/);
+  assert.match(nginx, /location \^~ \/assistant\/ \{[^}]*absolute_redirect off;[^}]*root \/srv;[^}]*index index.html;/);
   for (const config of [host, nginx]) {
     const chat = config.match(/location = \/api\/v1\/assistant\/chat \{([^}]+)\}/)?.[1];
     for (const setting of ["proxy_buffering off;", "proxy_cache off;", "proxy_request_buffering off;", "gzip off;"]) {

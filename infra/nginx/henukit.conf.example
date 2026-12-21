@@ -35,6 +35,7 @@ server {
   }
 
   location ^~ /assistant/ {
+    absolute_redirect off;
     root /srv;
     index index.html;
     try_files $uri $uri/ =404;

@@ -20,13 +20,20 @@ import (
 // Match the student service's per-actor window across gateway replicas.
 var assistantQuota = redis.NewScript(`
 local hits = redis.call('INCR', KEYS[1])
-if hits == 1 then redis.call('EXPIRE', KEYS[1], 60) end
+if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], 60) end
 return hits
 `)
 
 var assistantClient = &http.Client{
+	Transport:     assistantTransport(),
 	Timeout:       5 * time.Minute,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func assistantTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableCompression = true
+	return transport
 }
 
 func assistantHeaders(key, origin, actor string, raw []byte, personal string) http.Header {
