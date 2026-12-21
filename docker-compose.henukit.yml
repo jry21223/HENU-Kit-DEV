@@ -816,7 +816,12 @@ services:
         read_only: true
         bind:
           create_host_path: true
-      - ${HENUKIT_ASSISTANT_OUT:-/opt/henukit-assistant/out}:/srv/assistant:ro
+      - type: bind
+        source: ${HENUKIT_ASSISTANT_OUT:-/opt/henukit-assistant/out}
+        target: /srv/assistant
+        read_only: true
+        bind:
+          create_host_path: true
 
 volumes:
   henukit_postgres_data:
