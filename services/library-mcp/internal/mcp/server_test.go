@@ -44,6 +44,7 @@ type fakeLibrary struct {
 	typeCountStatus   int
 	typeCountBody     string
 	leaderboardStatus int
+	leaderboardBody   string
 }
 
 func (f *fakeLibrary) handler() http.Handler {
@@ -139,6 +140,10 @@ func (f *fakeLibrary) handler() http.Handler {
 			}`))
 		case "/api/v1/public-leaderboard":
 			f.leaderboardCalls.Add(1)
+			if f.leaderboardBody != "" {
+				_, _ = w.Write([]byte(f.leaderboardBody))
+				return
+			}
 			if f.leaderboardStatus != 0 && f.leaderboardStatus != http.StatusOK {
 				w.WriteHeader(f.leaderboardStatus)
 				_, _ = w.Write([]byte(`{"error":{"code":"DEPENDENCY_UNAVAILABLE","message":"leaderboard down"},"request_id":"req_fake"}`))
@@ -449,8 +454,24 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 		t.Fatalf("unexpected leaderboard scoped/limited output: %s", string(lbJSON))
 	}
 	lbText := resultText(lbRes)
-	if !strings.Contains(lbText, "状态：进行中") || strings.Contains(lbText, "状态：active") {
-		t.Fatalf("expected localized season status in leaderboard text, got: %s", lbText)
+	if !strings.Contains(lbText, "历史总榜") || !strings.Contains(lbText, "贡献者致谢") || strings.Contains(lbText, "赛季") {
+		t.Fatalf("expected all-time rankings and acknowledgements in leaderboard text, got: %s", lbText)
+	}
+}
+
+func TestLeaderboardWithoutSeason(t *testing.T) {
+	srv := newTestHarness(t, &fakeLibrary{leaderboardBody: `{"data":{
+ "season":null,"season_rankings":[],"all_time_rankings":[],
+ "historical_acknowledgements":[{"name":"陈学长","role":"author","count":7}],
+ "as_of":"2026-12-01T00:00:00Z"},"request_id":"req_hist"}`})
+	session := connectMCPClient(t, srv.URL)
+	res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "get_library_leaderboard", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Fatalf("leaderboard failed: %v %+v", err, res)
+	}
+	text := resultText(res)
+	if strings.Contains(text, "赛季") || !strings.Contains(text, "历史总榜") || !strings.Contains(text, "贡献者致谢：共 1 位") {
+		t.Fatalf("unexpected summary: %s", text)
 	}
 }
 

@@ -19,41 +19,33 @@ export default function ContributorStrip({
   onOpenSubmit,
   onOpenMySubmissions,
 }: ContributorStripProps) {
-  const activeSeason = leaderboard?.season ?? null;
-  const seasonRankings = leaderboard?.season_rankings ?? [];
   const allTimeRankings = leaderboard?.all_time_rankings ?? [];
   const historicalAcks = leaderboard?.historical_acknowledgements ?? [];
 
   const hasHistoricalFallback =
-    !activeSeason &&
     allTimeRankings.length === 0 &&
     historicalAcks.length > 0;
 
-  const topEntries = activeSeason
-    ? seasonRankings.slice(0, 3)
-    : allTimeRankings.length > 0
-      ? allTimeRankings.slice(0, 3)
-      : [...historicalAcks]
-          .sort((a, b) => b.count - a.count)
-          .slice(0, 3)
-          .map((ack, index) => ({
-            rank: index + 1,
-            display_name: ack.name,
-            is_anonymous: false,
-            count: ack.count,
-            last_credited_at: "",
-          }));
+  const topEntries = allTimeRankings.length > 0
+    ? allTimeRankings.slice(0, 3)
+    : [...historicalAcks]
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 3)
+        .map((ack, index) => ({
+          rank: index + 1,
+          display_name: ack.name,
+          is_anonymous: false,
+          count: ack.count,
+          last_credited_at: "",
+        }));
 
   const historicalTotal = historicalAcks.reduce(
     (sum, ack) => sum + ack.count,
     0
   );
-  const heading = activeSeason
-    ? activeSeason.name
-    : hasHistoricalFallback
-      ? `已署名贡献 · ${historicalTotal} 份资料`
-      : "长期贡献榜";
-  const prizeSummary = activeSeason?.prize_summary?.trim() || "";
+  const heading = hasHistoricalFallback
+    ? `已署名贡献 · ${historicalTotal} 份资料`
+    : "历史贡献总榜";
 
   return (
     <section
@@ -105,11 +97,6 @@ export default function ContributorStrip({
               </span>
             )}
           </div>
-          {prizeSummary ? (
-            <p className="mt-0.5 hidden truncate font-mono text-xs text-ink/60 md:block">
-              本期前三激励：{prizeSummary}
-            </p>
-          ) : null}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:gap-2">

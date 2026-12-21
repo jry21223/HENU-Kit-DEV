@@ -56,7 +56,7 @@ _Avoid_: 长效 API Key、Workflow 输入明文 URL
 _Avoid_: 可修改积分余额、审核通过即记分、重复激活重复记分、用 `(submission_id, reason, release_id)` 唯一约束阻断回滚后再激活
 
 **Contribution Season**:
-由 Console `library.manage` 配置的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；首次从已审批状态（`pr_creating`/`pr_open`/`pr_failed`）转入 `published` 时按 `status='active' AND starts_at <= activated_at < ends_at` 归属并钉住 `season_id`（无覆盖赛季时为 `NULL`，仅计入总榜），赛季榜与总榜/历史致谢墙分离。
+为兼容旧客户端和历史账本保留的贡献榜赛季（名称、slug、起止时间、前三名奖品说明、领奖指引与状态 `draft`/`active`/`ended`），同一时刻至多存在一个 `active` 赛季；首次从已审批状态（`pr_creating`/`pr_open`/`pr_failed`）转入 `published` 时按 `status='active' AND starts_at <= activated_at < ends_at` 归属并钉住 `season_id`（无覆盖赛季时为 `NULL`，仅计入总榜），Portal 和 MCP 摘要仅展示历史总榜与贡献者致谢，Console 不再提供配置入口。
 _Avoid_: 永久赛季、历史致谢占用当期奖品名额、跨赛季冲销扣减
 
 **Anonymous Contributor Handle**:
@@ -135,7 +135,7 @@ allowlist after accepting the exact upstream SHA. These boundaries are pinned
 by contract tests.
 
 ADR-0061 extends Library's owned surface with the student submission Git PR loop
-and seasonal contributor leaderboard while preserving ADR-0029 atomic activation,
+and all-time contributor leaderboard while preserving ADR-0029 atomic activation,
 ADR-0031 download-only delivery for published materials (amending ADR-0031 only
 for short-lived private `submissions/pending/` staging PUT/GET URLs), and
 ADR-0039 canonical-type and safety rules (submissions allow only the 7
@@ -146,7 +146,7 @@ on `upload-intents` and `finalize`, passed through by Portal Gateway),
 verifies finalized uploads via OSS `HeadObject` (existence + `Content-Length`)
 followed by bounded streaming `GetObject` SHA-256 verification (`100,000,001`-byte
 limit, zero disk buffering), exposes Console review and
-season management under Scope `library` (`library.read`/`library.review`/`library.manage`),
+legacy season management APIs under Scope `library` (`library.read`/`library.review`/`library.manage`),
 serves isolated HMAC-authenticated ingest/callback routes for
 `HENU-Final-Review/.github/workflows/ingest-submission.yml` (signing and
 verifying the canonical external path `/api/v1/library/internal/submissions/{id}/{ingest-payload|pr-callback}`,

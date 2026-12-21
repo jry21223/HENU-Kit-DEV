@@ -5,10 +5,7 @@ import zhCN from "antd/locale/zh_CN";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import type {
-  ConsoleLibrarySubmission,
-  LibraryContributionSeason,
-} from "./lib/console-extensions";
+import type { ConsoleLibrarySubmission } from "./lib/console-extensions";
 import { consoleTheme } from "./theme";
 
 function jsonResponse(body: unknown, status = 200) {
@@ -118,68 +115,7 @@ const sampleFailedPRItem: ConsoleLibrarySubmission = {
   version: 3,
 };
 
-const sampleActiveSeason: LibraryContributionSeason = {
-  id: "99999999-9999-4999-8999-999999999991",
-  slug: "2026-fall",
-  name: "2026 秋季贡献榜",
-  starts_at: "2026-11-01T00:00:00Z",
-  ends_at: "2026-12-31T15:59:00Z",
-  prize_summary: "前 10 名奖励期末周边与积分",
-  claim_guidance: "请留意站内通知按指引领取",
-  status: "active",
-  version: 2,
-  created_at: "2026-10-25T00:00:00Z",
-  updated_at: "2026-11-01T00:00:00Z",
-};
-
-const samplePublishedSubmissions: ConsoleLibrarySubmission[] = [
-  {
-    ...samplePendingTextbook,
-    id: "44444444-4444-4444-8444-444444444441",
-    status: "published",
-    material_type: "note",
-    season_id: sampleActiveSeason.id,
-    published_at: "2026-11-15T10:00:00Z",
-    submitter_user_id: "user-winner-1",
-    attribution_mode: "named",
-    public_display_name: "王五",
-  },
-  {
-    ...samplePendingTextbook,
-    id: "44444444-4444-4444-8444-444444444442",
-    status: "published",
-    material_type: "exam",
-    season_id: sampleActiveSeason.id,
-    published_at: "2026-11-18T10:00:00Z",
-    submitter_user_id: "user-winner-1",
-    attribution_mode: "named",
-    public_display_name: "王五",
-  },
-  {
-    ...samplePendingTextbook,
-    id: "44444444-4444-4444-8444-444444444443",
-    status: "published",
-    material_type: "handout",
-    season_id: sampleActiveSeason.id,
-    published_at: "2026-11-20T10:00:00Z",
-    submitter_user_id: "user-winner-2",
-    attribution_mode: "anonymous",
-    public_display_name: "",
-  },
-  {
-    ...samplePendingTextbook,
-    id: "44444444-4444-4444-8444-444444444444",
-    status: "published",
-    material_type: "slides",
-    season_id: "other-season-id",
-    published_at: "2026-10-20T10:00:00Z",
-    submitter_user_id: "user-other-season",
-    attribution_mode: "named",
-    public_display_name: "上赛季同学",
-  },
-];
-
-describe("LibraryPage submission review & contribution season management", () => {
+describe("LibraryPage submission review", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     window.sessionStorage.clear();
@@ -298,6 +234,7 @@ describe("LibraryPage submission review & contribution season management", () =>
 
     renderLibrary();
     fireEvent.click(await screen.findByText("用户投稿审核"));
+    expect(screen.queryByText("贡献榜赛季管理")).toBeNull();
 
     expect(await screen.findByText("计算机网络开源教材")).toBeTruthy();
     expect(screen.getAllByText("同哈希多条").length).toBeGreaterThanOrEqual(1);
@@ -479,7 +416,7 @@ describe("LibraryPage submission review & contribution season management", () =>
     }
   }, 15000);
 
-  it("gates submission & season actions for library.read-only operator and renders active season published summary", async () => {
+  it("gates submission actions for library.read-only operator", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/session")) return jsonResponse({ data: readOnlySession, request_id: "req_s" });
@@ -504,20 +441,14 @@ describe("LibraryPage submission review & contribution season management", () =>
         return jsonResponse({ data: samplePendingTextbook, request_id: "req_det" });
       }
       if (url.includes("/api/v1/library/submissions")) {
-        const statusParam = new URL(url, "https://console.henukit.cn").searchParams.get("status");
-        if (statusParam === "published") {
-          return jsonResponse({ data: { submissions: samplePublishedSubmissions }, request_id: "req_pub" });
-        }
         return jsonResponse({ data: { submissions: [samplePendingTextbook] }, request_id: "req_sub" });
-      }
-      if (url.endsWith("/api/v1/library/contribution-seasons")) {
-        return jsonResponse({ data: { seasons: [sampleActiveSeason] }, request_id: "req_seasons" });
       }
       return jsonResponse({}, 404);
     });
 
     renderLibrary();
     fireEvent.click(await screen.findByText("用户投稿审核"));
+    expect(screen.queryByText("贡献榜赛季管理")).toBeNull();
     expect(await screen.findByText("当前账号仅具备查看权限")).toBeTruthy();
     fireEvent.click((await screen.findByText("查看详情")).closest("button")!);
     expect(await screen.findByText(/公开 GitHub Pull Request 隐私与版权核验警示/)).toBeTruthy();
@@ -525,24 +456,10 @@ describe("LibraryPage submission review & contribution season management", () =>
     expect(screen.queryByText("审核通过并创建 PR")).toBeNull();
     expect(screen.queryByText("确认驳回")).toBeNull();
 
-    fireEvent.click(screen.getByText("贡献榜赛季管理"));
-    expect(await screen.findByText("当前进行中赛季：2026 秋季贡献榜")).toBeTruthy();
-    expect(screen.queryByText("新建贡献榜赛季")).toBeNull();
-    expect(await screen.findByText("user-winner-1")).toBeTruthy();
-    expect(screen.getByText("2 份")).toBeTruthy();
-    expect(screen.getByText("实名：王五")).toBeTruthy();
-    expect(screen.getByText("匿名投稿")).toBeTruthy();
-    expect(screen.queryByText("user-other-season")).toBeNull();
-    const publicLeaderboardLink = screen.getByText("查看公开排行榜").closest("a")!;
-    expect(publicLeaderboardLink.getAttribute("href")).toBe("https://henukit.cn/library");
   }, 15000);
 
-  it("submits submission reject with normalized review_note and manages seasons with active & version conflict handling", async () => {
-    let seasons: LibraryContributionSeason[] = [{ ...sampleActiveSeason }];
-    const seasonCreates: { key: string | null; body: Record<string, unknown> }[] = [];
-    const seasonPatches: { key: string | null; body: Record<string, unknown> }[] = [];
+  it("submits submission reject with normalized review_note", async () => {
     const rejectCalls: Record<string, unknown>[] = [];
-    let simulateVersionConflict = true;
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -576,67 +493,7 @@ describe("LibraryPage submission review & contribution season management", () =>
         return jsonResponse({ data: samplePendingTextbook, request_id: "req_det" });
       }
       if (url.includes("/api/v1/library/submissions")) {
-        const statusParam = new URL(url, "https://console.henukit.cn").searchParams.get("status");
-        if (statusParam === "published") {
-          return jsonResponse({ data: { submissions: samplePublishedSubmissions }, request_id: "req_pub" });
-        }
         return jsonResponse({ data: { submissions: [samplePendingTextbook] }, request_id: "req_sub" });
-      }
-      if (url.endsWith("/api/v1/library/contribution-seasons") && (!init?.method || init.method === "GET")) {
-        return jsonResponse({ data: { seasons }, request_id: "req_seasons" });
-      }
-      if (url.endsWith("/api/v1/library/contribution-seasons") && init?.method === "POST") {
-        const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
-        seasonCreates.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: parsed });
-        if (parsed.status === "active") {
-          return jsonResponse(
-            {
-              error: {
-                code: "CONTRIBUTION_SEASON_ACTIVE_CONFLICT",
-                message: "同一时刻仅允许存在一个进行中的赛季",
-              },
-              request_id: "req_active_conflict",
-            },
-            409,
-          );
-        }
-        const created: LibraryContributionSeason = {
-          id: "99999999-9999-4999-8999-999999999992",
-          slug: String(parsed.slug),
-          name: String(parsed.name),
-          starts_at: String(parsed.starts_at),
-          ends_at: String(parsed.ends_at),
-          prize_summary: String(parsed.prize_summary ?? ""),
-          claim_guidance: String(parsed.claim_guidance ?? ""),
-          status: "draft",
-          version: 1,
-          created_at: "2026-11-28T02:00:00Z",
-          updated_at: "2026-11-28T02:00:00Z",
-        };
-        seasons = [created, ...seasons];
-        return jsonResponse({ data: created, request_id: "req_season_created" }, 201);
-      }
-      if (url.includes("/api/v1/library/contribution-seasons/") && init?.method === "PATCH") {
-        const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
-        seasonPatches.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: parsed });
-        if (simulateVersionConflict) {
-          simulateVersionConflict = false;
-          seasons = seasons.map((s) => ({ ...s, version: 3 }));
-          return jsonResponse(
-            {
-              error: {
-                code: "CONTRIBUTION_SEASON_VERSION_CONFLICT",
-                message: "season version conflict",
-              },
-              request_id: "req_ver_conflict",
-            },
-            409,
-          );
-        }
-        seasons = seasons.map((s) =>
-          s.id === sampleActiveSeason.id ? { ...s, name: String(parsed.name ?? s.name), version: 4 } : s,
-        );
-        return jsonResponse({ data: seasons[0], request_id: "req_season_patched" });
       }
       return jsonResponse({}, 404);
     });
@@ -657,64 +514,6 @@ describe("LibraryPage submission review & contribution season management", () =>
     });
 
     fireEvent.click(within(reviewDialog).getByLabelText("关闭"));
-
-    fireEvent.click(screen.getByText("贡献榜赛季管理"));
-    fireEvent.click((await screen.findByText("新建贡献榜赛季")).closest("button")!);
-    expect(await screen.findByLabelText("赛季标识 (slug)")).toBeTruthy();
-    const seasonDrawer = (() => { const nodes = document.querySelectorAll(".ant-drawer-content-wrapper"); return nodes[nodes.length - 1] as HTMLElement; })();
-    fireEvent.change(within(seasonDrawer).getByLabelText("赛季标识 (slug)"), {
-      target: { value: "2027-spring" },
-    });
-    fireEvent.change(within(seasonDrawer).getByLabelText("赛季名称"), {
-      target: { value: "2027 春季冲刺榜" },
-    });
-    fireEvent.change(within(seasonDrawer).getByLabelText("开始时间（北京时间）"), {
-      target: { value: "2027-03-01T00:00" },
-    });
-    fireEvent.change(within(seasonDrawer).getByLabelText("结束时间（北京时间）"), {
-      target: { value: "2027-06-30T23:59" },
-    });
-    fireEvent.change(within(seasonDrawer).getByLabelText("奖励说明"), {
-      target: { value: "前十名奖\n200 积分" },
-    });
-
-    fireEvent.mouseDown(within(seasonDrawer).getByLabelText("赛季状态"));
-    fireEvent.click(await screen.findByText("进行中 (active)"));
-    fireEvent.click(within(seasonDrawer).getByText("创建赛季").closest("button")!);
-    expect(
-      await within(seasonDrawer).findByText(
-        "同一时刻仅允许存在一个进行中的赛季，请先结束当前进行中的赛季。",
-      ),
-    ).toBeTruthy();
-
-    fireEvent.mouseDown(within(seasonDrawer).getByLabelText("赛季状态"));
-    const draftLabels = await screen.findAllByText("草稿 (draft)");
-    fireEvent.click(draftLabels[draftLabels.length - 1]);
-    fireEvent.click(within(seasonDrawer).getByText("创建赛季").closest("button")!);
-    await waitFor(() => expect(seasonCreates).toHaveLength(2));
-    expect(seasonCreates[1].key).toBeTruthy();
-    expect(seasonCreates[1].body).toMatchObject({
-      slug: "2027-spring",
-      status: "draft",
-      prize_summary: "前十名奖 200 积分",
-    });
-
-    fireEvent.click((await screen.findByText("编辑当前赛季")).closest("button")!);
-    expect(await screen.findByText("保存赛季变更")).toBeTruthy();
-    const editDrawer = (() => { const nodes = document.querySelectorAll(".ant-drawer-content-wrapper"); return nodes[nodes.length - 1] as HTMLElement; })();
-    fireEvent.click(within(editDrawer).getByText("保存赛季变更").closest("button")!);
-    expect(
-      await within(editDrawer).findByText(
-        "赛季信息已被其他操作更新（版本冲突），列表已自动刷新，请核对后再保存。",
-      ),
-    ).toBeTruthy();
-    expect(seasonPatches[0].body).toMatchObject({ version: 2 });
-
-    // Edit drawer stays mounted, preserves conflict alert, refreshes to v3, and retries cleanly with version=3.
-    expect(await within(editDrawer).findByText("v3")).toBeTruthy();
-    fireEvent.click(within(editDrawer).getByText("保存赛季变更").closest("button")!);
-    await waitFor(() => expect(seasonPatches).toHaveLength(2));
-    expect(seasonPatches[1].body).toMatchObject({ version: 3 });
   }, 15000);
 
   it("handles approve returning status=pr_creating and download-grant SUBMISSION_OBJECT_NOT_FOUND", async () => {

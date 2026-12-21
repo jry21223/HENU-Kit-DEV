@@ -5,6 +5,11 @@ amends: 0029, 0031, 0039
 
 # Library Material Submissions (Git PR Loop) and Seasonal Contributor Leaderboard
 
+> Current presentation (2026-12-21). Portal and Library MCP summaries show
+> all-time rankings and contributor acknowledgements. Console no longer offers
+> season management. The seasonal rules below describe legacy API compatibility
+> and historical accounting. No season setup is required.
+
 ## Context
 
 `jry21223/HENU-Final-Review` is the single source of truth for HENU Kit's public

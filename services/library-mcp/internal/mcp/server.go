@@ -44,12 +44,6 @@ var materialTypeLabels = map[string]string{
 	"textbook": "电子版教材",
 }
 
-var seasonStatusLabels = map[string]string{
-	"draft":  "草稿",
-	"active": "进行中",
-	"ended":  "已结束",
-}
-
 // Handler is the Library MCP HTTP handler.
 type Handler struct {
 	client         *libraryclient.Client
@@ -296,7 +290,7 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_library_leaderboard",
-		Description: "查询公开资料贡献榜，返回当前活跃赛季信息、赛季榜/总榜排名（含匿名处理）及历史致谢名单。",
+		Description: "查询公开资料贡献历史总榜与贡献者致谢名单，保留匿名代号。",
 		Annotations: readOnlyAnnotations("查询资料贡献榜"),
 		InputSchema: leaderboardSchema,
 	}, h.getLeaderboard)
@@ -367,7 +361,7 @@ type listSubjectsOutput struct {
 }
 
 type getLeaderboardInput struct {
-	Scope string `json:"scope,omitempty" jsonschema:"榜单范围（可选）：season|all_time，留空返回两份榜单"`
+	Scope string `json:"scope,omitempty" jsonschema:"可省略，查询历史总榜与贡献者致谢"`
 	Limit *int   `json:"limit,omitempty" jsonschema:"返回排名条数上限（可选，1-50，默认 10）"`
 }
 
@@ -628,7 +622,7 @@ func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 func (h *Handler) getLeaderboard(ctx context.Context, _ *mcpsdk.CallToolRequest, input getLeaderboardInput) (*mcpsdk.CallToolResult, getLeaderboardOutput, error) {
 	scope := strings.ToLower(strings.TrimSpace(input.Scope))
 	if scope != "" && scope != "season" && scope != "all_time" {
-		return nil, getLeaderboardOutput{}, errors.New("scope 必须是 season 或 all_time")
+		return nil, getLeaderboardOutput{}, errors.New("请省略 scope 或使用 all_time")
 	}
 	limit, err := parseLimit(input.Limit)
 	if err != nil {
@@ -652,20 +646,10 @@ func (h *Handler) getLeaderboard(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		out.AllTimeRankings = truncateRankings(lb.AllTimeRankings, limit)
 	}
 
-	var parts []string
-	if lb.Season != nil {
-		parts = append(parts, fmt.Sprintf("当前赛季：%s（状态：%s）", lb.Season.Name, formatSeasonStatusLabel(lb.Season.Status)))
-	} else {
-		parts = append(parts, "当前无活跃赛季")
-	}
-	if scope == "" || scope == "season" {
-		parts = append(parts, formatRankingSection("赛季榜", out.SeasonRankings))
-	}
-	if scope == "" || scope == "all_time" {
-		parts = append(parts, formatRankingSection("历史总榜", out.AllTimeRankings))
-	}
-	if len(lb.HistoricalAcknowledgements) > 0 {
-		parts = append(parts, fmt.Sprintf("历史致谢共 %d 位贡献者", len(lb.HistoricalAcknowledgements)))
+	// Keep legacy scope filtering in structured results only.
+	parts := []string{
+		formatRankingSection("历史总榜", truncateRankings(lb.AllTimeRankings, limit)),
+		fmt.Sprintf("贡献者致谢：共 %d 位", len(lb.HistoricalAcknowledgements)),
 	}
 	return textResult(strings.Join(parts, "\n")), out, nil
 }
@@ -740,13 +724,6 @@ func isCanonicalUUID(raw string) bool {
 
 func formatMaterialTypeLabel(raw string) string {
 	if label, ok := materialTypeLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
-		return label
-	}
-	return raw
-}
-
-func formatSeasonStatusLabel(raw string) string {
-	if label, ok := seasonStatusLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
 		return label
 	}
 	return raw
