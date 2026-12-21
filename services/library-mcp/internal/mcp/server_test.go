@@ -11,11 +11,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"henukit.dev/library-mcp/internal/libraryclient"
@@ -330,6 +332,21 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 	names := make(map[string]bool)
 	for _, tool := range toolsResp.Tools {
 		names[tool.Name] = true
+		if tool.Name == "search_library_materials" || tool.Name == "get_library_material" {
+			raw, err := json.Marshal(tool.OutputSchema)
+			var schema jsonschema.Schema
+			if err != nil || json.Unmarshal(raw, &schema) != nil {
+				t.Fatalf("invalid %s output schema: %s", tool.Name, raw)
+			}
+			item := schema.Properties["material"]
+			if tool.Name == "search_library_materials" {
+				item = schema.Properties["materials"].Items
+			}
+			cover := item.Properties["cover_url"]
+			if cover == nil || cover.Type != "string" || slices.Contains(item.Required, "cover_url") {
+				t.Errorf("%s must declare cover_url as an optional string: %s", tool.Name, raw)
+			}
+		}
 		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 			t.Fatalf("tool %q must declare ReadOnlyHint=true", tool.Name)
 		}
@@ -896,5 +913,47 @@ func TestSearchNormalizationPriorityAndInstructions(t *testing.T) {
 	compoundRaw, _ := json.Marshal(compoundRes.StructuredContent)
 	if !strings.Contains(string(compoundRaw), matExamID) || strings.Contains(string(compoundRaw), matTextbookID) {
 		t.Fatalf("unexpected compound search results: %s", string(compoundRaw))
+	}
+}
+
+func TestPublicMaterialCovers(t *testing.T) {
+	const coverPath = "/api/v1/library/materials/" + matExamID + "/cover"
+	for _, tc := range []struct{ name, source, want string }{
+		{"relative", coverPath, testPublicBase + coverPath},
+		{"stored", "https://henukit.oss-cn-beijing.aliyuncs.com/covers/abc.webp", testPublicBase + coverPath},
+		{"missing", "", ""},
+		{"blank", "  ", ""},
+		{"internal", "http://library:8095/covers/a.webp", ""},
+		{"signed", "https://henukit.oss-cn-beijing.aliyuncs.com/covers/a.webp?Signature=secret", ""},
+		{"staging", "https://henukit.oss-cn-beijing.aliyuncs.com/covers/staging/a.png", ""},
+		{"wrong material", "/api/v1/library/materials/" + matHandoutID + "/cover", ""},
+		{"public", testPublicBase + coverPath, testPublicBase + coverPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"data":{"materials":[{"id":"` + matExamID + `","cover_url":"` + tc.source + `"}]}}`
+			session := connectMCPClient(t, newTestHarness(t, &fakeLibrary{catalogBody: body}).URL)
+			for name, args := range map[string]map[string]any{
+				"search_library_materials": {},
+				"get_library_material":     {"material_id": matExamID},
+			} {
+				res, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: name, Arguments: args})
+				if err != nil || res.IsError {
+					t.Fatalf("%s: %v %+v", name, err, res)
+				}
+				out := res.StructuredContent.(map[string]any)
+				item := out["material"]
+				if name == "search_library_materials" {
+					item = out["materials"].([]any)[0]
+				}
+				got, present := item.(map[string]any)["cover_url"]
+				if present != (tc.want != "") || present && got != tc.want {
+					t.Errorf("%s cover_url = %v (present %v), want %q", name, got, present, tc.want)
+				}
+				wire, err := json.Marshal(res)
+				if err != nil || bytes.Contains(wire, []byte("aliyuncs.com")) || bytes.Contains(wire, []byte("library:8095")) || bytes.Contains(wire, []byte("Signature=")) {
+					t.Errorf("%s leaked upstream data or failed serialization: %s %v", name, wire, err)
+				}
+			}
+		})
 	}
 }

@@ -267,3 +267,22 @@ func TestClientRejectsNullDataAndOmitsNonJSONErrorBody(t *testing.T) {
 		t.Fatalf("expected uncached retry after errors to succeed, got data=%+v err=%v", cat, err)
 	}
 }
+
+func TestCoverURLPublicBase(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	const route = "/api/v1/library/materials/" + id + "/cover"
+	for base, want := range map[string]string{
+		"https://portal.henukit.cn/": "https://portal.henukit.cn" + route,
+		"http://henukit.cn":          "",
+		"https://library:8095":       "",
+		"https://10.1.2.3":           "",
+	} {
+		client, err := NewClient("http://library:8095", base, testClientID, testSecret, testKeyID, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.CoverURL(PublicMaterial{ID: id, CoverURL: route}); got != want {
+			t.Errorf("base %q: got %q want %q", base, got, want)
+		}
+	}
+}

@@ -27,12 +27,24 @@ subject counts, download links, and contributor leaderboard to AI agents
 - `get_library_leaderboard`: queries seasonal and all-time contributor rankings
   and historical acknowledgements from Library.
 
+### First-page covers
+
+Search results (`structuredContent.materials[]`) and details
+(`structuredContent.material`) share an optional string field, `cover_url`.
+For example, a card can load
+`https://henukit.cn/api/v1/library/materials/84d387fe-2df6-5ff0-b653-bdee6519c849/cover`.
+The server builds this link from the material UUID and the configured HTTPS
+Portal base (henukit.cn or a subdomain). It accepts a matching Portal route
+or a stored cover eligible for a Library grant. Missing or unsupported sources
+omit the field. Clients should fall back to a text card if the field is absent
+or the image fails to load. Text summaries and download links are unchanged.
+
 ## Configuration
 
 - `LIBRARY_MCP_ACCESS_TOKEN`: required Bearer token (service fails closed if unset).
 - `LIBRARY_MCP_ADDR`: listen address (default `:8101`).
 - `LIBRARY_URL`: upstream Library base URL (default `http://library:8095`).
-- `LIBRARY_PUBLIC_BASE_URL`: public Portal base URL for download links (default `https://henukit.cn`).
+- `LIBRARY_PUBLIC_BASE_URL`: public Portal base URL for download and cover links (default `https://henukit.cn`).
 - `LIBRARY_DOWNLOAD_CLIENT_ID`, `LIBRARY_DOWNLOAD_KEY_ID`, `LIBRARY_DOWNLOAD_SECRET`:
   download-service HMAC credentials matching `services/library` (`authenticateDownload`).
 

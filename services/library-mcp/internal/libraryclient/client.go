@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +71,7 @@ type PublicMaterial struct {
 	FileSize          int64                `json:"file_size"`
 	Downloads         int64                `json:"downloads"`
 	DownloadAvailable bool                 `json:"download_available"`
+	CoverURL          string               `json:"cover_url,omitempty"`
 	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 
@@ -206,6 +208,43 @@ func isPlaceholderSecret(secret string) bool {
 // DownloadPageURL builds the Portal web link for inspecting/downloading a material.
 func (c *Client) DownloadPageURL(materialID string) string {
 	return c.publicBaseURL + "/library/item/" + url.PathEscape(materialID)
+}
+
+// CoverURL returns only a Portal URL. The signed catalog can contain a
+// storage location, which must never be forwarded to tool callers.
+func (c *Client) CoverURL(m PublicMaterial) string {
+	source := strings.TrimSpace(m.CoverURL)
+	if source == "" || len(source) > 512 || len(m.ID) != 36 || uuid.Validate(m.ID) != nil {
+		return ""
+	}
+	base, err := url.Parse(c.publicBaseURL)
+	if err != nil || base.Scheme != "https" || (base.Hostname() != "henukit.cn" && !strings.HasSuffix(base.Hostname(), ".henukit.cn")) {
+		return ""
+	}
+	route := "/api/v1/library/materials/" + m.ID + "/cover"
+	if source != route && source != c.publicBaseURL+route && !isStoredCover(source) {
+		return ""
+	}
+	return c.publicBaseURL + route
+}
+
+// Match Library's cover grant rules (services/library/covers.go). Other
+// locations cannot be assumed to work through the public cover endpoint.
+func isStoredCover(source string) bool {
+	u, err := url.Parse(source)
+	if err != nil || u.Scheme != "https" || u.Host != "henukit.oss-cn-beijing.aliyuncs.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	key := strings.TrimPrefix(u.Path, "/")
+	if !strings.HasPrefix(key, "covers/") || path.Clean(key) != key || strings.Contains(key, "..") ||
+		strings.ContainsAny(key, "\\\x00") || strings.Contains(key, "staging/") || strings.Contains(key, "releases/") {
+		return false
+	}
+	switch strings.ToLower(path.Ext(key)) {
+	case ".webp", ".png", ".jpg", ".jpeg":
+		return true
+	}
+	return false
 }
 
 // DownloadAPIURL builds the Portal Gateway download endpoint URL for a material.
