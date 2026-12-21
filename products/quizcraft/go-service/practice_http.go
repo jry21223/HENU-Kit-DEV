@@ -28,6 +28,7 @@ import (
 )
 
 type PracticeHTTPConfig struct {
+	QuizReadToken             string
 	ConsoleManagementEnabled  bool
 	ConsoleManagementClientID string
 	ConsoleManagementKeys     map[string]string
@@ -306,6 +307,9 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		}
 	}
 	router := chi.NewRouter()
+	if err := service.registerQuizReads(router, config.QuizReadToken); err != nil {
+		return nil, err
+	}
 	router.Get("/healthz", service.readiness)
 	router.Get("/readyz", service.readiness)
 	if len(service.cutoverEvidenceSecret) != 0 {
