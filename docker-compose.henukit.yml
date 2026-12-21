@@ -530,6 +530,8 @@ services:
       PORTAL_TRUSTED_PROXY_CIDRS: ${PORTAL_TRUSTED_PROXY_CIDRS:-172.16.0.0/12}
       REDIS_URL: ${PORTAL_GATEWAY_REDIS_URL:-redis://redis:6379/2}
       PORTAL_API_URL: ${PORTAL_API_URL:-http://portal-api:8085}
+      ASSISTANT_UPSTREAM_URL: ${ASSISTANT_UPSTREAM_URL:-}
+      ASSISTANT_GATEWAY_KEY: ${ASSISTANT_GATEWAY_KEY:-}
       HENUBOT_PORTAL_MCP_URL: ${HENUBOT_PORTAL_MCP_URL:-}
       HENUBOT_PORTAL_MCP_SECRET: ${HENUBOT_PORTAL_MCP_SECRET:-}
       PORTAL_LIBRARY_MCP_PUBLIC_URL: ${PORTAL_LIBRARY_MCP_PUBLIC_URL:-}
@@ -804,6 +806,7 @@ services:
       # protocol metadata. Do not expose this hop directly to the network.
       - "127.0.0.1:${HENUKIT_EDGE_PORT:-8088}:80"
     volumes:
+      - ${HENUKIT_ASSISTANT_OUT:-/opt/henukit-assistant/out}:/srv/assistant:ro
       - ./infra/nginx/henukit.conf.example:/etc/nginx/conf.d/default.conf:ro
       - /var/www/certbot:/var/www/certbot:ro
       # Mount the public release parent, not one resolved release. Nginx follows

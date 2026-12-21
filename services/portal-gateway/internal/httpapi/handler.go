@@ -49,6 +49,8 @@ type Handler struct {
 	libraryCompanion   bool
 	libraryDownloads   *librarydownload.Client
 	accountPortfolio   *accountportfolio.Client
+	assistantURL       string
+	assistantKey       string
 	mcp                *henubotmcp.Client
 	mcpPublicLinks     mcpPublicLinks
 	foodPosts          *foodposts.Client
@@ -224,6 +226,8 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		practiceCommands:   practiceCommands,
 		quizCraftCatalog:   quizCraftCatalog,
 		redis:              rdb,
+		assistantURL:       cfg.AssistantUpstreamURL,
+		assistantKey:       cfg.AssistantGatewayKey,
 		portalOrigin:       cfg.PortalOrigin,
 		platformCoreURL:    cfg.PlatformCoreURL,
 		publicPlatformURL:  firstNonEmpty(cfg.PlatformCorePublicURL, cfg.PlatformCoreURL),
@@ -249,6 +253,7 @@ func (h *Handler) Router() chi.Router {
 	for _, action := range []string{"authorize", "status", "unlink"} {
 		r.Post("/api/v1/account/qq-binding/"+action, h.qqBinding)
 	}
+	r.Post("/api/v1/assistant/chat", h.assistantChat)
 	r.Get("/api/v1/account/mcp", h.mcpAccess)
 	r.Post("/api/v1/account/mcp/campus-account/bind", h.mcpCommand(henubotmcp.CampusBindPath))
 	r.Post("/api/v1/account/mcp/campus-account/unbind", h.mcpCommand(mcpUnbindPath))
