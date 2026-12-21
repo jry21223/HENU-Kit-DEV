@@ -108,7 +108,7 @@ func (c *CommandClient) CreateFavoritesSession(ctx context.Context, bankID, acto
 		return CommandResult{}, ErrPracticeCommandBadRequest
 	}
 	path := strings.Replace(CreatePortalFavoritesSessionPath, "{bank_id}", url.PathEscape(bankID), 1)
-	return c.command(ctx, http.MethodPost, path, actorUserID, requestID, idempotencyKey, []byte("{}"), anonymousCookie, http.StatusCreated, validatePracticeSessionEnvelope)
+	return c.command(ctx, http.MethodPost, path, actorUserID, requestID, idempotencyKey, []byte("{}"), anonymousCookie, http.StatusCreated, validateFavoritesSessionEnvelope)
 }
 
 type commandEnvelopeValidator func([]byte) error
@@ -227,6 +227,14 @@ func permittedAnonymousCookie(headers []string) (*http.Cookie, error) {
 }
 
 func validatePracticeSessionEnvelope(raw []byte) error {
+	return validateSessionEnvelope(raw, validPracticeSessionMode)
+}
+
+func validateFavoritesSessionEnvelope(raw []byte) error {
+	return validateSessionEnvelope(raw, func(mode string) bool { return mode == "favorites" })
+}
+
+func validateSessionEnvelope(raw []byte, validMode func(string) bool) error {
 	envelope, valid := practiceRequiredObject(raw)
 	if !valid || !practiceOnlyKeys(envelope, "request_id", "data") {
 		return errors.New("invalid practice session envelope")
@@ -249,7 +257,7 @@ func validatePracticeSessionEnvelope(raw []byte) error {
 	mode, modeOK := practiceRequiredString(session, "mode")
 	excludedUnavailableCount, excludedUnavailableCountOK := practiceRequiredInt(session, "excluded_unavailable_count")
 	questions, questionsOK := practiceRequiredArray(session, "questions")
-	if !sessionIDOK || !validPracticeCommandUUID(sessionID) || !bankIDOK || !validPracticeCommandUUID(bankID) || !bankVersionIDOK || !validPracticeCommandUUID(bankVersionID) || !modeOK || !validPracticeSessionMode(mode) || !excludedUnavailableCountOK || excludedUnavailableCount < 0 || !questionsOK {
+	if !sessionIDOK || !validPracticeCommandUUID(sessionID) || !bankIDOK || !validPracticeCommandUUID(bankID) || !bankVersionIDOK || !validPracticeCommandUUID(bankVersionID) || !modeOK || !validMode(mode) || !excludedUnavailableCountOK || excludedUnavailableCount < 0 || !questionsOK {
 		return errors.New("invalid practice session data")
 	}
 	for _, rawQuestion := range questions {

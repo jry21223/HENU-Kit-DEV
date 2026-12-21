@@ -884,3 +884,55 @@ func assertSignedPracticeCommand(t *testing.T, request *http.Request, body []byt
 		t.Fatal("Core command omitted Idempotency-Key")
 	}
 }
+
+func TestPracticeSessionResponseModesByEndpoint(t *testing.T) {
+	const regular = "/api/v1/practice/sessions"
+	const favorites = "/api/v1/practice/banks/33333333-3333-4333-8333-333333333333/favorites/practice-sessions"
+	const key = "practice-session-retry-0001"
+	for _, tc := range []struct {
+		path, mode string
+		want       int
+	}{
+		{favorites, "favorites", http.StatusCreated},
+		{favorites, "random", http.StatusBadGateway},
+		{favorites, "unknown", http.StatusBadGateway},
+		{regular, "favorites", http.StatusBadGateway},
+		{regular, "unknown", http.StatusBadGateway},
+		{regular, "random", http.StatusCreated},
+		{regular, "chapter", http.StatusCreated},
+		{regular, "difficult", http.StatusCreated},
+	} {
+		t.Run(tc.path+"/"+tc.mode, func(t *testing.T) {
+			envelope := strings.Replace(practiceSessionEnvelopeJSON, `"random"`, `"`+tc.mode+`"`, 1)
+			var calls atomic.Int32
+			core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path != strings.Replace(tc.path, "/practice/", "/portal/practice/", 1) || r.Header.Get("Idempotency-Key") != key || r.Header.Get("X-Actor-User-Id") != practiceCommandUserID {
+					t.Error("unexpected Core route, retry key or actor")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, envelope)
+			}))
+			defer core.Close()
+			handler := newPracticeCommandHandler(t, core.URL)
+			for range 2 {
+				req := authenticatedPracticeCommandRequest(t, handler, http.MethodPost, tc.path, "{}", key)
+				rec := httptest.NewRecorder()
+				handler.Router().ServeHTTP(rec, req)
+				if rec.Code != tc.want {
+					t.Fatalf("status = %d, want %d: %s", rec.Code, tc.want, rec.Body.String())
+				}
+				if tc.want == http.StatusCreated && strings.TrimSpace(rec.Body.String()) != envelope {
+					t.Fatalf("session changed: %s", rec.Body.String())
+				}
+				if tc.want == http.StatusBadGateway && !strings.Contains(rec.Body.String(), "practice_command_invalid_response") {
+					t.Fatalf("unexpected rejection: %s", rec.Body.String())
+				}
+			}
+			if calls.Load() != 2 {
+				t.Fatalf("Core calls = %d, want 2", calls.Load())
+			}
+		})
+	}
+}
