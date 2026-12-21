@@ -324,6 +324,7 @@ type materialResult struct {
 	Downloads         int64                              `json:"downloads"`
 	DownloadAvailable bool                               `json:"download_available"`
 	Attribution       *libraryclient.MaterialAttribution `json:"attribution,omitempty"`
+	CoverURL          string                             `json:"cover_url,omitempty" jsonschema:"资料首页封面的公开 HTTPS 地址，无封面时省略"`
 	DownloadPageURL   string                             `json:"download_page_url"`
 	DownloadAPIURL    string                             `json:"download_api_url"`
 }
@@ -710,6 +711,7 @@ func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMateri
 		Downloads:         m.Downloads,
 		DownloadAvailable: m.DownloadAvailable,
 		Attribution:       m.Attribution,
+		CoverURL:          client.CoverURL(m),
 		DownloadPageURL:   client.DownloadPageURL(m.ID),
 		DownloadAPIURL:    client.DownloadAPIURL(m.ID),
 	}
