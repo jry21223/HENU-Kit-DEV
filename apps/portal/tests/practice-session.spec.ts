@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { mockSignedInGateway } from "./support/gateway";
 
 const bankID = "33333333-3333-4333-8333-333333333333";
 const bankVersionID = "44444444-4444-4444-8444-444444444444";
@@ -441,4 +442,46 @@ test("Practice quiz without a real bank selection remains an honest empty state"
   await expect(page.getByRole("heading", { name: "请先选择题库" })).toBeVisible();
   await expect(page.getByText("请先从题库目录选择一组练习后开始。")).toBeVisible();
   expect(commandRequests).toBe(0);
+});
+
+test("Favorites practice hands off questions, submits an answer and shows the result", async ({ page }) => {
+  await mockSignedInGateway(page);
+  const folder = `**/api/v1/practice/banks/${bankID}/favorites`;
+  await page.route(folder, (route) => route.fulfill({
+    json: {
+      request_id: "req_folder",
+      data: [{ bank_id: bankID, question_id: questionID, question_version_id: questionVersionID, available: true }],
+    },
+  }));
+  await page.route(`${folder}/practice-sessions`, async (route) => {
+    expect(route.request().method()).toBe("POST");
+    const session = realSessionResponse();
+    session.data.mode = "favorites";
+    await route.fulfill({ status: 201, json: session });
+  });
+  await page.route(`**/api/v1/practice/sessions/${sessionID}/answers`, async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      question_id: questionID, question_version_id: questionVersionID, answer: 0,
+    });
+    await route.fulfill({
+      json: {
+        request_id: "req_favorite_answer",
+        data: {
+          question_id: questionID, question_version_id: questionVersionID,
+          correct: false, replayed: false, expected_answer: 1, analysis: "收藏题解析",
+        },
+      },
+    });
+  });
+
+  await page.goto(`/practice/favorites/${bankID}`);
+  await page.getByRole("button", { name: "发起收藏练习 →" }).click();
+  await expect(page).toHaveURL(`/practice/quiz?session_id=${sessionID}`);
+  await expect(page.getByRole("heading", { name: "服务端选择的题目，不含标准答案。" })).toBeVisible();
+  await page.getByRole("button", { name: /甲/ }).click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.getByText("收藏题解析")).toBeVisible();
+  await page.getByRole("button", { name: "查看结算 →" }).click();
+  await expect(page.getByText("0/1", { exact: true })).toBeVisible();
+  await expect(page.getByText("真实章节", { exact: true })).toBeVisible();
 });
