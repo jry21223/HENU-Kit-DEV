@@ -16,7 +16,7 @@ tags:
   - name: Library Submissions
     description: Authenticated student material submissions via direct OSS staging and Console review (ADR-0061).
   - name: Library Leaderboard
-    description: Public seasonal and all-time contributor leaderboard and historical acknowledgements (ADR-0061).
+    description: Public all-time contributor leaderboard and historical acknowledgements (ADR-0061).
   - name: Library Internal Ingest
     description: Isolated HMAC-authenticated GitHub Actions ingestion and PR callback endpoints (ADR-0061); excluded from Portal and Console authentication.
 paths:
@@ -304,8 +304,8 @@ paths:
     get:
       tags: [Library Leaderboard]
       operationId: getPublicLeaderboard
-      summary: Read active season leaderboard, all-time rankings, and historical acknowledgements
-      description: Public read backed by append-only library_contribution_events and active snapshot attributions. When Portal Gateway forwards a verified X-Actor-User-Id header, my_rank reflects that user's current active-season standing; otherwise my_rank is null.
+      summary: Read all-time contributor rankings and historical acknowledgements
+      description: Public read backed by append-only library_contribution_events and active snapshot attributions. Season fields are retained for compatibility. When Portal Gateway forwards a verified X-Actor-User-Id header, my_rank reflects that user's current active-season standing; otherwise my_rank is null.
       security:
         - downloadServiceBasic: []
           downloadServiceSignature: []

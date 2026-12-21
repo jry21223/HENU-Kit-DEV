@@ -283,11 +283,11 @@ paths:
   /api/v1/library/leaderboard:
     get:
       operationId: getPublicLibraryLeaderboard
-      summary: Return the active seasonal contributor leaderboard, all-time rankings, and historical acknowledgements
+      summary: Return all-time contributor rankings and historical acknowledgements
       description: >
         Public read proxied to Library /api/v1/public-leaderboard. If the caller
         carries a valid Portal Session cookie, Portal Gateway forwards the
-        verified actor ID so my_rank reflects the signed-in student's standing.
+        verified actor ID for the legacy active-season my_rank field. Season fields remain for compatibility.
       security: []
       responses:
         "200":

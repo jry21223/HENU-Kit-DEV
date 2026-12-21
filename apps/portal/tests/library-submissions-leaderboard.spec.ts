@@ -63,6 +63,8 @@ const LEADERBOARD_RESPONSE = {
     my_rank: { rank: 3, display_name: "河大同学", is_anonymous: false, count: 3, last_credited_at: "2026-11-22T08:00:00Z" },
     all_time_rankings: [
       { rank: 1, display_name: "陈同学", is_anonymous: false, count: 12, last_credited_at: "2026-11-20T08:00:00Z" },
+      { rank: 2, display_name: "匿名同学 #a1b2", is_anonymous: true, count: 4, last_credited_at: "2026-11-21T08:00:00Z" },
+      { rank: 3, display_name: "河大同学", is_anonymous: false, count: 3, last_credited_at: "2026-11-22T08:00:00Z" },
     ],
     historical_acknowledgements: [
       { name: "河大高数学习小组", role: "collector", count: 8 },
@@ -103,7 +105,8 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
 
   await page.goto("/library");
   const strip = page.locator("[data-library-contributor-strip]");
-  await expect(strip).toContainText("2026 秋季资料共创赛");
+  await expect(strip).toContainText("历史贡献总榜");
+  await expect(strip).toContainText("12份");
   await expect(strip).toContainText("#1");
   await expect(strip).toContainText("陈同学");
   await expect(strip).toContainText("匿名同学 #a1b2");
@@ -111,11 +114,10 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
   await strip.getByRole("button", { name: "查看完整榜单" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("[data-library-my-rank]")).toContainText("#3");
-  await expect(dialog).toContainText("前三名获河大定制纪念周边与学习礼盒");
-  await expect(dialog).toContainText("赛季结算后通过站内系统通知联系领奖");
-
-  await dialog.getByRole("tab", { name: "总榜与历史致谢" }).click();
+  await expect(dialog.getByRole("tab")).toHaveCount(0);
+  await expect(dialog).not.toContainText(/赛季|共创赛|领奖|本期排名|学习礼盒/);
+  await expect(dialog).toContainText("历史贡献总榜");
+  await expect(dialog).toContainText("贡献者致谢");
   await expect(dialog).toContainText("河大高数学习小组");
   await expect(dialog).toContainText("12 份");
   await dialog.getByRole("button", { name: "关闭窗口" }).click();
@@ -132,7 +134,7 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
   expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
 });
 
-test("historical acknowledgements default to all-time tab, render banner summary, and keep submit button unclipped across viewports", async ({
+test("historical acknowledgements render a summary without tabs, and keep submit button unclipped across viewports", async ({
   page,
 }) => {
   await mockCatalog(page);
@@ -177,7 +179,7 @@ test("historical acknowledgements default to all-time tab, render banner summary
   await strip.getByRole("button", { name: "查看完整榜单" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("tab", { name: "总榜与历史致谢" })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("tab")).toHaveCount(0);
   await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 9 位同学 · 319 份资料");
   await expect(dialog).toContainText("郭麟阁（Floatend）");
   await expect(dialog).toContainText("折木柯南");
@@ -320,13 +322,13 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
   );
   await page.goto("/library");
   await assertTop3VisibleWithoutClipping(
-    LEADERBOARD_RESPONSE.data.season.name,
-    LEADERBOARD_RESPONSE.data.season_rankings
+    "历史贡献总榜",
+    LEADERBOARD_RESPONSE.data.all_time_rankings
   );
   const readyHeight = await assertFirstScreenInvariants(3);
 
-  // 2) Ready state — long season name + long contributor display names at 375px and 360px
-  const longSeasonResponse = {
+  // 2) Ready state — long contributor display names at 375px and 360px
+  const longNameResponse = {
     ...LEADERBOARD_RESPONSE,
     data: {
       ...LEADERBOARD_RESPONSE.data,
@@ -334,7 +336,7 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
         ...LEADERBOARD_RESPONSE.data.season,
         name: "2026—2027 学年秋季学期公开学习资料共创赛",
       },
-      season_rankings: [
+      all_time_rankings: [
         { rank: 1, display_name: "河南大学计算机学院资料整理同学", is_anonymous: false, count: 16, last_credited_at: "2026-11-20T08:00:00Z" },
         { rank: 2, display_name: "匿名同学 #a1b2c3d4", is_anonymous: true, count: 12, last_credited_at: "2026-11-21T08:00:00Z" },
         { rank: 3, display_name: "河大软件工程真题志愿整理员", is_anonymous: false, count: 9, last_credited_at: "2026-11-22T08:00:00Z" },
@@ -343,12 +345,12 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
   };
   await page.unroute("**/api/v1/library/leaderboard");
   await page.route("**/api/v1/library/leaderboard", (route) =>
-    route.fulfill({ contentType: "application/json", body: JSON.stringify(longSeasonResponse) })
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(longNameResponse) })
   );
   await page.goto("/library");
   await assertTop3VisibleWithoutClipping(
-    longSeasonResponse.data.season.name,
-    longSeasonResponse.data.season_rankings
+    "历史贡献总榜",
+    longNameResponse.data.all_time_rankings
   );
   const longReadyHeight = await assertFirstScreenInvariants(3);
   expect(longReadyHeight).toBe(readyHeight);
@@ -357,8 +359,8 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/library");
   await assertTop3VisibleWithoutClipping(
-    longSeasonResponse.data.season.name,
-    longSeasonResponse.data.season_rankings
+    "历史贡献总榜",
+    longNameResponse.data.all_time_rankings
   );
   const overflow360 = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,
@@ -730,7 +732,7 @@ test("account notifications renders safe internal action_href and rejects off-si
             {
               id: "55555555-5555-4555-8555-555555555555",
               title: "你的资料投稿已上架",
-              body: "《极限与连续整理笔记》已正式上架并计入本期贡献榜。",
+              body: "《极限与连续整理笔记》已正式上架并计入历史贡献总榜。",
               kind: "submission_published",
               action_href: `/library/item/${ATTRIBUTED_MATERIAL.id}`,
               created_at: "2026-11-28T08:00:00Z",

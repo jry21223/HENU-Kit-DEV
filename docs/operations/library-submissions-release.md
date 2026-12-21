@@ -13,7 +13,7 @@
 | `#664` | `services/library` | 迁移 `000007_library_submissions_and_leaderboard.up.sql`、OSS 暂存预签名与流式哈希校验、GitHub `workflow_dispatch` 触发、内部签名回调、季节性贡献账本与通知 Outbox Worker |
 | `#665` | `portal-gateway` / `console-gateway` / Compose Nginx | 门户与控制台 BFF 代理路由、公开目录 `MaterialAttribution` 透传解码、Compose `nginx` 精确 UUID 回调入口与 `.maintenance` 围栏豁免 |
 | `#666` | `apps/portal` | 资料库 `/library` 用户投稿流程、我的投稿记录、公开贡献榜展示与公开目录消费的署名展示 |
-| `#667` | `apps/console` | `LibraryPage` 新增「用户投稿审核」（Tab 5）与「贡献榜赛季管理」（Tab 6） |
+| `#667` | `apps/console` | `LibraryPage` 保留「用户投稿审核」，无需配置赛季 |
 | 上游 PR `#56` | `jry21223/HENU-Final-Review` | `.github/workflows/ingest-submission.yml`：校验哈希并自动提交资料与 `manifest.json` 变更 PR |
 
 ## 2. 严格发布顺序（红线门禁）
@@ -167,10 +167,10 @@ Phase 1 部署完成后，执行以下容器级核查：
    - 若返回 `401` 且响应 `message` 为 `"submission callback secret is not configured"`，说明生产尚未配置 `HENUKIT_SUBMISSION_CALLBACK_SECRET`（或未 `--force-recreate library`）；
    - 若已正确配置至少 16 字节 Secret，响应 `message` 应为 `"submission timestamp is invalid or expired"`（同样为 `401 SUBMISSION_SIGNATURE_INVALID`），说明鉴权链已就绪。
 2. **Console 管理端检查**（`https://console.henukit.cn/library`）：
-   - 确认 Tab 5「用户投稿审核」和 Tab 6「贡献榜赛季管理」正常渲染且列表接口返回 `200`；
-   - 确认拥有 `library.manage` 权限的账号可正常创建/编辑贡献榜赛季并切换唯一 `active` 赛季；确认审核操作员具备 `library.review` 权限。
+   - 确认「用户投稿审核」正常渲染且列表接口返回 `200`。
+   - 确认管理账号看不到赛季管理入口，审核操作员具备 `library.review` 权限。
 3. **Portal 端到端闭环检查**（`https://henukit.cn/library`）：
-   - 确认公开贡献榜页正常加载（未出现因未配置 `LIBRARY_LEADERBOARD_SALT` 导致的 `503`）；
+   - 确认公开贡献榜仅展示历史总榜与贡献者致谢（未出现因未配置 `LIBRARY_LEADERBOARD_SALT` 导致的 `503`）；
    - 执行一次完整投稿闭环：Portal `upload-intents` → 浏览器直传 OSS `PUT` → `finalize` → 具备 `library.review` 权限的管理员在 Console Tab 5 触发 60 秒临时下载核验文件并审核通过 → 验证 `workflow_dispatch` 成功触发 `jry21223/HENU-Final-Review` 生成 PR → 合并 PR 触发资料同步与 `#661` keep-2 轮转激活 → 验证贡献榜积分入账及提交者收到站内通知（含 `action_href=/library` 跳转）。
    - 验证实名与匿名投稿在贡献榜中的展示均符合 ADR-0061 隐私口径。
 4. **开启公开署名后的验证**：

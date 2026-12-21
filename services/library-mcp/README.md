@@ -24,8 +24,9 @@ subject counts, download links, and contributor leaderboard to AI agents
   online full-text preview).
 - `list_library_subjects`: aggregates subjects across the active public release
   with optional per-type breakdowns and overall type counts.
-- `get_library_leaderboard`: queries seasonal and all-time contributor rankings
-  and historical acknowledgements from Library.
+- `get_library_leaderboard`: summarizes all-time rankings and contributor
+  acknowledgements. Omit `scope` for normal use. Legacy scope filters and
+  structured season fields remain supported for existing clients.
 
 ### First-page covers
 

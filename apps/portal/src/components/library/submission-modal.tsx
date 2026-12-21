@@ -784,7 +784,7 @@ export default function SubmissionModal({
                       </div>
                     ) : (
                       <p className="font-mono text-xs text-ink/60">
-                        匿名投稿不会在资料详情页显示署名，排行榜以「匿名同学 #xxxx」展示；如进入赛季前三，仍会通过站内通知私密联系领奖。
+                        匿名投稿不会在资料详情页显示署名，排行榜以「匿名同学 #xxxx」展示。
                       </p>
                     )}
                   </fieldset>

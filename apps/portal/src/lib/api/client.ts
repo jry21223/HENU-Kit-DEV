@@ -566,7 +566,7 @@ export function libraryMaterialDownloadURL(id: string): string {
   return `${gatewayUrlRaw()}/api/v1/library/materials/${encodeURIComponent(id)}/download`;
 }
 
-/** Public seasonal & all-time contributor leaderboard; forwards session cookie when present. */
+/** Public all-time contributor leaderboard and acknowledgements; forwards session cookie when present. */
 export async function fetchLibraryLeaderboard(): Promise<PublicLibraryLeaderboardResponse> {
   return apiFetchRequired<PublicLibraryLeaderboardResponse>("/api/v1/library/leaderboard", {
     cache: "no-store",

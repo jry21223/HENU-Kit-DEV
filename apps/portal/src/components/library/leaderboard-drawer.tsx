@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   Dialog,
   DialogContent,
@@ -8,14 +8,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type {
   PublicLibraryHistoricalAcknowledgement,
   PublicLibraryLeaderboardData,
   PublicLibraryLeaderboardEntry,
 } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
-import { formatTimestamp } from "@/lib/format-date";
 
 export interface LeaderboardDrawerProps {
   open: boolean;
@@ -247,11 +245,6 @@ export default function LeaderboardDrawer({
   onRetry,
   onStartSubmit,
 }: LeaderboardDrawerProps) {
-  const season = leaderboard?.season ?? null;
-  const seasonRankings = useMemo(
-    () => leaderboard?.season_rankings ?? [],
-    [leaderboard?.season_rankings]
-  );
   const allTimeRankings = useMemo(
     () => leaderboard?.all_time_rankings ?? [],
     [leaderboard?.all_time_rankings]
@@ -259,29 +252,6 @@ export default function LeaderboardDrawer({
   const historicalAcks = useMemo(
     () => leaderboard?.historical_acknowledgements ?? [],
     [leaderboard?.historical_acknowledgements]
-  );
-  const myRank = leaderboard?.my_rank ?? null;
-
-  const preferredTab =
-    season !== null || seasonRankings.length > 0
-      ? "season"
-      : allTimeRankings.length > 0 || historicalAcks.length > 0
-        ? "all-time"
-        : "season";
-
-  const [selectedTab, setSelectedTab] = useState<string | null>(null);
-  const activeTab = selectedTab ?? preferredTab;
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      setSelectedTab(null);
-    }
-    onOpenChange(nextOpen);
-  };
-
-  const seasonItems = useMemo(
-    () => mapRankingEntries(seasonRankings),
-    [seasonRankings]
   );
   const allTimeItems = useMemo(
     () => mapRankingEntries(allTimeRankings),
@@ -301,7 +271,7 @@ export default function LeaderboardDrawer({
   }, [historicalAcks]);
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="w-[calc(100vw-2rem)] max-w-2xl max-h-[85dvh] flex flex-col overflow-hidden"
         bodyClassName="flex flex-col overflow-hidden p-0 sm:p-0"
@@ -312,7 +282,7 @@ export default function LeaderboardDrawer({
               <span className="tracking-[0.2em]">LEADERBOARD</span> / 资料贡献榜与规则
             </p>
             <DialogTitle className="mt-1">
-              {season ? season.name : "资料库贡献榜"}
+              资料库贡献榜
             </DialogTitle>
             <DialogDescription className="mt-1 text-xs leading-5 sm:text-sm sm:leading-6">
               经审核并正式上架的公开资料计入贡献统计；仅展示公开署名或匿名代号，不公开邮箱与学号。
@@ -342,171 +312,44 @@ export default function LeaderboardDrawer({
             </p>
           </div>
         ) : (
-          <Tabs
-            value={activeTab}
-            onValueChange={setSelectedTab}
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
-          >
-            <TabsList className="w-full shrink-0 px-4 pt-1 sm:px-6">
-              <TabsTrigger value="season">本期赛季榜</TabsTrigger>
-              <TabsTrigger value="all-time">总榜与历史致谢</TabsTrigger>
-            </TabsList>
-
-            <TabsContent
-              value="season"
-              className="mt-0 min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 sm:px-6"
-            >
-              {season ? (
-                <div className="border border-line bg-ink/5 p-3.5 text-xs leading-6 text-ink/75">
-                  <p className="font-mono text-ink">
-                    赛季周期：{formatTimestamp(season.starts_at)} —{" "}
-                    {formatTimestamp(season.ends_at)}
-                  </p>
-                  {season.prize_summary ? (
-                    <p className="mt-1">
-                      <strong className="font-medium text-ink">前三激励：</strong>
-                      {season.prize_summary}
-                    </p>
-                  ) : null}
-                  {season.claim_guidance ? (
-                    <p className="mt-1">
-                      <strong className="font-medium text-ink">领奖方式：</strong>
-                      {season.claim_guidance}
-                    </p>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="border border-line bg-ink/5 p-3.5 text-xs leading-6 text-ink/70">
-                  当前暂无进行中的限定赛季。现在投稿通过并上架的资料仍会计入长期总榜。
-                </div>
-              )}
-
-              {myRank ? (
-                <div
-                  data-library-my-rank
-                  className="flex flex-wrap items-center justify-between gap-2 border border-ink bg-accent/5 px-3.5 py-2.5 text-xs"
-                >
-                  <span className="font-mono font-medium text-accent-text">
-                    我的本期排名：#{myRank.rank} · {myRank.display_name}
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 sm:px-6">
+            <section>
+              <h3 className="mb-2.5 font-mono text-xs text-ink/70">
+                历史贡献总榜（前十名）
+              </h3>
+              <HonorLeaderboard
+                items={allTimeItems}
+                emptyText="总榜尚无计分记录，期待你的第一份贡献。"
+              />
+            </section>
+            <section className="border-t border-line pt-4">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-ink/70">
+                <h3>贡献者致谢</h3>
+                {historicalItems.length > 0 ? (
+                  <span data-library-leaderboard-summary>
+                    已署名贡献 · {historicalSummary.contributors} 位同学 ·{" "}
+                    {historicalSummary.totalDocs} 份资料
                   </span>
-                  <span className="font-mono text-ink/75">
-                    已计入 {myRank.count} 份
-                  </span>
-                </div>
-              ) : null}
-
-              <div>
-                <h3 className="mb-2.5 font-mono text-xs text-ink/70">
-                  本期前十名
-                </h3>
-                <HonorLeaderboard
-                  items={seasonItems}
-                  emptyText={
-                    season
-                      ? "本期赛季尚未产生上架计分记录，欢迎率先投稿。"
-                      : "当前没有进行中的赛季榜单，可先查看「总榜与历史致谢」。"
-                  }
-                />
+                ) : null}
               </div>
-
-              <div className="border-t border-line pt-3 text-xs leading-6 text-ink/70">
-                <p className="font-mono font-medium text-ink">计分与隐私规则</p>
-                <ul className="mt-1.5 list-disc space-y-1 pl-4">
-                  <li>
-                    每份经审核并正式上架的资料计 1 分，同分按更早达到该分数的上架时间排序。
-                  </li>
-                  <li>若资料因版权、隐私或勘误原因下架回滚，对应分值同步扣减。</li>
-                  <li>
-                    同一同学在榜单范围内若既有实名投稿又有匿名投稿，将统一展示为「匿名同学 #xxxx」，避免匿名记录与实名署名被关联。
-                  </li>
-                  <li>
-                    获奖通知通过「账户中心 → 系统通知」私密发送，领奖无需在榜单公开真实身份。
-                  </li>
-                </ul>
-              </div>
-            </TabsContent>
-
-            <TabsContent
-              value="all-time"
-              className="mt-0 min-h-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 sm:px-6"
-            >
-              {allTimeItems.length > 0 ? (
-                <>
-                  <div>
-                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-mono text-xs text-ink/70">
-                        站内投稿长期总榜（前十名）
-                      </h3>
-                      <span className="font-mono text-xs text-ink/65">
-                        实时上架计分
-                      </span>
-                    </div>
-                    <HonorLeaderboard
-                      items={allTimeItems}
-                      emptyText="总榜尚无计分记录，期待你的第一份贡献。"
-                    />
-                  </div>
-
-                  {historicalItems.length > 0 ? (
-                    <div className="border-t border-line pt-4">
-                      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="font-mono text-xs text-ink/70">
-                          历史资料整理与原创致谢
-                        </h3>
-                        <span className="font-mono text-xs text-ink/65">
-                          已署名贡献 · {historicalSummary.contributors} 位同学 ·{" "}
-                          {historicalSummary.totalDocs} 份资料
-                        </span>
-                      </div>
-                      <HonorLeaderboard
-                        items={historicalItems}
-                        emptyText="暂无历史署名致谢记录。"
-                      />
-                    </div>
-                  ) : null}
-                </>
-              ) : historicalItems.length > 0 ? (
-                <>
-                  <div
-                    data-library-leaderboard-summary
-                    className="flex flex-wrap items-center justify-between gap-2 border border-[#8b5e34]/25 bg-[#faf6ee] px-3.5 py-2.5 font-mono text-xs"
-                  >
-                    <span className="font-medium text-[#6b4423]">
-                      已署名贡献 · {historicalSummary.contributors} 位同学 ·{" "}
-                      {historicalSummary.totalDocs} 份资料
-                    </span>
-                    <span className="text-ink/70">历史整理与原创致谢</span>
-                  </div>
-
-                  <div>
-                    <HonorLeaderboard
-                      items={historicalItems}
-                      emptyText="暂无历史署名致谢记录。"
-                    />
-                  </div>
-
-                  <div className="border border-line bg-ink/[0.03] px-3.5 py-2.5 text-xs leading-5 text-ink/70">
-                    <p className="font-mono font-medium text-ink">
-                      站内投稿长期总榜 · 尚无计分记录
-                    </p>
-                    <p className="mt-0.5">
-                      登录后投递并通过审核上架的公开资料将实时计入站内总榜（每份计 1 分）。
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <div>
-                  <h3 className="mb-2.5 font-mono text-xs text-ink/70">
-                    长期总榜（前十名）
-                  </h3>
-                  <HonorLeaderboard
-                    items={[]}
-                    emptyText="总榜尚无计分记录，期待你的第一份贡献。"
-                  />
-                </div>
-              )}
-            </TabsContent>
-          </Tabs>
+              <HonorLeaderboard
+                items={historicalItems}
+                emptyText="暂无历史署名致谢记录。"
+              />
+            </section>
+            <div className="border-t border-line pt-3 text-xs leading-6 text-ink/70">
+              <p className="font-mono font-medium text-ink">计分与隐私规则</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                <li>
+                  每份经审核并正式上架的资料计 1 分，同分按更早达到该分数的上架时间排序。
+                </li>
+                <li>若资料因版权、隐私或勘误原因下架回滚，对应分值同步扣减。</li>
+                <li>
+                  同一同学在榜单范围内若既有实名投稿又有匿名投稿，将统一展示为「匿名同学 #xxxx」，避免匿名记录与实名署名被关联。
+                </li>
+              </ul>
+            </div>
+          </div>
         )}
 
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-paper px-4 py-3 sm:px-6 sm:py-3.5">
