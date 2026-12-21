@@ -328,3 +328,17 @@ test("the real nginx edge rejects all local material URLs, fences the Library AP
     rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test("assistant static export wins over Portal and both proxy hops stream chat", () => {
+  const host = readFileSync(join(repositoryRoot, "infra/nginx/henukit-host.conf.example"), "utf8");
+  assert.match(compose, /HENUKIT_ASSISTANT_OUT[^\n]+\s+target: \/srv\/assistant\s+read_only: true/);
+  assert.match(nginx, /location = \/assistant \{[^}]*absolute_redirect off;[^}]*return 308 \/assistant\/\$is_args\$args;/);
+  assert.match(nginx, /location \^~ \/assistant\/_next\/ \{[^}]*root \/srv;[^}]*immutable/);
+  assert.match(nginx, /location \^~ \/assistant\/ \{[^}]*absolute_redirect off;[^}]*root \/srv;[^}]*index index.html;/);
+  for (const config of [host, nginx]) {
+    const chat = config.match(/location = \/api\/v1\/assistant\/chat \{([^}]+)\}/)?.[1];
+    for (const setting of ["proxy_buffering off;", "proxy_cache off;", "proxy_request_buffering off;", "gzip off;"]) {
+      assert.ok(chat?.includes(setting), setting);
+    }
+  }
+});

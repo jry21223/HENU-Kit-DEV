@@ -61,6 +61,11 @@ export const GATEWAY_USER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   "AUTH_REQUIRED",
   "CAMPUS_WRITES_UNAVAILABLE",
   "CAMPUS_UPSTREAM_UNAVAILABLE",
+  // 学生助手
+  "ASSISTANT_UNAVAILABLE",
+  "INVALID_MESSAGE",
+  "MESSAGE_TOO_LARGE",
+  "RATE_LIMITED",
   // 通用与 QQ 绑定页
   "portal_api_unavailable",
   "proxy_error",

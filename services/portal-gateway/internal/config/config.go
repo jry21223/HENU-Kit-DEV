@@ -30,6 +30,8 @@ type Config struct {
 	LibraryDownloadURL  string
 	LibraryDownloadAuth ServiceAuth
 
+	AssistantUpstreamURL    string
+	AssistantGatewayKey     string
 	HenuBotPortalMCPURL     string
 	HenuBotPortalMCPSecret  string
 	LibraryCompanionEnabled bool
@@ -111,6 +113,8 @@ func FromEnv() (Config, error) {
 		LibraryDownloadURL:    strings.TrimSpace(os.Getenv("LIBRARY_DOWNLOAD_URL")),
 		PracticeURL:           mustEnv("PRACTICE_SERVICE_URL"),
 
+		AssistantUpstreamURL:    strings.TrimSpace(os.Getenv("ASSISTANT_UPSTREAM_URL")),
+		AssistantGatewayKey:     os.Getenv("ASSISTANT_GATEWAY_KEY"),
 		HenuBotPortalMCPURL:     strings.TrimSpace(os.Getenv("HENUBOT_PORTAL_MCP_URL")),
 		HenuBotPortalMCPSecret:  os.Getenv("HENUBOT_PORTAL_MCP_SECRET"),
 		LibraryCompanionEnabled: os.Getenv("PORTAL_LIBRARY_COMPANION_ENABLED") == "1",

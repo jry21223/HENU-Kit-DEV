@@ -128,14 +128,22 @@ func (h *Handler) mcpAccess(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) mcpActor(w http.ResponseWriter, r *http.Request) (henubotmcp.Actor, bool) {
 	setPrivateResponseHeaders(w)
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if r.Method == http.MethodPost {
-		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		site := r.Header.Get("Sec-Fetch-Site")
-		if r.Header.Get("Origin") != h.portalOrigin || (site != "" && site != "same-origin") || err != nil || media != "application/json" {
-			writeError(w, r, http.StatusForbidden, "ORIGIN_REJECTED", "请在 HENU KIT 网站内重试")
-			return henubotmcp.Actor{}, false
-		}
+	if r.Method == http.MethodPost && !h.sameOriginJSON(r) {
+		writeError(w, r, http.StatusForbidden, "ORIGIN_REJECTED", "请在 HENU KIT 网站内重试")
+		return henubotmcp.Actor{}, false
 	}
+	return h.mcpSessionActor(w, r)
+}
+
+func (h *Handler) sameOriginJSON(r *http.Request) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	site := r.Header.Get("Sec-Fetch-Site")
+	return h.portalOrigin != "" && len(r.Header.Values("Origin")) == 1 && r.Header.Get("Origin") == h.portalOrigin &&
+		len(r.Header.Values("Sec-Fetch-Site")) <= 1 && (site == "" || site == "same-origin") &&
+		len(r.Header.Values("Content-Type")) == 1 && err == nil && media == "application/json"
+}
+
+func (h *Handler) mcpSessionActor(w http.ResponseWriter, r *http.Request) (henubotmcp.Actor, bool) {
 	value, err := h.readSession(r)
 	if err != nil || !practice.ValidUUID(value.UserID) || strings.TrimSpace(value.UserID) != value.UserID || value.UserID == "00000000-0000-0000-0000-000000000000" {
 		writeError(w, r, http.StatusUnauthorized, "LOGIN_REQUIRED", "请先登录 HENU KIT")
