@@ -654,7 +654,7 @@ export async function fetchQuizCraftCatalog(): Promise<QuizCraftCatalogResponse>
   return apiFetchRequired<QuizCraftCatalogResponse>("/api/v1/practice/catalog");
 }
 
-/** Reads the public ranking derived by Core from immutable scored attempts. */
+/** Read the public ranking as supplied, preserving missing accuracy on older gateways. */
 export async function fetchQuizCraftOverallRanking(
   period: QuizCraftRankingPeriod
 ): Promise<QuizCraftRankingResponse> {

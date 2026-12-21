@@ -504,15 +504,17 @@ const listBankRanking = `-- name: ListBankRanking :many
 WITH totals AS (
   SELECT COALESCE(a.user_id::text,s.actor_key) AS identity_key,
          a.user_id,
-         count(*)::bigint AS correct_answer_count
+         count(*)::bigint AS total_answer_count,
+         count(*) FILTER (WHERE a.correct)::bigint AS correct_answer_count
   FROM quizcraft_practice_attempts a
   LEFT JOIN quizcraft_practice_sessions s ON s.id=a.session_id
-  WHERE a.correct AND COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.bank_id=$1 AND a.submitted_at >= $2
+  WHERE COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.bank_id=$1 AND a.submitted_at >= $2
   GROUP BY identity_key,a.user_id
+  HAVING count(*) FILTER (WHERE a.correct) > 0
 )
 SELECT rank() OVER (ORDER BY t.correct_answer_count DESC)::bigint AS rank, t.user_id,
        CASE WHEN t.user_id IS NULL THEN t.identity_key ELSE '' END AS guest_key,
-       t.correct_answer_count
+       t.correct_answer_count, t.total_answer_count
 FROM totals t
 ORDER BY t.correct_answer_count DESC, t.identity_key
 LIMIT 100
@@ -528,6 +530,7 @@ type ListBankRankingRow struct {
 	UserID             uuid.NullUUID `json:"user_id"`
 	GuestKey           string        `json:"guest_key"`
 	CorrectAnswerCount int64         `json:"correct_answer_count"`
+	TotalAnswerCount   int64         `json:"total_answer_count"`
 }
 
 func (q *Queries) ListBankRanking(ctx context.Context, arg ListBankRankingParams) ([]ListBankRankingRow, error) {
@@ -544,6 +547,7 @@ func (q *Queries) ListBankRanking(ctx context.Context, arg ListBankRankingParams
 			&i.UserID,
 			&i.GuestKey,
 			&i.CorrectAnswerCount,
+			&i.TotalAnswerCount,
 		); err != nil {
 			return nil, err
 		}
@@ -791,15 +795,17 @@ const listOverallRanking = `-- name: ListOverallRanking :many
 WITH totals AS (
   SELECT COALESCE(a.user_id::text,s.actor_key) AS identity_key,
          a.user_id,
-         count(*)::bigint AS correct_answer_count
+         count(*)::bigint AS total_answer_count,
+         count(*) FILTER (WHERE a.correct)::bigint AS correct_answer_count
   FROM quizcraft_practice_attempts a
   LEFT JOIN quizcraft_practice_sessions s ON s.id=a.session_id
-  WHERE a.correct AND COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.submitted_at >= $1
+  WHERE COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.submitted_at >= $1
   GROUP BY identity_key,a.user_id
+  HAVING count(*) FILTER (WHERE a.correct) > 0
 )
 SELECT rank() OVER (ORDER BY t.correct_answer_count DESC)::bigint AS rank, t.user_id,
        CASE WHEN t.user_id IS NULL THEN t.identity_key ELSE '' END AS guest_key,
-       t.correct_answer_count
+       t.correct_answer_count, t.total_answer_count
 FROM totals t
 ORDER BY t.correct_answer_count DESC, t.identity_key
 LIMIT 100
@@ -810,6 +816,7 @@ type ListOverallRankingRow struct {
 	UserID             uuid.NullUUID `json:"user_id"`
 	GuestKey           string        `json:"guest_key"`
 	CorrectAnswerCount int64         `json:"correct_answer_count"`
+	TotalAnswerCount   int64         `json:"total_answer_count"`
 }
 
 // Identity is the immutable per-attempt attribution key: the signed-in
@@ -836,6 +843,7 @@ func (q *Queries) ListOverallRanking(ctx context.Context, submittedAt pgtype.Tim
 			&i.UserID,
 			&i.GuestKey,
 			&i.CorrectAnswerCount,
+			&i.TotalAnswerCount,
 		); err != nil {
 			return nil, err
 		}

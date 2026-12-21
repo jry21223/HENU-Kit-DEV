@@ -15,8 +15,9 @@ async function mockRankings(page: Page, periods: string[] = []) {
           period,
           metric: "correct_answer_count",
           entries: period === "weekly" ? [
-            { rank: 1, nickname: "匿名学习者", system_avatar: "scholar-blue", correct_answer_count: 12 },
+            { rank: 1, nickname: "匿名学习者", system_avatar: "scholar-blue", correct_answer_count: 12, accuracy: 100 },
             { rank: 1, nickname: "匿名学习者", system_avatar: "coder-green", correct_answer_count: 12 },
+            { rank: 3, nickname: "很长的学习者名字用于检查窄屏布局", system_avatar: "reader-amber", correct_answer_count: 1, accuracy: 0 },
           ] : [],
         },
       }),
@@ -26,6 +27,7 @@ async function mockRankings(page: Page, periods: string[] = []) {
 
 for (const viewport of [
   { name: "desktop", width: 1440, height: 1000 },
+  { name: "320px", width: 320, height: 640 },
   { name: "390px", width: 390, height: 844 },
 ]) {
   test(`${viewport.name} practice leaderboard renders real Gateway facts after #166`, async ({ page }) => {
@@ -38,6 +40,13 @@ for (const viewport of [
     await expect(page.getByRole("heading", { name: "排行榜", exact: true })).toBeVisible();
     await expect(page.getByText("匿名学习者", { exact: true })).toHaveCount(2);
     await expect(page.getByText("12 题", { exact: true })).toHaveCount(2);
+    const rows = page.getByTestId("practice-leaderboard").getByRole("listitem");
+    await expect(rows.nth(0).getByText("正确率 100%", { exact: true })).toBeVisible();
+    await expect(rows.nth(1)).not.toContainText("正确率");
+    await expect(rows.nth(2).getByText("正确率 0%", { exact: true })).toBeVisible();
+    expect(await rows.evaluateAll((items) => items.every((item) =>
+      item.scrollWidth <= item.clientWidth && item.getBoundingClientRect().right <= window.innerWidth
+    ))).toBe(true);
     await expect(page.locator("nav").getByRole("link", { name: /排行榜/ })).toBeVisible();
     // The toggles form a named group, so screen readers announce 排行榜周期.
     await page.getByRole("group", { name: "排行榜周期" }).getByRole("button", { name: "总榜" }).click();

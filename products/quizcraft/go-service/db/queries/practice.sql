@@ -315,15 +315,17 @@ WHERE user_id=$1 AND bank_id=$2;
 WITH totals AS (
   SELECT COALESCE(a.user_id::text,s.actor_key) AS identity_key,
          a.user_id,
-         count(*)::bigint AS correct_answer_count
+         count(*)::bigint AS total_answer_count,
+         count(*) FILTER (WHERE a.correct)::bigint AS correct_answer_count
   FROM quizcraft_practice_attempts a
   LEFT JOIN quizcraft_practice_sessions s ON s.id=a.session_id
-  WHERE a.correct AND COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.submitted_at >= $1
+  WHERE COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.submitted_at >= $1
   GROUP BY identity_key,a.user_id
+  HAVING count(*) FILTER (WHERE a.correct) > 0
 )
 SELECT rank() OVER (ORDER BY t.correct_answer_count DESC)::bigint AS rank, t.user_id,
        CASE WHEN t.user_id IS NULL THEN t.identity_key ELSE '' END AS guest_key,
-       t.correct_answer_count
+       t.correct_answer_count, t.total_answer_count
 FROM totals t
 ORDER BY t.correct_answer_count DESC, t.identity_key
 LIMIT 100;
@@ -332,15 +334,17 @@ LIMIT 100;
 WITH totals AS (
   SELECT COALESCE(a.user_id::text,s.actor_key) AS identity_key,
          a.user_id,
-         count(*)::bigint AS correct_answer_count
+         count(*)::bigint AS total_answer_count,
+         count(*) FILTER (WHERE a.correct)::bigint AS correct_answer_count
   FROM quizcraft_practice_attempts a
   LEFT JOIN quizcraft_practice_sessions s ON s.id=a.session_id
-  WHERE a.correct AND COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.bank_id=$1 AND a.submitted_at >= $2
+  WHERE COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.bank_id=$1 AND a.submitted_at >= $2
   GROUP BY identity_key,a.user_id
+  HAVING count(*) FILTER (WHERE a.correct) > 0
 )
 SELECT rank() OVER (ORDER BY t.correct_answer_count DESC)::bigint AS rank, t.user_id,
        CASE WHEN t.user_id IS NULL THEN t.identity_key ELSE '' END AS guest_key,
-       t.correct_answer_count
+       t.correct_answer_count, t.total_answer_count
 FROM totals t
 ORDER BY t.correct_answer_count DESC, t.identity_key
 LIMIT 100;

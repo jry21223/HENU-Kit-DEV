@@ -345,6 +345,7 @@ func validateRankingSchema(schemas map[string]schema) {
 		fail(fmt.Errorf("RankingPage.entries[].guest_key must be a nullable string"))
 	}
 	requireProperty(*entries.Items, "correct_answer_count", "integer")
+	requireProperty(*entries.Items, "accuracy", "integer")
 
 	period, ok := schemas["RankingPeriod"]
 	if !ok || period.Type != "string" || !contains(period.Enum, "weekly") || !contains(period.Enum, "lifetime") {
@@ -515,6 +516,7 @@ type RankingEntry struct {
 	UserID             *string `+"`json:\"user_id\"`"+`
 	GuestKey           *string `+"`json:\"guest_key\"`"+`
 	CorrectAnswerCount int64   `+"`json:\"correct_answer_count\"`"+`
+	Accuracy *int `+"`json:\"accuracy,omitempty\"`"+`
 }
 // PersonalPracticeStatsEnvelope is one authenticated Portal user's
 // fact-derived QuizCraft statistics. It never represents a mock response.

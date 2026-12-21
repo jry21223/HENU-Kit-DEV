@@ -369,12 +369,12 @@ func TestRouterPublishesRealQuizCraftV2RankingsAtCutover(t *testing.T) {
 		}
 		switch request.URL.Path {
 		case practice.OverallRankingPath:
-			if request.URL.RawQuery != "period=weekly" {
+			if request.URL.RawQuery != "include_accuracy=true&period=weekly" {
 				t.Fatalf("overall ranking query = %q", request.URL.RawQuery)
 			}
 			_ = json.NewEncoder(writer).Encode(practice.RankingEnvelope{RequestID: "req_core_overall", Data: practice.RankingPage{Scope: "overall", Period: practice.RankingPeriodWeekly, Metric: "correct_answer_count", Entries: []practice.RankingEntry{{Rank: 1, UserID: &overallUser, CorrectAnswerCount: 12}}}})
 		case strings.Replace(practice.BankRankingPath, "{bank_id}", bankID, 1):
-			if request.URL.RawQuery != "period=lifetime" {
+			if request.URL.RawQuery != "include_accuracy=true&period=lifetime" {
 				t.Fatalf("bank ranking query = %q", request.URL.RawQuery)
 			}
 			_ = json.NewEncoder(writer).Encode(practice.RankingEnvelope{RequestID: "req_core_bank", Data: practice.RankingPage{Scope: "bank", BankID: bankID, Period: practice.RankingPeriodLifetime, Metric: "correct_answer_count", Entries: []practice.RankingEntry{}}})
@@ -469,8 +469,7 @@ func TestRouterRankingContractNeverLeaksUserID(t *testing.T) {
 		case "req_ranking_guest":
 			// A guest entry (user_id null) carries its stable guest_key; the
 			// Gateway derives 游客x from it and leaks neither field.
-			guestKey := "guest:2f4d5e6c-7b8a-4901-8c2d-3e4f5a6b7c8d"
-			_ = json.NewEncoder(writer).Encode(practice.RankingEnvelope{RequestID: "req_core_guest", Data: practice.RankingPage{Scope: "overall", Period: practice.RankingPeriodWeekly, Metric: "correct_answer_count", Entries: []practice.RankingEntry{{Rank: 1, UserID: nil, GuestKey: &guestKey, CorrectAnswerCount: 12}}}})
+			_, _ = writer.Write([]byte(`{"request_id":"req_core_guest","data":{"scope":"overall","period":"weekly","metric":"correct_answer_count","entries":[{"rank":1,"user_id":null,"guest_key":"guest:2f4d5e6c-7b8a-4901-8c2d-3e4f5a6b7c8d","correct_answer_count":12,"accuracy":0}]}}`))
 		case "req_ranking_two_guests":
 			// Two distinct guests get two distinct 游客x labels: the number is
 			// derived from each guest's own guest_key (ADR-0038).
@@ -527,6 +526,9 @@ func TestRouterRankingContractNeverLeaksUserID(t *testing.T) {
 		t.Fatalf("healthy ranking = %d %s", healthy.Code, healthy.Body.String())
 	}
 	healthyBody := healthy.Body.String()
+	if strings.Contains(healthyBody, `"accuracy"`) {
+		t.Fatalf("legacy response invented accuracy: %s", healthyBody)
+	}
 	if strings.Contains(healthyBody, `"user_id"`) || strings.Contains(healthyBody, namedUser) || strings.Contains(healthyBody, unnamedUser) {
 		t.Fatalf("healthy ranking leaked an internal identifier: %s", healthyBody)
 	}
@@ -567,6 +569,9 @@ func TestRouterRankingContractNeverLeaksUserID(t *testing.T) {
 		t.Fatalf("guest ranking = %d %s", guest.Code, guest.Body.String())
 	}
 	guestBody := guest.Body.String()
+	if !strings.Contains(guestBody, `"accuracy":0`) {
+		t.Fatalf("lost rounded zero accuracy: %s", guestBody)
+	}
 	if strings.Contains(guestBody, `"user_id"`) || strings.Contains(guestBody, `"guest_key"`) {
 		t.Fatalf("guest ranking leaked an internal identity: %s", guestBody)
 	}

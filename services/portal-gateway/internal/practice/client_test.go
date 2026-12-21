@@ -65,13 +65,13 @@ func TestRankingsUseGeneratedQuizCraftContract(t *testing.T) {
 		switch request.URL.Path {
 		case OverallRankingPath:
 			assertPortalReadRequest(t, request, AnonymousCatalogActor, "req_ranking_overall", OverallRankingPath)
-			if request.URL.RawQuery != "period=weekly" {
+			if request.URL.RawQuery != "include_accuracy=true&period=weekly" {
 				t.Fatalf("overall ranking query = %q", request.URL.RawQuery)
 			}
 			_ = json.NewEncoder(writer).Encode(RankingEnvelope{RequestID: "req_core_overall", Data: RankingPage{Scope: "overall", Period: RankingPeriodWeekly, Metric: "correct_answer_count", Entries: []RankingEntry{{Rank: 1, UserID: &userID, CorrectAnswerCount: 12}}}})
 		case strings.Replace(BankRankingPath, "{bank_id}", bankID, 1):
 			assertPortalReadRequest(t, request, "user-123", "req_ranking_bank", strings.Replace(BankRankingPath, "{bank_id}", bankID, 1))
-			if request.URL.RawQuery != "period=lifetime" {
+			if request.URL.RawQuery != "include_accuracy=true&period=lifetime" {
 				t.Fatalf("bank ranking query = %q", request.URL.RawQuery)
 			}
 			_ = json.NewEncoder(writer).Encode(RankingEnvelope{RequestID: "req_core_bank", Data: RankingPage{Scope: "bank", BankID: bankID, Period: RankingPeriodLifetime, Metric: "correct_answer_count", Entries: []RankingEntry{}}})
@@ -206,6 +206,12 @@ func TestRankingsRejectEntryWithoutUserIDOrLegacyShape(t *testing.T) {
 			name: "non-uuid user_id is rejected",
 			body: `{"request_id":"req_core_bad_id","data":{"scope":"overall","period":"weekly","metric":"correct_answer_count","entries":[{"rank":1,"user_id":"must-not-cross-gateway","correct_answer_count":3}]}}`,
 		},
+	}
+	for _, value := range []string{"-1", "101", "null", "0.5"} {
+		tests = append(tests, struct{ name, body string }{
+			name: "invalid accuracy " + value,
+			body: `{"request_id":"req_core_invalid","data":{"scope":"overall","period":"weekly","metric":"correct_answer_count","entries":[{"rank":1,"user_id":"305e78c4-dfac-4fce-957e-a895074fc5ae","guest_key":null,"correct_answer_count":3,"accuracy":` + value + `}]}}`,
+		})
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

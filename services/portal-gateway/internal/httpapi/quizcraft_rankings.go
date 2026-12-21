@@ -88,7 +88,7 @@ func (h *Handler) getQuizCraftBankRanking(w http.ResponseWriter, r *http.Request
 // quizCraftRankingResponse is the browser-facing ranking payload. It mirrors
 // the internal practice.RankingEnvelope but rebuilds every entry without a
 // user_id key: the external contract stays {rank, nickname, system_avatar,
-// correct_answer_count} and the internal identity never reaches the browser
+// correct_answer_count, optional accuracy} and the internal identity never reaches the browser
 // (ADR-0036 privacy contract, ADR-0038).
 type quizCraftRankingResponse struct {
 	RequestID string               `json:"request_id"`
@@ -108,6 +108,7 @@ type quizCraftRankingEntry struct {
 	Nickname           string `json:"nickname"`
 	SystemAvatar       string `json:"system_avatar"`
 	CorrectAnswerCount int64  `json:"correct_answer_count"`
+	Accuracy           *int   `json:"accuracy,omitempty"`
 }
 
 // writeQuizCraftRanking synthesizes the external ranking response from the
@@ -143,6 +144,7 @@ func (h *Handler) writeQuizCraftRanking(w http.ResponseWriter, r *http.Request, 
 			Nickname:           practice.RankingNickname(identityKey, names[identityKey]),
 			SystemAvatar:       practice.RankingSystemAvatar(identityKey),
 			CorrectAnswerCount: entry.CorrectAnswerCount,
+			Accuracy:           entry.Accuracy,
 		})
 	}
 	writeJSON(w, http.StatusOK, quizCraftRankingResponse{

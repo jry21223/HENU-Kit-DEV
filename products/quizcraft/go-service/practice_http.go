@@ -454,6 +454,8 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 		now := service.now().UTC()
 		start = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(int(now.Weekday())+6)%7)
 	}
+	// Older gateways reject unknown fields, even during a rolling upgrade.
+	includeAccuracy := request.URL.Query().Get("include_accuracy") == "true"
 	entries := make([]map[string]any, 0)
 	if bankID == uuid.Nil {
 		rows, err := service.queries.ListOverallRanking(request.Context(), pgtype.Timestamptz{Time: start, Valid: true})
@@ -462,7 +464,7 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 			return
 		}
 		for _, row := range rows {
-			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount))
+			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount, row.TotalAnswerCount, includeAccuracy))
 		}
 	} else {
 		rows, err := service.queries.ListBankRanking(request.Context(), store.ListBankRankingParams{BankID: bankID, SubmittedAt: pgtype.Timestamptz{Time: start, Valid: true}})
@@ -471,7 +473,7 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 			return
 		}
 		for _, row := range rows {
-			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount))
+			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount, row.TotalAnswerCount, includeAccuracy))
 		}
 	}
 	data := map[string]any{"scope": "overall", "period": period, "metric": "correct_answer_count", "entries": entries}
@@ -483,12 +485,12 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 }
 
 // rankingEntry renders one internal ranking row as
-// {rank, user_id, guest_key, correct_answer_count}. user_id is null for guest
+// {rank, user_id, guest_key, correct_answer_count, optional accuracy}. user_id is null for guest
 // learners; guest_key carries their stable anonymous identity key (the empty
 // string for signed-in learners is normalized to JSON null). Both are
 // x-internal: the Portal Gateway is the sole consumer and MUST strip them
 // before any external response (ADR-0036 privacy contract, ADR-0038).
-func rankingEntry(rank int64, userID uuid.NullUUID, guestKey string, correctAnswerCount int64) map[string]any {
+func rankingEntry(rank int64, userID uuid.NullUUID, guestKey string, correctAnswerCount, totalAnswerCount int64, includeAccuracy bool) map[string]any {
 	var id any
 	if userID.Valid {
 		id = userID.UUID
@@ -497,7 +499,11 @@ func rankingEntry(rank int64, userID uuid.NullUUID, guestKey string, correctAnsw
 	if guestKey != "" {
 		key = guestKey
 	}
-	return map[string]any{"rank": rank, "user_id": id, "guest_key": key, "correct_answer_count": correctAnswerCount}
+	entry := map[string]any{"rank": rank, "user_id": id, "guest_key": key, "correct_answer_count": correctAnswerCount}
+	if includeAccuracy {
+		entry["accuracy"] = roundedPercent(correctAnswerCount, totalAnswerCount)
+	}
+	return entry
 }
 
 func (service *practiceHTTP) requireUser(writer http.ResponseWriter, request *http.Request) (practiceActor, bool) {
