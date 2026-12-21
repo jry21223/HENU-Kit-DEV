@@ -334,3 +334,10 @@ func TestNodePrecheckArbitrationSubstitutionRulesRevocationDuplicatesAndFallback
 		}
 	}
 }
+
+func TestFullNodeCanFinishButNotClaim(t *testing.T) {
+	c := NodePrecheckCoordinator{eligibility: &fakeNodeEligibility{nodes: map[string]NodeEligibility{"worker": {Reason: "no_capacity"}}}}
+	if c.checkNodeEligibility(t.Context(), "worker", false) == nil || c.checkNodeEligibility(t.Context(), "worker", true) != nil {
+		t.Fatal("capacity must gate new work only")
+	}
+}

@@ -129,6 +129,7 @@ jobs:
       - name: Verify additional operations contracts
         run: |
           node --test --test-concurrency=1 \
+            scripts/ops/tests/stage2-admission.test.mjs \
             scripts/ops/tests/convert-henukit-slides.test.mjs \
             scripts/ops/tests/deploy-epay-gateway-patches.test.mjs \
             scripts/ops/tests/getwork-relay-watcher-contract.test.mjs \

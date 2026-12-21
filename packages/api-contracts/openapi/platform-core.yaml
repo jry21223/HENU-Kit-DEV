@@ -797,6 +797,38 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /internal/platform-nodes/{node_id}/eligibility:
+    get:
+      tags: [Platform Operations]
+      operationId: getPlatformNodeEligibility
+      summary: Check one private worker capability with a dedicated read credential
+      security:
+        - nodeEligibility: []
+      parameters:
+        - { name: node_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: capability, in: query, required: true, schema: { type: string, enum: [cover.render, quizcraft.precheck.json] } }
+      responses:
+        "200":
+          description: Admission decision for the requested capability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, request_id]
+                properties:
+                  request_id: { type: string }
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [eligible, revoked, reason]
+                    properties:
+                      eligible: { type: boolean }
+                      revoked: { type: boolean }
+                      reason: { type: string }
+        "400": { description: Invalid node or capability }
+        "401": { description: Missing or out-of-scope credential }
+        "503": { description: Node state unavailable }
+
   /platform-operations:
     get:
       tags: [Platform Operations]
@@ -1224,6 +1256,7 @@ paths:
 
 components:
   securitySchemes:
+    nodeEligibility: { type: http, scheme: bearer }
     coreSession:
       type: apiKey
       in: cookie

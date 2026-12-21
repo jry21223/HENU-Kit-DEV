@@ -201,6 +201,12 @@ func (l *lab) processUsage(t *testing.T) processUsage {
 		if err != nil {
 			continue
 		}
+		// Linux ps truncates TIME to seconds, often hiding an entire
+		// low-load measurement window. Count the harness once at native precision.
+		if pid == os.Getpid() {
+			r := parentUsage(t)
+			cpu = time.Duration(r.Utime.Nano() + r.Stime.Nano())
+		}
 		rows = append(rows, processRow{pid: pid, ppid: ppid, rssMiB: rss / 1024, cpu: cpu})
 	}
 	roots := []int{os.Getpid()}

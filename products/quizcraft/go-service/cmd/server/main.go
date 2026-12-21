@@ -59,7 +59,7 @@ func main() {
 	if raw := os.Getenv("QUIZCRAFT_CONSOLE_KEYS_JSON"); raw != "" {
 		fail(json.Unmarshal([]byte(raw), &managementKeys))
 	}
-	handler, err := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{
+	cfg := quizcraft.PracticeHTTPConfig{
 		ConsoleManagementEnabled: os.Getenv("QUIZCRAFT_CONSOLE_ENABLED") == "1", ConsoleManagementClientID: os.Getenv("QUIZCRAFT_CONSOLE_CLIENT_ID"), ConsoleManagementKeys: managementKeys,
 		Database:              pool,
 		AuthHMACSecret:        []byte(authSecret),
@@ -82,7 +82,9 @@ func main() {
 		WritesDisabled:        requiredEnv("QUIZCRAFT_WRITES_ENABLED") != "1",
 		ReleaseSHA:            buildReleaseSHA,
 		CutoverEvidenceSecret: []byte(requiredEnv("QUIZCRAFT_CUTOVER_EVIDENCE_SECRET")),
-	})
+	}
+	fail(configureNodePrecheck(&cfg, func(key string) string { return os.Getenv("QUIZCRAFT_NODE_PRECHECK_" + key) }))
+	handler, err := quizcraft.NewPracticeHTTP(cfg)
 	fail(err)
 	serve(address, handler)
 }

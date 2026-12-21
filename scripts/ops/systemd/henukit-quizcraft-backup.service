@@ -1,0 +1,17 @@
+[Unit]
+Description=Back up the host QuizCraft PostgreSQL 16 database
+After=postgresql@16-main.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backup-quizcraft-v2.sh
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/backups/henukit-quizcraft
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=15min

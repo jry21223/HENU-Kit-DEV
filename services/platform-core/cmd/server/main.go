@@ -38,6 +38,10 @@ func main() {
 	redisClient := redis.NewClient(redisOptions)
 	defer func() { _ = redisClient.Close() }()
 	handler, err := platformcore.New(platformcore.Config{
+		NodeEligibilityTokens: map[string]string{
+			"cover.render":            os.Getenv("PLATFORM_COVER_ELIGIBILITY_TOKEN"),
+			"quizcraft.precheck.json": os.Getenv("PLATFORM_PRECHECK_ELIGIBILITY_TOKEN"),
+		},
 		Database: database, Redis: redisClient, CoreCookieName: settings.CoreCookieName, LocalCoreCookieName: settings.LocalCoreCookieName,
 		CoreSessionTTL:   settings.CoreSessionTTL,
 		AuthorizationTTL: settings.AuthorizationTTL, ExchangeSessionTTL: settings.ExchangeSessionTTL, ExchangeSessionTTLOverrides: settings.ExchangeSessionTTLOverrides,

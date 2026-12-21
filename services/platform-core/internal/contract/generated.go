@@ -20,6 +20,7 @@ const (
 	CreateOperationsInboxRoute                = "/api/v1/operations-inbox/items"
 	UpdateOperationsInboxRoute                = "/api/v1/operations-inbox/items/{item_id}/updates"
 	OperationsInboxOperationStatusRoute       = "/api/v1/operations-inbox/operations/{operation}"
+	PlatformNodeEligibilityRoute              = "/api/v1/internal/platform-nodes/{node_id}/eligibility"
 	PlatformOperationsRoute                   = "/api/v1/platform-operations"
 	RevokePlatformOperationSessionRoute       = "/api/v1/platform-operations/sessions/{session_id}/revocations"
 	UpdatePlatformOperationAccessRoute        = "/api/v1/platform-operations/users/{user_id}/access-updates"
@@ -30,7 +31,7 @@ const (
 	ConsoleUserIdentityResolutionRoute        = "/api/v1/console-user-identities/resolutions"
 	PlatformOperationsMembershipAccountsRoute = "/api/v1/platform-operations/membership-accounts/search"
 	DisplayNamesRoute                         = "/api/v1/users/display-names"
-	SourceSHA256                              = "a73b537cf47106cd7725b028b8b24b56d6d501af250739e057330ff865c71908"
+	SourceSHA256                              = "be4066eeb7d8fd056710855d7e2bf312474d3777a60ed7030535cb59a397e3b3"
 )
 
 const SessionExchangeTokenHeader = "X-Session-Exchange-Token"

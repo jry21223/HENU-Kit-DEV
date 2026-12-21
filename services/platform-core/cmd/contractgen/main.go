@@ -96,6 +96,13 @@ func main() {
 	createInboxPath, createInbox := findOperation(spec.Paths, "createOperationsInboxItem")
 	updateInboxPath, updateInbox := findOperation(spec.Paths, "updateOperationsInboxItem")
 	operationStatusPath, operationStatus := findOperation(spec.Paths, "getOperationsInboxOperationStatus")
+	eligibilityPath, eligibility := findOperation(spec.Paths, "getPlatformNodeEligibility")
+	if eligibility == nil || spec.Paths[strings.TrimPrefix(eligibilityPath, "/api/v1")].Get != eligibility || len(eligibility.Security) != 1 || len(eligibility.Security[0]) != 1 || spec.Components.SecuritySchemes["nodeEligibility"].Scheme != "bearer" {
+		fail(fmt.Errorf("expected GET node eligibility with dedicated bearer authentication"))
+	}
+	if _, ok := eligibility.Security[0]["nodeEligibility"]; !ok {
+		fail(fmt.Errorf("invalid node eligibility security"))
+	}
 	platformOperationsPath, platformOperations := findOperation(spec.Paths, "getPlatformOperations")
 	revokePlatformSessionPath, revokePlatformSession := findOperation(spec.Paths, "revokePlatformOperationSession")
 	updatePlatformAccessPath, updatePlatformAccess := findOperation(spec.Paths, "updatePlatformOperationAccess")
@@ -199,7 +206,8 @@ const (
 	CreateOperationsInboxRoute = %q
 	UpdateOperationsInboxRoute = %q
 	OperationsInboxOperationStatusRoute = %q
-	PlatformOperationsRoute = %q
+	PlatformNodeEligibilityRoute = %q
+ PlatformOperationsRoute = %q
 	RevokePlatformOperationSessionRoute = %q
 	UpdatePlatformOperationAccessRoute = %q
 	ControlPlatformOperationWorkerRoute = %q
@@ -263,7 +271,7 @@ const SessionExchangeTokenHeader = "X-Session-Exchange-Token"
 %s
 `, authorizePath, tokenPath, authorizationCheckPath, requestVerificationPath, verifyVerificationPath, recordDeliveryPath,
 		listInboxPath, getInboxPath, createInboxPath, updateInboxPath, operationStatusPath,
-		platformOperationsPath, revokePlatformSessionPath, updatePlatformAccessPath, controlPlatformWorkerPath, platformOperationStatusPath, accountLookupPath, accountSearchPath, consoleIdentityResolutionPath, membershipAccountsPath, displayNamesPath, fmt.Sprintf("%x", digest),
+		eligibilityPath, platformOperationsPath, revokePlatformSessionPath, updatePlatformAccessPath, controlPlatformWorkerPath, platformOperationStatusPath, accountLookupPath, accountSearchPath, consoleIdentityResolutionPath, membershipAccountsPath, displayNamesPath, fmt.Sprintf("%x", digest),
 		headerSupport,
 		renderQuery("AuthorizeOAuthClientQuery", authorize.Parameters),
 		renderStruct("ExchangeAuthorizationCodeRequest", requestSchema),

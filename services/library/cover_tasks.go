@@ -560,16 +560,16 @@ func (h *service) commitCoverTask(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func isNodePausedOrDraining(reason string) bool {
+func canFinishCoverLease(reason string) bool {
 	switch strings.ToLower(strings.TrimSpace(reason)) {
-	case "paused", "draining":
+	case "paused", "draining", "no_capacity":
 		return true
 	default:
 		return false
 	}
 }
 
-func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Request, taskID uuid.UUID, attempt int, nodeID string, allowPausedOrDraining bool) bool {
+func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Request, taskID uuid.UUID, attempt int, nodeID string, inFlight bool) bool {
 	if h.nodeEligibility == nil {
 		writeError(w, r, http.StatusServiceUnavailable, "NODE_ELIGIBILITY_UNAVAILABLE", "node eligibility verification is unavailable")
 		return false
@@ -587,7 +587,7 @@ func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Reque
 		return false
 	}
 	if !eligibility.Eligible {
-		if allowPausedOrDraining && isNodePausedOrDraining(eligibility.Reason) {
+		if inFlight && canFinishCoverLease(eligibility.Reason) {
 			return true
 		}
 		if h.coverTasks != nil {

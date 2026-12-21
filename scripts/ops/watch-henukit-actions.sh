@@ -1418,6 +1418,13 @@ prepare_backup() {
   local account_backup_file account_backup_sha account_backup_size account_schema_present account_restored_counts
   local marker_incoming
 
+  # The host PG16 owner is not covered by either Compose dump. Run its
+  # installed oneshot even on recovery paths that reuse a prepared marker.
+  if [[ -n "$(environment_value QUIZCRAFT_V2_DATABASE_URL)" ]]; then
+    systemctl start henukit-quizcraft-backup.service ||
+      die "host QuizCraft PostgreSQL 16 backup verification failed"
+  fi
+
   if [[ "$refresh" != "yes" && ( -e "$marker" || -L "$marker" ) ]]; then
     trusted_root_file "$marker" "prepared backup marker"
     [[ -s "$marker" ]] || die "prepared backup marker is empty"

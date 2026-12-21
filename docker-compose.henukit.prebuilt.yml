@@ -187,6 +187,12 @@ services:
   library:
     volumes:
       - type: bind
+        source: /opt/henukit-materials/evidence
+        target: /run/materials-evidence
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${LIBRARY_OSS_ACCESS_KEY_FILE:-/dev/null}
         target: /run/secrets/library-oss-read
         read_only: true
@@ -204,6 +210,7 @@ services:
     mem_limit: 96m
     environment:
       LIBRARY_DATABASE_URL: ${LIBRARY_DATABASE_URL:?LIBRARY_DATABASE_URL is required}
+      LIBRARY_RELEASE_EVIDENCE_PROJECTION_PATH: /run/materials-evidence/projection.json
       LIBRARY_REDIS_URL: ${LIBRARY_REDIS_URL:?LIBRARY_REDIS_URL is required}
       LIBRARY_SERVICE_CLIENT_ID: ${LIBRARY_SUMMARY_CLIENT_ID:?LIBRARY_SUMMARY_CLIENT_ID is required}
       LIBRARY_SERVICE_KEY_ID: ${LIBRARY_SUMMARY_KEY_ID:?LIBRARY_SUMMARY_KEY_ID is required}
