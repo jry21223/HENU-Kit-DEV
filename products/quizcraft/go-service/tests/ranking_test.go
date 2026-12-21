@@ -75,19 +75,56 @@ func TestRankingHTTPCountsNewSessionsOnceAndCarriesInternalUserID(t *testing.T) 
 		}
 	}
 
+	wrongOnly := uuid.NewString()
+	otherBank := importPracticeBank(t, pool, "ranking-other-"+uuid.NewString())
+	for index, attempt := range []struct {
+		cookie string
+		bank   quizcraft.ImportReport
+	}{
+		{auth, report},
+		{auth, otherBank},
+		{"quizcraft_session=" + practiceToken(t, wrongOnly), report},
+	} {
+		key := fmt.Sprintf("ranking-wrong-%03d", index)
+		sessionID, question := createRankingSession(t, server.URL, attempt.cookie, attempt.bank, key+"-session")
+		status, body := requestJSON(t, http.MethodPost, fmt.Sprintf("%s/api/v1/practice/sessions/%s/answers", server.URL, sessionID), map[string]string{"Cookie": attempt.cookie, "Idempotency-Key": key + "-answer"}, map[string]any{"question_id": question.QuestionID, "question_version_id": question.QuestionVersionID, "answer": 0})
+		if status != http.StatusOK || !bytes.Contains(body, []byte(`"correct":false`)) {
+			t.Fatalf("wrong answer = %d %s", status, body)
+		}
+	}
 	// The per-bank ranking is isolated to this test's bank, so exact rank and
 	// count assertions are safe there. The overall ranking is shared with every
 	// other test in the package; assert only presence and the internal shape.
-	bankStatus, bankBody := requestPortalRead(t, server.URL, fmt.Sprintf("/api/v1/banks/%s/rankings?period=lifetime", report.BankID), "portal.practice.read", "req_ranking_bank_isolated")
+	bankPath := fmt.Sprintf("/api/v1/banks/%s/rankings?period=lifetime", report.BankID)
+	legacyStatus, legacyBody := requestPortalRead(t, server.URL, bankPath, "portal.practice.read", "req_ranking_legacy")
+	if legacyStatus != http.StatusOK || bytes.Contains(legacyBody, []byte(`"accuracy"`)) {
+		t.Fatalf("old gateways require the original ranking shape: %d %s", legacyStatus, legacyBody)
+	}
+	bankStatus, bankBody := requestPortalRead(t, server.URL, bankPath+"&include_accuracy=true", "portal.practice.read", "req_ranking_bank_isolated")
 	if bankStatus != http.StatusOK || !bytes.Contains(bankBody, []byte(`"user_id":"`+userID+`"`)) || !bytes.Contains(bankBody, []byte(`"user_id":"`+secondUserID+`"`)) || bytes.Contains(bankBody, []byte(`"guest_key":"guest:`)) || !bytes.Contains(bankBody, []byte(`"guest_key":null`)) || bytes.Contains(bankBody, []byte(`"nickname"`)) || bytes.Contains(bankBody, []byte(`"system_avatar"`)) || bytes.Count(bankBody, []byte(`"correct_answer_count":2`)) != 2 {
 		t.Fatalf("internal bank ranking = %d %s", bankStatus, bankBody)
+	}
+	if bytes.Contains(bankBody, []byte(wrongOnly)) || !bytes.Contains(bankBody, []byte(`"accuracy":67`)) || !bytes.Contains(bankBody, []byte(`"accuracy":100`)) {
+		t.Fatalf("expected only two tied learners with 2/3 and 2/2 correct: %s", bankBody)
 	}
 	if bytes.Count(bankBody, []byte(`"rank":1`)) != 2 {
 		t.Fatalf("equal scores are not tied: %s", bankBody)
 	}
-	overallStatus, overallBody := requestPortalRead(t, server.URL, "/api/v1/rankings/overall", "portal.practice.read", "req_ranking_overall_shape")
+	overallStatus, overallBody := requestPortalRead(t, server.URL, "/api/v1/rankings/overall?include_accuracy=true", "portal.practice.read", "req_ranking_overall_shape")
 	if overallStatus != http.StatusOK || !bytes.Contains(overallBody, []byte(`"user_id":"`+userID+`"`)) || !bytes.Contains(overallBody, []byte(`"user_id":"`+secondUserID+`"`)) || bytes.Contains(overallBody, []byte(`"nickname"`)) || bytes.Contains(overallBody, []byte(`"system_avatar"`)) {
 		t.Fatalf("internal overall ranking = %d %s", overallStatus, overallBody)
+	}
+	var overall apiEnvelope[struct {
+		Entries []struct {
+			UserID   string `json:"user_id"`
+			Accuracy int    `json:"accuracy"`
+		} `json:"entries"`
+	}]
+	decodeJSON(t, overallBody, &overall)
+	for _, entry := range overall.Data.Entries {
+		if entry.UserID == wrongOnly || (entry.UserID == userID && entry.Accuracy != 50) {
+			t.Fatalf("overall ranking must count both banks and exclude all-wrong learners: %+v", entry)
+		}
 	}
 	invalidPeriod, _ := requestPortalRead(t, server.URL, "/api/v1/rankings/overall?period=monthly", "portal.practice.read", "req_ranking_invalid_period")
 	if invalidPeriod != http.StatusBadRequest {
@@ -174,7 +211,10 @@ func TestRankingHTTPStaysDarkUntilPortalGatewayAndRanksUsersAndGuests(t *testing
 	if !bytes.Contains(body, []byte(`"guest_key":"guest:`+guestSubject+`"`)) {
 		t.Fatalf("guest ranking lacks the stable guest_key: %s", body)
 	}
-	bankStatus, bankBody := requestPortalRead(t, server.URL, fmt.Sprintf("/api/v1/banks/%s/rankings?period=lifetime", report.BankID), "portal.practice.read", "req_ranking_bank_users_and_guests")
+	bankStatus, bankBody := requestPortalRead(t, server.URL, fmt.Sprintf("/api/v1/banks/%s/rankings?period=lifetime&include_accuracy=true", report.BankID), "portal.practice.read", "req_ranking_bank_users_and_guests")
+	if bytes.Count(bankBody, []byte(`"accuracy":100`)) != 2 || bytes.Contains(bankBody, []byte(`"total_answer_count"`)) {
+		t.Fatalf("guest and user must receive percentages without attempt totals: %s", bankBody)
+	}
 	if bankStatus != http.StatusOK || !bytes.Contains(bankBody, []byte(`"user_id":"`+userID+`"`)) || !bytes.Contains(bankBody, []byte(`"user_id":null`)) || !bytes.Contains(bankBody, []byte(`"guest_key":null`)) || !bytes.Contains(bankBody, []byte(`"guest_key":"guest:`+guestSubject+`"`)) || bytes.Count(bankBody, []byte(`"correct_answer_count":1`)) != 2 {
 		t.Fatalf("internal bank ranking with user and guest = %d %s", bankStatus, bankBody)
 	}

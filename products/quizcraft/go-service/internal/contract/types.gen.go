@@ -1012,7 +1012,9 @@ type RankingEnvelope struct {
 type RankingPage struct {
 	BankId  *openapi_types.UUID `json:"bank_id,omitempty"`
 	Entries []struct {
-		CorrectAnswerCount int `json:"correct_answer_count"`
+		// Accuracy Rounded percent correct across scored attempts for this identity, period and scope. Does not affect rank.
+		Accuracy           *int `json:"accuracy,omitempty"`
+		CorrectAnswerCount int  `json:"correct_answer_count"`
 
 		// GuestKey Internal-only stable anonymous identity key (the session's immutable actor_key text) for guest learners; null for signed-in learners. Portal Gateway uses it only to derive a stable 游客x display label and MUST never expose it before any external response (ADR-0038).
 		GuestKey *string `json:"guest_key,omitempty"`
@@ -1159,6 +1161,9 @@ type OperationKindParam = OperationKind
 // QuestionID defines model for QuestionID.
 type QuestionID = openapi_types.UUID
 
+// RankingAccuracyParam defines model for RankingAccuracyParam.
+type RankingAccuracyParam = bool
+
 // RankingPeriodParam defines model for RankingPeriodParam.
 type RankingPeriodParam string
 
@@ -1204,6 +1209,9 @@ type FavoriteQuestionParams struct {
 // GetBankRankingParams defines parameters for GetBankRanking.
 type GetBankRankingParams struct {
 	Period *GetBankRankingParamsPeriod `form:"period,omitempty" json:"period,omitempty"`
+
+	// IncludeAccuracy Opt in to accuracy on Gateways that understand the optional field.
+	IncludeAccuracy *RankingAccuracyParam `form:"include_accuracy,omitempty" json:"include_accuracy,omitempty"`
 }
 
 // GetBankRankingParamsPeriod defines parameters for GetBankRanking.
@@ -1286,6 +1294,9 @@ type SubmitPracticeAnswerParams struct {
 // GetOverallRankingParams defines parameters for GetOverallRanking.
 type GetOverallRankingParams struct {
 	Period *GetOverallRankingParamsPeriod `form:"period,omitempty" json:"period,omitempty"`
+
+	// IncludeAccuracy Opt in to accuracy on Gateways that understand the optional field.
+	IncludeAccuracy *RankingAccuracyParam `form:"include_accuracy,omitempty" json:"include_accuracy,omitempty"`
 }
 
 // GetOverallRankingParamsPeriod defines parameters for GetOverallRanking.

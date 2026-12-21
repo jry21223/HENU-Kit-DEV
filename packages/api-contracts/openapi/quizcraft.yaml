@@ -405,7 +405,9 @@ paths:
       tags: [Ranking]
       operationId: getOverallRanking
       security: [{ portalCatalogBasic: [], portalCatalogSignature: [], portalCatalogPermission: [], portalCatalogScope: [], portalCatalogProduct: [] }]
-      parameters: [{ $ref: '#/components/parameters/RankingPeriodParam' }]
+      parameters:
+        - $ref: '#/components/parameters/RankingPeriodParam'
+        - $ref: '#/components/parameters/RankingAccuracyParam'
       responses:
         '200': { description: Overall weekly by default or lifetime ranking, content: { application/json: { schema: { $ref: '#/components/schemas/RankingEnvelope' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -431,6 +433,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/BankID'
         - $ref: '#/components/parameters/RankingPeriodParam'
+        - $ref: '#/components/parameters/RankingAccuracyParam'
       responses:
         '200': { description: Bank weekly or lifetime ranking, content: { application/json: { schema: { $ref: '#/components/schemas/RankingEnvelope' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -681,6 +684,11 @@ components:
     QuestionID: { name: question_id, in: path, required: true, schema: { type: string, format: uuid } }
     SessionID: { name: session_id, in: path, required: true, schema: { type: string, format: uuid } }
     OperationKindParam: { name: operation_kind, in: path, required: true, schema: { $ref: '#/components/schemas/OperationKind' } }
+    RankingAccuracyParam:
+      name: include_accuracy
+      in: query
+      description: Opt in to accuracy on Gateways that understand the optional field.
+      schema: { type: boolean, default: false }
     RankingPeriodParam: { name: period, in: query, required: false, schema: { type: string, enum: [weekly, lifetime], default: weekly } }
   responses:
     BadRequest: { description: Invalid request, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
@@ -955,6 +963,11 @@ components:
                   stable 游客x display label and MUST never expose it before
                   any external response (ADR-0038).
               correct_answer_count: { type: integer, minimum: 0 }
+              accuracy:
+                type: integer
+                minimum: 0
+                maximum: 100
+                description: Rounded percent correct across scored attempts for this identity, period and scope. Does not affect rank.
     LegacyRankingPage:
       type: object
       additionalProperties: false

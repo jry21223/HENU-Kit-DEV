@@ -114,8 +114,7 @@ func (c *Client) OverallRanking(ctx context.Context, actorUserID, requestID stri
 	if err != nil {
 		return RankingEnvelope{}, err
 	}
-	values := url.Values{"period": []string{string(normalized)}}
-	return c.ranking(ctx, actorUserID, requestID, OverallRankingPath+"?"+values.Encode(), "overall", "", normalized)
+	return c.ranking(ctx, actorUserID, requestID, OverallRankingPath, "overall", "", normalized)
 }
 
 // BankRanking returns one bank's public ranking with the same service-auth
@@ -129,11 +128,13 @@ func (c *Client) BankRanking(ctx context.Context, actorUserID, requestID, bankID
 		return RankingEnvelope{}, err
 	}
 	path := strings.Replace(BankRankingPath, "{bank_id}", url.PathEscape(bankID), 1)
-	values := url.Values{"period": []string{string(normalized)}}
-	return c.ranking(ctx, actorUserID, requestID, path+"?"+values.Encode(), "bank", bankID, normalized)
+	return c.ranking(ctx, actorUserID, requestID, path, "bank", bankID, normalized)
 }
 
 func (c *Client) ranking(ctx context.Context, actorUserID, requestID, path, scope, bankID string, period RankingPeriod) (RankingEnvelope, error) {
+	// Old Core ignores this opt-in. New Core omits accuracy for strict old gateways.
+	values := url.Values{"period": {string(period)}, "include_accuracy": {"true"}}
+	path += "?" + values.Encode()
 	resp, err := c.portalRead(ctx, actorUserID, requestID, path)
 	if err != nil {
 		return RankingEnvelope{}, err
@@ -192,6 +193,7 @@ type rankingShadowEntry struct {
 	UserID             json.RawMessage `json:"user_id"`
 	GuestKey           json.RawMessage `json:"guest_key"`
 	CorrectAnswerCount int64           `json:"correct_answer_count"`
+	Accuracy           json.RawMessage `json:"accuracy"`
 }
 
 func (c *Client) portalRead(ctx context.Context, actorUserID, requestID, path string) (*http.Response, error) {
@@ -535,6 +537,9 @@ func validateRanking(result RankingEnvelope, shadow rankingShadowEnvelope, expec
 	seenGuestKeys := make(map[string]struct{}, len(result.Data.Entries))
 	for index, entry := range result.Data.Entries {
 		shadowEntry := shadow.Data.Entries[index]
+		if len(shadowEntry.Accuracy) > 0 && (entry.Accuracy == nil || *entry.Accuracy < 0 || *entry.Accuracy > 100) {
+			return ErrInvalidRanking
+		}
 		if entry.Rank < 1 || entry.Rank < previousRank || len(shadowEntry.UserID) == 0 || len(shadowEntry.GuestKey) == 0 || entry.CorrectAnswerCount < 0 || previousCount >= 0 && entry.CorrectAnswerCount > previousCount {
 			return ErrInvalidRanking
 		}

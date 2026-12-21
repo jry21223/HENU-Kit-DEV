@@ -60,6 +60,7 @@ export type { QuestionID } from './models/QuestionID';
 export type { QuestionReference } from './models/QuestionReference';
 export type { QuestionType } from './models/QuestionType';
 export type { RandomPracticeSelection } from './models/RandomPracticeSelection';
+export type { RankingAccuracyParam } from './models/RankingAccuracyParam';
 export type { RankingEnvelope } from './models/RankingEnvelope';
 export type { RankingPage } from './models/RankingPage';
 export type { RankingPeriod } from './models/RankingPeriod';

@@ -637,6 +637,7 @@ export interface QuizCraftRankingResponse {
       nickname: string;
       system_avatar: "scholar-blue" | "coder-green" | "reader-amber" | "owl-purple";
       correct_answer_count: number;
+      accuracy?: number;
     }>;
   };
 }

@@ -21,5 +21,9 @@ export type RankingPage = {
          */
         guest_key?: string | null;
         correct_answer_count: number;
+        /**
+         * Rounded percent correct across scored attempts for this identity, period and scope. Does not affect rank.
+         */
+        accuracy?: number;
     }>;
 };
