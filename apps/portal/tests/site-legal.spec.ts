@@ -105,23 +105,25 @@ test("the privacy policy and user agreement reflect Library submissions and cont
   await expect(termsMain).toContainText("对应的贡献分值将同步扣减");
 });
 
-/** DESIGN_SYSTEM §1 的完整声明；§16 要求首页首屏出现它，页脚只放短版。 */
+/** DESIGN_SYSTEM §1 的完整声明；桌面首屏和手机「我的」显示完整版，页脚只放短版。 */
 const FULL_STATEMENT = "HENU Kit 是由河南大学学生自主发起并维护的校园工具项目，非河南大学官方产品，不代表学校官方立场。";
 
-for (const viewport of [
-  { width: 390, height: 844 },
-  { width: 1440, height: 900 },
-]) {
-  test(`the home page states the full non-official statement on its first screen at ${viewport.width}px`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    const statement = page.getByRole("main").getByText(FULL_STATEMENT, { exact: true });
-    await expect(statement).toBeVisible();
-    const box = await statement.boundingBox();
-    expect(box, "声明要在首屏里，不必滚动就能看到").not.toBeNull();
-    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
-  });
-}
+test("手机工作台将完整声明放在我的面板，保留页脚短声明", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByRole("main")).not.toContainText(FULL_STATEMENT);
+  await expect(page.getByRole("contentinfo")).toContainText(DISCLAIMER);
+  await page.getByRole("button", { name: "我的", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "我的" }).getByText(FULL_STATEMENT)).toBeVisible();
+});
+
+test("桌面首页首屏显示完整声明", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const statement = page.getByRole("main").getByText(FULL_STATEMENT, { exact: true });
+  await expect(statement).toBeVisible();
+  await expect(statement).toBeInViewport({ ratio: 1 });
+});
 
 test("the user agreement does not fix a price the payment settings can change", async ({ page }) => {
   await page.goto("/terms");

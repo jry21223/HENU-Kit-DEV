@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { SITE_STATEMENT_FULL } from "@/lib/site-legal";
 import { authStore } from "@/lib/auth/store";
 import { currentModule, modules, rememberModule } from "./modules";
 
@@ -48,11 +49,13 @@ function Tab({ index }: { index: number }) {
 function Sheet({
   title,
   description,
+  showDescription = false,
   children,
   trigger,
 }: {
   title: string;
   description: string;
+  showDescription?: boolean;
   children: ReactNode;
   trigger: ReactNode;
 }) {
@@ -62,20 +65,13 @@ function Sheet({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/50" />
         <Dialog.Content className="kit-sheet">
-          <div className="kit-code mb-2" aria-hidden>
-            {title === "学习"
-              ? "LEARNING"
-              : title === "校园"
-                ? "CAMPUS"
-                : "ACCOUNT"}
-          </div>
           <div className="flex justify-between items-center">
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close className="size-11 text-xl" aria-label="关闭">
               ×
             </Dialog.Close>
           </div>
-          <Dialog.Description className="text-sm text-ink/70 mb-4">
+          <Dialog.Description className={showDescription ? "mb-4 text-sm text-ink/70" : "sr-only"}>
             {description}
           </Dialog.Description>
           {children}
@@ -100,24 +96,18 @@ function Hub({ learning, active }: { learning: boolean; active: boolean }) {
       }
     >
       {modules
-        .filter((item) => item.code.startsWith(learning ? "L" : "C"))
-        .map(({ title, code, href, mark, description }, i) => (
+        .filter((item) => item.section === (learning ? "学习" : "校园"))
+        .map(({ title, href, description }, i) => (
           <Dialog.Close asChild key={href}>
             <Link
               href={href}
               className="kit-hub"
               style={{ animationDelay: 80 + i * 50 + "ms" }}
             >
-              <span className="kit-mark" aria-hidden>
-                {mark}
-              </span>
-              <span className="kit-code" aria-hidden>
-                {code}
-              </span>
               <strong>{title}</strong>
               <span className="text-[13px] text-ink/70">{description}</span>
               <span className="kit-band">
-                进入模块　/　OPEN <span aria-hidden>→</span>
+                进入模块<span aria-hidden>→</span>
               </span>
             </Link>
           </Dialog.Close>
@@ -133,9 +123,6 @@ function AccountCard() {
   );
   return (
     <div className="kit-user">
-      <div className="kit-code mb-3" aria-hidden>
-        ACCOUNT / WEB SESSION
-      </div>
       <strong className="block break-all text-[22px]">
         {user?.name ?? "登录 / 注册"}
       </strong>
@@ -178,9 +165,6 @@ export function MyPanel({
       }
     >
       <AccountCard />
-      <div className="kit-code mt-7 mb-2" aria-hidden>
-        SETTINGS
-      </div>
       <Dialog.Close asChild>
         <Link href="/account" className="kit-setting">
           账户中心 <span>查看账户和消息　→</span>
@@ -192,6 +176,7 @@ export function MyPanel({
         </Link>
       </Dialog.Close>
       <Sheet
+        showDescription
         title="Android 客户端下载"
         description="同学自研开源客户端（非官方）"
         trigger={
@@ -229,6 +214,7 @@ export function MyPanel({
       >
         关于移动工作台 <span>致谢 Taylor Chen · MIT 许可 ↗</span>
       </a>
+      <p className="mt-4 text-sm text-ink/70">{SITE_STATEMENT_FULL}</p>
     </Sheet>
   );
 }
@@ -252,11 +238,11 @@ export function MobileNavigation() {
     if (narrow) rememberModule(path);
   }, [path, narrow, client]);
   if (!narrow) return null;
-  const section = currentModule(path)?.code[0];
+  const section = currentModule(path)?.section;
   const index =
-    section === "L"
+    section === "学习"
       ? 1
-      : section === "C"
+      : section === "校园"
         ? 2
         : path.startsWith("/account")
           ? 3

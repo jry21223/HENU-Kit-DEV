@@ -13,17 +13,19 @@ test("工作台一屏进入五个模块，回到首页继续最近模块", async
   ).toBeVisible();
   const primary = page.getByRole("link", { name: /继续打开/ });
   await expect(primary).toHaveAttribute("href", "/practice");
-  for (const [index, href] of [
-    "library",
-    "food",
-    "campus",
-    "career",
-  ].entries()) {
+  for (const [href, title] of [
+    ["library", "资料库"],
+    ["food", "美食榜"],
+    ["campus", "校园互助"],
+    ["career", "求职雷达"],
+  ]) {
     const card = page.getByRole("main").locator("a[href='/" + href + "']");
-    await expect(card).toContainText("0" + (index + 2));
+    await expect(card).toHaveAccessibleName(title);
+    await expect(card.locator(".kit-face:not(.kit-note)")).toHaveText(title + "→");
     await expect(card).toBeInViewport({ ratio: 1 });
   }
-  await expect(page.getByText("ORANGE RUN / LIVE")).toBeVisible();
+  await expect(primary).toHaveText("智能刷题继续打开→");
+  await expect(page.getByRole("main")).not.toContainText(/WORKBENCH|上次打开|ORANGE RUN|KIT NOTE/);
   await expect(page.locator("main canvas")).toBeInViewport();
   await expect(
     page.getByRole("navigation", { name: "底部导航" }).getByRole("link"),
@@ -91,6 +93,8 @@ for (const [title, paths] of [
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
+    await expect(dialog).not.toContainText(/LEARNING|CAMPUS|[LC]-0|OPEN|LIB\.|PRACT\.|HELP|FOOD|CAREER/);
+    await expect(dialog.getByText("进入模块", { exact: false })).toHaveCount(paths.length);
     expect(
       await dialog
         .getByRole("link")
@@ -142,7 +146,7 @@ test("四张地标加载，卡片按原版节奏翻出提示后回正，减弱�
   expect((await frame()) === initial).toBe(false);
   await page.clock.fastForward(29000);
   const flipped = page.locator('[data-paper="flip"]');
-  await expect(flipped.first()).toContainText("KIT NOTE");
+  await expect(flipped.first().locator(".kit-note")).toContainText(/课程资料|大家正在吃|校园信息|岗位扫描/);
   // A second card can start 520–800ms after the first one.
   await page.clock.fastForward(850);
   await page.clock.fastForward(3500);

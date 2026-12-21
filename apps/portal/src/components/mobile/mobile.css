@@ -25,25 +25,9 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
   font-family: system-ui, sans-serif;
 }
 .kit-work {
+  min-height: calc(100svh - 72px - env(safe-area-inset-bottom));
   padding: 18px 16px 0;
   position: relative;
-}
-.kit-work::before,
-.kit-work::after {
-  content: "+";
-  position: absolute;
-  color: var(--color-accent-text);
-  opacity: 0.16;
-  pointer-events: none;
-  line-height: 1;
-}
-.kit-work::before {
-  left: 52px;
-  top: 69px;
-}
-.kit-work::after {
-  right: 52px;
-  bottom: 62px;
 }
 .kit-brand {
   display: flex;
@@ -58,25 +42,11 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
   height: 44px;
   font: 22px monospace;
 }
-.kit-code {
-  display: block;
-  font: 10px/14px monospace;
-  color: color-mix(in srgb, var(--color-ink) 66%, transparent);
-}
-.kit-work > .kit-code:first-of-type {
-  color: var(--color-accent-text);
-}
 .kit-work h1 {
-  margin: 7px 0 8px;
+  margin: 7px 0 20px;
   font-size: 28px;
   font-weight: 700;
   line-height: 35px;
-}
-.kit-work p {
-  font-size: 13px;
-  line-height: 18px;
-  color: color-mix(in srgb, var(--color-ink) 66%, transparent);
-  margin-bottom: 14px;
 }
 .kit-grid {
   display: grid;
@@ -110,18 +80,10 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
   position: relative;
   padding: 14px;
 }
-.kit-mark {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  font: 24px/1 monospace;
-  opacity: 0.035;
-  letter-spacing: 0.04em;
-}
 .kit-primary strong {
   display: block;
   font-size: 25px;
-  margin-top: 8px;
+  margin-top: 20px;
 }
 .kit-band {
   position: absolute;
@@ -135,7 +97,8 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
   background: var(--color-accent);
   color: var(--color-ink);
   padding: 0 14px;
-  font: 12px monospace;
+  font-size: 14px;
+  font-weight: 600;
 }
 .kit-band span,
 .kit-face strong span {
@@ -170,8 +133,7 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
   justify-content: space-between;
   align-items: center;
 }
-.kit-face strong span,
-.kit-note .kit-code:last-child {
+.kit-face strong span {
   color: var(--color-accent);
 }
 .kit-grid a:last-child .kit-face,
@@ -179,14 +141,13 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
   background: var(--color-ink);
   color: var(--color-paper-raised);
 }
-.kit-grid a:last-child .kit-code,
-.kit-note .kit-code {
-  color: var(--color-paper);
-}
 .kit-note {
+  gap: 6px;
+  font-size: 14px;
   transform: rotateY(180deg);
 }
 .kit-track {
+  margin-top: 18px;
   display: block;
   width: 100%;
   touch-action: manipulation;
@@ -195,7 +156,7 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
   width: 100%;
   height: clamp(
     68px,
-    calc(100svh - 776px - env(safe-area-inset-bottom)),
+    calc(100svh - 735px - env(safe-area-inset-bottom)),
     144px
   );
 }
@@ -260,8 +221,8 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
 .kit-hub {
   display: block;
   position: relative;
-  height: 150px;
-  padding: 16px 18px;
+  min-height: 126px;
+  padding: 12px 18px 52px;
   margin-top: 12px;
 }
 .kit-hub::before {
@@ -276,7 +237,6 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
 .kit-hub strong {
   display: block;
   font-size: 22px;
-  margin-top: 5px;
 }
 .kit-hub:not(:last-child) .kit-band {
   color: var(--color-accent-text);
@@ -306,24 +266,9 @@ html[data-android] :is([data-site-header], .kit-brand, footer, .kit-dock) {
 .kit-user {
   padding: 18px;
 }
-.kit-sheet > .kit-code:first-child,
-.kit-user .kit-code,
-.kit-hub:not(:last-child) .kit-code {
-  color: var(--color-accent-text);
-}
 .kit-hub:last-child::before {
   background: var(--color-ink);
 }
-.kit-hub:not(:last-child) .kit-band span {
-  position: absolute;
-  right: 18px;
-  bottom: 114px;
-}
-.kit-hub .kit-mark {
-  top: 10px;
-  right: 12px;
-}
-
 :is(.kit-work, .kit-dock, .kit-sheet) :focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: -2px;
