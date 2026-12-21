@@ -104,8 +104,13 @@ func (h *Handler) assistantChat(w http.ResponseWriter, r *http.Request) {
 		assistantUnavailable(w, r)
 		return
 	}
-	// MCP lists token metadata only. Never mint a token or accept one from the browser.
-	req.Header = assistantHeaders(h.assistantKey, h.portalOrigin, actor.UserID, raw, "")
+	actor.UserID = strings.ToLower(actor.UserID)
+	// Only the authenticated session may supply identity. Never reuse a grant.
+	personal := ""
+	if h.mcp != nil {
+		personal = h.mcp.AssistantToken(r.Context(), actor)
+	}
+	req.Header = assistantHeaders(h.assistantKey, h.portalOrigin, actor.UserID, raw, personal)
 	resp, err := assistantClient.Do(req)
 	if err != nil {
 		assistantUnavailable(w, r)

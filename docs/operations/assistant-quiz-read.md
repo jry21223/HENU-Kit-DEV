@@ -28,4 +28,6 @@ Compose 指向宿主 PG16 的 quizcraft_v2。依据 go-service/db/queries/practi
 
 - config/config.go 读取 HENUBOT_PORTAL_MCP_URL 和 HENUBOT_PORTAL_MCP_SECRET，httpapi/handler.go 构造 h.mcp 并注册 /api/v1/account/mcp 路由。地址由配置提供，仓库没有保证它等于 http://henubot:8082。Compose 的 console-gateway 也使用 8082，不能按端口推断目标。
 - henubotmcp/client.go 的 Client.Do 固定服务端路径，签名覆盖 method、URI、时间戳、nonce、actor ID、编码后的显示名和正文摘要，拒绝重定向。httpapi/mcp_access.go 使用 /internal/portal/ 下的 public-info、me、campus-account/bind、campus-account/unbind、tokens 和 tokens/{token_id}/revoke。现有创建令牌输入为 label、scopes、ttl_days，可包含 campus:write，不能保证分钟级只读。
-- httpapi/assistant.go 的 assistantChat 已从 mcpSessionActor 取得身份，并在同源、配额和正文检查后调用 assistantHeaders，当前 personal 参数为空。待 HenuBot 确认专用签发路径和有效期契约，再通过 Client.Do 以会话身份请求仅 campus:read 的短时令牌，校验范围和有效期后传给 assistantHeaders。它会加入 X-Henubot-Personal-Token 并签入令牌摘要。不得接受浏览器令牌、把个人令牌交给模型、回传或落日志。签发失败时禁止个人工具，保留公共检索。
+- httpapi/assistant.go 的 assistantChat 使用 mcpSessionActor 验证登录身份，完成同源、配额和正文检查后，每次通过 Client.AssistantToken 向内网 POST /internal/portal/assistant-token，正文固定为两个字节 `{}`。使用现有 Portal 签名，HENUBOT_PORTAL_MCP_SECRET 与 HenuBot 的 HENUBOT_KIT_PORTAL_SECRET 匹配。签发端仅允许私网访问，不添加公网路由。
+- HTTP 201 需要 Bearer、当前会话 user_id、唯一 scope campus:read、expires_in 120 和未过期的 expires_at。绝对到期时间最多容许五秒正向时差。原始 access_token 仅用于本次上游 /api/chat 的 X-Henubot-Personal-Token，assistantHeaders 将令牌摘要加入第八行签名。禁止缓存、记录令牌、交给模型或回传浏览器。
+- 未配置客户端、409 ACCOUNT_UNBOUND / ACCOUNT_EXPIRED、超时（一秒）、上游错误或无效授权时，省略个人令牌头，继续用七行签名请求普通聊天。不重试、不改用长期令牌。前端传入的身份和令牌头不会用于任一服务端请求。
