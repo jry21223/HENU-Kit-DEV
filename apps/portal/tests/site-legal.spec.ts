@@ -96,13 +96,16 @@ test("the privacy policy and user agreement reflect Library submissions and cont
   await expect(page.getByRole("heading", { level: 3, name: "资料库" })).toBeVisible();
   await expect(privacyMain).toContainText("SHA-256 摘要");
   await expect(privacyMain).toContainText("匿名同学 #xxxx");
-  await expect(privacyMain).toContainText("站内通知私密联系领奖");
+  await expect(privacyMain).toContainText("投稿进度通知");
+  await expect(privacyMain).not.toContainText(/赛季|领奖/);
 
   await page.goto("/terms");
   const termsMain = page.locator("main");
   await expect(termsMain).toContainText("单个文件不超过 100 MB");
   await expect(termsMain).toContainText("电子版教材");
   await expect(termsMain).toContainText("对应的贡献分值将同步扣减");
+  await expect(termsMain).toContainText("历史贡献总榜");
+  await expect(termsMain).not.toContainText(/赛季|领奖/);
 });
 
 /** DESIGN_SYSTEM §1 的完整声明；§16 要求首页首屏出现它，页脚只放短版。 */
