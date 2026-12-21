@@ -77,7 +77,7 @@ func writeExplicitAccountFormSuccess(writer http.ResponseWriter, request *http.R
 	return true
 }
 
-func New(flow *identity.Service, verificationFlow *verification.Service, continuations *oauthcontinuation.Store, inbox *operationsinbox.Service, platformOps *platformoperations.Service, queries *store.Queries, database *pgxpool.Pool, redisClient *redis.Client, cookieName, localCookieName string, deliveryKeys map[string][]byte, deviceKey []byte, trustedProxies []*net.IPNet, digestMail *careerdigestmail.Service, careerDigestClientID string, careerDigestKeys map[string][]byte, eligibilityTokens map[string]string, logger *slog.Logger) http.Handler {
+func New(flow *identity.Service, verificationFlow *verification.Service, continuations *oauthcontinuation.Store, inbox *operationsinbox.Service, platformOps *platformoperations.Service, queries *store.Queries, database *pgxpool.Pool, redisClient *redis.Client, cookieName, localCookieName string, deliveryKeys map[string][]byte, deviceKey []byte, trustedProxies []*net.IPNet, digestMail *careerdigestmail.Service, careerDigestClientID string, careerDigestKeys map[string][]byte, eligibilityTokens map[string]string, heartbeatCreds []NodeHeartbeatCredential, logger *slog.Logger) http.Handler {
 	handler := &Handler{flow: flow, verification: verificationFlow, continuations: continuations, inbox: inbox, platformOps: platformOps, queries: queries, database: database, redis: redisClient, cookieName: cookieName, localCookieName: localCookieName, deliveryKeys: deliveryKeys, deviceKey: deviceKey, trustedProxies: trustedProxies, digestMail: digestMail, careerDigestClientID: careerDigestClientID, careerDigestKeys: careerDigestKeys, logger: logger}
 	router := chi.NewRouter()
 	router.Use(handler.requestAudit)
@@ -115,6 +115,7 @@ func New(flow *identity.Service, verificationFlow *verification.Service, continu
 	router.Get(contract.OperationsInboxOperationStatusRoute, handler.getOperationsInboxOperationStatus)
 	router.Get(contract.PlatformOperationsRoute, handler.getPlatformOperations)
 	router.Get(contract.PlatformNodeEligibilityRoute, eligibilityHandler(eligibilityTokens, platformOps.NodeEligibility))
+	router.Post(contract.PlatformNodeInternalHeartbeatRoute, internalNodeHeartbeatHandler(heartbeatCreds, platformOps.RecordScopedHeartbeat))
 	router.Post(contract.PlatformNodeHeartbeatRoute, handler.recordPlatformNodeHeartbeat)
 	router.Post(contract.PlatformNodeRevokeRoute, handler.revokePlatformNode)
 	router.Post(contract.PlatformOperationsAccountLookupRoute, handler.lookupPlatformOperationAccount)

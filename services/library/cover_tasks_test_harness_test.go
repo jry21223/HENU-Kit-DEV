@@ -116,6 +116,25 @@ func newMemCoverTaskStore() *memCoverTaskStore {
 	}
 }
 
+// NewInMemoryCoverTaskStoreForTest exposes an isolated CoverTaskStore seeded
+// with one active public-free PDF snapshot for black-box package library_test drills.
+func NewInMemoryCoverTaskStoreForTest(materialID uuid.UUID, releaseID, fileName, objectKey, objectVersionID, sha256Hex string, byteSize int64) CoverTaskStore {
+	s := newMemCoverTaskStore()
+	s.activeReleaseID = releaseID
+	s.materials[materialID] = publicMaterialSnapshot{
+		MaterialID:      materialID,
+		ReleaseID:       releaseID,
+		ReceiptSHA256:   strings.Repeat("c", 64),
+		FileName:        fileName,
+		ObjectKey:       objectKey,
+		ObjectVersionID: objectVersionID,
+		SHA256:          sha256Hex,
+		ByteSize:        byteSize,
+	}
+	s.materialPaths[materialID] = "course/" + fileName
+	return s
+}
+
 func (s *memCoverTaskStore) appendEventLocked(e CoverTaskEvent) {
 	if e.ID == uuid.Nil {
 		e.ID = uuid.New()
@@ -223,6 +242,45 @@ func (s *memCoverTaskStore) ClaimCoverTask(_ context.Context, id uuid.UUID, node
 		TaskID: task.ID, Attempt: task.Attempt, NodeID: nodeID, EventType: "claimed", Reason: "lease_granted", CreatedAt: now,
 	})
 	return task, nil
+}
+
+func (s *memCoverTaskStore) ListClaimableCoverTaskIDs(_ context.Context, renderVersion string, routeGeneration int, now time.Time, limit int) ([]uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = maxClaimNextCandidates
+	}
+	candidates := make([]CoverTask, 0)
+	for _, task := range s.tasks {
+		if task.RenderVersion != renderVersion || task.RouteGeneration != routeGeneration {
+			continue
+		}
+		isQueued := task.Status == coverTaskStatusQueued
+		isExpired := task.Status == coverTaskStatusLeased && (task.LeaseUntil == nil || !task.LeaseUntil.After(now))
+		if !isQueued && !isExpired {
+			continue
+		}
+		snap, ok := s.materials[task.MaterialID]
+		if !ok || snap.ReleaseID != task.ReleaseID || snap.SHA256 != task.SourceSHA256 ||
+			snap.ObjectKey != task.ObjectKey || snap.ObjectVersionID != task.ObjectVersionID || snap.ByteSize != task.ByteSize {
+			continue
+		}
+		candidates = append(candidates, task)
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if !candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
+			return candidates[i].CreatedAt.Before(candidates[j].CreatedAt)
+		}
+		return candidates[i].ID.String() < candidates[j].ID.String()
+	})
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	ids := make([]uuid.UUID, 0, len(candidates))
+	for _, task := range candidates {
+		ids = append(ids, task.ID)
+	}
+	return ids, nil
 }
 
 func (s *memCoverTaskStore) RenewCoverTaskLease(_ context.Context, id uuid.UUID, nodeID string, attempt int, tokenHash string, leaseUntil, now time.Time) (CoverTask, error) {

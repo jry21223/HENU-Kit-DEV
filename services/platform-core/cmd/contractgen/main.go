@@ -103,6 +103,13 @@ func main() {
 	if _, ok := eligibility.Security[0]["nodeEligibility"]; !ok {
 		fail(fmt.Errorf("invalid node eligibility security"))
 	}
+	internalHeartbeatPath, internalHeartbeat := findOperation(spec.Paths, "recordInternalPlatformNodeHeartbeat")
+	if internalHeartbeat == nil || spec.Paths[strings.TrimPrefix(internalHeartbeatPath, "/api/v1")].Post != internalHeartbeat || len(internalHeartbeat.Security) != 1 || len(internalHeartbeat.Security[0]) != 1 || spec.Components.SecuritySchemes["nodeHeartbeat"].Scheme != "bearer" {
+		fail(fmt.Errorf("expected POST internal node heartbeat with dedicated bearer authentication"))
+	}
+	if _, ok := internalHeartbeat.Security[0]["nodeHeartbeat"]; !ok {
+		fail(fmt.Errorf("invalid internal node heartbeat security"))
+	}
 	platformOperationsPath, platformOperations := findOperation(spec.Paths, "getPlatformOperations")
 	revokePlatformSessionPath, revokePlatformSession := findOperation(spec.Paths, "revokePlatformOperationSession")
 	updatePlatformAccessPath, updatePlatformAccess := findOperation(spec.Paths, "updatePlatformOperationAccess")
@@ -207,6 +214,7 @@ const (
 	UpdateOperationsInboxRoute = %q
 	OperationsInboxOperationStatusRoute = %q
 	PlatformNodeEligibilityRoute = %q
+	PlatformNodeInternalHeartbeatRoute = %q
  PlatformOperationsRoute = %q
 	RevokePlatformOperationSessionRoute = %q
 	UpdatePlatformOperationAccessRoute = %q
@@ -271,7 +279,7 @@ const SessionExchangeTokenHeader = "X-Session-Exchange-Token"
 %s
 `, authorizePath, tokenPath, authorizationCheckPath, requestVerificationPath, verifyVerificationPath, recordDeliveryPath,
 		listInboxPath, getInboxPath, createInboxPath, updateInboxPath, operationStatusPath,
-		eligibilityPath, platformOperationsPath, revokePlatformSessionPath, updatePlatformAccessPath, controlPlatformWorkerPath, platformOperationStatusPath, accountLookupPath, accountSearchPath, consoleIdentityResolutionPath, membershipAccountsPath, displayNamesPath, fmt.Sprintf("%x", digest),
+		eligibilityPath, internalHeartbeatPath, platformOperationsPath, revokePlatformSessionPath, updatePlatformAccessPath, controlPlatformWorkerPath, platformOperationStatusPath, accountLookupPath, accountSearchPath, consoleIdentityResolutionPath, membershipAccountsPath, displayNamesPath, fmt.Sprintf("%x", digest),
 		headerSupport,
 		renderQuery("AuthorizeOAuthClientQuery", authorize.Parameters),
 		renderStruct("ExchangeAuthorizationCodeRequest", requestSchema),

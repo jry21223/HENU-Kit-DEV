@@ -18,16 +18,18 @@ import (
 )
 
 const (
-	coverTasksRoute              = "/api/v1/cover-tasks"
-	coverTaskDetailRoute         = "/api/v1/cover-tasks/{task_id}"
-	internalCoverTaskClaimRoute  = "/api/v1/internal/cover-tasks/{task_id}/claim"
-	internalCoverTaskRenewRoute  = "/api/v1/internal/cover-tasks/{task_id}/renew"
-	internalCoverTaskCommitRoute = "/api/v1/internal/cover-tasks/{task_id}/commit"
+	coverTasksRoute                 = "/api/v1/cover-tasks"
+	coverTaskDetailRoute            = "/api/v1/cover-tasks/{task_id}"
+	internalCoverTaskClaimNextRoute = "/api/v1/internal/cover-tasks/claim-next"
+	internalCoverTaskClaimRoute     = "/api/v1/internal/cover-tasks/{task_id}/claim"
+	internalCoverTaskRenewRoute     = "/api/v1/internal/cover-tasks/{task_id}/renew"
+	internalCoverTaskCommitRoute    = "/api/v1/internal/cover-tasks/{task_id}/commit"
 
 	defaultCoverRenderVersion = "v1"
 	defaultCoverLeaseSeconds  = 60
 	minCoverLeaseSeconds      = 15
 	maxCoverLeaseSeconds      = 120
+	maxClaimNextCandidates    = 10
 )
 
 var (
@@ -159,6 +161,104 @@ func (h *service) getCoverTask(w http.ResponseWriter, r *http.Request) {
 	h.getCoverTaskDetail(w, r)
 }
 
+func (h *service) claimNextCoverTask(w http.ResponseWriter, r *http.Request) {
+	if h.coverTasks == nil || h.coverStore == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task dependencies are unavailable")
+		return
+	}
+	var req claimCoverTaskRequest
+	if _, ok := decode(w, r, &req); !ok {
+		return
+	}
+	nodeID, ok := matchWorkerNodeID(r, req.NodeID)
+	if !ok {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "node_id must match X-Node-Id")
+		return
+	}
+	if !h.checkCoverNodeEligibility(w, r, uuid.Nil, 0, nodeID, false) {
+		return
+	}
+	route, err := h.currentCoverRoute(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover route lookup failed")
+		return
+	}
+	switch route.Mode {
+	case coverRouteModeActive:
+	case coverRouteModeDraining:
+		h.writeCoverLeaseError(w, r, ErrCoverRouteDraining)
+		return
+	case coverRouteModeOffline:
+		h.writeCoverLeaseError(w, r, ErrCoverRouteOffline)
+		return
+	default:
+		h.writeCoverLeaseError(w, r, ErrCoverRouteNotActive)
+		return
+	}
+
+	now := h.now().UTC()
+	candidateIDs, err := h.coverTasks.ListClaimableCoverTaskIDs(r.Context(), route.RenderVersion, route.RouteGeneration, now, maxClaimNextCandidates)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task queue lookup failed")
+		return
+	}
+	leaseDuration := clampCoverLeaseDuration(req.LeaseSeconds)
+
+	sourceFailure := false
+	for _, taskID := range candidateIDs {
+		existing, found, err := h.coverTasks.GetCoverTask(r.Context(), taskID)
+		if err != nil {
+			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task lookup failed")
+			return
+		}
+		if !found {
+			continue
+		}
+		if err := validateRouteForClaim(route, existing); err != nil {
+			continue
+		}
+		snapshot, eligible, err := h.verifyTaskMaterialEligibility(r.Context(), existing)
+		if errors.Is(err, errCoverSourceUnavailable) {
+			h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, existing.Attempt, nodeID, "source_object_unavailable", now)
+			sourceFailure = true
+			continue
+		}
+		if err != nil {
+			writeError(w, r, http.StatusServiceUnavailable, "SOURCE_OBJECT_UNAVAILABLE", "active source object failed integrity check")
+			return
+		}
+		if !eligible {
+			h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, existing.Attempt, nodeID, "material_eligibility_changed", now)
+			continue
+		}
+		leaseToken, leaseTokenHash, err := generateCoverLeaseToken()
+		if err != nil {
+			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "could not issue task lease")
+			return
+		}
+		claimNow := h.now().UTC()
+		leaseUntil := claimNow.Add(leaseDuration)
+		claimed, err := h.coverTasks.ClaimCoverTask(r.Context(), taskID, nodeID, leaseTokenHash, leaseUntil, claimNow, route.RouteGeneration)
+		if err != nil {
+			if errors.Is(err, ErrCoverLeaseHeld) || errors.Is(err, ErrCoverTaskFinalized) || errors.Is(err, ErrCoverTaskNotFound) {
+				continue
+			}
+			h.writeCoverLeaseError(w, r, err)
+			return
+		}
+		h.writeClaimedCoverTaskResponse(w, r, claimed, snapshot, leaseToken, leaseUntil, claimNow)
+		return
+	}
+
+	if sourceFailure {
+		writeError(w, r, http.StatusServiceUnavailable, "SOURCE_OBJECT_UNAVAILABLE", "active source object failed integrity check")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *service) claimCoverTask(w http.ResponseWriter, r *http.Request) {
 	if h.coverTasks == nil || h.coverStore == nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "cover task dependencies are unavailable")
@@ -227,6 +327,10 @@ func (h *service) claimCoverTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.writeClaimedCoverTaskResponse(w, r, claimed, snapshot, leaseToken, leaseUntil, now)
+}
+
+func (h *service) writeClaimedCoverTaskResponse(w http.ResponseWriter, r *http.Request, claimed CoverTask, snapshot publicMaterialSnapshot, leaseToken string, leaseUntil, now time.Time) {
 	sourceGrant, err := h.coverStore.PresignCoverSourceGet(r.Context(), snapshot.ObjectKey, snapshot.ObjectVersionID, coverSourceGrantTTL)
 	if err != nil || sourceGrant.URL == "" || !sourceGrant.ExpiresAt.After(now) {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "source object read grant failed")
@@ -599,10 +703,12 @@ func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Reque
 	return true
 }
 
+var errCoverSourceUnavailable = errors.New("source object integrity check failed")
+
 func (h *service) verifyActiveSourceObject(ctx context.Context, snapshot publicMaterialSnapshot) error {
 	state, objectFound, err := h.downloadStore.Head(ctx, snapshot.ObjectKey, snapshot.ObjectVersionID)
 	if err != nil || !objectFound || state.Bytes != snapshot.ByteSize || state.SHA256 != snapshot.SHA256 || state.Encryption != "AES256" || state.VersionID != snapshot.ObjectVersionID {
-		return errors.New("source object integrity check failed")
+		return errCoverSourceUnavailable
 	}
 	return nil
 }

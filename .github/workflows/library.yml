@@ -133,5 +133,6 @@ jobs:
           go run honnef.co/go/tools/cmd/staticcheck@2026.1 ./...
           go test -race -count=1 ./...
           go build -o /tmp/library ./cmd/server
+          go build -o /tmp/cover-worker ./cmd/cover-worker
       - name: Build image
         run: docker build -t henukit-library:${{ github.sha }} services/library

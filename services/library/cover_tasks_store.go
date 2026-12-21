@@ -220,6 +220,7 @@ type CoverTaskStore interface {
 	RegisterCoverTask(ctx context.Context, snapshot publicMaterialSnapshot, renderVersion string, routeGeneration int, now time.Time) (CoverTask, bool, error)
 	GetCoverTask(ctx context.Context, taskID uuid.UUID) (CoverTask, bool, error)
 	ListCoverTasks(ctx context.Context, limit int) ([]CoverTask, error)
+	ListClaimableCoverTaskIDs(ctx context.Context, renderVersion string, routeGeneration int, now time.Time, limit int) ([]uuid.UUID, error)
 	ListCoverTaskEvents(ctx context.Context, taskID uuid.UUID, limit int) ([]CoverTaskEvent, error)
 	ClaimCoverTask(ctx context.Context, taskID uuid.UUID, nodeID, leaseTokenHash string, leaseUntil, now time.Time, currentRouteGeneration int) (CoverTask, error)
 	RenewCoverTaskLease(ctx context.Context, taskID uuid.UUID, nodeID string, attempt int, leaseTokenHash string, leaseUntil, now time.Time) (CoverTask, error)
@@ -389,6 +390,48 @@ func (s *pgCoverTaskStore) GetCoverTask(ctx context.Context, taskID uuid.UUID) (
 		return CoverTask{}, false, nil
 	}
 	return task, err == nil, err
+}
+
+func (s *pgCoverTaskStore) ListClaimableCoverTaskIDs(ctx context.Context, renderVersion string, routeGeneration int, now time.Time, limit int) ([]uuid.UUID, error) {
+	if limit <= 0 || limit > 50 {
+		limit = maxClaimNextCandidates
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT t.id
+		FROM library_cover_tasks t
+		JOIN library_public_material_snapshots m
+		  ON m.release_id = t.release_id
+		 AND m.material_id = t.material_id
+		 AND m.status = 'published'
+		 AND m.access_level = 'public_free'
+		 AND m.sha256 = t.source_sha256
+		 AND m.object_key = t.object_key
+		 AND m.object_version_id = t.object_version_id
+		 AND m.byte_size = t.byte_size
+		JOIN library_public_releases r
+		  ON r.release_id = m.release_id
+		 AND r.state = 'active'
+		 AND r.activation_digest IS NOT NULL
+		WHERE t.render_version = $1
+		  AND t.route_generation = $2
+		  AND (t.status = 'queued' OR (t.status = 'leased' AND (t.lease_until IS NULL OR t.lease_until <= $3)))
+		ORDER BY t.created_at ASC, t.id ASC
+		LIMIT $4`,
+		renderVersion, routeGeneration, now.UTC(), limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]uuid.UUID, 0, limit)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (s *pgCoverTaskStore) ClaimCoverTask(ctx context.Context, taskID uuid.UUID, nodeID, leaseTokenHash string, leaseUntil, now time.Time, currentRouteGeneration int) (CoverTask, error) {

@@ -42,6 +42,7 @@ func TestCoverTasksOpenAPIContract(t *testing.T) {
 	wantPaths := map[string]string{
 		"/api/v1/cover-tasks":                           "post",
 		"/api/v1/cover-tasks/{task_id}":                 "get",
+		"/api/v1/internal/cover-tasks/claim-next":       "post",
 		"/api/v1/internal/cover-tasks/{task_id}/claim":  "post",
 		"/api/v1/internal/cover-tasks/{task_id}/renew":  "post",
 		"/api/v1/internal/cover-tasks/{task_id}/commit": "post",
@@ -295,5 +296,114 @@ func TestPlatformCoreNodeCheckerFailClosed(t *testing.T) {
 	status, body = http.StatusOK, `not-json`
 	if _, err := checker.CheckNode(context.Background(), "node-1", coverRenderCapability); err == nil {
 		t.Fatal("expected malformed JSON to fail closed")
+	}
+}
+
+func TestClaimNextCoverTaskQueueOrderingAndAuth(t *testing.T) {
+	env := newCoverTestEnv(t, nil)
+
+	// Empty queue returns 204 No Content.
+	emptyResp := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-a", map[string]any{
+		"node_id": "node-a",
+	})
+	if emptyResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("empty claim-next status = %d, want 204", emptyResp.StatusCode)
+	}
+	_ = emptyResp.Body.Close()
+
+	// Console credentials must be rejected on claim-next.
+	rConsole := env.signedRequest(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", testConsoleClientID, "k1", testConsoleSecret, map[string]any{"node_id": "node-a"}, map[string]string{"X-Node-Id": "node-a"})
+	if rConsole.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("console on claim-next status = %d, want 401", rConsole.StatusCode)
+	}
+	_ = rConsole.Body.Close()
+
+	// Register two tasks in FIFO order.
+	snap1 := env.seedMaterial("first.pdf", strings.Repeat("1", 64), 2048)
+	reg1 := env.consoleReq(http.MethodPost, "/api/v1/cover-tasks", "library.manage", map[string]any{"material_id": snap1.MaterialID.String()})
+	reg1Data, _ := decodeEnvelope(t, reg1)
+	task1ID := reg1Data["task_id"].(string)
+
+	env.advance(2 * 1e9)
+	snap2 := env.seedMaterial("second.pdf", strings.Repeat("2", 64), 2048)
+	reg2 := env.consoleReq(http.MethodPost, "/api/v1/cover-tasks", "library.manage", map[string]any{"material_id": snap2.MaterialID.String()})
+	reg2Data, _ := decodeEnvelope(t, reg2)
+	task2ID := reg2Data["task_id"].(string)
+
+	// First claim-next returns task1.
+	claim1 := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-a", map[string]any{
+		"node_id":       "node-a",
+		"lease_seconds": 30,
+	})
+	if claim1.StatusCode != http.StatusOK {
+		t.Fatalf("first claim-next status = %d, want 200", claim1.StatusCode)
+	}
+	claim1Data, _ := decodeEnvelope(t, claim1)
+	if claim1Data["task_id"] != task1ID {
+		t.Fatalf("first claim-next task_id = %v, want %s", claim1Data["task_id"], task1ID)
+	}
+
+	// Second claim-next returns task2 while task1 has an active lease.
+	claim2 := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-a", map[string]any{
+		"node_id":       "node-a",
+		"lease_seconds": 30,
+	})
+	if claim2.StatusCode != http.StatusOK {
+		t.Fatalf("second claim-next status = %d, want 200", claim2.StatusCode)
+	}
+	claim2Data, _ := decodeEnvelope(t, claim2)
+	if claim2Data["task_id"] != task2ID {
+		t.Fatalf("second claim-next task_id = %v, want %s", claim2Data["task_id"], task2ID)
+	}
+
+	// Third claim-next returns 204 because both leases are active.
+	claim3 := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-a", map[string]any{
+		"node_id": "node-a",
+	})
+	if claim3.StatusCode != http.StatusNoContent {
+		t.Fatalf("third claim-next status = %d, want 204", claim3.StatusCode)
+	}
+	_ = claim3.Body.Close()
+
+	// Advancing past lease expiry allows node-b to take over task1 via claim-next.
+	env.advance(31 * 1e9)
+	takeover := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-b", map[string]any{
+		"node_id": "node-b",
+	})
+	if takeover.StatusCode != http.StatusOK {
+		t.Fatalf("expired takeover status = %d, want 200", takeover.StatusCode)
+	}
+	takeoverData, _ := decodeEnvelope(t, takeover)
+	if takeoverData["task_id"] != task1ID || int(takeoverData["attempt"].(float64)) != 2 {
+		t.Fatalf("takeover got task_id=%v attempt=%v, want %s attempt 2", takeoverData["task_id"], takeoverData["attempt"], task1ID)
+	}
+
+	// Draining route blocks claim-next with 409 COVER_ROUTE_DRAINING.
+	rDrain := env.consoleReq(http.MethodPost, "/api/v1/cover-tasks/route", "library.manage", map[string]any{"mode": "draining", "reason": "drill"})
+	_ = rDrain.Body.Close()
+	rBlocked := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-a", map[string]any{"node_id": "node-a"})
+	_, drainCode := decodeEnvelope(t, rBlocked)
+	if rBlocked.StatusCode != http.StatusConflict || drainCode != "COVER_ROUTE_DRAINING" {
+		t.Fatalf("draining claim-next status=%d code=%s, want 409 COVER_ROUTE_DRAINING", rBlocked.StatusCode, drainCode)
+	}
+}
+
+func TestClaimNextSkipsMissingSourceVersion(t *testing.T) {
+	env := newCoverTestEnv(t, nil)
+	bad := env.seedMaterial("bad.pdf", strings.Repeat("a", 64), 2048)
+	good := env.seedMaterial("good.pdf", strings.Repeat("b", 64), 2048)
+	var want any
+	for _, snap := range []publicMaterialSnapshot{bad, good} {
+		data, _ := decodeEnvelope(t, env.consoleReq(http.MethodPost, "/api/v1/cover-tasks", "library.manage", map[string]any{"material_id": snap.MaterialID.String()}))
+		want = data["task_id"]
+		env.advance(1e9)
+	}
+	env.oss.mu.Lock()
+	delete(env.oss.sources, bad.ObjectKey+"@"+bad.ObjectVersionID)
+	env.oss.mu.Unlock()
+	resp := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-a", map[string]any{"node_id": "node-a"})
+	data, _ := decodeEnvelope(t, resp)
+	if resp.StatusCode != http.StatusOK || data["task_id"] != want || !env.store.hasRejection("source_object_unavailable") {
+		t.Fatalf("claim status=%d task=%v want %v and source rejection", resp.StatusCode, data["task_id"], want)
 	}
 }
