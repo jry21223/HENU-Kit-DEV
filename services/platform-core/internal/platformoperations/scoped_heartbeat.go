@@ -92,8 +92,22 @@ func (s *Service) RecordScopedHeartbeat(ctx context.Context, input ScopedHeartbe
 
 	// Keep at most one process per (node_id, capability) while leaving other
 	// capabilities on the same node untouched.
-	if _, err = tx.Exec(ctx, `DELETE FROM platform_node_processes WHERE node_id = $1 AND capability = $2 AND id <> $3`, nodeID, capability, processID); err != nil {
+	// Inspect the locked rows atomically with deletion. Roll back the entire
+	// replacement if any process is under operator control.
+	var controlled bool
+	if err = tx.QueryRow(ctx, `
+		WITH replaced AS (
+			DELETE FROM platform_node_processes
+			WHERE node_id = $1 AND capability = $2 AND id <> $3
+			RETURNING desired_state
+		)
+		SELECT EXISTS (SELECT 1 FROM replaced WHERE desired_state <> 'running')`,
+		nodeID, capability, processID).Scan(&controlled); err != nil {
 		return ErrDependency
+	}
+
+	if controlled {
+		return ErrConflict
 	}
 
 	if _, err = tx.Exec(ctx, `

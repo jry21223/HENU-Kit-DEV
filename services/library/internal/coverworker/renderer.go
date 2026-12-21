@@ -181,7 +181,10 @@ func renderNonBlankPage(ctx context.Context, pdftoppm, pdfPath, tmpDir string) (
 	}
 	// If page 1 is nearly blank, try page 2 before skipping.
 	page2, err2 := renderSinglePDFPagePNG(ctx, pdftoppm, pdfPath, tmpDir, 2)
-	if err2 == nil && !isNearlyBlankImage(page2) {
+	if err2 != nil {
+		return nil, err2
+	}
+	if !isNearlyBlankImage(page2) {
 		return page2, nil
 	}
 	return nil, ErrBlankFirstPage
@@ -199,6 +202,10 @@ func renderSinglePDFPagePNG(ctx context.Context, pdftoppm, pdfPath, tmpDir strin
 		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, ErrRenderTimeout
+		}
+		// Poppler rejects -f 2 on a one-page document with this range diagnostic.
+		if page == 2 && strings.Contains(stderr.String(), "Wrong page range given: the first page (2) can not be after the last page (1)") {
+			return nil, ErrBlankFirstPage
 		}
 		return nil, fmt.Errorf("%w: %s", ErrCorruptedPDF, strings.TrimSpace(stderr.String()))
 	}

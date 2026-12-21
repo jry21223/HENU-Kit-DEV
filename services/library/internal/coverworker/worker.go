@@ -59,16 +59,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		w.logger.Warn("initial heartbeat failed; continuing with retry loop", "error", err.Error())
 	}
 
-	hbCtx, stopHB := context.WithCancel(ctx)
-	hbDone := make(chan struct{})
-	go func() {
-		defer close(hbDone)
-		w.runHeartbeatLoop(hbCtx)
-	}()
-	defer func() {
-		stopHB()
-		<-hbDone
-	}()
+	defer w.startHeartbeats(ctx)()
 
 	w.logger.Info("cover worker started",
 		"node_id", w.cfg.NodeID,
@@ -82,7 +73,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			w.logger.Info("cover worker shutting down")
 			return nil
 		}
-		processed, err := w.ProcessOnce(ctx)
+		processed, err := w.processOnce(ctx)
 		if err != nil {
 			if errors.Is(err, ErrNodeRevoked) {
 				w.logger.Error("worker node revoked; stopping claim loop")
@@ -111,6 +102,24 @@ func (w *Worker) Run(ctx context.Context) error {
 // ProcessOnce attempts to claim and complete a single cover task.
 // It returns processed=false, err=nil when the queue has no claimable task.
 func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
+	defer w.startHeartbeats(ctx)()
+	return w.processOnce(ctx)
+}
+
+func (w *Worker) startHeartbeats(ctx context.Context) func() {
+	hbCtx, stopHB := context.WithCancel(ctx)
+	hbDone := make(chan struct{})
+	go func() {
+		defer close(hbDone)
+		w.runHeartbeatLoop(hbCtx)
+	}()
+	return func() {
+		stopHB()
+		<-hbDone
+	}
+}
+
+func (w *Worker) processOnce(ctx context.Context) (bool, error) {
 	task, err := w.client.ClaimNext(ctx)
 	if err != nil {
 		return false, err
@@ -221,8 +230,25 @@ func (w *Worker) executeTask(ctx context.Context, task *ClaimedTask) (CommitRequ
 		return baseCommit, nil
 	}
 
-	renderCtx, cancelRender := context.WithTimeout(ctx, w.cfg.RenderTimeout)
+	// Lease renewal does not extend the signed PUT. Reserve the entire upload
+	// window and a clock-skew margin before starting the renderer.
+	const uploadBudget = 30 * time.Second
+	expires, err := time.Parse(time.RFC3339, task.StagingUpload.ExpiresAt)
+	uploadDeadline := expires.Add(-5 * time.Second)
+	renderDeadline := uploadDeadline.Add(-uploadBudget)
+	if err != nil || !time.Now().Before(renderDeadline) {
+		baseCommit.Outcome = "failed"
+		baseCommit.Reason = "worker_timeout"
+		return baseCommit, nil
+	}
+	if limit := time.Now().Add(w.cfg.RenderTimeout); limit.Before(renderDeadline) {
+		renderDeadline = limit
+	}
+	renderCtx, cancelRender := context.WithDeadline(ctx, renderDeadline)
 	webpBytes, renderErr := w.renderer.RenderPDFCover(renderCtx, pdfPath, w.cfg.MaxWidth, w.cfg.WebPQuality)
+	if errors.Is(renderCtx.Err(), context.DeadlineExceeded) || !time.Now().Before(renderDeadline) {
+		renderErr = ErrRenderTimeout
+	}
 	cancelRender()
 	if renderErr != nil {
 		if ctx.Err() != nil {
@@ -251,7 +277,7 @@ func (w *Worker) executeTask(ctx context.Context, task *ClaimedTask) (CommitRequ
 		return baseCommit, nil
 	}
 
-	upCtx, cancelUp := context.WithTimeout(ctx, 30*time.Second)
+	upCtx, cancelUp := context.WithTimeout(ctx, min(uploadBudget, time.Until(uploadDeadline)))
 	versionID, upErr := w.client.UploadStaging(upCtx, task.StagingUpload, webpBytes)
 	cancelUp()
 	if upErr != nil {

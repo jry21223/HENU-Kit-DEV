@@ -164,3 +164,29 @@ func TestScopedHeartbeatLifecycleIsolationAndRevocation(t *testing.T) {
 		t.Fatalf("revoked eligibility = %+v err=%v, want revoked", revokedElig, err)
 	}
 }
+
+func TestScopedHeartbeatCannotReplaceControlledWorker(t *testing.T) {
+	ctx := t.Context()
+	pool, cache := openDependencies(t, ctx)
+	svc := platformoperations.New(nil, pool, cache, nil, nil)
+	node := uuid.New()
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM platform_nodes WHERE id=$1", node) }()
+	in := platformoperations.ScopedHeartbeatInput{NodeID: node.String(), Name: "test", Version: "1", Source: "fixture", SourceAt: time.Now(), Process: platformoperations.HeartbeatProcess{ID: uuid.NewString(), Name: "worker", Version: "1", Capability: "cover.render", SlotsTotal: 1}}
+	if err := svc.RecordScopedHeartbeat(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	original := in.Process.ID
+	for _, state := range []string{"paused", "draining"} {
+		if _, err := pool.Exec(ctx, "UPDATE platform_node_processes SET desired_state=$1 WHERE id=$2", state, original); err != nil {
+			t.Fatal(err)
+		}
+		in.Process.ID = uuid.NewString()
+		if err := svc.RecordScopedHeartbeat(ctx, in); err != platformoperations.ErrConflict {
+			t.Fatalf("replacement while %s: %v", state, err)
+		}
+		var got string
+		if err := pool.QueryRow(ctx, "SELECT desired_state FROM platform_node_processes WHERE id=$1", original).Scan(&got); err != nil || got != state {
+			t.Fatalf("original state %s: %v", got, err)
+		}
+	}
+}

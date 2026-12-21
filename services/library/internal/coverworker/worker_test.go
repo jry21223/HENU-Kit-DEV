@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"log/slog"
 	"net/http"
@@ -127,6 +128,7 @@ func TestWorkerEndToEndClaimRenderStageCommit(t *testing.T) {
 
 	var mu sync.Mutex
 	heartbeats := 0
+	busy := make(chan struct{}, 1)
 	var lastSlotsUsed int
 	var stagedBody []byte
 	var stagedHeaders http.Header
@@ -137,6 +139,11 @@ func TestWorkerEndToEndClaimRenderStageCommit(t *testing.T) {
 	ossSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/source.pdf":
+			select {
+			case <-busy:
+			case <-time.After(6 * time.Second):
+				t.Error("no busy heartbeat during ProcessOnce")
+			}
 			w.Header().Set("Content-Type", "application/pdf")
 			_, _ = w.Write(pdfBytes)
 		case r.Method == http.MethodPut && r.URL.Path == "/staging.webp":
@@ -174,6 +181,12 @@ func TestWorkerEndToEndClaimRenderStageCommit(t *testing.T) {
 			return
 		}
 		mu.Lock()
+		if payload.Process.SlotsUsed == 1 {
+			select {
+			case busy <- struct{}{}:
+			default:
+			}
+		}
 		heartbeats++
 		lastSlotsUsed = payload.Process.SlotsUsed
 		mu.Unlock()
@@ -309,10 +322,14 @@ func TestWorkerHandlesDigestMismatchAndBlankPage(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		serveBytes  []byte
+		shortGrant  bool
 		renderErr   error
 		wantOutcome string
 		wantReason  string
 	}{
+		{
+			name: "insufficient_staging_budget", serveBytes: pdfBytes, shortGrant: true, wantOutcome: "failed", wantReason: "worker_timeout",
+		},
 		{
 			name:        "digest_mismatch",
 			serveBytes:  []byte("%PDF-1.4\ntampered\n"),
@@ -335,8 +352,15 @@ func TestWorkerHandlesDigestMismatchAndBlankPage(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			expires := time.Now().Add(2 * time.Minute)
+			if tc.shortGrant {
+				expires = time.Now().Add(10 * time.Second)
+			}
 			var gotCommit CommitRequest
 			ossSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPut {
+					t.Error("unexpected PUT")
+				}
 				_, _ = w.Write(tc.serveBytes)
 			}))
 			defer ossSrv.Close()
@@ -365,6 +389,7 @@ func TestWorkerHandlesDigestMismatchAndBlankPage(t *testing.T) {
 								ByteSize: int64(len(pdfBytes)),
 							},
 							StagingUpload: StagingUpload{
+								ExpiresAt: expires.Format(time.RFC3339),
 								ObjectKey: "cover-staging/" + taskID + "/attempt-1/" + pdfSHA + ".webp",
 								Method:    http.MethodPut,
 								Location:  ossSrv.URL + "/staging.webp",
@@ -472,4 +497,32 @@ func buildMinimalVisiblePDF() []byte {
 	}
 	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xrefOffset)
 	return buf.Bytes()
+}
+
+func TestBlankPageFallbackErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, command string
+		want          error
+	}{
+		{"absent", "echo 'Wrong page range given: the first page (2) can not be after the last page (1).' >&2; exit 99", ErrBlankFirstPage},
+		{"failure", "exit 1", ErrCorruptedPDF},
+		{"timeout", "exec sleep 5", ErrRenderTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := writePNGFile(filepath.Join(dir, "page-1.png"), image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+				t.Fatal(err)
+			}
+			tool := filepath.Join(dir, "pdftoppm")
+			if err := os.WriteFile(tool, []byte("#!/bin/sh\nif [ \"$3\" = 2 ]; then "+tc.command+"; fi\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, err := renderNonBlankPage(ctx, tool, "test.pdf", dir)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v want %v", err, tc.want)
+			}
+		})
+	}
 }

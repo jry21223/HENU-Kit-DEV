@@ -387,3 +387,23 @@ func TestClaimNextCoverTaskQueueOrderingAndAuth(t *testing.T) {
 		t.Fatalf("draining claim-next status=%d code=%s, want 409 COVER_ROUTE_DRAINING", rBlocked.StatusCode, drainCode)
 	}
 }
+
+func TestClaimNextSkipsMissingSourceVersion(t *testing.T) {
+	env := newCoverTestEnv(t, nil)
+	bad := env.seedMaterial("bad.pdf", strings.Repeat("a", 64), 2048)
+	good := env.seedMaterial("good.pdf", strings.Repeat("b", 64), 2048)
+	var want any
+	for _, snap := range []publicMaterialSnapshot{bad, good} {
+		data, _ := decodeEnvelope(t, env.consoleReq(http.MethodPost, "/api/v1/cover-tasks", "library.manage", map[string]any{"material_id": snap.MaterialID.String()}))
+		want = data["task_id"]
+		env.advance(1e9)
+	}
+	env.oss.mu.Lock()
+	delete(env.oss.sources, bad.ObjectKey+"@"+bad.ObjectVersionID)
+	env.oss.mu.Unlock()
+	resp := env.workerReq(http.MethodPost, "/api/v1/internal/cover-tasks/claim-next", "node-a", map[string]any{"node_id": "node-a"})
+	data, _ := decodeEnvelope(t, resp)
+	if resp.StatusCode != http.StatusOK || data["task_id"] != want || !env.store.hasRejection("source_object_unavailable") {
+		t.Fatalf("claim status=%d task=%v want %v and source rejection", resp.StatusCode, data["task_id"], want)
+	}
+}

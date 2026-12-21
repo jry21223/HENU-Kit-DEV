@@ -204,6 +204,7 @@ func (h *service) claimNextCoverTask(w http.ResponseWriter, r *http.Request) {
 	}
 	leaseDuration := clampCoverLeaseDuration(req.LeaseSeconds)
 
+	sourceFailure := false
 	for _, taskID := range candidateIDs {
 		existing, found, err := h.coverTasks.GetCoverTask(r.Context(), taskID)
 		if err != nil {
@@ -217,6 +218,11 @@ func (h *service) claimNextCoverTask(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		snapshot, eligible, err := h.verifyTaskMaterialEligibility(r.Context(), existing)
+		if errors.Is(err, errCoverSourceUnavailable) {
+			h.coverTasks.RecordCoverTaskRejection(r.Context(), taskID, existing.Attempt, nodeID, "source_object_unavailable", now)
+			sourceFailure = true
+			continue
+		}
 		if err != nil {
 			writeError(w, r, http.StatusServiceUnavailable, "SOURCE_OBJECT_UNAVAILABLE", "active source object failed integrity check")
 			return
@@ -244,6 +250,10 @@ func (h *service) claimNextCoverTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if sourceFailure {
+		writeError(w, r, http.StatusServiceUnavailable, "SOURCE_OBJECT_UNAVAILABLE", "active source object failed integrity check")
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusNoContent)
@@ -693,10 +703,12 @@ func (h *service) checkCoverNodeEligibility(w http.ResponseWriter, r *http.Reque
 	return true
 }
 
+var errCoverSourceUnavailable = errors.New("source object integrity check failed")
+
 func (h *service) verifyActiveSourceObject(ctx context.Context, snapshot publicMaterialSnapshot) error {
 	state, objectFound, err := h.downloadStore.Head(ctx, snapshot.ObjectKey, snapshot.ObjectVersionID)
 	if err != nil || !objectFound || state.Bytes != snapshot.ByteSize || state.SHA256 != snapshot.SHA256 || state.Encryption != "AES256" || state.VersionID != snapshot.ObjectVersionID {
-		return errors.New("source object integrity check failed")
+		return errCoverSourceUnavailable
 	}
 	return nil
 }

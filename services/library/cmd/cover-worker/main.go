@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	once := flag.Bool("once", false, "send one heartbeat, process at most one claimable cover task, then exit")
+	once := flag.Bool("once", false, "process at most one claimable cover task with periodic heartbeats, then exit")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
