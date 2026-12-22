@@ -276,7 +276,7 @@ test("a failed submit keeps the same Idempotency-Key for the retry", async ({
   expect(keys[1]).toBe(keys[0]);
 });
 
-test("an image above 2MiB is rejected client-side with a clear message", async ({
+test("a source image above 20MiB is rejected client-side with a clear message", async ({
   page,
 }) => {
   await installSessionRoute(page);
@@ -314,10 +314,10 @@ test("an image above 2MiB is rejected client-side with a clear message", async (
   await page.locator('input[type="file"]').setInputFiles({
     name: "too-big.jpg",
     mimeType: "image/jpeg",
-    buffer: Buffer.alloc(2 * 1024 * 1024 + 1, 1),
+    buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 1),
   });
 
-  await expect(page.getByText("图片大小不能超过 2MB")).toBeVisible();
+  await expect(page.getByText("原图超过 20MB，请缩小后重新选择")).toBeVisible();
   await expect(page.getByText("FIG.1")).toHaveCount(0);
 
   await fillValidForm(page);
@@ -342,7 +342,7 @@ for (const viewport of [
     });
 
     await expect(page.getByRole("alert").filter({ hasText: "图片无法读取" })).toHaveText("图片无法读取，请重新选择 JPG / PNG / WebP 图片");
-    await expect(page.getByText("图片（0/6，单张 ≤2MB，可选）")).toBeVisible();
+    await expect(page.getByText("图片（0/6，处理后单张 ≤2MB，可选）")).toBeVisible();
     await expect(page.getByRole("img", { name: "图 1", exact: true })).toHaveCount(0);
     await page.getByRole("alert").filter({ hasText: "图片无法读取" }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath(`${viewport.name}.png`) });
@@ -363,7 +363,7 @@ test("a photo with a mismatched file type is rejected before submission", async 
   });
 
   await expect(page.getByText("图片格式与文件类型不一致，请重新导出 JPG / PNG / WebP 图片")).toBeVisible();
-  await expect(page.getByText("图片（0/6，单张 ≤2MB，可选）")).toBeVisible();
+  await expect(page.getByText("图片（0/6，处理后单张 ≤2MB，可选）")).toBeVisible();
 });
 
 for (const contentType of ["image/jpeg", "image/png", "image/webp"]) {
@@ -411,7 +411,7 @@ test("only six images can be attached; the upload slot disappears", async ({
       buffer: PHOTO,
     });
     await expect(
-      page.getByText(`图片（${i + 1}/6，单张 ≤2MB，可选）`)
+      page.getByText(`图片（${i + 1}/6，处理后单张 ≤2MB，可选）`)
     ).toBeVisible();
   }
   await expect(page.locator('input[type="file"]')).toHaveCount(0);
@@ -430,4 +430,62 @@ test("publish page copy describes immediate publish without review-queue wording
   ).toBeVisible();
   await expect(page.getByText("没有审核环节，帖子会立即进入五档榜。")).toBeVisible();
   await expect(page.getByText(/维护者核验|待审核|审核中/)).toHaveCount(0);
+});
+
+test("mobile upload prepares a large camera photo and posts the preview bytes", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installSessionRoute(page);
+  await page.goto("/food/publish", { waitUntil: "domcontentloaded" });
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 3200;
+    canvas.height = 2400;
+    const ctx = canvas.getContext("2d")!;
+    const row = ctx.createImageData(canvas.width, 1);
+    for (let y = 0; y < canvas.height; y++) {
+      crypto.getRandomValues(row.data);
+      ctx.putImageData(row, 0, y);
+    }
+    return canvas.toDataURL("image/jpeg", 0.92).split(",")[1];
+  });
+  const buffer = Buffer.from(photo, "base64");
+  expect(buffer.length).toBeGreaterThan(2 * 1024 * 1024);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByText("+ 上传").click();
+  await (await chooser).setFiles({ name: "meal.jpg", mimeType: "image/jpeg", buffer });
+  const preview = page.getByRole("img", { name: "图 1", exact: true });
+  await expect(preview).toBeVisible();
+  await preview.scrollIntoViewIfNeeded();
+  await expect(preview).toHaveJSProperty("naturalWidth", 2048);
+  await expect(preview).toHaveJSProperty("naturalHeight", 1536);
+  const data = (await preview.getAttribute("src"))!.split(",")[1];
+  expect(Buffer.from(data, "base64").length).toBeLessThanOrEqual(2 * 1024 * 1024);
+  const route = await installCreateRoute(page, [{ content_type: "image/jpeg", data }]);
+  await fillValidForm(page);
+  await page.getByRole("button", { name: "提交投稿" }).click();
+  await page.waitForURL(`**/food/post/${postID}`);
+  expect(route.createHitCount()).toBe(1);
+});
+
+test("a lightweight panorama fits Food's dimension limit before submission", async ({ page }) => {
+  await installSessionRoute(page);
+  await page.goto("/food/publish", { waitUntil: "domcontentloaded" });
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 6000;
+    canvas.height = 1500;
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const buffer = Buffer.from(data, "base64");
+  expect(buffer.length).toBeLessThan(2 * 1024 * 1024);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "panorama.png",
+    mimeType: "image/png",
+    buffer,
+  });
+  const preview = page.getByRole("img", { name: "图 1", exact: true });
+  await preview.scrollIntoViewIfNeeded();
+  await expect(preview).toHaveJSProperty("naturalWidth", 2048);
+  await expect(preview).toHaveJSProperty("naturalHeight", 512);
+  await expect(preview).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
 });
