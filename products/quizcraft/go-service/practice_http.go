@@ -902,13 +902,28 @@ func (service *practiceHTTP) requireWritesEnabled(next http.Handler) http.Handle
 	})
 }
 
+// Rank only the practice catalog. Workshop and readiness callers retain SQL order.
+func sortPracticeCatalog(rows []store.ListPublishedBanksRow) {
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.AttemptCount != b.AttemptCount {
+			return a.AttemptCount > b.AttemptCount
+		}
+		if !a.ActivityAt.Time.Equal(b.ActivityAt.Time) {
+			return a.ActivityAt.Time.After(b.ActivityAt.Time)
+		}
+		return a.BankKey < b.BankKey
+	})
+}
+
 func (service *practiceHTTP) listBanks(writer http.ResponseWriter, request *http.Request) {
 	rows, err := service.queries.ListPublishedBanks(request.Context())
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft banks are temporarily unavailable")
 		return
 	}
-	banks := make([]map[string]any, 0)
+	sortPracticeCatalog(rows)
+	banks := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		if !row.ActiveVersionID.Valid {
 			continue

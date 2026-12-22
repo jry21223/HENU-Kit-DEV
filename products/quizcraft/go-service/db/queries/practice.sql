@@ -4,14 +4,27 @@ FROM quizcraft_idempotency_results
 WHERE actor_key = $1 AND operation_kind = $2 AND idempotency_key = $3;
 
 -- name: ListPublishedBanks :many
+WITH usage_by_bank AS (
+  SELECT bank_id, count(*) AS attempts, max(submitted_at) AS last_attempt
+  FROM quizcraft_practice_attempts
+  GROUP BY bank_id
+), chapters AS (
+  SELECT m.bank_version_id, qv.chapter_id, qv.chapter_name, count(*) AS questions
+  FROM quizcraft_banks b
+  JOIN quizcraft_bank_version_questions m ON m.bank_version_id=b.active_version_id
+  JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id
+  GROUP BY m.bank_version_id, qv.chapter_id, qv.chapter_name
+)
 SELECT b.id, b.active_version_id, b.bank_key, b.name, bv.content_sha256,
-       count(m.question_id)::bigint AS question_count,
-       COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id',qv.chapter_id,'name',qv.chapter_name)) FILTER (WHERE qv.id IS NOT NULL),'[]'::jsonb) AS chapters
+       COALESCE(sum(c.questions),0)::bigint AS question_count,
+       COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id',c.chapter_id,'name',c.chapter_name)) FILTER (WHERE c.bank_version_id IS NOT NULL),'[]'::jsonb) AS chapters,
+       COALESCE(u.attempts,0)::bigint AS attempt_count,
+       COALESCE(u.last_attempt,b.updated_at)::timestamptz AS activity_at
 FROM quizcraft_banks b
 JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id AND bv.sealed_at IS NOT NULL
-LEFT JOIN quizcraft_bank_version_questions m ON m.bank_version_id=bv.id
-LEFT JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id
-GROUP BY b.id,b.active_version_id,b.bank_key,b.name,bv.content_sha256
+LEFT JOIN chapters c ON c.bank_version_id=bv.id
+LEFT JOIN usage_by_bank u ON u.bank_id=b.id
+GROUP BY b.id,b.active_version_id,b.bank_key,b.name,bv.content_sha256,u.attempts,u.last_attempt
 ORDER BY b.name,b.id;
 
 -- name: IsPublishedBankVersion :one
