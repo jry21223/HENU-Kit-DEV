@@ -11,9 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/alicebob/miniredis/v2"
-	"github.com/redis/go-redis/v9"
 )
 
 const chatPath = "/api/v1/assistant/chat"
@@ -68,12 +65,10 @@ func TestAssistantPersonalSignature(t *testing.T) {
 func chatHandler(t *testing.T, upstream string) *Handler {
 	h := testMCPHandler(t, "")
 	h.assistantURL, h.assistantKey = upstream, chatTestKey
-	h.redis = redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
-	t.Cleanup(func() { h.redis.Close() })
 	return h
 }
 
-func TestAssistantStreamAndQuota(t *testing.T) {
+func TestAssistantStreamBeyondSixRequests(t *testing.T) {
 	const event = "data: hello\n\n"
 	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -93,7 +88,7 @@ func TestAssistantStreamAndQuota(t *testing.T) {
 	}))
 	defer owner.Close()
 	h := chatHandler(t, owner.URL)
-	for range 6 {
+	for range 7 {
 		r := chatRequest(t, h, mcpTestActor)
 		for _, key := range []string{"Authorization", "X-Henubot-Extra", "X-Henubot-Actor", "X-Henubot-Signature", "X-Henubot-Personal-Token"} {
 			r.Header.Set(key, "forged")
@@ -103,7 +98,6 @@ func TestAssistantStreamAndQuota(t *testing.T) {
 			t.Error("incorrect stream")
 		}
 	}
-	serveMCP(t, h, chatRequest(t, h, mcpTestActor), 429)
 }
 
 func TestAssistantDisconnect(t *testing.T) {
@@ -141,15 +135,15 @@ func TestAssistantDisconnect(t *testing.T) {
 	}
 }
 
-func TestAssistantQuotaRepairsMissingExpiry(t *testing.T) {
-	h := chatHandler(t, "http://unused.test")
-	ctx := t.Context()
-	key := "portal:assistant:chat:" + mcpTestActor
-	if err := h.redis.Set(ctx, key, 6, 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	serveMCP(t, h, chatRequest(t, h, mcpTestActor), 429)
-	if ttl, err := h.redis.TTL(ctx, key).Result(); err != nil || ttl != time.Minute {
-		t.Fatalf("quota TTL = %v, err = %v", ttl, err)
+func TestAssistantForwardsUpstreamRateLimit(t *testing.T) {
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "17")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer owner.Close()
+	h := chatHandler(t, owner.URL)
+	w := serveMCP(t, h, chatRequest(t, h, mcpTestActor), http.StatusTooManyRequests)
+	if got := w.Header().Get("Retry-After"); got != "17" {
+		t.Fatalf("Retry-After = %q, want 17", got)
 	}
 }

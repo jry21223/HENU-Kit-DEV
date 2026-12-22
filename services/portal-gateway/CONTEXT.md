@@ -121,3 +121,11 @@ Their read gate, private headers, owner service authentication and honest failur
 behavior remain mandatory. Feedback-status and generic permission checks remain
 unchanged. This uses the existing Portal Session lifetime and does not claim
 live Core Session introspection or an additional revocation guarantee.
+
+## Student assistant chat
+
+`POST /api/v1/assistant/chat` requires a Portal Session and same-origin JSON.
+The Gateway builds fresh HMAC-SHA256 signed headers from the session actor
+and forwards a personal token when available. It applies no local per-user
+chat quota. Sub2API group budgets and concurrency limits remain upstream.
+The Gateway forwards upstream 429 responses and their `Retry-After` header.
