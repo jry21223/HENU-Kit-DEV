@@ -13,16 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 )
-
-// Match the student service's per-actor window across gateway replicas.
-var assistantQuota = redis.NewScript(`
-local hits = redis.call('INCR', KEYS[1])
-if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], 60) end
-return hits
-`)
 
 var assistantClient = &http.Client{
 	Transport:     assistantTransport(),
@@ -75,18 +66,8 @@ func (h *Handler) assistantChat(w http.ResponseWriter, r *http.Request) {
 	if err != nil || base.Hostname() == "" ||
 		(base.Scheme != "http" && base.Scheme != "https") || base.User != nil ||
 		(base.Path != "" && base.Path != "/") || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" ||
-		len(strings.TrimSpace(h.assistantKey)) < 32 || h.redis == nil {
+		len(strings.TrimSpace(h.assistantKey)) < 32 {
 		assistantUnavailable(w, r)
-		return
-	}
-	hits, err := assistantQuota.Run(r.Context(), h.redis, []string{"portal:assistant:chat:" + strings.ToLower(actor.UserID)}).Int()
-	if err != nil {
-		assistantUnavailable(w, r)
-		return
-	}
-	if hits > 6 {
-		w.Header().Set("Retry-After", "60")
-		writeError(w, r, 429, "RATE_LIMITED", "请求过于频繁，请一分钟后重试")
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6<<20))
