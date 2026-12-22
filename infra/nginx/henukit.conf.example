@@ -60,6 +60,9 @@ server {
     proxy_set_header X-Forwarded-Proto $henukit_forwarded_proto;
   }
 
+  # QuizCraft reads are service-to-service only, including when enabled.
+  location ^~ /internal/quiz/ { return 404; }
+
   # Portal public site
   location / {
     set $portal_upstream portal:3001;

@@ -60,6 +60,7 @@ func main() {
 		fail(json.Unmarshal([]byte(raw), &managementKeys))
 	}
 	cfg := quizcraft.PracticeHTTPConfig{
+		QuizReadToken:            os.Getenv("QUIZCRAFT_READ_TOKEN"),
 		ConsoleManagementEnabled: os.Getenv("QUIZCRAFT_CONSOLE_ENABLED") == "1", ConsoleManagementClientID: os.Getenv("QUIZCRAFT_CONSOLE_CLIENT_ID"), ConsoleManagementKeys: managementKeys,
 		Database:              pool,
 		AuthHMACSecret:        []byte(authSecret),

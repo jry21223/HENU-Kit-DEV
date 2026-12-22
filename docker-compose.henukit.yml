@@ -600,7 +600,7 @@ services:
       - "8084"
 
   # QuizCraft Go core（方案 2：容器化纳入主栈，替代宿主机 systemd
-  # quizcraft-go.service）。它是 Portal /practice 的读写数据 owner，只被
+  # quizcraft-go.service）。它是 Portal /practice 的读写数据 owner，由
   # portal-gateway 经 compose 网络调用（PRACTICE_SERVICE_URL /
   # QUIZCRAFT_CORE_URL 指向 http://quizcraft:10089）。
   # 切流过渡拓扑：DATABASE_URL 默认连宿主机 postgres 16 的 quizcraft_v2 库
@@ -614,6 +614,8 @@ services:
       context: ./products/quizcraft/go-service
     environment:
       QUIZCRAFT_HTTP_ADDR: ":10089"
+      # Optional internal assistant reads. Never pass this credential to browsers.
+      QUIZCRAFT_READ_TOKEN: ${QUIZCRAFT_READ_TOKEN:-}
       QUIZCRAFT_CONSOLE_ENABLED: ${QUIZCRAFT_CONSOLE_ENABLED:-0}
       QUIZCRAFT_CONSOLE_CLIENT_ID: ${QUIZCRAFT_CONSOLE_CLIENT_ID:-}
       QUIZCRAFT_CONSOLE_KEYS_JSON: ${QUIZCRAFT_CONSOLE_KEYS_JSON:-}
