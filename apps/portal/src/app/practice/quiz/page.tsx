@@ -864,7 +864,7 @@ export default function QuizPage() {
                   <p className="font-mono text-xs text-accent-text">
                     解析 / <span className="tracking-[0.25em]">EXPLAIN</span>
                   </p>
-                  <p className="mt-2 font-mono text-xs text-ink/60">参考答案：{expectedAnswerText(result.expected_answer, question)}</p>
+                  <QuestionMarkdown className="mt-2 font-mono text-xs text-ink/60" content={`参考答案：${expectedAnswerText(result.expected_answer, question)}`} />
                   <QuestionMarkdown className="mt-2 text-sm leading-7 text-ink/80" content={result.analysis || "本题暂无补充解析。"} />
                   {result.replayed && <p className="mt-2 font-mono text-xs text-ink/60">这次作答之前已提交成功，显示的是当时的判题结果。</p>}
                 </div>

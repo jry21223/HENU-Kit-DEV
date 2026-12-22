@@ -1,6 +1,8 @@
 import { memo, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import { QuestionSpan, rehypeQuestionMath } from "./question-math";
 import rehypeHighlight from "rehype-highlight";
 import java from "highlight.js/lib/languages/java";
 import javascript from "highlight.js/lib/languages/javascript";
@@ -12,13 +14,15 @@ import { cn } from "@/lib/cn";
 import { PracticeFigure } from "./question-content";
 import rehypeFigureRows from "./rehype-figure-rows";
 
-const remarkPlugins = [remarkGfm];
+const remarkPlugins = [remarkGfm, remarkMath];
 const rehypePlugins: NonNullable<React.ComponentProps<typeof Markdown>["rehypePlugins"]> = [
   rehypeFigureRows,
+  rehypeQuestionMath,
   [rehypeHighlight, { languages: { java, javascript, typescript, python, cpp, sql }, detect: false, ignoreMissing: true }],
 ];
 
 const components: Components = {
+  span: QuestionSpan,
   img: ({ src, alt, node }) => <PracticeFigure src={typeof src === "string" ? src : ""} alt={alt} grouped={node?.properties["data-practice-grouped"] === true} />,
   pre: ({ children }) => (
     <pre data-no-question-swipe tabIndex={0} aria-label="代码，可横向滚动" className="question-code">
@@ -38,6 +42,7 @@ function OptionBlock({ children }: { children?: ReactNode }) {
   return <span className="block whitespace-pre-wrap">{children}</span>;
 }
 const optionComponents: Components = {
+  span: QuestionSpan,
   p: OptionBlock,
   pre: ({ children }) => <span data-no-question-swipe className="question-code block">{children}</span>,
   a: ({ children }) => <span>{children}</span>,
