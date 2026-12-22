@@ -17,7 +17,10 @@ export default function PostFormImages({ images, addImage, removeImage }: {
   return (
     <section className="border-b border-line py-6 md:py-8">
       <p className="font-mono text-xs text-ink/60">
-        图片（{images.length}/{MAX_IMAGES}，单张 ≤2MB，可选）
+        图片（{images.length}/{MAX_IMAGES}，处理后单张 ≤2MB，可选）
+      </p>
+      <p className="mt-2 text-xs text-ink/65">
+        支持 JPG、PNG、WebP，原图最大 20MB。大图会自动压缩。
       </p>
       <div className="mt-4 flex flex-wrap items-start gap-3">
         {images.map((image, index) => (

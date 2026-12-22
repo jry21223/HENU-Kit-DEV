@@ -4,7 +4,7 @@ import {
   PortalHttpError,
 } from "../api/client";
 import type { FoodPost } from "../api/types";
-import { fileToDataUrl } from "../image";
+import { fileToDataUrl, IMAGE_ACCEPT, IMAGE_MAX_SIZE } from "../image";
 
 /**
  * 站内美食投稿 create 命令(#387)。
@@ -160,8 +160,13 @@ export async function createFoodPost(
 /** 只把浏览器能够解码的图片加入投稿，避免坏图在提交时才被 Food 拒绝。 */
 export async function foodPostImagePreview(file: File): Promise<string> {
   const preview = await fileToDataUrl(file);
+  await decodePhoto(file, preview);
+  return preview;
+}
+
+async function decodePhoto(file: File, src: string) {
   const image = new Image();
-  image.src = preview;
+  image.src = src;
   try {
     await image.decode();
   } catch {
@@ -180,7 +185,53 @@ export async function foodPostImagePreview(file: File): Promise<string> {
   if (!matchesType) {
     throw new Error("图片格式与文件类型不一致，请重新导出 JPG / PNG / WebP 图片");
   }
-  return preview;
+  return image;
+}
+
+// Food allows 26 MP across six photos. Keep each new photo within its share.
+const MAX_SOURCE_MIB = 20;
+const MAX_PHOTO_SIDE = 2048;
+
+export async function prepareFoodPhoto(file: File) {
+  if (!IMAGE_ACCEPT.includes(file.type)) {
+    throw new Error("请选择 JPG / PNG / WebP 图片");
+  }
+  if (file.size > MAX_SOURCE_MIB * 1024 * 1024) {
+    throw new Error("原图超过 20MB，请缩小后重新选择");
+  }
+
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await decodePhoto(file, url);
+    const { naturalWidth: width, naturalHeight: height } = image;
+    const side = Math.max(width, height);
+    if (file.size <= IMAGE_MAX_SIZE && side <= 5000 && width * height <= 26_000_000 / 6) {
+      return { file, preview: await fileToDataUrl(file) };
+    }
+
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, MAX_PHOTO_SIDE / side);
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.88, 0.75, 0.6]) {
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", quality),
+        );
+        if (blob?.size && blob.size <= IMAGE_MAX_SIZE && blob.type === "image/jpeg") {
+          const photo = new File([blob], "photo.jpg", { type: blob.type });
+          return { file: photo, preview: await fileToDataUrl(photo) };
+        }
+      }
+    }
+    throw new Error("图片压缩失败，请缩小图片后重新选择");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /**
