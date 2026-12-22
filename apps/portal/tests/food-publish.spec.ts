@@ -466,3 +466,26 @@ test("mobile upload prepares a large camera photo and posts the preview bytes", 
   await page.waitForURL(`**/food/post/${postID}`);
   expect(route.createHitCount()).toBe(1);
 });
+
+test("a lightweight panorama fits Food's dimension limit before submission", async ({ page }) => {
+  await installSessionRoute(page);
+  await page.goto("/food/publish", { waitUntil: "domcontentloaded" });
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 6000;
+    canvas.height = 1500;
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const buffer = Buffer.from(data, "base64");
+  expect(buffer.length).toBeLessThan(2 * 1024 * 1024);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "panorama.png",
+    mimeType: "image/png",
+    buffer,
+  });
+  const preview = page.getByRole("img", { name: "图 1", exact: true });
+  await preview.scrollIntoViewIfNeeded();
+  await expect(preview).toHaveJSProperty("naturalWidth", 2048);
+  await expect(preview).toHaveJSProperty("naturalHeight", 512);
+  await expect(preview).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+});
