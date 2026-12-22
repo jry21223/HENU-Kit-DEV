@@ -157,6 +157,52 @@ describe("Account Console MCP access", () => {
     expect(container.textContent).not.toContain(plaintext);
   });
 
+  it.each([
+    [400, "IDS_REDIRECT_FAILED", "统一认证"],
+    [400, "IDS_CAPTCHA_REQUIRED", "验证码"],
+    [400, "IDS_MFA_REQUIRED", "二次验证"],
+    [400, "IDS_INVALID_CREDENTIALS", "学号或密码"],
+    [504, "IDS_UPSTREAM_TIMEOUT", "超时"],
+    [503, "IDS_UPSTREAM_UNAVAILABLE", "统一认证"],
+    [502, "JW_REDIRECT_FAILED", "教务系统"],
+    [500, "STORE_WRITE_FAILED", "保存"],
+    [503, "GATEWAY_UPSTREAM_UNAVAILABLE", "绑定服务"],
+    [400, "BIND_FAILED", "稍后重试"],
+    [429, "RATE_LIMITED", "频繁"],
+    [400, "STORE_VERIFY_FAILED", "刷新"],
+    [400, "IDS_ACCOUNT_LOCKED", "解锁"],
+    [400, "JW_RESULT_UNKNOWN", "查看"],
+    [400, "secret-unknown", "稍后重试"],
+  ] as const)("shows a safe binding hint for %i %s", async (status, code, hint) => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(snapshot))
+      .mockResolvedValueOnce(Response.json({ error: code, message: "敏感 secret-stack" }, { status })));
+    await open();
+    getInput("username").value = "20261234";
+    const password = getInput("password");
+    password.value = "secret-password";
+    await act(async () => password.form?.requestSubmit());
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(hint);
+    expect(alert?.querySelector("code")?.textContent).toBe(code === "secret-unknown" ? "BIND_FAILED" : code);
+    expect(container.textContent).not.toContain("secret");
+    expect(password.value).toBe("");
+  });
+
+  it("shows a local network error without revealing the exception", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(snapshot))
+      .mockRejectedValueOnce(new Error("secret-stack")));
+    await open();
+    getInput("username").value = "20261234";
+    const password = getInput("password");
+    password.value = "secret-password";
+    await act(async () => password.form?.requestSubmit());
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("检查网络");
+    expect(alert?.querySelector("code")?.textContent).toBe("PORTAL_NETWORK_ERROR");
+    expect(container.textContent).not.toContain("secret");
+  });
+
   it("clears the campus password before binding returns and allows unbinding", async () => {
     const username = "20261234";
     const password = "campus-password";

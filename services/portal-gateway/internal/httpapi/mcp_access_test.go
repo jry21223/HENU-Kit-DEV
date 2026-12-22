@@ -217,3 +217,86 @@ func TestMCPAllowsPermanentTokenWithNullExpiry(t *testing.T) {
 		t.Fatalf("unexpected permanent token response: %s", w.Body.String())
 	}
 }
+
+func TestMCPBindSafeErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status               int
+		upstream, code, hint string
+	}{
+		{429, "RATE_LIMITED", "RATE_LIMITED", "频繁"},
+		{400, "STORE_VERIFY_FAILED", "STORE_VERIFY_FAILED", "刷新"},
+		{400, "JW_RESULT_UNKNOWN", "JW_RESULT_UNKNOWN", "查看"},
+		{400, "IDS_REDIRECT_FAILED", "IDS_REDIRECT_FAILED", "统一认证"},
+		{400, "IDS_CAPTCHA_REQUIRED", "IDS_CAPTCHA_REQUIRED", "验证码"},
+		{400, "IDS_MFA_REQUIRED", "IDS_MFA_REQUIRED", "二次验证"},
+		{400, "IDS_INVALID_CREDENTIALS", "IDS_INVALID_CREDENTIALS", "学号"},
+		{504, "IDS_UPSTREAM_TIMEOUT", "IDS_UPSTREAM_TIMEOUT", "超时"},
+		{503, "IDS_UPSTREAM_UNAVAILABLE", "IDS_UPSTREAM_UNAVAILABLE", "统一认证"},
+		{502, "JW_REDIRECT_FAILED", "JW_REDIRECT_FAILED", "教务"},
+		{500, "STORE_WRITE_FAILED", "STORE_WRITE_FAILED", "保存"},
+		{503, "GATEWAY_UPSTREAM_UNAVAILABLE", "GATEWAY_UPSTREAM_UNAVAILABLE", "绑定服务"},
+		{400, "BIND_FAILED", "BIND_FAILED", "稍后"},
+		{409, "secret-unknown", "BIND_FAILED", "稍后"},
+		{502, "secret-unknown", "GATEWAY_UPSTREAM_UNAVAILABLE", "绑定服务"},
+	} {
+		t.Run(tc.upstream, func(t *testing.T) {
+			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": tc.upstream, "message": "敏感 secret-password", "stack": "secret-stack"}})
+			}))
+			defer owner.Close()
+			h := testMCPHandler(t, owner.URL)
+			w := serveMCP(t, h, mcpRequest(t, h, "POST", "/campus-account/bind", `{"username":"student","password":"secret-password"}`, mcpTestActor), tc.status)
+			var body struct{ Error, Message string }
+			if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error != tc.code || !strings.Contains(body.Message, tc.hint) || strings.Contains(w.Body.String(), "secret") {
+				t.Errorf("unexpected or unsafe bind result for %s", tc.upstream)
+			}
+		})
+	}
+}
+
+func TestMCPBindUnavailableAndIsolation(t *testing.T) {
+	const payload = `{"username":"student","password":"secret-password"}`
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(400)
+		_, _ = io.WriteString(w, `{"error":{"code":"IDS_INVALID_CREDENTIALS","message":"secret"}}`)
+	}))
+	defer owner.Close()
+	h := testMCPHandler(t, owner.URL)
+	w := serveMCP(t, h, mcpRequest(t, h, "POST", "/campus-account/unbind", "{}", mcpTestActor), 400)
+	if !strings.Contains(w.Body.String(), `"MCP_COMMAND_REJECTED"`) || strings.Contains(w.Body.String(), "secret") {
+		t.Error("unbind should keep its existing generic error")
+	}
+	owner.Close()
+	for _, url := range []string{owner.URL, ""} {
+		h = testMCPHandler(t, url)
+		w = serveMCP(t, h, mcpRequest(t, h, "POST", "/campus-account/bind", payload, mcpTestActor), 503)
+		if !strings.Contains(w.Body.String(), `"GATEWAY_UPSTREAM_UNAVAILABLE"`) || strings.Contains(w.Body.String(), "secret") {
+			t.Error("missing safe transport error")
+		}
+	}
+}
+
+func TestMCPBindWithholdsInternalAuthAndMalformedErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   int
+		code   string
+	}{
+		{401, `{"error":{"code":"IDS_INVALID_CREDENTIALS","message":"secret"}}`, 503, "GATEWAY_UPSTREAM_UNAVAILABLE"},
+		{400, `{"error":{"code":"IDS_INVALID_CREDENTIALS","message":"secret"`, 400, "BIND_FAILED"},
+		{200, "secret", 503, "GATEWAY_UPSTREAM_UNAVAILABLE"},
+	} {
+		owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		h := testMCPHandler(t, owner.URL)
+		w := serveMCP(t, h, mcpRequest(t, h, "POST", "/campus-account/bind", `{"username":"student","password":"secret"}`, mcpTestActor), tc.want)
+		owner.Close()
+		if !strings.Contains(w.Body.String(), tc.code) || strings.Contains(w.Body.String(), "secret") {
+			t.Errorf("unsafe fallback for %d", tc.status)
+		}
+	}
+}

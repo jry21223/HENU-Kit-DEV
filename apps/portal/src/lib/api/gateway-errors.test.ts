@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { PortalHttpError } from "./client";
+import { campusBindFeedback } from "./mcp-access";
 import {
   BINDING_USER_MESSAGE_CODES,
   BINDING_WITHHELD_CODES,
@@ -60,6 +62,17 @@ describe("Gateway error code allowlist", () => {
     expect(
       [...gatewayCodes].filter((code) => !GATEWAY_USER_MESSAGE_CODES.has(code) && !(code in GATEWAY_WITHHELD_CODES))
     ).toEqual([]);
+  });
+
+  it("keeps local campus binding hints aligned with the Gateway allowlist", () => {
+    const source = readFileSync(join(repoRoot, "services/portal-gateway/internal/httpapi/mcp_access.go"), "utf8");
+    const table = source.split("var campusBindMessages = map[string]string{")[1].split("}")[0];
+    const entries = [...table.matchAll(/"([A-Z_]+)":\s*"([^"]+)"/g)];
+    expect(entries.length).toBeGreaterThanOrEqual(31);
+    for (const [, code, text] of entries) {
+      const error = new PortalHttpError("/campus-account/bind", 400, "unsafe", undefined, code, "unsafe");
+      expect(campusBindFeedback(error)).toEqual({ code, text });
+    }
   });
 
   it("decides on every QQ binding error code Platform Core returns", () => {

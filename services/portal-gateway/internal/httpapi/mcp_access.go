@@ -228,7 +228,7 @@ func (h *Handler) mcpCommand(command string) http.HandlerFunc {
 			return
 		}
 		if h.mcp == nil {
-			mcpUnavailable(w, r)
+			mcpCommandUnavailable(w, r, command)
 			return
 		}
 		path := command
@@ -247,24 +247,94 @@ func (h *Handler) mcpCommand(command string) http.HandlerFunc {
 		}
 		status, raw, err := h.mcp.Do(r.Context(), http.MethodPost, path, actor, body)
 		if err != nil {
-			mcpUnavailable(w, r)
+			mcpCommandUnavailable(w, r, command)
 			return
 		}
 		writeMCPCommandResult(w, r, command, status, raw)
 	}
 }
 
+// Only stable codes cross the trust boundary. Never copy upstream messages or details.
+var campusBindMessages = map[string]string{
+	"RATE_LIMITED":                 "操作过于频繁，请稍后再试。",
+	"BIND_INVALID_INPUT":           "请填写有效的学号和校园账号密码。",
+	"STORE_READ_FAILED":            "无法读取已有绑定，请稍后重试。",
+	"IDS_LOGIN_FAILED":             "统一认证未完成，请稍后重试。",
+	"IDS_PROTOCOL_ERROR":           "无法识别统一认证登录页，请联系维护人员。",
+	"IDS_REDIRECT_FAILED":          "统一认证跳转异常，请联系维护人员。",
+	"IDS_CAPTCHA_REQUIRED":         "统一认证需要验证码，请先在学校登录页完成验证。",
+	"IDS_MFA_REQUIRED":             "统一认证需要二次验证，请先在学校登录页完成验证。",
+	"IDS_INVALID_CREDENTIALS":      "学号或密码不正确，请核对学校统一认证的账号和密码后重试。",
+	"IDS_ACCOUNT_LOCKED":           "校园账号已锁定，请先联系学校解锁。",
+	"IDS_RATE_LIMITED":             "统一认证尝试过于频繁，请稍后再试。",
+	"IDS_ACCESS_DENIED":            "统一认证拒绝访问，请联系学校确认访问限制。",
+	"IDS_UPSTREAM_TIMEOUT":         "统一认证响应超时，请稍后查看绑定状态。",
+	"IDS_UPSTREAM_UNAVAILABLE":     "统一认证暂时无法连接，请稍后再试。",
+	"IDS_TLS_ERROR":                "无法验证统一认证的安全连接，请联系维护人员。",
+	"IDS_RESULT_UNKNOWN":           "无法确认统一认证提交结果，请稍后查看绑定状态。",
+	"JW_LOGIN_FAILED":              "教务登录未完成，请稍后重试。",
+	"JW_PROTOCOL_ERROR":            "无法识别教务登录页面或参数，请联系维护人员。",
+	"JW_CAPTCHA_REQUIRED":          "教务登录需要验证码，请先在教务系统完成验证。",
+	"JW_INVALID_CREDENTIALS":       "教务系统提示账号或密码错误，请核对后重试。",
+	"JW_UPSTREAM_TIMEOUT":          "教务系统响应超时，请稍后查看绑定状态。",
+	"JW_UPSTREAM_UNAVAILABLE":      "教务系统暂时不可用，请稍后再试。",
+	"JW_TLS_ERROR":                 "无法验证教务系统的安全连接，请联系维护人员。",
+	"JW_REDIRECT_FAILED":           "未能完成教务系统登录跳转，请稍后重试。",
+	"JW_RESULT_UNKNOWN":            "无法确认教务登录结果，请稍后查看绑定状态。",
+	"JW_SESSION_INVALID":           "未能确认本人的教务登录状态，请重新登录。",
+	"STORE_CONFLICT":               "绑定状态已变化，请刷新页面后重试。",
+	"STORE_WRITE_FAILED":           "校园账号绑定保存失败，请稍后重试。",
+	"STORE_VERIFY_FAILED":          "未能确认绑定是否已保存，请刷新页面查看绑定状态。",
+	"BIND_FAILED":                  "校园账号绑定未完成，请稍后重试。若仍失败，请附上错误码反馈。",
+	"GATEWAY_UPSTREAM_UNAVAILABLE": "校园账号绑定服务暂时不可用，请稍后刷新页面查看绑定状态。",
+}
+
+func mcpCommandUnavailable(w http.ResponseWriter, r *http.Request, command string) {
+	if command == henubotmcp.CampusBindPath {
+		writeCampusBindError(w, r, http.StatusServiceUnavailable, nil)
+		return
+	}
+	mcpUnavailable(w, r)
+}
+
+func writeCampusBindError(w http.ResponseWriter, r *http.Request, status int, raw []byte) {
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	// An internal auth error must not trigger a Portal login redirect.
+	switch status {
+	case http.StatusBadRequest, http.StatusConflict, http.StatusTooManyRequests, http.StatusUnprocessableEntity:
+	default:
+		if status < 500 || status >= 600 {
+			status, raw = http.StatusServiceUnavailable, nil
+		}
+	}
+	code := "BIND_FAILED"
+	switch {
+	case status == http.StatusTooManyRequests:
+		code = "RATE_LIMITED"
+	case json.Unmarshal(raw, &envelope) == nil && campusBindMessages[envelope.Error.Code] != "":
+		code = envelope.Error.Code
+	case status >= 500:
+		code = "GATEWAY_UPSTREAM_UNAVAILABLE"
+	}
+	writeError(w, r, status, code, campusBindMessages[code])
+}
+
 func writeMCPCommandResult(w http.ResponseWriter, r *http.Request, command string, status int, raw []byte) {
+	if command == henubotmcp.CampusBindPath && status != http.StatusOK {
+		writeCampusBindError(w, r, status, raw)
+		return
+	}
 	if status == http.StatusTooManyRequests {
 		writeError(w, r, status, "MCP_COMMAND_REJECTED", "操作过于频繁，请稍后重试")
 		return
 	}
 	if status == http.StatusBadRequest || status == http.StatusConflict {
 		message := "操作未完成，请刷新页面后重试"
-		switch command {
-		case henubotmcp.CampusBindPath:
-			message = "绑定未完成，请核对学号和校园账号密码后重试"
-		case mcpTokensPath:
+		if command == mcpTokensPath {
 			message = "令牌创建未完成，请检查填写内容或吊销不再使用的令牌后重试"
 		}
 		writeError(w, r, status, "MCP_COMMAND_REJECTED", message)
@@ -304,7 +374,7 @@ func writeMCPCommandResult(w http.ResponseWriter, r *http.Request, command strin
 			return
 		}
 	}
-	mcpUnavailable(w, r)
+	mcpCommandUnavailable(w, r, command)
 }
 
 func mcpUnavailable(w http.ResponseWriter, r *http.Request) {
