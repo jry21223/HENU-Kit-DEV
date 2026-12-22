@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatPortalError } from "@/lib/api/client";
 import {
   bindMcpCampusAccount,
+  campusBindFeedback,
   createMcpToken,
   getMcpAccess,
   revokeMcpToken,
@@ -116,7 +117,7 @@ function ConfigCode({ text }: { text: string }) {
 }
 
 type CommandArea = "campus" | "token";
-type CommandMessage = { area: CommandArea; text: string; error?: true };
+type CommandMessage = { area: CommandArea; text: string; code?: string; error?: true };
 
 function CommandFeedback({ area, message, pending }: {
   area: CommandArea;
@@ -125,7 +126,12 @@ function CommandFeedback({ area, message, pending }: {
 }) {
   if (pending === area) return <p role="status" className={muted}>正在处理…</p>;
   if (message?.area !== area) return null;
-  return <p role={message.error ? "alert" : "status"} className={muted}>{message.text}</p>;
+  return (
+    <p role={message.error ? "alert" : "status"} className={muted}>
+      {message.text}
+      {message.code && <code className={`${code} ml-2`}>{message.code}</code>}
+    </p>
+  );
 }
 
 function PublicAccess({ data }: { data: McpAccess }) {
@@ -425,7 +431,13 @@ export function AccountMcpPanel() {
     };
   }, []);
 
-  async function command<T>(area: CommandArea, request: () => Promise<T>, apply: (result: T) => void, success?: string) {
+  async function command<T>(
+    area: CommandArea,
+    request: () => Promise<T>,
+    apply: (result: T) => void,
+    success?: string,
+    feedback?: (error: unknown) => { text: string; code: string },
+  ) {
     if (actionInFlight.current) return false;
     actionInFlight.current = true;
     const version = pageVersion.current;
@@ -439,7 +451,8 @@ export function AccountMcpPanel() {
       return true;
     } catch (error) {
       if (version === pageVersion.current && !handleUnauthorized(error)) {
-        setMessage({ area, text: formatPortalError(error), error: true });
+        const detail = feedback?.(error) ?? { text: formatPortalError(error) };
+        setMessage({ area, ...detail, error: true });
       }
       return false;
     } finally {
@@ -478,7 +491,7 @@ export function AccountMcpPanel() {
         <>
           <CampusAccount account={data.campus_account} busy={pending !== null}
             feedback={<CommandFeedback area="campus" message={message} pending={pending} />}
-            onBind={(username, password) => void command("campus", () => bindMcpCampusAccount(username, password), updateCampusAccount, "校园账号已绑定。")}
+            onBind={(username, password) => void command("campus", () => bindMcpCampusAccount(username, password), updateCampusAccount, "校园账号已绑定。", campusBindFeedback)}
             onUnbind={() => void command("campus", unbindMcpCampusAccount, updateCampusAccount, "已解除校园绑定。")}
           />
           <TokenManager data={data} busy={pending !== null} plaintext={issued?.plaintext ?? null}
