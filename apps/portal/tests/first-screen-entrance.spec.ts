@@ -64,6 +64,7 @@ test.describe("首屏入场不重播（慢 CPU）", () => {
   test.describe.configure({ timeout: 150_000 });
 
   test("首页 Hero 标题从首帧起只会变得更可见", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await recordFromFirstFrame(page, HOME_PROBES);
     await throttleCPU(page);
     await page.goto("/", { waitUntil: "commit" });
@@ -168,7 +169,7 @@ test.describe("客户端导航", () => {
     await recordFromFirstFrame(page, probes);
     await page.goto("/");
     await page.waitForSelector("html[data-scroll-memory='ready']", { state: "attached" });
-    await page.getByRole("navigation", { name: "常用功能" }).getByRole("link", { name: "找资料", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "资料库", exact: true }).click();
     await expect(page).toHaveURL(/\/library$/);
     await expect(page.getByRole("heading", { name: "极限复习笔记" })).toBeVisible();
     await settle(page);
@@ -187,6 +188,7 @@ test.describe("减少动态效果", () => {
   test.use({ viewport: MOBILE, contextOptions: { reducedMotion: "reduce" } });
 
   test("首页 Hero 直接静态展示", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await recordFromFirstFrame(page, HOME_PROBES);
     await page.goto("/", { waitUntil: "commit" });
     await settle(page, 1_500);
@@ -204,7 +206,7 @@ test.describe("减少动态效果", () => {
 
 // 眉标旁旋转的 ® 是纯装饰的慢速循环：动效开启时转，减少动态设置下停住，符号本身留着。
 test.describe("眉标旁的 ®", () => {
-  test.use({ viewport: MOBILE });
+  test.use({ viewport: { width: 1440, height: 900 } });
 
   const rotation = (page: Page) => page.locator("[data-hero-reg]").evaluate((element) => getComputedStyle(element).transform);
 

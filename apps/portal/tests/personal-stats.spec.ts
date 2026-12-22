@@ -157,6 +157,7 @@ test.describe("QuizCraft personal Practice stats presentation", () => {
     const hydrated = () =>
       expect(page.locator("html[data-scroll-memory='ready']")).toHaveCount(1, { timeout: 30_000 });
 
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await hydrated();
     await expect(page.getByRole("button", { name: "登录查看" })).toBeVisible();
@@ -173,6 +174,7 @@ test.describe("QuizCraft personal Practice stats presentation", () => {
     await expectTouchTargets(page, "home (mastery unavailable)");
 
     statsStatus = 401;
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/practice/stats");
     await hydrated();
     await expect(page.getByTestId("practice-stats-unauthenticated")).toBeVisible();

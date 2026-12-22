@@ -97,10 +97,12 @@ test.describe("Portal mobile layout", () => {
   test("homepage modules fill a screen only at md+ (#542)", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.locator(".snap-screen")).toHaveCount(7);
+    await expect(page.getByRole("heading",{name:"继续上次的工作"})).toBeVisible();
+    await expect(page.locator(".snap-screen")).toHaveCount(0);
     expect(await forcedScreenHeights(page), "module forced to a full screen at 390px").toEqual([]);
 
     await page.setViewportSize({ width: 1024, height: 800 });
+    await expect(page.locator(".snap-screen")).toHaveCount(7);
     const heights = await page.locator(".snap-screen").evaluateAll((sections) =>
       sections.slice(1).map((section) => section.getBoundingClientRect().height)
     );

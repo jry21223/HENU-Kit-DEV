@@ -133,7 +133,7 @@ export default function ConsoleLayout({ children }: { children: React.ReactNode 
     <SiteShell
       header={
         // 顶部子导航
-        <header className="sticky top-0 z-40 border-b border-line bg-paper">
+        <header data-site-header className="sticky top-0 z-40 border-b border-line bg-paper">
           <div className="mx-auto flex h-14 max-w-site items-center justify-between px-5 md:px-8">
             <div className="flex items-baseline gap-4">
               <Link

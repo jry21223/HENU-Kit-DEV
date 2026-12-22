@@ -18,15 +18,15 @@ test.describe("有内容时", () => {
     await mockGatewayWithContent(page);
   });
 
-  test("首页：汉堡按钮、03 美食榜单行和其余控件都不小于 44×44", async ({ page }) => {
+  test("首页：工作台、底栏和其余控件都不小于 44×44", async ({ page }) => {
     await page.goto("/");
     await waitForHydration(page);
-    await expect(page.locator("[data-rank-row]")).toHaveCount(5);
+    await expect(page.getByRole("heading", {name:"继续上次的工作"})).toBeVisible();
     await expectTouchTargets(page, "首页");
 
     // 菜单面板打开后的每一行同样要达标。
-    await page.getByRole("button", { name: "打开菜单" }).click();
-    await expect(page.getByRole("button", { name: "关闭菜单" })).toBeVisible();
+    await page.getByRole("button", { name: "打开我的" }).click();
+    await expect(page.getByRole("button", { name: "关闭" })).toBeVisible();
     await expectTouchTargets(page, "首页（菜单展开）");
   });
 
@@ -49,6 +49,7 @@ test.describe("有内容时", () => {
 });
 
 test("首页榜单加载失败时，重新加载按钮不小于 44×44", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await mockGuestGateway(page);
   await page.goto("/");
   await waitForHydration(page);

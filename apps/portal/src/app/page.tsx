@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import ResponsiveHome from "@/components/mobile/workbench";
 import Navbar from "@/components/navbar";
 import Hero from "@/components/hero";
 import SectionLibrary from "@/components/section-library";
@@ -13,7 +14,7 @@ export const metadata: Metadata = homeMetadata;
 
 export default function Home() {
   return (
-    <>
+    <ResponsiveHome>
       <Navbar />
       <main>
         <Hero />
@@ -24,6 +25,6 @@ export default function Home() {
         <SectionCareer />
       </main>
       <Footer copyrightYear={new Date().getUTCFullYear()} />
-    </>
+    </ResponsiveHome>
   );
 }

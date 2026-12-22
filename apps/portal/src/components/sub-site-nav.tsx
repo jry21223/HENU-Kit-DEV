@@ -60,7 +60,7 @@ export default function SubSiteNav({
   }, [activeIndex]);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-paper">
+    <header data-site-header className="sticky top-0 z-40 border-b border-line bg-paper">
       <div className="mx-auto flex min-h-14 max-w-site flex-wrap items-center px-5 md:flex-nowrap md:justify-between md:px-8">
         <div
           className={cn(

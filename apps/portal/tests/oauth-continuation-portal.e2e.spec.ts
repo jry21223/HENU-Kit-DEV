@@ -19,7 +19,8 @@ defineOAuthContinuationJourney({
   // Canonical representative inventory for every Portal page route, including
   // one concrete path for each dynamic family.
   publicRoutes: [
-    { path: "/", readySelector: "main" },
+    // CSS selects the visible home layout before hydration removes the other one.
+    { path: "/", readySelector: "main:visible" },
     { path: "/account", readySelector: "[data-account-summary-state]" },
     {
       path: "/account/login",

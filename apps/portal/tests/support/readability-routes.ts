@@ -101,6 +101,10 @@ export async function waitForHydration(page: Page) {
 export async function gotoHomeWithContent(page: Page) {
   await page.goto("/");
   await waitForHydration(page);
+  if ((page.viewportSize()?.width ?? 0) < 768) {
+    await expect(page.getByRole("heading", { name: "继续上次的工作" })).toBeVisible();
+    return;
+  }
   await expect(page.locator("[data-rank-row]")).toHaveCount(5);
   await expect(page.locator("section").getByRole("heading", { name: "笔记总结" })).toBeVisible();
 }
