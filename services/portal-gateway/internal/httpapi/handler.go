@@ -254,6 +254,7 @@ func (h *Handler) Router() chi.Router {
 		r.Post("/api/v1/account/qq-binding/"+action, h.qqBinding)
 	}
 	r.Post("/api/v1/assistant/chat", h.assistantChat)
+	r.Post("/api/v1/assistant/quiz/submit", h.assistantQuizSubmit)
 	r.Get("/api/v1/account/mcp", h.mcpAccess)
 	r.Post("/api/v1/account/mcp/campus-account/bind", h.mcpCommand(henubotmcp.CampusBindPath))
 	r.Post("/api/v1/account/mcp/campus-account/unbind", h.mcpCommand(mcpUnbindPath))

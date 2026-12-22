@@ -86,18 +86,56 @@ func (service *practiceHTTP) registerQuizReads(router chi.Router, token string) 
 	return nil
 }
 
-type quizSubject struct {
-	Subject string `json:"subject"`
-	Name    string `json:"name"`
+type quizType struct {
+	QuestionType string `json:"question_type"`
+	Label        string `json:"question_type_label"`
+	Multiple     bool   `json:"multiple"`
+	BlankCount   int    `json:"blank_count"`
 }
 
-type quizItem struct {
+func describeQuizType(kind string) (quizType, error) {
+	item := quizType{QuestionType: kind}
+	switch kind {
+	case "single":
+		item.Label = "单选题"
+	case "multi":
+		item.Label = "多选题"
+		item.Multiple = true
+	case "judge":
+		item.Label = "判断题"
+	case "blank":
+		item.Label = "填空题"
+		item.BlankCount = 1
+	default:
+		return quizType{}, errors.New("unsupported question type")
+	}
+	return item, nil
+}
+
+type quizSubject struct {
+	Types       []quizType `json:"question_types"`
+	Subject     string     `json:"subject"`
+	SubjectCode string     `json:"subject_code"`
+	SubjectName string     `json:"subject_name"`
+	Name        string     `json:"name"`
+}
+
+type quizRow struct {
+	SubjectCode       string `json:"subject_code"`
+	SubjectName       string `json:"subject_name"`
+	QuestionVersionID string `json:"question_version_id"`
+
 	Subject    string   `json:"subject"`
 	QuestionID string   `json:"question_id"`
 	Type       string   `json:"type"`
 	Chapter    string   `json:"chapter"`
 	Content    string   `json:"content"`
 	Options    []string `json:"options,omitempty"`
+}
+
+type quizItem struct {
+	quizRow
+	quizType
 }
 
 const publishedQuizBanks = `
@@ -112,18 +150,37 @@ func (service *practiceHTTP) readQuiz(ctx context.Context, op string, f quizRead
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if op == "subjects" {
-		rows, err := tx.Query(ctx, "SELECT b.bank_key,b.name "+publishedQuizBanks+" ORDER BY b.name,b.id")
+		rows, err := tx.Query(ctx, `SELECT b.bank_key,b.name,ARRAY(
+ SELECT DISTINCT q.type FROM quizcraft_bank_version_questions m
+ JOIN quizcraft_question_versions q ON q.id=m.question_version_id
+ WHERE m.bank_version_id=v.id ORDER BY q.type)`+publishedQuizBanks+" ORDER BY b.name,b.id")
 		if err != nil {
 			return nil, err
 		}
-		return pgx.CollectRows(rows, pgx.RowToStructByPos[quizSubject])
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (quizSubject, error) {
+			var subject quizSubject
+			var kinds []string
+			if err := row.Scan(&subject.SubjectCode, &subject.SubjectName, &kinds); err != nil {
+				return subject, err
+			}
+			subject.Subject, subject.Name = subject.SubjectCode, subject.SubjectName
+			subject.Types = make([]quizType, 0, len(kinds))
+			for _, kind := range kinds {
+				info, err := describeQuizType(kind)
+				if err != nil {
+					return subject, err
+				}
+				subject.Types = append(subject.Types, info)
+			}
+			return subject, nil
+		})
 	}
 	// Only static fragments enter the query. strpos treats % and _ literally.
 	order := "b.bank_key,m.position"
 	if op == "sample" {
 		order = "random()"
 	}
-	rows, err := tx.Query(ctx, `SELECT b.bank_key,m.question_id::text,q.type,q.chapter_name,q.content,q.options `+publishedQuizBanks+`
+	rows, err := tx.Query(ctx, `SELECT b.bank_key,b.name,m.question_version_id::text,b.bank_key,m.question_id::text,q.type,q.chapter_name,q.content,q.options `+publishedQuizBanks+`
  JOIN quizcraft_bank_version_questions m ON m.bank_id=b.id AND m.bank_version_id=v.id
  JOIN quizcraft_question_versions q ON q.bank_id=b.id AND q.question_id=m.question_id AND q.id=m.question_version_id
  WHERE ($1::text='' OR b.bank_key=$1)
@@ -132,5 +189,15 @@ func (service *practiceHTTP) readQuiz(ctx context.Context, op string, f quizRead
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[quizItem])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (quizItem, error) {
+		q, err := pgx.RowToStructByPos[quizRow](row)
+		if err != nil {
+			return quizItem{}, err
+		}
+		info, err := describeQuizType(q.Type)
+		if q.Type == "judge" {
+			q.Options = []string{"正确", "错误"}
+		}
+		return quizItem{quizRow: q, quizType: info}, err
+	})
 }

@@ -369,6 +369,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		portalCommands := router.With(service.authenticatePortalCommand).With(service.requireWritesEnabled)
 		portalCommands.Post("/api/v1/portal/practice/sessions", service.createSession)
 		portalCommands.Post("/api/v1/portal/practice/sessions/{session_id}/answers", service.submitAnswer)
+		portalCommands.Post("/api/v1/portal/practice/assistant/submit", service.submitAssistantQuiz)
 		portalCommands.Post("/api/v1/portal/practice/feedback", service.createFeedback)
 		portalCommands.Put("/api/v1/portal/practice/banks/{bank_id}/favorites/{question_id}", service.portalFavoriteQuestion)
 		portalCommands.Delete("/api/v1/portal/practice/banks/{bank_id}/favorites/{question_id}", service.portalUnfavoriteQuestion)
@@ -1154,26 +1155,10 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 		return
 	}
 
-	correct := scoreAnswer(question.Type, input.Answer, expected, options)
-	result := answerResult{QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Correct: correct, Replayed: false, ExpectedAnswer: expected, Analysis: question.Analysis}
-	response := responseEnvelope{RequestID: requestID(), Data: result}
-	encoded, _ := json.Marshal(response)
-	answerJSON, _ := json.Marshal(input.Answer)
-	attemptID := uuid.New()
-	attemptSubmittedAt, err := queries.CreatePracticeAttempt(request.Context(), store.CreatePracticeAttemptParams{ID: attemptID, SessionID: sessionID, BankID: question.BankID, BankVersionID: question.BankVersionID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, UserID: nullableUUID(actor.userID), SubmittedAnswer: answerJSON, Correct: correct, ExpectedAnswer: question.Answer, Analysis: question.Analysis, ResponseBody: string(encoded)})
+	result, encoded, err := recordPracticeAnswer(request.Context(), queries, actor, sessionID, input, question, expected, options)
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
 		return
-	}
-	if err = queries.UpdateQuestionStats(request.Context(), store.UpdateQuestionStatsParams{QuestionID: input.QuestionID, CorrectCount: boolInt(correct)}); err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
-		return
-	}
-	if actor.userID != nil {
-		if err = queries.UpdateLearningState(request.Context(), store.UpdateLearningStateParams{UserID: *actor.userID, BankID: question.BankID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Wrong: !correct, CorrectCount: boolInt(correct), LatestAttemptID: attemptID, UpdatedAt: attemptSubmittedAt}); err != nil {
-			writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
-			return
-		}
 	}
 	if err := storeIdempotency(request.Context(), queries, actor.key, "submit_practice_answer", idempotencyKey, requestHash, http.StatusOK, encoded, sessionID); err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
@@ -1754,4 +1739,27 @@ func writeRawJSON(writer http.ResponseWriter, status int, encoded []byte) {
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(status)
 	_, _ = writer.Write(encoded)
+}
+
+// recordPracticeAnswer runs inside the caller's transaction for both submission paths.
+func recordPracticeAnswer(ctx context.Context, queries *store.Queries, actor practiceActor, sessionID uuid.UUID, input answerSubmissionRequest, question store.GetSessionQuestionRow, expected any, options []any) (answerResult, []byte, error) {
+	correct := scoreAnswer(question.Type, input.Answer, expected, options)
+	result := answerResult{QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Correct: correct, Replayed: false, ExpectedAnswer: expected, Analysis: question.Analysis}
+	response := responseEnvelope{RequestID: requestID(), Data: result}
+	encoded, _ := json.Marshal(response)
+	answerJSON, _ := json.Marshal(input.Answer)
+	attemptID := uuid.New()
+	attemptSubmittedAt, err := queries.CreatePracticeAttempt(ctx, store.CreatePracticeAttemptParams{ID: attemptID, SessionID: sessionID, BankID: question.BankID, BankVersionID: question.BankVersionID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, UserID: nullableUUID(actor.userID), SubmittedAnswer: answerJSON, Correct: correct, ExpectedAnswer: question.Answer, Analysis: question.Analysis, ResponseBody: string(encoded)})
+	if err != nil {
+		return answerResult{}, nil, err
+	}
+	if err = queries.UpdateQuestionStats(ctx, store.UpdateQuestionStatsParams{QuestionID: input.QuestionID, CorrectCount: boolInt(correct)}); err != nil {
+		return answerResult{}, nil, err
+	}
+	if actor.userID != nil {
+		if err = queries.UpdateLearningState(ctx, store.UpdateLearningStateParams{UserID: *actor.userID, BankID: question.BankID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Wrong: !correct, CorrectCount: boolInt(correct), LatestAttemptID: attemptID, UpdatedAt: attemptSubmittedAt}); err != nil {
+			return answerResult{}, nil, err
+		}
+	}
+	return result, encoded, nil
 }

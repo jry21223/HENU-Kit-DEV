@@ -683,6 +683,11 @@ test("runtime artifact starts HENU images without compiling or replacing Study",
     "the containerized Core must listen on the port the Gateway seam addresses",
   );
   assert.deepEqual(
+    config.services.quizcraft.ports,
+    [{ mode: "ingress", host_ip: "127.0.0.1", target: 10089, published: "10089", protocol: "tcp" }],
+    "host-side QuizCraft reads must stay on loopback",
+  );
+  assert.deepEqual(
     config.services.quizcraft.extra_hosts,
     ["host.docker.internal=host-gateway"],
     "the containerized Core needs the host-gateway mapping until quizcraft_v2 moves into the Docker postgres",
