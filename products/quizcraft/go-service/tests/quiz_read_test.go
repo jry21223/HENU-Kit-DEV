@@ -13,7 +13,7 @@ import (
 
 func TestQuizReadPublishedOnly(t *testing.T) {
 	pool := isolatedQuizcraftV2Database(t)
-	importPracticeBank(t, pool, "coding")
+	report := importPracticeBank(t, pool, "coding")
 	importPracticeBank(t, pool, "hidden")
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, "UPDATE quizcraft_banks SET active_version_id=NULL WHERE bank_key='hidden'"); err != nil {
@@ -39,8 +39,9 @@ func TestQuizReadPublishedOnly(t *testing.T) {
 	if rows := read("subjects"); len(rows) != 1 || rows[0]["subject"] != "coding" || rows[0]["name"] != "程序设计" || rows[0]["subject_name"] != "程序设计" || rows[0]["subject_code"] != "coding" || rows[0]["question_types"] == nil {
 		t.Fatalf("subjects %v", rows)
 	}
-	if rows := read("search?q=go&limit=5"); len(rows) != 2 {
-		t.Fatalf("search %v", rows)
+	matches := read("search?q=go&limit=5")
+	if len(matches) != 2 {
+		t.Fatalf("search %v", matches)
 	}
 	if rows := read("search?q=%25"); len(rows) != 0 {
 		t.Fatalf("wildcard %v", rows)
@@ -58,10 +59,13 @@ func TestQuizReadPublishedOnly(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatal(rows)
 	}
-	for _, row := range rows {
+	for _, row := range append(matches, rows...) {
+		if row["bank_id"] != report.BankID {
+			t.Fatalf("bank_id = %v, want %s", row["bank_id"], report.BankID)
+		}
 		for k := range row {
 			switch k {
-			case "subject", "question_id", "type", "chapter", "content", "options", "subject_code", "subject_name", "question_type", "question_type_label", "question_version_id", "blank_count", "multiple":
+			case "bank_id", "subject", "question_id", "type", "chapter", "content", "options", "subject_code", "subject_name", "question_type", "question_type_label", "question_version_id", "blank_count", "multiple":
 			default:
 				t.Fatalf("unexpected field %s", k)
 			}

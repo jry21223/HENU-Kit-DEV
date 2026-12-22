@@ -121,6 +121,7 @@ type quizSubject struct {
 }
 
 type quizRow struct {
+	BankID            string `json:"bank_id"`
 	SubjectCode       string `json:"subject_code"`
 	SubjectName       string `json:"subject_name"`
 	QuestionVersionID string `json:"question_version_id"`
@@ -180,7 +181,7 @@ func (service *practiceHTTP) readQuiz(ctx context.Context, op string, f quizRead
 	if op == "sample" {
 		order = "random()"
 	}
-	rows, err := tx.Query(ctx, `SELECT b.bank_key,b.name,m.question_version_id::text,b.bank_key,m.question_id::text,q.type,q.chapter_name,q.content,q.options `+publishedQuizBanks+`
+	rows, err := tx.Query(ctx, `SELECT b.id::text,b.bank_key,b.name,m.question_version_id::text,b.bank_key,m.question_id::text,q.type,q.chapter_name,q.content,q.options `+publishedQuizBanks+`
  JOIN quizcraft_bank_version_questions m ON m.bank_id=b.id AND m.bank_version_id=v.id
  JOIN quizcraft_question_versions q ON q.bank_id=b.id AND q.question_id=m.question_id AND q.id=m.question_version_id
  WHERE ($1::text='' OR b.bank_key=$1)
