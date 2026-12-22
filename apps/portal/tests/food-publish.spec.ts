@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
@@ -488,4 +489,61 @@ test("a lightweight panorama fits Food's dimension limit before submission", asy
   await expect(preview).toHaveJSProperty("naturalWidth", 2048);
   await expect(preview).toHaveJSProperty("naturalHeight", 512);
   await expect(preview).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+});
+
+// 2560×1280 solid orange PNG encoded with macOS sips -s format heic.
+const heic = readFileSync("tests/fixtures/food.heic");
+for (const mimeType of ["image/heic", ""]) {
+  test(`HEIC photo with ${mimeType || "empty MIME"} submits the JPEG preview`, async ({ page }) => {
+    await installSessionRoute(page);
+    await page.goto("/food/publish", { waitUntil: "domcontentloaded" });
+    const input = page.locator('input[type="file"]');
+    // Playwright infers MIME from the extension when given an empty string.
+    if (!mimeType) {
+      await input.evaluate((element) => {
+        element.addEventListener("change", () => {
+          const input = element as HTMLInputElement;
+          const file = input.files![0];
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([file], file.name));
+          input.files = transfer.files;
+        }, { once: true });
+      });
+    }
+    await input.setInputFiles({ name: "meal.heic", mimeType, buffer: heic });
+    const preview = page.getByRole("img", { name: "图 1", exact: true });
+    await expect(preview).toBeVisible();
+    await preview.scrollIntoViewIfNeeded();
+    await expect(preview).toHaveJSProperty("naturalWidth", 2048);
+    await expect(preview).toHaveJSProperty("naturalHeight", 1024);
+    const pixel = await preview.evaluate((img) => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.drawImage(img as HTMLImageElement, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    });
+    expect(pixel[0]).toBeGreaterThan(230);
+    expect(pixel[1]).toBeGreaterThan(140);
+    expect(pixel[2]).toBeLessThan(30);
+    const src = (await preview.getAttribute("src"))!;
+    expect(src).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    const data = src.split(",")[1];
+    expect(Buffer.from(data, "base64").length).toBeLessThanOrEqual(2 * 1024 * 1024);
+    const route = await installCreateRoute(page, [{ content_type: "image/jpeg", data }]);
+    await fillValidForm(page);
+    await page.getByRole("button", { name: "提交投稿" }).click();
+    await page.waitForURL(`**/food/post/${postID}`);
+    expect(route.createHitCount()).toBe(1);
+  });
+}
+
+test("fake and truncated HEIC are rejected without disabling upload", async ({ page }) => {
+  await installSessionRoute(page);
+  await page.goto("/food/publish", { waitUntil: "domcontentloaded" });
+  const input = page.locator('input[type="file"]');
+  for (const buffer of [PHOTO, heic.subarray(0, 64)]) {
+    await input.setInputFiles({ name: "bad.heic", mimeType: "image/heic", buffer });
+    await expect(page.getByText(/HEIC.*无法读取/)).toBeVisible();
+    await expect(input).toBeEnabled();
+    await expect(page.getByText("图片（0/6，处理后单张 ≤2MB，可选）")).toBeVisible();
+  }
 });

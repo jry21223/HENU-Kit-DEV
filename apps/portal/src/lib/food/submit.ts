@@ -3,6 +3,7 @@ import {
   PortalApiError,
   PortalHttpError,
 } from "../api/client";
+import { decodeHeif, isHeifPhoto } from "./heif";
 import type { FoodPost } from "../api/types";
 import { fileToDataUrl, IMAGE_ACCEPT, IMAGE_MAX_SIZE } from "../image";
 
@@ -193,19 +194,22 @@ const MAX_SOURCE_MIB = 20;
 const MAX_PHOTO_SIDE = 2048;
 
 export async function prepareFoodPhoto(file: File) {
-  if (!IMAGE_ACCEPT.includes(file.type)) {
-    throw new Error("请选择 JPG / PNG / WebP 图片");
-  }
   if (file.size > MAX_SOURCE_MIB * 1024 * 1024) {
     throw new Error("原图超过 20MB，请缩小后重新选择");
   }
+  const heif = await isHeifPhoto(file);
+  if (!heif && !IMAGE_ACCEPT.includes(file.type)) {
+    throw new Error("请选择 JPG / PNG / WebP / HEIC / HEIF 图片");
+  }
 
   const url = URL.createObjectURL(file);
+  let image: HTMLImageElement | ImageBitmap | undefined;
   try {
-    const image = await decodePhoto(file, url);
-    const { naturalWidth: width, naturalHeight: height } = image;
+    image = heif ? await decodeHeif(file, url) : await decodePhoto(file, url);
+    const width = "naturalWidth" in image ? image.naturalWidth : image.width;
+    const height = "naturalHeight" in image ? image.naturalHeight : image.height;
     const side = Math.max(width, height);
-    if (file.size <= IMAGE_MAX_SIZE && side <= 5000 && width * height <= 26_000_000 / 6) {
+    if (!heif && file.size <= IMAGE_MAX_SIZE && side <= 5000 && width * height <= 26_000_000 / 6) {
       return { file, preview: await fileToDataUrl(file) };
     }
 
@@ -230,6 +234,7 @@ export async function prepareFoodPhoto(file: File) {
     }
     throw new Error("图片压缩失败，请缩小图片后重新选择");
   } finally {
+    if (image && "close" in image) image.close();
     URL.revokeObjectURL(url);
   }
 }

@@ -20,7 +20,7 @@ export default function PostFormImages({ images, addImage, removeImage }: {
         图片（{images.length}/{MAX_IMAGES}，处理后单张 ≤2MB，可选）
       </p>
       <p className="mt-2 text-xs text-ink/65">
-        支持 JPG、PNG、WebP，原图最大 20MB。大图会自动压缩。
+        支持 JPG、PNG、WebP、HEIC / HEIF，原图最大 20MB。大图会自动压缩。
       </p>
       <div className="mt-4 flex flex-wrap items-start gap-3">
         {images.map((image, index) => (
@@ -47,7 +47,7 @@ export default function PostFormImages({ images, addImage, removeImage }: {
             + 上传
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence,.heic,.heif"
               className="hidden"
               onChange={(event) => void addImage(event)}
             />
