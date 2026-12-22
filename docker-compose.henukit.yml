@@ -642,7 +642,9 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # 连宿主机 postgres，不依赖 docker postgres / redis，故无 depends_on。
-    # 不暴露公网端口；仅 compose 网络内可达（portal-gateway 调用）。
+    # Portal uses the Compose network. Host-side HenuBot reads use loopback only.
+    ports:
+      - "127.0.0.1:10089:10089"
     expose:
       - "10089"
     restart: unless-stopped

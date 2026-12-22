@@ -338,7 +338,9 @@ func (q *Queries) GetOperationResult(ctx context.Context, arg GetOperationResult
 
 const getPersonalPracticeTotals = `-- name: GetPersonalPracticeTotals :one
 SELECT count(*)::bigint AS total_answers,
-       count(*) FILTER (WHERE correct)::bigint AS correct_answers
+       count(*) FILTER (WHERE correct)::bigint AS correct_answers,
+       count(*) FILTER (WHERE (submitted_at AT TIME ZONE 'Asia/Shanghai')::date =
+                              (now() AT TIME ZONE 'Asia/Shanghai')::date)::bigint AS today_answers
 FROM quizcraft_practice_attempts
 WHERE user_id=$1
 `
@@ -346,12 +348,13 @@ WHERE user_id=$1
 type GetPersonalPracticeTotalsRow struct {
 	TotalAnswers   int64 `json:"total_answers"`
 	CorrectAnswers int64 `json:"correct_answers"`
+	TodayAnswers   int64 `json:"today_answers"`
 }
 
 func (q *Queries) GetPersonalPracticeTotals(ctx context.Context, userID uuid.NullUUID) (GetPersonalPracticeTotalsRow, error) {
 	row := q.db.QueryRow(ctx, getPersonalPracticeTotals, userID)
 	var i GetPersonalPracticeTotalsRow
-	err := row.Scan(&i.TotalAnswers, &i.CorrectAnswers)
+	err := row.Scan(&i.TotalAnswers, &i.CorrectAnswers, &i.TodayAnswers)
 	return i, err
 }
 

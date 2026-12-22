@@ -190,7 +190,9 @@ JOIN latest USING (user_id,bank_id,question_id);
 
 -- name: GetPersonalPracticeTotals :one
 SELECT count(*)::bigint AS total_answers,
-       count(*) FILTER (WHERE correct)::bigint AS correct_answers
+       count(*) FILTER (WHERE correct)::bigint AS correct_answers,
+       count(*) FILTER (WHERE (submitted_at AT TIME ZONE 'Asia/Shanghai')::date =
+                              (now() AT TIME ZONE 'Asia/Shanghai')::date)::bigint AS today_answers
 FROM quizcraft_practice_attempts
 WHERE user_id=$1;
 

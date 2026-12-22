@@ -322,6 +322,13 @@ type QuizcraftShadowGateReport struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 }
 
+type QuizcraftSubjectNameBackup000012 struct {
+	ID           uuid.UUID `json:"id"`
+	BankKey      string    `json:"bank_key"`
+	OriginalName string    `json:"original_name"`
+	AppliedName  string    `json:"applied_name"`
+}
+
 type QuizcraftWorkshopAuditEvent struct {
 	ID               uuid.UUID          `json:"id"`
 	ActorUserID      uuid.UUID          `json:"actor_user_id"`

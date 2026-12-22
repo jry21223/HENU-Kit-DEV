@@ -936,3 +936,41 @@ func TestPracticeSessionResponseModesByEndpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistantQuizRequiresSameOriginPortalActor(t *testing.T) {
+	const path = "/api/v1/assistant/quiz/submit"
+	const input = `{"question_id":"11111111-1111-4111-8111-111111111111","question_version_id":"22222222-2222-4222-8222-222222222222","answer":false}`
+	const receipt = `{"questionId":"11111111-1111-4111-8111-111111111111","questionType":"judge","correct":false,"userAnswer":false,"correctAnswer":true,"explanation":"","wrongBookUpdated":true,"stats":{"totalAnswered":1,"correctCount":0,"accuracy":0,"todayAnswered":1}}`
+	var calls atomic.Int32
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/api/v1/portal/practice/assistant/submit" || r.Header.Get("X-Actor-User-Id") != practiceCommandUserID || r.Header.Get("Cookie") != "" {
+			t.Error("wrong actor or endpoint")
+		}
+		assertSignedPracticeCommand(t, r, readPracticeCommandBody(t, r), practiceCommandUserID)
+		_, _ = w.Write([]byte(receipt))
+	}))
+	defer core.Close()
+	h := newPracticeCommandHandler(t, core.URL)
+	h.portalOrigin = "https://portal.test"
+	for _, tc := range []struct {
+		login  bool
+		origin string
+		status int
+	}{{false, h.portalOrigin, 401}, {true, "", 403}, {true, "https://other.test", 403}, {true, h.portalOrigin, 200}} {
+		r := authenticatedPracticeCommandRequest(t, h, "POST", path, input, "assistant-submit-0001")
+		if !tc.login {
+			r.Header.Del("Cookie")
+		}
+		r.Header.Set("X-Actor-User-Id", "22222222-2222-4222-8222-222222222222")
+		r.Header.Set("Origin", tc.origin)
+		w := httptest.NewRecorder()
+		h.Router().ServeHTTP(w, r)
+		if w.Code != tc.status || tc.status == 200 && w.Body.String() != receipt {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatal(calls.Load())
+	}
+}
