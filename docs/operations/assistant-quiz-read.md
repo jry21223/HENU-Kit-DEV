@@ -18,10 +18,10 @@ subject 为 subject_code，最多 128 字节。q 为题干字面子串，忽略�
 {"request_id":"req_example","data":[{"question_types":[{"question_type":"judge","question_type_label":"判断题","multiple":false,"blank_count":0}],"subject":"demo","subject_code":"demo","subject_name":"示例科目","name":"示例科目"}]}
 ```
 
-search 和 sample 使用同一格式。卡片展示 subject_name、question_type_label，保留 question_id 和 question_version_id 原值用于提交。subject、name、type 为兼容旧调用方的别名，分别对应 subject_code、subject_name、question_type。不要用机器键作为标题。
+search 和 sample 使用同一格式。卡片展示 subject_name、question_type_label，保留 question_id 和 question_version_id 原值用于作答。纠错时将同一条记录的 `bank_id`（题库 UUID）、`question_id`、`question_version_id` 连同 `category`、`detail` 提交到同源 `POST /api/v1/practice/feedback`，使用登录会话和 `Idempotency-Key`。成功返回的 `data.resource_id` 即纠错单号。subject、name、type 为兼容旧调用方的别名，分别对应 subject_code、subject_name、question_type。不要用机器键作为标题。
 
 ```json
-{"request_id":"req_example","data":[{"subject_code":"demo","subject_name":"示例科目","question_version_id":"22222222-2222-4222-8222-222222222222","subject":"demo","question_id":"11111111-1111-4111-8111-111111111111","type":"judge","chapter":"基础","content":"一周有七天。","options":["正确","错误"],"question_type":"judge","question_type_label":"判断题","multiple":false,"blank_count":0}]}
+{"request_id":"req_example","data":[{"bank_id":"33333333-3333-4333-8333-333333333333","subject_code":"demo","subject_name":"示例科目","question_version_id":"22222222-2222-4222-8222-222222222222","subject":"demo","question_id":"11111111-1111-4111-8111-111111111111","type":"judge","chapter":"基础","content":"一周有七天。","options":["正确","错误"],"question_type":"judge","question_type_label":"判断题","multiple":false,"blank_count":0}]}
 ```
 
 检索不返回答案、解析或个人状态。错误形如 `{"request_id":"req_example","error":{"code":"invalid_request","message":"Check subject, search keyword and limit (1–5)"}}`。400 检查参数，401 检查服务令牌，404 检查路由是否启用，503 稍后重试。
