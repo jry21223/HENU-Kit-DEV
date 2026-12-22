@@ -485,3 +485,57 @@ test("Favorites practice hands off questions, submits an answer and shows the re
   await expect(page.getByText("0/1", { exact: true })).toBeVisible();
   await expect(page.getByText("真实章节", { exact: true })).toBeVisible();
 });
+
+test("practice math uses local fonts and scrolls within the mobile question", async ({ page }) => {
+  await mockSignedInGateway(page);
+  await page.route(`**/api/v1/practice/banks/${bankID}/favorites`, route =>
+    route.fulfill({ json: { request_id: "req_math_favorites", data: [] } }));
+  await page.route(`**/api/v1/practice/sessions/${sessionID}/answers`, route =>
+    route.fulfill({ json: {
+      request_id: "req_math_answer",
+      data: { question_id: questionID, question_version_id: questionVersionID,
+        correct: true, replayed: false, expected_answer: 0, analysis: "化简得 $x$" },
+    } }));
+  const session = realSessionResponse();
+  const question = session.data.questions[0];
+  question.content = `计算 $\\overline{x}$\n$$${"x+".repeat(40)}1$$`;
+  question.options = ["$\\frac{1}{2}$", "$0$"];
+  const fonts: string[] = [];
+  const failures: string[] = [];
+  page.on("response", response => {
+    if (/KaTeX.*\.woff2/i.test(response.url())) {
+      fonts.push(response.url());
+      if (!response.ok()) failures.push(response.url());
+    }
+    if (response.status() === 404) failures.push(response.url());
+  });
+  page.on("pageerror", error => failures.push(error.message));
+  page.on("console", message => {
+    if (/Content Security Policy|Content-Security-Policy/i.test(message.text())) failures.push(message.text());
+  });
+  await page.route("**/api/v1/practice/catalog", route => route.fulfill({ json: {
+    banks: [{ bank_id: bankID, bank_version_id: bankVersionID, name: "数学", question_count: 1,
+      available: true, chapters: [{ id: "chapter-1", name: question.chapter }] }],
+    request_id: "req_math_catalog",
+  } }));
+  await page.route("**/api/v1/practice/sessions", route => route.fulfill({ status: 201, json: session }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}&mode=random&question_count=1`);
+  await page.getByLabel("题数 / COUNT").fill("1");
+  await page.getByRole("button", { name: "开始练习 →" }).click();
+  await expect(page.locator("[data-question-stem] .katex")).toHaveCount(2);
+  await expect(page.locator("button .mfrac")).toBeVisible();
+  const display = page.locator(".question-display");
+  await expect(display).toHaveCSS("overflow-x", "auto");
+  expect(await display.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect(page.locator(".katex-mathml").first()).toHaveCSS("position", "absolute");
+  expect(fonts.length).toBeGreaterThan(0);
+  expect(fonts.every(url => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
+  await page.locator("button .mfrac").click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator(".question-markdown").filter({ hasText: "参考答案" }).locator(".mfrac")).toBeVisible();
+  await expect(page.locator(".question-markdown").filter({ hasText: "化简得" }).locator(".katex")).toBeVisible();
+  expect(failures).toEqual([]);
+});
