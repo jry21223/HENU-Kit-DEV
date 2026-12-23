@@ -104,6 +104,7 @@ func New(flow *identity.Service, verificationFlow *verification.Service, continu
 	router.Get(contract.AuthorizeRoute, handler.authorize)
 	router.Post(contract.TokenRoute, handler.exchange)
 	router.Post(contract.AuthorizationCheckRoute, handler.checkAuthorization)
+	router.Post("/api/v1/service-tokens/verify", handler.verifyPlatformServiceToken)
 	router.Post(contract.RequestVerificationCodeRoute, handler.requestVerificationCode)
 	router.Post(contract.VerifyVerificationCodeRoute, handler.verifyVerificationCode)
 	router.Post("/api/v1/sessions/revoke", handler.revokeCurrentSession)

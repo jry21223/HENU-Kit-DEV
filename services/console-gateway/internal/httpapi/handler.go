@@ -234,7 +234,10 @@ func New(platformOrigin, clientID, redirectURI string, platform platformClient, 
 	router := chi.NewRouter()
 	router.Use(handler.requestContext)
 	router.Use(securityHeaders)
-	router.Handle("/api/v1/quizcraft/workshop/*", http.HandlerFunc(handler.quizcraftManagement))
+	// Service Token Bearer authentication is strictly opt-in per route group.
+	// In this rollout, only QuizCraft Workshop routes opt in; every other
+	// Console route continues to accept Console Session cookies exclusively.
+	router.With(handler.optInServiceTokenBearer).Handle("/api/v1/quizcraft/workshop/*", http.HandlerFunc(handler.quizcraftManagement))
 	router.Get(contract.HealthRoute, handler.health)
 	router.Get(contract.LoginRoute, handler.login)
 	router.Get(contract.CallbackRoute, handler.callback)

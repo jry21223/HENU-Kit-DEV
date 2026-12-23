@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,7 +75,11 @@ func (c config) request(ctx context.Context, path string, body any, key string) 
 	if err != nil {
 		return nil, failed
 	}
-	req.AddCookie(&http.Cookie{Name: "__Host-henukit_console_session", Value: c.session})
+	if c.workshopToken != "" {
+		req.Header.Set("Authorization", "Bearer "+c.workshopToken)
+	} else {
+		req.AddCookie(&http.Cookie{Name: "__Host-henukit_console_session", Value: c.session})
+	}
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -119,7 +124,60 @@ func (c config) request(ctx context.Context, path string, body any, key string) 
 	return clean, nil
 }
 
+type workshopWhoami struct {
+	AuthType string `json:"auth_type"`
+	User     struct {
+		ID string `json:"id"`
+	} `json:"user"`
+	Token struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		OperatorLabel string `json:"operator_label"`
+	} `json:"token"`
+	Permissions []string  `json:"permissions"`
+	Expires     time.Time `json:"expires_at"`
+}
+
+func (c config) requiredPermissionsForMode() []string {
+	switch c.Mode {
+	case "read":
+		return []string{"quizcraft.workshop.read"}
+	case "draft", "validate":
+		return []string{"quizcraft.workshop.read", "quizcraft.workshop.write"}
+	case "publish", "unpublish":
+		return []string{"quizcraft.workshop.read", "quizcraft.workshop.publish"}
+	default:
+		return nil
+	}
+}
+
+func (c config) verifyWorkshopToken(ctx context.Context) (workshopWhoami, error) {
+	data, err := c.request(ctx, workshop+"/whoami", nil, "")
+	if err != nil {
+		return workshopWhoami{}, err
+	}
+	var w workshopWhoami
+	if json.Unmarshal(data, &w) != nil ||
+		w.AuthType != "service_token" ||
+		w.User.ID != c.Operator ||
+		!validID(w.Token.ID) ||
+		strings.TrimSpace(w.Token.Name) == "" ||
+		!w.Expires.After(time.Now()) {
+		return workshopWhoami{}, denied
+	}
+	for _, perm := range c.requiredPermissionsForMode() {
+		if !slices.Contains(w.Permissions, perm) {
+			return workshopWhoami{}, denied
+		}
+	}
+	return w, nil
+}
+
 func (c config) sessionOK(ctx context.Context) error {
+	if c.workshopToken != "" {
+		_, err := c.verifyWorkshopToken(ctx)
+		return err
+	}
 	data, err := c.request(ctx, "/api/v1/session", nil, "")
 	if err != nil {
 		return err

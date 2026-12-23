@@ -272,6 +272,38 @@ type PlatformOperationsIdempotency struct {
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
+type PlatformServiceToken struct {
+	ID            pgtype.UUID        `json:"id"`
+	Name          string             `json:"name"`
+	TokenPrefix   string             `json:"token_prefix"`
+	TokenHash     []byte             `json:"token_hash"`
+	ActorUserID   pgtype.UUID        `json:"actor_user_id"`
+	OperatorLabel string             `json:"operator_label"`
+	Scopes        []string           `json:"scopes"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+	RevokedReason pgtype.Text        `json:"revoked_reason"`
+	LastUsedAt    pgtype.Timestamptz `json:"last_used_at"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type PlatformServiceTokenAuditEvent struct {
+	ID                 pgtype.UUID        `json:"id"`
+	TokenID            pgtype.UUID        `json:"token_id"`
+	ActorUserID        pgtype.UUID        `json:"actor_user_id"`
+	RequestID          string             `json:"request_id"`
+	ServiceID          string             `json:"service_id"`
+	ProductCode        string             `json:"product_code"`
+	PermissionCode     string             `json:"permission_code"`
+	TargetKind         string             `json:"target_kind"`
+	TargetProductCode  pgtype.Text        `json:"target_product_code"`
+	TargetResourceType pgtype.Text        `json:"target_resource_type"`
+	TargetResourceID   pgtype.Text        `json:"target_resource_id"`
+	Decision           string             `json:"decision"`
+	ReasonCode         string             `json:"reason_code"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+}
+
 type ProbeClaim struct {
 	TaskID     pgtype.UUID        `json:"task_id"`
 	Attempt    int64              `json:"attempt"`

@@ -215,3 +215,188 @@ func TestSafeButUnapprovedContent(t *testing.T) {
 		t.Fatal("missing precheck")
 	}
 }
+
+func testTokenConfig(t *testing.T) config {
+	t.Helper()
+	c := testConfig(t)
+	var raw [32]byte
+	rand.Read(raw[:])
+	c.session = ""
+	c.workshopToken = workshopTokenPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
+	return c
+}
+
+func TestWorkshopTokenFilePermissionsAndFlags(t *testing.T) {
+	t.Setenv("QC_MCP_ENABLED", "1")
+	c := testTokenConfig(t)
+	dir := t.TempDir()
+	policy, _ := json.Marshal(c)
+	policyPath := filepath.Join(dir, "policy.json")
+	mcpTokenPath := filepath.Join(dir, "mcp-token")
+	workshopTokenPath := filepath.Join(dir, "workshop-token")
+	sessionPath := filepath.Join(dir, "session")
+	for path, content := range map[string]string{
+		policyPath:        string(policy),
+		mcpTokenPath:      c.token,
+		workshopTokenPath: c.workshopToken + "\n",
+		sessionPath:       strings.Repeat("S", 96),
+	} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("QC_MCP_POLICY_FILE", policyPath)
+	t.Setenv("QC_MCP_TOKEN_FILE", mcpTokenPath)
+	t.Setenv("QC_MCP_SESSION_FILE", "")
+	t.Setenv("QUIZCRAFT_WORKSHOP_TOKEN_FILE", "")
+
+	// 1. --token-file with strict 0600 succeeds.
+	opts, err := parseCLIOptions([]string{"--token-file", workshopTokenPath})
+	if err != nil {
+		t.Fatalf("parseCLIOptions(--token-file) error = %v", err)
+	}
+	got, err := loadWithOptions(opts)
+	if err != nil || !got.valid() || got.workshopToken != c.workshopToken || got.session != "" {
+		t.Fatalf("valid --token-file rejected: err=%v valid=%v", err, got.valid())
+	}
+
+	// 2. QUIZCRAFT_WORKSHOP_TOKEN_FILE env var with strict 0600 succeeds.
+	t.Setenv("QUIZCRAFT_WORKSHOP_TOKEN_FILE", workshopTokenPath)
+	got, err = load()
+	if err != nil || !got.valid() || got.workshopToken != c.workshopToken {
+		t.Fatalf("valid QUIZCRAFT_WORKSHOP_TOKEN_FILE rejected: err=%v", err)
+	}
+
+	// 3. Any permission other than exact 0600 (0644, 0640, 0400, 0700) MUST be rejected.
+	for _, perm := range []os.FileMode{0644, 0640, 0660, 0400, 0700} {
+		if err := os.Chmod(workshopTokenPath, perm); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := load(); err == nil {
+			t.Fatalf("token file with mode %04o was accepted, want rejection", perm)
+		}
+		if _, err := loadWithOptions(loadOptions{tokenFile: workshopTokenPath}); err == nil {
+			t.Fatalf("--token-file with mode %04o was accepted, want rejection", perm)
+		}
+	}
+	if err := os.Chmod(workshopTokenPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Symlink to 0600 file MUST be rejected.
+	linkPath := filepath.Join(dir, "workshop-token-link")
+	if err := os.Symlink(workshopTokenPath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadWithOptions(loadOptions{tokenFile: linkPath}); err == nil {
+		t.Fatal("symlink token file accepted, want rejection")
+	}
+
+	// 5. Dual credentials (both --token-file and --session-file) MUST be rejected.
+	if _, err := loadWithOptions(loadOptions{tokenFile: workshopTokenPath, sessionFile: sessionPath}); err == nil {
+		t.Fatal("dual token-file and session-file accepted")
+	}
+
+	// 6. --session-file backward-compatible mode succeeds when token-file is unset.
+	t.Setenv("QUIZCRAFT_WORKSHOP_TOKEN_FILE", "")
+	opts, err = parseCLIOptions([]string{"--session-file", sessionPath})
+	if err != nil {
+		t.Fatalf("parseCLIOptions(--session-file) error = %v", err)
+	}
+	got, err = loadWithOptions(opts)
+	if err != nil || !got.valid() || got.session != strings.Repeat("S", 96) || got.workshopToken != "" {
+		t.Fatalf("valid --session-file rejected: err=%v", err)
+	}
+}
+
+func TestWorkshopTokenBearerForwardingAndSelfCheck(t *testing.T) {
+	c := testTokenConfig(t)
+	c.Mode = "publish"
+	const tokenID = "22222222-3333-4444-5555-666666666666"
+
+	var seenAuth, seenCookie string
+	var seenPaths []string
+	c.transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		seenAuth = r.Header.Get("Authorization")
+		seenCookie = r.Header.Get("Cookie")
+		seenPaths = append(seenPaths, r.URL.Path)
+		if r.URL.Path == workshop+"/whoami" {
+			return reply(200, object{
+				"auth_type":   "service_token",
+				"user":        object{"id": c.Operator},
+				"token":       object{"id": tokenID, "name": "owner-automation", "operator_label": "owner-automation"},
+				"permissions": []string{"quizcraft.workshop.read", "quizcraft.workshop.publish"},
+				"expires_at":  time.Now().Add(time.Hour),
+			}), nil
+		}
+		if r.URL.Path == workshop+"/catalog" {
+			return reply(200, []any{}), nil
+		}
+		return reply(404, object{"error": "unexpected"}), nil
+	})
+
+	call(t, c, "list_workshop_catalog", object{}, false)
+	if seenAuth != "Bearer "+c.workshopToken {
+		t.Fatalf("upstream Authorization = %q, want Bearer token", seenAuth)
+	}
+	if seenCookie != "" {
+		t.Fatalf("unexpected Cookie header sent in token mode: %q", seenCookie)
+	}
+	if len(seenPaths) != 2 || seenPaths[0] != workshop+"/whoami" || seenPaths[1] != workshop+"/catalog" {
+		t.Fatalf("unexpected upstream paths: %v", seenPaths)
+	}
+
+	// Missing required scope for publish mode fails self-check before calling catalog.
+	c.transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != workshop+"/whoami" {
+			t.Fatal("missing-scope token reached upstream workshop route")
+		}
+		return reply(200, object{
+			"auth_type":   "service_token",
+			"user":        object{"id": c.Operator},
+			"token":       object{"id": tokenID, "name": "owner-automation", "operator_label": "owner-automation"},
+			"permissions": []string{"quizcraft.workshop.read"},
+			"expires_at":  time.Now().Add(time.Hour),
+		}), nil
+	})
+	call(t, c, "list_workshop_catalog", object{}, true)
+
+	// Upstream echoing the workshop token MUST be blocked from returning to MCP client.
+	c.Mode = "read"
+	c.transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == workshop+"/whoami" {
+			return reply(200, object{
+				"auth_type":   "service_token",
+				"user":        object{"id": c.Operator},
+				"token":       object{"id": tokenID, "name": "owner-automation", "operator_label": "owner-automation"},
+				"permissions": []string{"quizcraft.workshop.read"},
+				"expires_at":  time.Now().Add(time.Hour),
+			}), nil
+		}
+		return reply(200, object{"leaked": c.workshopToken}), nil
+	})
+	call(t, c, "list_workshop_catalog", object{}, true)
+
+	// Wrong prefix (including legacy hkw_) MUST be rejected.
+	badPrefix := testTokenConfig(t)
+	badPrefix.workshopToken = "hkw_" + strings.TrimPrefix(badPrefix.workshopToken, workshopTokenPrefix)
+	if badPrefix.valid() {
+		t.Fatal("non-hkst_ token prefix accepted")
+	}
+	if _, err := newHandler(badPrefix); err == nil {
+		t.Fatal("handler created with non-hkst_ prefix")
+	}
+
+	// MCP request containing the workshop token MUST be rejected with 400.
+	h, err := newHandler(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8791/mcp", strings.NewReader(`{"id":"`+c.workshopToken+`"}`))
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 400 || c.sensitive(w.Body.String()) {
+		t.Fatalf("sensitive workshop token in body status=%d", w.Code)
+	}
+}

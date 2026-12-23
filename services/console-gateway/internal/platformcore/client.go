@@ -390,6 +390,102 @@ func (c *Client) CheckQuizcraft(ctx context.Context, token, permission, bank str
 	return c.checkPermission(ctx, token, permission, scope)
 }
 
+type ServiceTokenDecision struct {
+	TokenID              string
+	TokenName            string
+	OperatorLabel        string
+	ActorUserID          string
+	Product              string
+	Scopes               []string
+	EffectivePermissions []string
+	ExpiresAt            time.Time
+	CheckedAt            time.Time
+}
+
+// VerifyServiceToken verifies a platform-wide scoped service token (hkst_...)
+// with Platform Core for one owning product and requested permission/scope.
+// An empty permission performs product-scoped whoami introspection.
+func (c *Client) VerifyServiceToken(ctx context.Context, token, product, permission string, scope map[string]string) (ServiceTokenDecision, error) {
+	if !strings.HasPrefix(token, "hkst_") || len(token) < 40 || len(token) > 128 || strings.ContainsAny(token, " \t\r\n") {
+		return ServiceTokenDecision{}, ErrUnauthorized
+	}
+	if product == "" || len(scope) == 0 {
+		return ServiceTokenDecision{}, ErrInvalid
+	}
+	payload := map[string]any{
+		"token":   token,
+		"product": product,
+		"scope":   scope,
+	}
+	if permission != "" {
+		payload["permission_code"] = permission
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return ServiceTokenDecision{}, err
+	}
+	request, err := c.signedRequest(ctx, http.MethodPost, "/api/v1/service-tokens/verify", body)
+	if err != nil {
+		return ServiceTokenDecision{}, err
+	}
+	response, err := c.httpClient.Do(request)
+	if err != nil {
+		return ServiceTokenDecision{}, err
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		_ = response.Body.Close()
+	}()
+	if response.StatusCode == http.StatusUnauthorized {
+		var envelope struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if decodeErr := json.NewDecoder(io.LimitReader(response.Body, 16<<10)).Decode(&envelope); decodeErr == nil && envelope.Error.Code == "SERVICE_TOKEN_INVALID" {
+			return ServiceTokenDecision{}, ErrUnauthorized
+		}
+		return ServiceTokenDecision{}, ErrAuthorizationUnknown
+	}
+	if err := responseError(response); err != nil {
+		return ServiceTokenDecision{}, err
+	}
+	var envelope struct {
+		Data struct {
+			Allowed              bool      `json:"allowed"`
+			TokenID              string    `json:"token_id"`
+			TokenName            string    `json:"token_name"`
+			OperatorLabel        string    `json:"operator_label"`
+			ActorUserID          string    `json:"actor_user_id"`
+			Product              string    `json:"product"`
+			Scopes               []string  `json:"scopes"`
+			EffectivePermissions []string  `json:"effective_permissions"`
+			ExpiresAt            time.Time `json:"expires_at"`
+			CheckedAt            time.Time `json:"checked_at"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&envelope); err != nil || !envelope.Data.Allowed {
+		return ServiceTokenDecision{}, errors.New("invalid platform core service token verification response")
+	}
+	if _, err := uuid.Parse(envelope.Data.ActorUserID); err != nil {
+		return ServiceTokenDecision{}, errors.New("invalid platform core service token actor")
+	}
+	if _, err := uuid.Parse(envelope.Data.TokenID); err != nil || envelope.Data.TokenName == "" || envelope.Data.OperatorLabel == "" || envelope.Data.Product != product || envelope.Data.ExpiresAt.IsZero() {
+		return ServiceTokenDecision{}, errors.New("invalid platform core service token metadata")
+	}
+	return ServiceTokenDecision{
+		TokenID:              envelope.Data.TokenID,
+		TokenName:            envelope.Data.TokenName,
+		OperatorLabel:        envelope.Data.OperatorLabel,
+		ActorUserID:          envelope.Data.ActorUserID,
+		Product:              envelope.Data.Product,
+		Scopes:               envelope.Data.Scopes,
+		EffectivePermissions: envelope.Data.EffectivePermissions,
+		ExpiresAt:            envelope.Data.ExpiresAt,
+		CheckedAt:            envelope.Data.CheckedAt,
+	}, nil
+}
+
 func (c *Client) CheckCareer(ctx context.Context, exchangeToken, permissionCode string) error {
 	switch permissionCode {
 	case "career.read", "career.manage":
