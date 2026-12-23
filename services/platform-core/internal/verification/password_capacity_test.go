@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"henukit.dev/platform-core/internal/coordination"
 	"henukit.dev/platform-core/internal/password"
 )
 
@@ -13,6 +14,10 @@ type capacityTestCoordinator struct{}
 
 func (capacityTestCoordinator) Allow(context.Context, string, int64, time.Duration) (bool, error) {
 	return true, nil
+}
+
+func (capacityTestCoordinator) AllowAll(context.Context, []coordination.RateLimit) (bool, time.Duration, error) {
+	return true, 0, nil
 }
 
 func (capacityTestCoordinator) FailureCount(context.Context, string) (int64, error) {

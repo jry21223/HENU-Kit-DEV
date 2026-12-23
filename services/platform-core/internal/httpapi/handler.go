@@ -1214,12 +1214,12 @@ func (h *Handler) registerRequestCode(writer http.ResponseWriter, request *http.
 		ClientIP: h.clientIP(request), IdempotencyKey: "register_request_" + idempotencyToken,
 		RequestID: requestIDFrom(request.Context()),
 	})
+	if err != nil {
+		h.writeVerificationCodeRequestError(writer, request, "register_verification_request", deviceCookie, err)
+		return
+	}
 	if deviceCookie != nil {
 		http.SetCookie(writer, deviceCookie)
-	}
-	if err != nil {
-		writeError(writer, request, http.StatusServiceUnavailable, "VERIFICATION_UNAVAILABLE", "verification code delivery is unavailable")
-		return
 	}
 	writer.WriteHeader(http.StatusNoContent)
 }
@@ -1298,12 +1298,12 @@ func (h *Handler) recoverRequestCode(writer http.ResponseWriter, request *http.R
 		ClientIP: h.clientIP(request), IdempotencyKey: "recover_request_" + idempotencyToken,
 		RequestID: requestIDFrom(request.Context()),
 	})
+	if err != nil {
+		h.writeVerificationCodeRequestError(writer, request, "recover_verification_request", deviceCookie, err)
+		return
+	}
 	if deviceCookie != nil {
 		http.SetCookie(writer, deviceCookie)
-	}
-	if err != nil {
-		writeError(writer, request, http.StatusServiceUnavailable, "VERIFICATION_UNAVAILABLE", "verification code delivery is unavailable")
-		return
 	}
 	writer.WriteHeader(http.StatusNoContent)
 }
@@ -1389,13 +1389,13 @@ func (h *Handler) securityRequestCode(writer http.ResponseWriter, request *http.
 		ClientIP: h.clientIP(request), IdempotencyKey: "security_request_" + idempotencyToken,
 		RequestID: requestIDFrom(request.Context()),
 	})
-	if deviceCookie != nil {
-		http.SetCookie(writer, deviceCookie)
-	}
 	auditFrom(request.Context()).subjectUserID = maskSubject(session.UserID)
 	if err != nil {
-		writeError(writer, request, http.StatusServiceUnavailable, "VERIFICATION_UNAVAILABLE", "verification code delivery is unavailable")
+		h.writeVerificationCodeRequestError(writer, request, "security_verification_request", deviceCookie, err)
 		return
+	}
+	if deviceCookie != nil {
+		http.SetCookie(writer, deviceCookie)
 	}
 	writer.WriteHeader(http.StatusNoContent)
 }
@@ -1474,14 +1474,7 @@ func (h *Handler) loginRequestCode(writer http.ResponseWriter, request *http.Req
 		IdempotencyKey: "login_request_" + idempotencyToken, RequestID: requestIDFrom(request.Context()),
 	})
 	if err != nil {
-		if errors.Is(err, verification.ErrRandomSource) {
-			h.writeRandomSourceError(writer, request, "login_verification_request")
-			return
-		}
-		if deviceCookie != nil {
-			http.SetCookie(writer, deviceCookie)
-		}
-		writeError(writer, request, http.StatusServiceUnavailable, "VERIFICATION_UNAVAILABLE", "verification code delivery is unavailable")
+		h.writeVerificationCodeRequestError(writer, request, "login_verification_request", deviceCookie, err)
 		return
 	}
 	if deviceCookie != nil {
@@ -2043,6 +2036,9 @@ func (h *Handler) writeFlowError(writer http.ResponseWriter, request *http.Reque
 	case errors.Is(err, verification.ErrDependency):
 		writeError(writer, request, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "service dependency is unavailable")
 	case errors.Is(err, verification.ErrRateLimited):
+		if seconds := retryAfterSeconds(err); seconds > 0 {
+			writer.Header().Set("Retry-After", strconv.Itoa(seconds))
+		}
 		writeError(writer, request, http.StatusTooManyRequests, "RATE_LIMITED", "操作太频繁，请稍后再试")
 	case errors.Is(err, verification.ErrInvalid):
 		writeError(writer, request, http.StatusBadRequest, "INVALID_REQUEST", "verification request is invalid")
@@ -2080,6 +2076,36 @@ func (h *Handler) writeFlowError(writer http.ResponseWriter, request *http.Reque
 		h.logger.Error("internal_error", "request_id", requestIDFrom(request.Context()), "error", err)
 		writeError(writer, request, http.StatusInternalServerError, "INTERNAL_ERROR", "服务暂时不可用，请稍后再来")
 	}
+}
+
+func retryAfterSeconds(err error) int {
+	var rateLimitErr *verification.RateLimitError
+	if !errors.As(err, &rateLimitErr) || rateLimitErr.RetryAfter <= 0 {
+		return 0
+	}
+	seconds := int((rateLimitErr.RetryAfter + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		return 1
+	}
+	return seconds
+}
+
+func (h *Handler) writeVerificationCodeRequestError(writer http.ResponseWriter, request *http.Request, action string, deviceCookie *http.Cookie, err error) {
+	if errors.Is(err, verification.ErrRandomSource) {
+		h.writeRandomSourceError(writer, request, action)
+		return
+	}
+	if deviceCookie != nil {
+		http.SetCookie(writer, deviceCookie)
+	}
+	if errors.Is(err, verification.ErrRateLimited) {
+		if seconds := retryAfterSeconds(err); seconds > 0 {
+			writer.Header().Set("Retry-After", strconv.Itoa(seconds))
+		}
+		writeError(writer, request, http.StatusTooManyRequests, "VERIFICATION_RATE_LIMITED", "verification code requests are rate limited")
+		return
+	}
+	writeError(writer, request, http.StatusServiceUnavailable, "VERIFICATION_UNAVAILABLE", "verification code delivery is unavailable")
 }
 
 func (h *Handler) writeRandomSourceError(writer http.ResponseWriter, request *http.Request, operation string) {

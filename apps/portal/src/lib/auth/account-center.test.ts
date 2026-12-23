@@ -592,4 +592,156 @@ describe("Account Center form status contract", () => {
       message: "登录表单已过期，请刷新页面",
     });
   });
+
+  it.each([
+    [
+      "registration",
+      () =>
+        requestRegistrationCode({
+          csrfToken: "csrf-token-with-at-least-thirty-two-characters",
+          email: "student@henu.edu.cn",
+          returnTo: "/api/v1/auth/login",
+        }),
+    ],
+    [
+      "login",
+      () =>
+        requestLoginCode({
+          csrfToken: "csrf-token-with-at-least-thirty-two-characters",
+          email: "student@henu.edu.cn",
+          returnTo: "/api/v1/auth/login",
+        }),
+    ],
+    [
+      "recovery",
+      () =>
+        requestRecoveryCode({
+          csrfToken: "csrf-token-with-at-least-thirty-two-characters",
+          email: "student@henu.edu.cn",
+        }),
+    ],
+    [
+      "security",
+      () =>
+        requestSecurityCode({
+          csrfToken: "csrf-token-with-at-least-thirty-two-characters",
+          email: "student@henu.edu.cn",
+        }),
+    ],
+  ] as const)(
+    "surfaces clear Chinese cooldown guidance on 429 with short Retry-After for %s code requests",
+    async (_flow, send) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "VERIFICATION_RATE_LIMITED",
+                message: "verification code requests are rate limited",
+              },
+              request_id: "req_code_rate_limited",
+            }),
+            {
+              status: 429,
+              headers: {
+                "Content-Type": "application/json",
+                "Retry-After": "45",
+              },
+            }
+          )
+        )
+      );
+
+      await expect(send()).rejects.toMatchObject({
+        code: "RATE_LIMITED",
+        retryAfterSeconds: 45,
+        message: "验证码已发送，请 45 秒后再试",
+      });
+    }
+  );
+
+  it("guides users to check inbox and spam when 429 has a long window or omits Retry-After", async () => {
+    const responses = [
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "VERIFICATION_RATE_LIMITED",
+            message: "verification code requests are rate limited",
+          },
+          request_id: "req_code_hourly_limited",
+        }),
+        {
+          status: 429,
+          headers: {
+            "Content-Type": "application/json",
+            "Retry-After": "1800",
+          },
+        }
+      ),
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "VERIFICATION_RATE_LIMITED",
+            message: "verification code requests are rate limited",
+          },
+          request_id: "req_code_no_retry_after",
+        }),
+        {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        }
+      ),
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => Promise.resolve(responses.shift()))
+    );
+
+    const common = {
+      csrfToken: "csrf-token-with-at-least-thirty-two-characters",
+      email: "student@henu.edu.cn",
+      returnTo: "/api/v1/auth/login",
+    };
+
+    await expect(requestRegistrationCode(common)).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      retryAfterSeconds: 1800,
+      message: "操作过于频繁，请稍后再试或先检查邮箱收件箱与垃圾邮件",
+    });
+    await expect(requestLoginCode(common)).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      retryAfterSeconds: undefined,
+      message: "操作过于频繁，请稍后再试或先检查邮箱收件箱与垃圾邮件",
+    });
+  });
+
+  it("keeps service-unavailable guidance for 503 VERIFICATION_UNAVAILABLE across code flows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          {
+            error: {
+              code: "VERIFICATION_UNAVAILABLE",
+              message: "verification code delivery is unavailable",
+            },
+            request_id: "req_code_unavailable",
+          },
+          503
+        )
+      )
+    );
+
+    await expect(
+      requestRegistrationCode({
+        csrfToken: "csrf-token-with-at-least-thirty-two-characters",
+        email: "student@henu.edu.cn",
+        returnTo: "/api/v1/auth/login",
+      })
+    ).rejects.toMatchObject({
+      code: "SEND_FAILED",
+      message: "验证码暂时发不出去，请稍后再试",
+    });
+  });
 });

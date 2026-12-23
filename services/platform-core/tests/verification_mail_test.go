@@ -944,6 +944,9 @@ func TestVerificationRateLimitAndRedisLossDoNotLoseOutbox(t *testing.T) {
 	if limited.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("rate-limited request = %d, want 429", limited.StatusCode)
 	}
+	if retryAfter, err := strconv.Atoi(limited.Header.Get("Retry-After")); err != nil || retryAfter < 1 || retryAfter > 60 {
+		t.Fatalf("rate-limited Retry-After = %q, want integer in [1, 60]", limited.Header.Get("Retry-After"))
+	}
 	var codes, jobs int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM verification_codes), (SELECT count(*) FROM mail_outbox)`).Scan(&codes, &jobs); err != nil || codes != 1 || jobs != 1 {
 		t.Fatalf("rate limit durable rows = codes:%d jobs:%d err=%v, want 1/1", codes, jobs, err)
@@ -1065,6 +1068,121 @@ func TestVerificationAppliesIPAndDeviceTimeBuckets(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM verification_codes`).Scan(&rows); err != nil || rows != 10 {
 		t.Fatalf("device hourly bucket rows = %d err=%v, want 10", rows, err)
+	}
+}
+
+func TestAccountCenterVerificationCodeRateLimitReturns429WithoutConsumingHourlyQuota(t *testing.T) {
+	ctx := context.Background()
+	pool, redisClient := openDependencies(t, ctx)
+	resetIdentityTables(t, ctx, pool, redisClient)
+	server := newVerificationServer(t, pool, redisClient)
+	client := clientForDevice(server, "account-center-rate-limit-device")
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+
+	loginCSRF := accountBootstrapCSRF(t, client, server.URL, "login")
+	first := postExplicitCredentialForm(t, client, server.URL+"/login/code", url.Values{
+		"csrf_token": {loginCSRF}, "email": {testStudentEmail}, "return_to": {"/"},
+	})
+	first.Body.Close()
+	if first.StatusCode != http.StatusNoContent {
+		t.Fatalf("first /login/code = %d, want 204", first.StatusCode)
+	}
+
+	// Ten rapid retries inside the 60s resend cooldown must return 429 + Retry-After
+	// and must never consume email-hour, ip-hour, or device-hour quotas.
+	for attempt := 1; attempt <= 10; attempt++ {
+		retry := postExplicitCredentialForm(t, client, server.URL+"/login/code", url.Values{
+			"csrf_token": {loginCSRF}, "email": {testStudentEmail}, "return_to": {"/"},
+		})
+		body, _ := io.ReadAll(retry.Body)
+		retry.Body.Close()
+		if retry.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("retry %d /login/code = %d body=%s, want 429", attempt, retry.StatusCode, body)
+		}
+		if !bytes.Contains(body, []byte(`"code":"VERIFICATION_RATE_LIMITED"`)) {
+			t.Fatalf("retry %d body = %s, want VERIFICATION_RATE_LIMITED", attempt, body)
+		}
+		if seconds, err := strconv.Atoi(retry.Header.Get("Retry-After")); err != nil || seconds < 1 || seconds > 60 {
+			t.Fatalf("retry %d Retry-After = %q, want integer in [1, 60]", attempt, retry.Header.Get("Retry-After"))
+		}
+	}
+
+	for _, pattern := range []string{
+		"platform-core:verification:email-hour:*",
+		"platform-core:verification:email-day:*",
+		"platform-core:verification:ip-hour:*",
+		"platform-core:verification:ip-day:*",
+		"platform-core:verification:device-hour:*",
+		"platform-core:verification:device-day:*",
+	} {
+		keys, err := redisClient.Keys(ctx, pattern).Result()
+		if err != nil || len(keys) != 1 {
+			t.Fatalf("keys for %s = %v err=%v, want 1 key", pattern, keys, err)
+		}
+		count, err := redisClient.Get(ctx, keys[0]).Int64()
+		if err != nil || count != 1 {
+			t.Fatalf("counter %s = %d err=%v after 10 cooldown retries, want 1", keys[0], count, err)
+		}
+	}
+
+	// Switching to /register/code succeeds immediately (different purpose resend key,
+	// and hourly/device quotas were NOT burned by the 10 cooldown retries), while an
+	// immediate second /register/code returns 429 + VERIFICATION_RATE_LIMITED + Retry-After.
+	registerCSRF := accountBootstrapCSRF(t, client, server.URL, "register")
+	regFirst := postExplicitCredentialForm(t, client, server.URL+"/register/code", url.Values{
+		"csrf_token": {registerCSRF}, "email": {testStudentEmail}, "return_to": {"/"},
+	})
+	regFirst.Body.Close()
+	if regFirst.StatusCode != http.StatusNoContent {
+		t.Fatalf("first /register/code after login cooldown retries = %d, want 204", regFirst.StatusCode)
+	}
+	regLimited := postExplicitCredentialForm(t, client, server.URL+"/register/code", url.Values{
+		"csrf_token": {registerCSRF}, "email": {testStudentEmail}, "return_to": {"/"},
+	})
+	regBody, _ := io.ReadAll(regLimited.Body)
+	regLimited.Body.Close()
+	if regLimited.StatusCode != http.StatusTooManyRequests || !bytes.Contains(regBody, []byte(`"code":"VERIFICATION_RATE_LIMITED"`)) {
+		t.Fatalf("second /register/code = %d body=%s, want 429 VERIFICATION_RATE_LIMITED", regLimited.StatusCode, regBody)
+	}
+	if seconds, err := strconv.Atoi(regLimited.Header.Get("Retry-After")); err != nil || seconds < 1 || seconds > 60 {
+		t.Fatalf("/register/code Retry-After = %q, want integer in [1, 60]", regLimited.Header.Get("Retry-After"))
+	}
+
+	// /recover/code also maps ErrRateLimited to 429 + VERIFICATION_RATE_LIMITED + Retry-After.
+	recoverCSRF := accountBootstrapCSRF(t, client, server.URL, "recover")
+	recFirst := postExplicitCredentialForm(t, client, server.URL+"/recover/code", url.Values{
+		"csrf_token": {recoverCSRF}, "email": {testStudentEmail},
+	})
+	recFirst.Body.Close()
+	if recFirst.StatusCode != http.StatusNoContent {
+		t.Fatalf("first /recover/code = %d, want 204", recFirst.StatusCode)
+	}
+	recLimited := postExplicitCredentialForm(t, client, server.URL+"/recover/code", url.Values{
+		"csrf_token": {recoverCSRF}, "email": {testStudentEmail},
+	})
+	recBody, _ := io.ReadAll(recLimited.Body)
+	recLimited.Body.Close()
+	if recLimited.StatusCode != http.StatusTooManyRequests || !bytes.Contains(recBody, []byte(`"code":"VERIFICATION_RATE_LIMITED"`)) {
+		t.Fatalf("second /recover/code = %d body=%s, want 429 VERIFICATION_RATE_LIMITED", recLimited.StatusCode, recBody)
+	}
+	if seconds, err := strconv.Atoi(recLimited.Header.Get("Retry-After")); err != nil || seconds < 1 || seconds > 60 {
+		t.Fatalf("/recover/code Retry-After = %q, want integer in [1, 60]", recLimited.Header.Get("Retry-After"))
+	}
+
+	// Simulate resend cooldown expiry for login and confirm another send is allowed.
+	resendKeys, err := redisClient.Keys(ctx, "platform-core:verification:email-resend:*:login").Result()
+	if err != nil || len(resendKeys) != 1 {
+		t.Fatalf("login resend keys = %v err=%v, want 1", resendKeys, err)
+	}
+	if err := redisClient.Del(ctx, resendKeys...).Err(); err != nil {
+		t.Fatalf("expire login resend key: %v", err)
+	}
+	afterCooldown := postExplicitCredentialForm(t, client, server.URL+"/login/code", url.Values{
+		"csrf_token": {loginCSRF}, "email": {testStudentEmail}, "return_to": {"/"},
+	})
+	afterCooldown.Body.Close()
+	if afterCooldown.StatusCode != http.StatusNoContent {
+		t.Fatalf("post-cooldown /login/code = %d, want 204", afterCooldown.StatusCode)
 	}
 }
 
