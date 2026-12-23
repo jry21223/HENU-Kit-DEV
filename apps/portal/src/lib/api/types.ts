@@ -529,6 +529,9 @@ export interface PortalPracticeAnswerInput {
 
 export type PracticeFeedbackCategory =
   | "wrong_answer"
+  | "explanation_issue"
+  | "question_issue"
+  | "media_or_formula"
   | "ambiguous"
   | "typo"
   | "outdated"

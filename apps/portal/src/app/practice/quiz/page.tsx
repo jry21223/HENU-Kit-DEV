@@ -43,6 +43,12 @@ import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel
 import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
 import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
+import {
+  DEFAULT_FEEDBACK_CATEGORY,
+  quickAnswerChoicesForQuestion,
+  resolveFeedbackSubmission,
+  toggleSuggestedAnswer,
+} from "@/lib/practice/feedback-presets";
 
 // The pager owns its swipe track CSS; catalog prefetch and setup do not need it.
 const QuestionPager = dynamic(() => import("@/components/practice/question-pager"), {
@@ -214,7 +220,8 @@ export default function QuizPage() {
   const [elapsed, setElapsed] = useState(0);
   // Correction feedback (signed-in only; Gateway returns 401 for guests).
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [feedbackCategory, setFeedbackCategory] = useState<PracticeFeedbackCategory>("other");
+  const [feedbackCategory, setFeedbackCategory] = useState<PracticeFeedbackCategory>(DEFAULT_FEEDBACK_CATEGORY);
+  const [feedbackSuggestedAnswers, setFeedbackSuggestedAnswers] = useState<string[]>([]);
   const [feedbackDetail, setFeedbackDetail] = useState("");
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState("");
@@ -335,7 +342,8 @@ export default function QuizPage() {
   const resetFeedback = useCallback(() => {
     feedbackRevision.current += 1;
     setFeedbackOpen(false);
-    setFeedbackCategory("other");
+    setFeedbackCategory(DEFAULT_FEEDBACK_CATEGORY);
+    setFeedbackSuggestedAnswers([]);
     setFeedbackDetail("");
     setFeedbackSubmitting(false);
     setFeedbackMessage("");
@@ -446,18 +454,47 @@ export default function QuizPage() {
     }
   };
 
+  const handleFeedbackCategoryChange = (next: PracticeFeedbackCategory) => {
+    setFeedbackCategory(next);
+    setFeedbackError("");
+    if (next !== "wrong_answer") {
+      setFeedbackSuggestedAnswers([]);
+    }
+  };
+
+  const handleToggleSuggestedAnswer = (key: string) => {
+    const choices = quickAnswerChoicesForQuestion(question);
+    if (!choices) return;
+    setFeedbackError("");
+    setFeedbackSuggestedAnswers((current) =>
+      toggleSuggestedAnswer(
+        current,
+        key,
+        choices.mode,
+        choices.choices.map((item) => item.key)
+      )
+    );
+  };
+
   const submitFeedback = async () => {
     if (feedbackSubmitting) return;
-    const detail = feedbackDetail.trim();
-    if (!detail) {
-      setFeedbackError("请简单描述问题，方便题库维护者定位。");
+    if (!question || !session) return;
+    const quickChoices = quickAnswerChoicesForQuestion(question);
+    const resolved = resolveFeedbackSubmission({
+      category: feedbackCategory,
+      detail: feedbackDetail,
+      suggestedAnswers: feedbackSuggestedAnswers,
+      hasQuickChoices: quickChoices !== null,
+    });
+    if (!resolved.ok) {
+      setFeedbackError(resolved.error);
       return;
     }
-    if (!question || !session) return;
     const revision = feedbackRevision.current;
     const currentKeyValue = questionKey(question);
+    const scope = `feedback:${currentKeyValue}:${feedbackCategory}:${resolved.detail}`;
     const idempotencyKey = idempotencyKeyFor(
-      `feedback:${currentKeyValue}`,
+      scope,
       "practice-feedback",
       idempotencyKeys
     );
@@ -470,11 +507,13 @@ export default function QuizPage() {
         question_id: question.question_id,
         question_version_id: question.question_version_id,
         category: feedbackCategory,
-        detail,
+        detail: resolved.detail,
       };
       const response = await createPracticeFeedback(input, idempotencyKey);
       if (revision !== feedbackRevision.current) return;
+      clearIdempotencyKey(scope, idempotencyKeys);
       setFeedbackID(response.data.resource_id);
+      setFeedbackSuggestedAnswers([]);
       setFeedbackDetail("");
       setFeedbackMessage("反馈已提交，感谢你的建议！");
       void refreshFeedbackStatus(response.data.resource_id);
@@ -941,9 +980,15 @@ export default function QuizPage() {
               open={feedbackOpen}
               onToggle={() => setFeedbackOpen((open) => !open)}
               category={feedbackCategory}
-              onCategoryChange={setFeedbackCategory}
+              onCategoryChange={handleFeedbackCategoryChange}
+              quickAnswerChoices={quickAnswerChoicesForQuestion(question)}
+              suggestedAnswers={feedbackSuggestedAnswers}
+              onToggleSuggestedAnswer={handleToggleSuggestedAnswer}
               detail={feedbackDetail}
-              onDetailChange={setFeedbackDetail}
+              onDetailChange={(value) => {
+                setFeedbackDetail(value);
+                if (feedbackError) setFeedbackError("");
+              }}
               submitting={feedbackSubmitting}
               message={feedbackMessage}
               status={feedbackStatus}

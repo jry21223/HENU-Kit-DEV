@@ -20,8 +20,6 @@ export const GATEWAY_USER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   "SUBMISSION_CONFLICT",
   "SUBMISSION_RATE_LIMITED",
   // 刷题
-  "practice access denied",
-  "practice authorization is temporarily unavailable",
   "practice favorites are not enabled",
   "practice favorites are temporarily unavailable",
   "practice review questions are not enabled",

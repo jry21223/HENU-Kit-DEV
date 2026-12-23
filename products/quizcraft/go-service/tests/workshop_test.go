@@ -202,6 +202,90 @@ func TestFeedbackPersistsStableReferenceAndMetadataOnlyInboxFact(t *testing.T) {
 	}
 }
 
+func TestFeedbackAcceptsNewPresetsAndLegacyCategoriesAndRejectsInvalid(t *testing.T) {
+	pool := practicePool(t)
+	report := importPracticeBank(t, pool, "feedback-categories-"+uuid.NewString())
+	handler, _ := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{Database: pool, AuthHMACSecret: []byte(practiceAuthSecret), AllowTestWorkshopClaims: true})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	userID := uuid.NewString()
+	auth := "quizcraft_session=" + practiceToken(t, userID)
+
+	validCases := []struct {
+		category string
+		detail   string
+		priority string
+	}{
+		{category: "wrong_answer", detail: "建议答案：B", priority: "high"},
+		{category: "explanation_issue", detail: "第二步推导符号写反，应为负号", priority: "normal"},
+		{category: "question_issue", detail: "选项 C 有错别字", priority: "normal"},
+		{category: "media_or_formula", detail: "题目缺图或公式显示异常", priority: "normal"},
+		{category: "other", detail: "安卓端兼容类别测试", priority: "normal"},
+		{category: "ambiguous", detail: "旧枚举兼容：表述歧义", priority: "normal"},
+		{category: "typo", detail: "旧枚举兼容：错别字", priority: "normal"},
+		{category: "outdated", detail: "旧枚举兼容：内容过时", priority: "normal"},
+	}
+
+	for index, tc := range validCases {
+		payload := map[string]any{
+			"bank_id":             report.BankID,
+			"question_id":         report.Questions[0].QuestionID,
+			"question_version_id": report.Questions[0].QuestionVersionID,
+			"category":            tc.category,
+			"detail":              tc.detail,
+		}
+		idem := fmt.Sprintf("feedback-cat-%d-%s", index, tc.category)
+		status, body := requestJSON(t, http.MethodPost, server.URL+"/api/v1/feedback", map[string]string{"Cookie": auth, "Idempotency-Key": idem}, payload)
+		if status != http.StatusAccepted {
+			t.Fatalf("category %q: status = %d %s", tc.category, status, body)
+		}
+		feedbackID := operationResourceID(t, body)
+		statusRead, statusBody := requestJSON(t, http.MethodGet, server.URL+"/api/v1/feedback/"+feedbackID+"/status", map[string]string{"Cookie": auth}, nil)
+		if statusRead != http.StatusOK || !bytes.Contains(statusBody, []byte(`"category":"`+tc.category+`"`)) {
+			t.Fatalf("category %q status read = %d %s", tc.category, statusRead, statusBody)
+		}
+		var storedCategory, storedPriority string
+		if err := pool.QueryRow(context.Background(), `SELECT category, priority FROM quizcraft_feedback_inbox_outbox WHERE feedback_id=$1`, feedbackID).Scan(&storedCategory, &storedPriority); err != nil {
+			t.Fatalf("query outbox for %q: %v", tc.category, err)
+		}
+		if storedCategory != tc.category || storedPriority != tc.priority {
+			t.Fatalf("category %q outbox = (%q, %q), want (%q, %q)", tc.category, storedCategory, storedPriority, tc.category, tc.priority)
+		}
+	}
+
+	invalidPayloads := []struct {
+		name    string
+		payload map[string]any
+	}{
+		{
+			name: "unknown category",
+			payload: map[string]any{
+				"bank_id":             report.BankID,
+				"question_id":         report.Questions[0].QuestionID,
+				"question_version_id": report.Questions[0].QuestionVersionID,
+				"category":            "not_a_real_category",
+				"detail":              "非法枚举测试",
+			},
+		},
+		{
+			name: "empty detail",
+			payload: map[string]any{
+				"bank_id":             report.BankID,
+				"question_id":         report.Questions[0].QuestionID,
+				"question_version_id": report.Questions[0].QuestionVersionID,
+				"category":            "media_or_formula",
+				"detail":              "   ",
+			},
+		},
+	}
+	for index, tc := range invalidPayloads {
+		status, body := requestJSON(t, http.MethodPost, server.URL+"/api/v1/feedback", map[string]string{"Cookie": auth, "Idempotency-Key": fmt.Sprintf("feedback-invalid-%d", index)}, tc.payload)
+		if status != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d %s, want 400", tc.name, status, body)
+		}
+	}
+}
+
 func TestQuizCraftConsoleSummaryIsSignedAndBounded(t *testing.T) {
 	pool := practicePool(t)
 	const clientID = "console-gateway-quizcraft"

@@ -136,11 +136,14 @@ func (e DifficultyLevel) Valid() bool {
 
 // Defines values for FeedbackStatusCategory.
 const (
-	FeedbackStatusCategoryAmbiguous   FeedbackStatusCategory = "ambiguous"
-	FeedbackStatusCategoryOther       FeedbackStatusCategory = "other"
-	FeedbackStatusCategoryOutdated    FeedbackStatusCategory = "outdated"
-	FeedbackStatusCategoryTypo        FeedbackStatusCategory = "typo"
-	FeedbackStatusCategoryWrongAnswer FeedbackStatusCategory = "wrong_answer"
+	FeedbackStatusCategoryAmbiguous        FeedbackStatusCategory = "ambiguous"
+	FeedbackStatusCategoryExplanationIssue FeedbackStatusCategory = "explanation_issue"
+	FeedbackStatusCategoryMediaOrFormula   FeedbackStatusCategory = "media_or_formula"
+	FeedbackStatusCategoryOther            FeedbackStatusCategory = "other"
+	FeedbackStatusCategoryOutdated         FeedbackStatusCategory = "outdated"
+	FeedbackStatusCategoryQuestionIssue    FeedbackStatusCategory = "question_issue"
+	FeedbackStatusCategoryTypo             FeedbackStatusCategory = "typo"
+	FeedbackStatusCategoryWrongAnswer      FeedbackStatusCategory = "wrong_answer"
 )
 
 // Valid indicates whether the value is a known member of the FeedbackStatusCategory enum.
@@ -148,9 +151,15 @@ func (e FeedbackStatusCategory) Valid() bool {
 	switch e {
 	case FeedbackStatusCategoryAmbiguous:
 		return true
+	case FeedbackStatusCategoryExplanationIssue:
+		return true
+	case FeedbackStatusCategoryMediaOrFormula:
+		return true
 	case FeedbackStatusCategoryOther:
 		return true
 	case FeedbackStatusCategoryOutdated:
+		return true
+	case FeedbackStatusCategoryQuestionIssue:
 		return true
 	case FeedbackStatusCategoryTypo:
 		return true
@@ -325,11 +334,14 @@ func (e PracticeSessionMode) Valid() bool {
 
 // Defines values for QuestionFeedbackCategory.
 const (
-	QuestionFeedbackCategoryAmbiguous   QuestionFeedbackCategory = "ambiguous"
-	QuestionFeedbackCategoryOther       QuestionFeedbackCategory = "other"
-	QuestionFeedbackCategoryOutdated    QuestionFeedbackCategory = "outdated"
-	QuestionFeedbackCategoryTypo        QuestionFeedbackCategory = "typo"
-	QuestionFeedbackCategoryWrongAnswer QuestionFeedbackCategory = "wrong_answer"
+	QuestionFeedbackCategoryAmbiguous        QuestionFeedbackCategory = "ambiguous"
+	QuestionFeedbackCategoryExplanationIssue QuestionFeedbackCategory = "explanation_issue"
+	QuestionFeedbackCategoryMediaOrFormula   QuestionFeedbackCategory = "media_or_formula"
+	QuestionFeedbackCategoryOther            QuestionFeedbackCategory = "other"
+	QuestionFeedbackCategoryOutdated         QuestionFeedbackCategory = "outdated"
+	QuestionFeedbackCategoryQuestionIssue    QuestionFeedbackCategory = "question_issue"
+	QuestionFeedbackCategoryTypo             QuestionFeedbackCategory = "typo"
+	QuestionFeedbackCategoryWrongAnswer      QuestionFeedbackCategory = "wrong_answer"
 )
 
 // Valid indicates whether the value is a known member of the QuestionFeedbackCategory enum.
@@ -337,9 +349,15 @@ func (e QuestionFeedbackCategory) Valid() bool {
 	switch e {
 	case QuestionFeedbackCategoryAmbiguous:
 		return true
+	case QuestionFeedbackCategoryExplanationIssue:
+		return true
+	case QuestionFeedbackCategoryMediaOrFormula:
+		return true
 	case QuestionFeedbackCategoryOther:
 		return true
 	case QuestionFeedbackCategoryOutdated:
+		return true
+	case QuestionFeedbackCategoryQuestionIssue:
 		return true
 	case QuestionFeedbackCategoryTypo:
 		return true
@@ -478,11 +496,14 @@ func (e WorkshopBankVersionState) Valid() bool {
 
 // Defines values for WorkshopFeedbackCategory.
 const (
-	WorkshopFeedbackCategoryAmbiguous   WorkshopFeedbackCategory = "ambiguous"
-	WorkshopFeedbackCategoryOther       WorkshopFeedbackCategory = "other"
-	WorkshopFeedbackCategoryOutdated    WorkshopFeedbackCategory = "outdated"
-	WorkshopFeedbackCategoryTypo        WorkshopFeedbackCategory = "typo"
-	WorkshopFeedbackCategoryWrongAnswer WorkshopFeedbackCategory = "wrong_answer"
+	WorkshopFeedbackCategoryAmbiguous        WorkshopFeedbackCategory = "ambiguous"
+	WorkshopFeedbackCategoryExplanationIssue WorkshopFeedbackCategory = "explanation_issue"
+	WorkshopFeedbackCategoryMediaOrFormula   WorkshopFeedbackCategory = "media_or_formula"
+	WorkshopFeedbackCategoryOther            WorkshopFeedbackCategory = "other"
+	WorkshopFeedbackCategoryOutdated         WorkshopFeedbackCategory = "outdated"
+	WorkshopFeedbackCategoryQuestionIssue    WorkshopFeedbackCategory = "question_issue"
+	WorkshopFeedbackCategoryTypo             WorkshopFeedbackCategory = "typo"
+	WorkshopFeedbackCategoryWrongAnswer      WorkshopFeedbackCategory = "wrong_answer"
 )
 
 // Valid indicates whether the value is a known member of the WorkshopFeedbackCategory enum.
@@ -490,9 +511,15 @@ func (e WorkshopFeedbackCategory) Valid() bool {
 	switch e {
 	case WorkshopFeedbackCategoryAmbiguous:
 		return true
+	case WorkshopFeedbackCategoryExplanationIssue:
+		return true
+	case WorkshopFeedbackCategoryMediaOrFormula:
+		return true
 	case WorkshopFeedbackCategoryOther:
 		return true
 	case WorkshopFeedbackCategoryOutdated:
+		return true
+	case WorkshopFeedbackCategoryQuestionIssue:
 		return true
 	case WorkshopFeedbackCategoryTypo:
 		return true

@@ -95,8 +95,8 @@ describe("Gateway error code allowlist", () => {
 
 describe("gatewayUserMessage", () => {
   it("shows the Gateway's own message for an allowlisted code", () => {
-    expect(gatewayUserMessage("practice access denied", " 暂无练习权限。如有疑问，请到账户中心提交工单。 ")).toBe(
-      "暂无练习权限。如有疑问，请到账户中心提交工单。"
+    expect(gatewayUserMessage("practice_session_forbidden", " 暂无练习权限，请重新发起练习。 ")).toBe(
+      "暂无练习权限，请重新发起练习。"
     );
   });
 

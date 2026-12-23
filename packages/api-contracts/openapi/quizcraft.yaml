@@ -1121,7 +1121,7 @@ components:
         bank_id: { type: string, format: uuid }
         question_id: { type: string, format: uuid }
         question_version_id: { type: string, format: uuid }
-        category: { type: string, enum: [wrong_answer, ambiguous, typo, outdated, other] }
+        category: { type: string, enum: [wrong_answer, explanation_issue, question_issue, media_or_formula, ambiguous, typo, outdated, other] }
         detail: { type: string, minLength: 1, maxLength: 4000 }
     FeedbackStatusEnvelope:
       type: object
@@ -1151,7 +1151,7 @@ components:
         bank_id: { type: string, format: uuid }
         question_id: { type: string, format: uuid }
         question_version_id: { type: string, format: uuid }
-        category: { type: string, enum: [wrong_answer, ambiguous, typo, outdated, other] }
+        category: { type: string, enum: [wrong_answer, explanation_issue, question_issue, media_or_formula, ambiguous, typo, outdated, other] }
         status: { type: string, enum: [pending, in_progress, blocked, resolved, archived] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1310,7 +1310,7 @@ components:
         bank_id: { type: string, format: uuid }
         question_id: { type: string, format: uuid }
         question_version_id: { type: string, format: uuid }
-        category: { type: string, enum: [wrong_answer, ambiguous, typo, outdated, other] }
+        category: { type: string, enum: [wrong_answer, explanation_issue, question_issue, media_or_formula, ambiguous, typo, outdated, other] }
         detail: { type: string, minLength: 1, maxLength: 4000 }
         created_at: { type: string, format: date-time }
     PracticeSessionEnvelope:

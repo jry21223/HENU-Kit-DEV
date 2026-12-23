@@ -109,7 +109,7 @@ func newReviewFixture(t *testing.T) *reviewFixture {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"request_id":"req_qc_sess","data":{"session_id":"22222222-2222-4222-8222-222222222222","bank_id":"33333333-3333-4333-8333-333333333333","bank_version_id":"44444444-4444-4444-8444-444444444444","mode":"random","excluded_unavailable_count":0,"questions":[]}}`))
 		case "/api/v1/portal/practice/feedback/77777777-7777-4777-8777-777777777777/status":
-			_, _ = w.Write([]byte(`{"request_id":"req_qc_fb","data":{"feedback_id":"77777777-7777-4777-8777-777777777777","status":"open","updated_at":"2026-12-20T00:00:00Z"}}`))
+			_, _ = w.Write([]byte(`{"request_id":"req_qc_fb","data":{"feedback_id":"77777777-7777-4777-8777-777777777777","bank_id":"33333333-3333-4333-8333-333333333333","question_id":"55555555-5555-4555-8555-555555555555","question_version_id":"66666666-6666-4666-8666-666666666666","category":"explanation_issue","status":"pending","created_at":"2026-12-20T00:00:00Z","updated_at":"2026-12-20T00:00:00Z"}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -285,15 +285,22 @@ func TestPortalGatewayIsolatesPerModuleOutagesAndRecovers(t *testing.T) {
 func TestPortalGatewayRejectsProtectedOpsWhenIdentityOrRedisDisconnectsAndPreventsCrossIdentityLeak(t *testing.T) {
 	f := newReviewFixture(t)
 
-	// 1. Platform Core disconnected -> QQ binding and permission-checked practice feedback fail closed.
+	// 1. Platform Core disconnected -> QQ binding fails closed; self-service feedback status stays available via verified Portal Session.
 	f.platformCore.down.Store(true)
 	if rec := f.do(t, reviewUserA, http.MethodPost, "/api/v1/account/qq-binding/authorize", `{"token":"bind-tok"}`); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("qq-binding when Platform Core down = %d, want 503", rec.Code)
 	}
-	if rec := f.do(t, reviewUserA, http.MethodGet, "/api/v1/practice/feedback/77777777-7777-4777-8777-777777777777/status", ""); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("feedback status when Platform Core down = %d, want 503", rec.Code)
+	if rec := f.do(t, reviewUserA, http.MethodGet, "/api/v1/practice/feedback/77777777-7777-4777-8777-777777777777/status", ""); rec.Code != http.StatusOK {
+		t.Fatalf("self-service feedback status when Platform Core down = %d, want 200", rec.Code)
 	}
 	f.platformCore.down.Store(false)
+
+	// QuizCraft disconnected -> self-service feedback status fails closed with 503.
+	f.quizcraft.down.Store(true)
+	if rec := f.do(t, reviewUserA, http.MethodGet, "/api/v1/practice/feedback/77777777-7777-4777-8777-777777777777/status", ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("feedback status when QuizCraft down = %d, want 503", rec.Code)
+	}
+	f.quizcraft.down.Store(false)
 
 	// 2. Redis disconnected -> OAuth login and callback fail closed with 503 STATE_UNAVAILABLE.
 	f.redisServer.Close()
