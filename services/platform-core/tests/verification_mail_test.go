@@ -1177,6 +1177,7 @@ func TestAccountCenterVerificationCodeRateLimitReturns429WithoutConsumingHourlyQ
 	if err := redisClient.Del(ctx, resendKeys...).Err(); err != nil {
 		t.Fatalf("expire login resend key: %v", err)
 	}
+	loginCSRF = accountBootstrapCSRF(t, client, server.URL, "login")
 	afterCooldown := postExplicitCredentialForm(t, client, server.URL+"/login/code", url.Values{
 		"csrf_token": {loginCSRF}, "email": {testStudentEmail}, "return_to": {"/"},
 	})
