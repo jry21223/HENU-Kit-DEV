@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"henukit.dev/platform-core/internal/config"
+	"henukit.dev/platform-core/internal/coordination"
 	"henukit.dev/platform-core/internal/password"
 	"henukit.dev/platform-core/internal/securebox"
 	"henukit.dev/platform-core/internal/store"
@@ -44,8 +45,21 @@ var (
 	ErrChallengeRequired    = errors.New("email-code login is required")
 )
 
+type RateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string {
+	return ErrRateLimited.Error()
+}
+
+func (e *RateLimitError) Unwrap() error {
+	return ErrRateLimited
+}
+
 type Coordinator interface {
 	Allow(context.Context, string, int64, time.Duration) (bool, error)
+	AllowAll(context.Context, []coordination.RateLimit) (bool, time.Duration, error)
 	FailureCount(context.Context, string) (int64, error)
 	RecordFailure(context.Context, string, time.Duration) (int64, error)
 	Clear(context.Context, ...string) error
@@ -173,12 +187,12 @@ func (s *Service) Request(ctx context.Context, input RequestInput) (Accepted, er
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Accepted{}, err
 	}
-	limited, err := s.rateLimited(ctx, emailHash, input.DeviceID, input.ClientIP, input.Purpose)
+	limited, retryAfter, err := s.rateLimited(ctx, emailHash, input.DeviceID, input.ClientIP, input.Purpose)
 	if err != nil {
 		return Accepted{}, err
 	}
 	if limited {
-		return Accepted{}, ErrRateLimited
+		return Accepted{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 	code, err := randomCode()
 	if err != nil {
@@ -221,29 +235,21 @@ func (s *Service) Request(ctx context.Context, input RequestInput) (Accepted, er
 	return Accepted{ExpiresAt: created.ExpiresAt.Time, ResendAfter: created.CreatedAt.Time.Add(s.resendDelay)}, nil
 }
 
-func (s *Service) rateLimited(ctx context.Context, emailHash []byte, deviceID, clientIP, purpose string) (bool, error) {
-	dimensions := []struct {
-		key    string
-		limit  int64
-		window time.Duration
-	}{
-		{key: "email-resend:" + hex.EncodeToString(emailHash) + ":" + purpose, limit: 1, window: s.resendDelay},
-		{key: "email-hour:" + hex.EncodeToString(emailHash), limit: 5, window: time.Hour},
-		{key: "email-day:" + hex.EncodeToString(emailHash), limit: 20, window: 24 * time.Hour},
-		{key: "ip-hour:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), limit: 30, window: time.Hour},
-		{key: "ip-day:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), limit: 100, window: 24 * time.Hour},
-		{key: "device-hour:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), limit: 10, window: time.Hour},
-		{key: "device-day:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), limit: 40, window: 24 * time.Hour},
+func (s *Service) rateLimited(ctx context.Context, emailHash []byte, deviceID, clientIP, purpose string) (bool, time.Duration, error) {
+	limits := []coordination.RateLimit{
+		{Key: "platform-core:verification:email-resend:" + hex.EncodeToString(emailHash) + ":" + purpose, Limit: 1, Window: s.resendDelay},
+		{Key: "platform-core:verification:email-hour:" + hex.EncodeToString(emailHash), Limit: 5, Window: time.Hour},
+		{Key: "platform-core:verification:email-day:" + hex.EncodeToString(emailHash), Limit: 20, Window: 24 * time.Hour},
+		{Key: "platform-core:verification:ip-hour:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), Limit: 30, Window: time.Hour},
+		{Key: "platform-core:verification:ip-day:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), Limit: 100, Window: 24 * time.Hour},
+		{Key: "platform-core:verification:device-hour:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), Limit: 10, Window: time.Hour},
+		{Key: "platform-core:verification:device-day:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), Limit: 40, Window: 24 * time.Hour},
 	}
-	limited := false
-	for _, dimension := range dimensions {
-		allowed, err := s.coordinator.Allow(ctx, "platform-core:verification:"+dimension.key, dimension.limit, dimension.window)
-		if err != nil {
-			return false, ErrDependency
-		}
-		limited = limited || !allowed
+	allowed, retryAfter, err := s.coordinator.AllowAll(ctx, limits)
+	if err != nil {
+		return false, 0, ErrDependency
 	}
-	return limited, nil
+	return !allowed, retryAfter, nil
 }
 
 func (s *Service) Verify(ctx context.Context, input VerifyInput) (Verified, error) {
@@ -263,12 +269,12 @@ func (s *Service) Verify(ctx context.Context, input VerifyInput) (Verified, erro
 	} else if !errors.Is(replayErr, pgx.ErrNoRows) {
 		return Verified{}, replayErr
 	}
-	limited, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
+	limited, retryAfter, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
 	if err != nil {
 		return Verified{}, err
 	}
 	if limited {
-		return Verified{}, ErrRateLimited
+		return Verified{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 	tx, err := s.database.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -377,12 +383,12 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (Verified, 
 		return Verified{}, ErrInvalid
 	}
 	emailHash := s.digest("email", []byte(email))
-	limited, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
+	limited, retryAfter, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
 	if err != nil {
 		return Verified{}, err
 	}
 	if limited {
-		return Verified{}, ErrRateLimited
+		return Verified{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 	verifier, err := s.passwords.Hash(ctx, input.Password)
 	if err != nil {
@@ -621,12 +627,12 @@ func (s *Service) RecoverPassword(ctx context.Context, input PasswordRecoveryInp
 		return Verified{}, ErrInvalid
 	}
 	emailHash := s.digest("email", []byte(email))
-	limited, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
+	limited, retryAfter, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
 	if err != nil {
 		return Verified{}, err
 	}
 	if limited {
-		return Verified{}, ErrRateLimited
+		return Verified{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 	verifier, err := s.passwords.Hash(ctx, input.Password)
 	if err != nil {
@@ -726,12 +732,12 @@ func (s *Service) ChangePassword(ctx context.Context, input PasswordChangeInput)
 	if challenged {
 		return Verified{}, ErrChallengeRequired
 	}
-	limited, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
+	limited, retryAfter, err := s.verifyRateLimited(ctx, emailHash, input.DeviceID, input.ClientIP)
 	if err != nil {
 		return Verified{}, err
 	}
 	if limited {
-		return Verified{}, ErrRateLimited
+		return Verified{}, &RateLimitError{RetryAfter: retryAfter}
 	}
 	newVerifier, err := s.passwords.Hash(ctx, input.NewPassword)
 	if err != nil {
@@ -962,28 +968,20 @@ func verifiedReplay(purpose string, replay store.GetConsumedVerificationReplayRo
 	return result, nil
 }
 
-func (s *Service) verifyRateLimited(ctx context.Context, emailHash []byte, deviceID, clientIP string) (bool, error) {
-	dimensions := []struct {
-		key    string
-		limit  int64
-		window time.Duration
-	}{
-		{"email-verify-hour:" + hex.EncodeToString(emailHash), 50, time.Hour},
-		{"email-verify-day:" + hex.EncodeToString(emailHash), 200, 24 * time.Hour},
-		{"ip-verify-hour:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), 60, time.Hour},
-		{"ip-verify-day:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), 500, 24 * time.Hour},
-		{"device-verify-hour:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), 30, time.Hour},
-		{"device-verify-day:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), 200, 24 * time.Hour},
+func (s *Service) verifyRateLimited(ctx context.Context, emailHash []byte, deviceID, clientIP string) (bool, time.Duration, error) {
+	limits := []coordination.RateLimit{
+		{Key: "platform-core:verification:email-verify-hour:" + hex.EncodeToString(emailHash), Limit: 50, Window: time.Hour},
+		{Key: "platform-core:verification:email-verify-day:" + hex.EncodeToString(emailHash), Limit: 200, Window: 24 * time.Hour},
+		{Key: "platform-core:verification:ip-verify-hour:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), Limit: 60, Window: time.Hour},
+		{Key: "platform-core:verification:ip-verify-day:" + hex.EncodeToString(s.digest("ip", []byte(clientIP))), Limit: 500, Window: 24 * time.Hour},
+		{Key: "platform-core:verification:device-verify-hour:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), Limit: 30, Window: time.Hour},
+		{Key: "platform-core:verification:device-verify-day:" + hex.EncodeToString(s.digest("device", []byte(deviceID))), Limit: 200, Window: 24 * time.Hour},
 	}
-	limited := false
-	for _, dimension := range dimensions {
-		allowed, err := s.coordinator.Allow(ctx, "platform-core:verification:"+dimension.key, dimension.limit, dimension.window)
-		if err != nil {
-			return false, ErrDependency
-		}
-		limited = limited || !allowed
+	allowed, retryAfter, err := s.coordinator.AllowAll(ctx, limits)
+	if err != nil {
+		return false, 0, ErrDependency
 	}
-	return limited, nil
+	return !allowed, retryAfter, nil
 }
 
 func (s *Service) normalizeEmail(value string) (string, error) {
