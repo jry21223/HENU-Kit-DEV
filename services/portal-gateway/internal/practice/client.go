@@ -586,7 +586,7 @@ func validateFeedbackStatus(result FeedbackStatusEnvelope, expectedFeedbackID st
 
 func validFeedbackCategory(value string) bool {
 	switch value {
-	case "wrong_answer", "ambiguous", "typo", "outdated", "other":
+	case "wrong_answer", "explanation_issue", "question_issue", "media_or_formula", "ambiguous", "typo", "outdated", "other":
 		return true
 	default:
 		return false

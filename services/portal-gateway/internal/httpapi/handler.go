@@ -1271,8 +1271,10 @@ func (h *Handler) practiceLegacyGone(w http.ResponseWriter, r *http.Request) {
 }
 
 // getPracticeFeedbackStatus reads one signed-in user's persisted correction
-// status. It is a narrow actor-bound read like personalPracticeStats, never
-// the generic practice proxy: the wildcard read stays public product data.
+// status. It uses ADR-0052's self-service Portal Session boundary (like
+// personalPracticeStats, favoritesRead, and practiceReviewQuestions) because
+// learners only read their own actor-bound feedback records and do not hold
+// operator RBAC permissions in Platform Core.
 func (h *Handler) getPracticeFeedbackStatus(w http.ResponseWriter, r *http.Request) {
 	setPrivateResponseHeaders(w)
 	if h.quizCraft == nil {
@@ -1280,16 +1282,12 @@ func (h *Handler) getPracticeFeedbackStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	feedbackID := chi.URLParam(r, "feedback_id")
-	value, err := h.readSession(r)
+	actorUserID, err := h.practiceSelfServiceReadActor(r)
 	if err != nil {
 		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
 		return
 	}
-	if err := h.platform.CheckPermission(r.Context(), value.ExchangeToken, practice.CatalogReadPermission); err != nil {
-		h.writePracticeReadPermissionError(w, r, err)
-		return
-	}
-	status, err := h.quizCraft.FeedbackStatus(r.Context(), value.UserID, requestIDOf(w, r), feedbackID)
+	status, err := h.quizCraft.FeedbackStatus(r.Context(), actorUserID, requestIDOf(w, r), feedbackID)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "practice feedback status is temporarily unavailable", "反馈状态暂时不可用，请稍后再试")
 		return
@@ -1409,19 +1407,6 @@ func (h *Handler) createFavoritesSession(w http.ResponseWriter, r *http.Request)
 // creation answers 201 like createPracticeSession.
 func (h *Handler) favoritesCommand(w http.ResponseWriter, r *http.Request, successStatus int, command practiceCommand) {
 	h.practiceCommand(w, r, successStatus, false, false, "请先登录后再操作收藏", command)
-}
-
-// writePracticeReadPermissionError maps Platform Core permission outcomes for
-// feedback-status permission checks. Self-service stats/favorites use ADR-0052.
-func (h *Handler) writePracticeReadPermissionError(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, platformcore.ErrUnauthorized):
-		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
-	case errors.Is(err, platformcore.ErrForbidden):
-		writeError(w, r, http.StatusForbidden, "practice access denied", "暂无练习权限。如有疑问，请到账户中心提交工单。")
-	default:
-		writeError(w, r, http.StatusServiceUnavailable, "practice authorization is temporarily unavailable", "服务暂时不可用，请稍后再来")
-	}
 }
 
 // --- Food Posts ---

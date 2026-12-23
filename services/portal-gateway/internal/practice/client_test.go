@@ -512,6 +512,34 @@ func TestFeedbackStatusUsesGeneratedQuizCraftContract(t *testing.T) {
 	}
 }
 
+func TestFeedbackStatusAcceptsExpandedAndLegacyCategories(t *testing.T) {
+	for _, category := range []string{
+		"wrong_answer", "explanation_issue", "question_issue", "media_or_formula",
+		"ambiguous", "typo", "outdated", "other",
+	} {
+		t.Run(category, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				assertFeedbackStatusRequest(t, request, testStatsUserID, "req_feedback_cat", testFeedbackID)
+				writer.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(writer).Encode(FeedbackStatusEnvelope{
+					RequestID: "req_core_feedback_cat",
+					Data: FeedbackStatus{
+						FeedbackID: testFeedbackID, BankID: "10ca9b18-c303-4b7a-ab14-1241e41b665a",
+						QuestionID: "55555555-5555-4555-8555-555555555555", QuestionVersionID: "66666666-6666-4666-8666-666666666666",
+						Category: category, Status: "pending", CreatedAt: "2026-08-01T02:00:00Z", UpdatedAt: "2026-08-01T02:00:00Z",
+					},
+				})
+			}))
+			defer server.Close()
+
+			result, err := testCatalogClient(t, server).FeedbackStatus(context.Background(), testStatsUserID, "req_feedback_cat", testFeedbackID)
+			if err != nil || result.Data.Category != category {
+				t.Fatalf("FeedbackStatus(%q) = %+v, %v", category, result, err)
+			}
+		})
+	}
+}
+
 func TestFeedbackStatusRejectsForeignOrMockShapedCoreData(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -531,6 +559,11 @@ func TestFeedbackStatusRejectsForeignOrMockShapedCoreData(t *testing.T) {
 		{
 			name:    "invalid processing status",
 			body:    `{"request_id":"req_core_feedback_status","data":{"feedback_id":"88888888-8888-4888-8888-888888888888","bank_id":"10ca9b18-c303-4b7a-ab14-1241e41b665a","question_id":"55555555-5555-4555-8555-555555555555","question_version_id":"66666666-6666-4666-8666-666666666666","category":"wrong_answer","status":"solved","created_at":"2026-08-01T02:00:00Z","updated_at":"2026-08-01T02:00:00Z"}}`,
+			wantErr: true,
+		},
+		{
+			name:    "unknown feedback category",
+			body:    `{"request_id":"req_core_feedback_status","data":{"feedback_id":"88888888-8888-4888-8888-888888888888","bank_id":"10ca9b18-c303-4b7a-ab14-1241e41b665a","question_id":"55555555-5555-4555-8555-555555555555","question_version_id":"66666666-6666-4666-8666-666666666666","category":"unknown_category","status":"pending","created_at":"2026-08-01T02:00:00Z","updated_at":"2026-08-01T02:00:00Z"}}`,
 			wantErr: true,
 		},
 	}

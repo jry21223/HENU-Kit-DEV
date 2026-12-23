@@ -6,6 +6,6 @@ export type QuestionFeedback = {
     bank_id: string;
     question_id: string;
     question_version_id: string;
-    category: 'wrong_answer' | 'ambiguous' | 'typo' | 'outdated' | 'other';
+    category: 'wrong_answer' | 'explanation_issue' | 'question_issue' | 'media_or_formula' | 'ambiguous' | 'typo' | 'outdated' | 'other';
     detail: string;
 };

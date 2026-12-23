@@ -401,7 +401,7 @@ func validateFeedbackStatusSchema(schemas map[string]schema) {
 	for _, property := range []string{"feedback_id", "bank_id", "question_id", "question_version_id", "category", "status"} {
 		requireProperty(feedback, property, "string")
 	}
-	if category, ok := feedback.Properties["category"]; !ok || !contains(category.Enum, "wrong_answer") || !contains(category.Enum, "ambiguous") || !contains(category.Enum, "typo") || !contains(category.Enum, "outdated") || !contains(category.Enum, "other") {
+	if category, ok := feedback.Properties["category"]; !ok || !contains(category.Enum, "wrong_answer") || !contains(category.Enum, "explanation_issue") || !contains(category.Enum, "question_issue") || !contains(category.Enum, "media_or_formula") || !contains(category.Enum, "ambiguous") || !contains(category.Enum, "typo") || !contains(category.Enum, "outdated") || !contains(category.Enum, "other") {
 		fail(fmt.Errorf("FeedbackStatus.category must be the QuestionFeedback category enum"))
 	}
 	if status, ok := feedback.Properties["status"]; !ok || !contains(status.Enum, "pending") || !contains(status.Enum, "in_progress") || !contains(status.Enum, "blocked") || !contains(status.Enum, "resolved") || !contains(status.Enum, "archived") {

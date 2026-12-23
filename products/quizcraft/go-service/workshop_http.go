@@ -942,5 +942,10 @@ func feedbackStatusResponse(feedback feedbackStatusProjection) map[string]any {
 }
 
 func validFeedbackCategory(value string) bool {
-	return value == "wrong_answer" || value == "ambiguous" || value == "typo" || value == "outdated" || value == "other"
+	switch value {
+	case "wrong_answer", "explanation_issue", "question_issue", "media_or_formula", "ambiguous", "typo", "outdated", "other":
+		return true
+	default:
+		return false
+	}
 }

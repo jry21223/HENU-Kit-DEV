@@ -235,7 +235,7 @@ test("390px touch swipe navigates without losing drafts, retry identity, or serv
   const feedbackToggleBox = await page.getByRole("button", { name: "这道题有问题？提交纠错 +" }).boundingBox();
   expect(feedbackToggleBox?.height ?? 0).toBeGreaterThanOrEqual(44);
   await page.getByRole("button", { name: "这道题有问题？提交纠错 +" }).click();
-  const correction = page.getByTestId("practice-question-card").getByPlaceholder("简单描述问题，例如：第 2 题解析里的公式有笔误。");
+  const correction = page.getByTestId("practice-question-card").locator("[data-feedback] textarea");
   await correction.fill("移动端纠错输入保持可用");
   await touchGesture(page, "[data-feedback] textarea", -120, 3);
   await expect(correction).toHaveValue("移动端纠错输入保持可用");
@@ -243,7 +243,15 @@ test("390px touch swipe navigates without losing drafts, retry identity, or serv
   const favorite = page.getByRole("button", { name: "登录后收藏" });
   await expect(favorite).toBeEnabled();
   // 收藏和纠错里有边框的按钮本身做到 44px 高（DESIGN_SYSTEM §13）。
-  for (const name of ["登录后收藏", "答案有误", "表述歧义", "错别字", "内容过时", "其他", "提交纠错"]) {
+  for (const name of [
+    "登录后收藏",
+    "答案有误",
+    "修改 / 补充解析",
+    "题干 / 选项有误",
+    "缺图 / 公式异常",
+    "其他 / 内容过时",
+    "提交纠错",
+  ]) {
     await expect(page.getByRole("button", { name, exact: true }), name).toHaveCSS("min-height", "44px");
   }
 

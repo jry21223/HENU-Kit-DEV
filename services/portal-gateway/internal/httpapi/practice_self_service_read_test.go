@@ -14,7 +14,10 @@ import (
 	"henukit.dev/portal-gateway/internal/session"
 )
 
-const selfServiceBankID = "10ca9b18-c303-4b7a-ab14-1241e41b665a"
+const (
+	selfServiceBankID     = "10ca9b18-c303-4b7a-ab14-1241e41b665a"
+	selfServiceFeedbackID = "88888888-8888-4888-8888-888888888888"
+)
 
 func TestPracticeFavoritesReadsUseOnlyTheVerifiedPortalSessionActor(t *testing.T) {
 	var platformCalls atomic.Int32
@@ -95,7 +98,7 @@ func TestPracticeSelfServiceReadsRejectInvalidSessionsBeforeOwnerRequest(t *test
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, path := range []string{"/api/v1/practice/stats", "/api/v1/practice/favorites", "/api/v1/practice/banks/" + selfServiceBankID + "/favorites"} {
+			for _, path := range []string{"/api/v1/practice/stats", "/api/v1/practice/favorites", "/api/v1/practice/banks/" + selfServiceBankID + "/favorites", "/api/v1/practice/feedback/" + selfServiceFeedbackID + "/status"} {
 				r := httptest.NewRequest(http.MethodGet, "http://portal.test"+path, nil)
 				if tc.cookie != nil {
 					r.AddCookie(tc.cookie)
@@ -134,5 +137,72 @@ func TestPracticeFavoritesReadsFailClosedOnOwnerRejectionAndOutage(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+func TestPracticeFeedbackStatusUsesVerifiedPortalSessionWithoutPlatformRBAC(t *testing.T) {
+	var platformCalls atomic.Int32
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		platformCalls.Add(1)
+		http.Error(w, "malformed check without scope", http.StatusBadRequest)
+	}))
+	defer platform.Close()
+
+	categories := []string{
+		"wrong_answer",
+		"explanation_issue",
+		"question_issue",
+		"media_or_formula",
+		"other",
+		"ambiguous",
+		"typo",
+		"outdated",
+	}
+	var idx atomic.Int32
+	var actors []string
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor := r.Header.Get("X-Actor-User-Id")
+		actors = append(actors, actor)
+		assertActorBoundStatsSignature(t, r, actor, "catalog-secret-with-enough-entropy")
+		if r.URL.Path != "/api/v1/portal/practice/feedback/"+selfServiceFeedbackID+"/status" {
+			t.Errorf("unexpected owner path %s", r.URL.Path)
+		}
+		category := categories[int(idx.Add(1)-1)%len(categories)]
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(practice.FeedbackStatusEnvelope{
+			RequestID: r.Header.Get("X-Request-Id"),
+			Data: practice.FeedbackStatus{
+				FeedbackID:        selfServiceFeedbackID,
+				BankID:            selfServiceBankID,
+				QuestionID:        "5d838137-d3f0-4e27-b6e9-17a919e62c49",
+				QuestionVersionID: "27d773c7-6988-4bf8-9052-c7a4a36bce8b",
+				Category:          category,
+				Status:            "pending",
+				CreatedAt:         "2026-12-23T08:00:00Z",
+				UpdatedAt:         "2026-12-23T08:00:00Z",
+			},
+		})
+	}))
+	defer core.Close()
+
+	h := newPersonalStatsHandler(t, platform.URL, core.URL, "http://127.0.0.1:9")
+	for _, wantCategory := range categories {
+		r := httptest.NewRequest(http.MethodGet, "http://portal.test/api/v1/practice/feedback/"+selfServiceFeedbackID+"/status", nil)
+		r.AddCookie(sessionCookie(t, h, personalStatsUserID))
+		r.Header.Set("X-Actor-User-Id", "forged-browser-actor")
+		r.Header.Set("X-Request-Id", "req_fb_status_"+wantCategory)
+		w := httptest.NewRecorder()
+		h.Router().ServeHTTP(w, r)
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), `"category":"`+wantCategory+`"`) {
+			t.Fatalf("feedback status (%s) = %d %s", wantCategory, w.Code, w.Body.String())
+		}
+	}
+	if platformCalls.Load() != 0 || len(actors) != len(categories) {
+		t.Fatalf("feedback status calls platform=%d owner=%d", platformCalls.Load(), len(actors))
+	}
+	for _, actor := range actors {
+		if actor != personalStatsUserID {
+			t.Fatalf("owner actor = %q, want %q", actor, personalStatsUserID)
+		}
 	}
 }
