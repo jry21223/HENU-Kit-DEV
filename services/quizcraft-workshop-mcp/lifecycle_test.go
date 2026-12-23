@@ -134,12 +134,27 @@ func cycle(t *testing.T, c config, qs []any) {
 	var stored any
 	const note = "reviewed"
 	c.transport = roundTrip(func(r *http.Request) (*http.Response, error) {
-		cookie, err := r.Cookie("__Host-henukit_console_session")
-		if r.URL.Scheme != "https" || r.URL.Host != "console.henukit.cn" || r.Header.Get("Authorization") != "" || r.Header.Get("Origin") != origin || err != nil || cookie.Value != c.session {
-			t.Fatal("unexpected identity or host")
-		}
-		if r.URL.Path == "/api/v1/session" {
-			return reply(200, object{"user": object{"id": c.Operator}, "expires_at": time.Now().Add(time.Hour)}), nil
+		if c.workshopToken != "" {
+			if r.URL.Scheme != "https" || r.URL.Host != "console.henukit.cn" || r.Header.Get("Authorization") != "Bearer "+c.workshopToken || r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != origin {
+				t.Fatal("unexpected bearer identity or host")
+			}
+			if r.URL.Path == workshop+"/whoami" {
+				return reply(200, object{
+					"auth_type":   "service_token",
+					"user":        object{"id": c.Operator},
+					"token":       object{"id": "22222222-3333-4444-5555-666666666666", "name": "owner-automation", "operator_label": "owner-automation"},
+					"permissions": []string{"quizcraft.workshop.read", "quizcraft.workshop.write", "quizcraft.workshop.publish"},
+					"expires_at":  time.Now().Add(time.Hour),
+				}), nil
+			}
+		} else {
+			cookie, err := r.Cookie("__Host-henukit_console_session")
+			if r.URL.Scheme != "https" || r.URL.Host != "console.henukit.cn" || r.Header.Get("Authorization") != "" || r.Header.Get("Origin") != origin || err != nil || cookie.Value != c.session {
+				t.Fatal("unexpected identity or host")
+			}
+			if r.URL.Path == "/api/v1/session" {
+				return reply(200, object{"user": object{"id": c.Operator}, "expires_at": time.Now().Add(time.Hour)}), nil
+			}
 		}
 		if r.Method == "GET" {
 			switch r.URL.Path {
@@ -214,4 +229,13 @@ func cycle(t *testing.T, c config, qs []any) {
 	if state != 5 {
 		t.Fatal("missing writes")
 	}
+}
+
+func TestLifecycleWithWorkshopServiceToken(t *testing.T) {
+	c := testTokenConfig(t)
+	qs := []any{}
+	for i := 0; i < 12; i++ {
+		qs = append(qs, object{"source_question_id": fmt.Sprintf("q%d", i), "chapter_id": "ch1", "chapter": "Chapter", "type": "single", "content": fmt.Sprintf("Question %d", i), "options": []any{"A", "B"}, "answer": float64(0)})
+	}
+	cycle(t, c, qs)
 }

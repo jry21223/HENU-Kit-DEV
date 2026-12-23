@@ -11,8 +11,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -22,7 +24,12 @@ type consoleManagementContextKey struct{}
 type consoleManagementIdentity struct {
 	actorID            uuid.UUID
 	permission, bankID string
+	tokenID            *uuid.UUID
+	tokenName          string
+	operatorLabel      string
 }
+
+var actorTokenNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$`)
 
 func validateConsoleManagementConfig(config PracticeHTTPConfig) error {
 	if (config.ConsoleManagementClientID == "") != (len(config.ConsoleManagementKeys) == 0) || (config.ConsoleManagementEnabled && len(config.ConsoleManagementKeys) == 0) {
@@ -106,7 +113,24 @@ func (service *practiceHTTP) authenticateConsoleManagement(permission string, ne
 		}
 		d := sha256.Sum256(body)
 		bank := r.Header.Get("X-Resource-Id")
-		canonical := strings.Join([]string{r.Method, r.URL.RequestURI(), r.Header.Get("X-Timestamp"), nonce, hex.EncodeToString(d[:]), r.Header.Get("X-Actor-User-Id"), r.Header.Get("X-Permission-Code"), bank, r.Header.Get("Idempotency-Key")}, "\n")
+		lines := []string{r.Method, r.URL.RequestURI(), r.Header.Get("X-Timestamp"), nonce, hex.EncodeToString(d[:]), r.Header.Get("X-Actor-User-Id"), r.Header.Get("X-Permission-Code"), bank, r.Header.Get("Idempotency-Key")}
+		tokenIDStr := r.Header.Get("X-Actor-Token-Id")
+		tokenName := r.Header.Get("X-Actor-Token-Name")
+		operatorLabel := r.Header.Get("X-Actor-Operator-Label")
+		var tokenID *uuid.UUID
+		if tokenIDStr != "" || tokenName != "" || operatorLabel != "" {
+			parsedToken, parseErr := uuid.Parse(tokenIDStr)
+			if parseErr != nil || parsedToken == uuid.Nil || parsedToken.String() != tokenIDStr ||
+				!actorTokenNamePattern.MatchString(tokenName) ||
+				utf8.RuneCountInString(operatorLabel) < 1 || utf8.RuneCountInString(operatorLabel) > 120 ||
+				strings.ContainsAny(operatorLabel, "\r\n\x00") {
+				reject()
+				return
+			}
+			tokenID = &parsedToken
+			lines = append(lines, tokenIDStr, tokenName, operatorLabel)
+		}
+		canonical := strings.Join(lines, "\n")
 		mac := hmac.New(sha256.New, []byte(key))
 		_, _ = mac.Write([]byte(canonical))
 		if !hmac.Equal([]byte(r.Header.Get("X-Signature")), []byte(base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))) {
@@ -139,6 +163,13 @@ func (service *practiceHTTP) authenticateConsoleManagement(permission string, ne
 		}
 		_, _ = service.database.Exec(r.Context(), `DELETE FROM quizcraft_service_nonces WHERE received_at < now()-interval '10 minutes'`)
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), consoleManagementContextKey{}, consoleManagementIdentity{actorID: actor, permission: permission, bankID: bank})))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), consoleManagementContextKey{}, consoleManagementIdentity{
+			actorID:       actor,
+			permission:    permission,
+			bankID:        bank,
+			tokenID:       tokenID,
+			tokenName:     tokenName,
+			operatorLabel: operatorLabel,
+		})))
 	})
 }

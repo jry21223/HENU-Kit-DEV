@@ -338,17 +338,20 @@ type QuizcraftSubjectNameBackup000012 struct {
 }
 
 type QuizcraftWorkshopAuditEvent struct {
-	ID               uuid.UUID          `json:"id"`
-	ActorUserID      uuid.UUID          `json:"actor_user_id"`
-	PermissionCode   string             `json:"permission_code"`
-	Action           string             `json:"action"`
-	BankID           uuid.UUID          `json:"bank_id"`
-	BankVersionID    uuid.NullUUID      `json:"bank_version_id"`
-	ExpectedVersion  int64              `json:"expected_version"`
-	ResultingVersion int64              `json:"resulting_version"`
-	RequestID        string             `json:"request_id"`
-	Note             string             `json:"note"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                 uuid.UUID          `json:"id"`
+	ActorUserID        uuid.UUID          `json:"actor_user_id"`
+	PermissionCode     string             `json:"permission_code"`
+	Action             string             `json:"action"`
+	BankID             uuid.UUID          `json:"bank_id"`
+	BankVersionID      uuid.NullUUID      `json:"bank_version_id"`
+	ExpectedVersion    int64              `json:"expected_version"`
+	ResultingVersion   int64              `json:"resulting_version"`
+	RequestID          string             `json:"request_id"`
+	Note               string             `json:"note"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	ActorTokenID       uuid.NullUUID      `json:"actor_token_id"`
+	ActorTokenName     string             `json:"actor_token_name"`
+	ActorOperatorLabel string             `json:"actor_operator_label"`
 }
 
 type QuizcraftWorkshopVersionState struct {

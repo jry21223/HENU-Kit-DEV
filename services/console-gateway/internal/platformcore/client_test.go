@@ -293,3 +293,65 @@ func TestUserIdentitiesAllowsMembershipWrite(t *testing.T) {
 		t.Fatalf("unrelated permission: got %v, want ErrInvalid", err)
 	}
 }
+
+func TestVerifyServiceToken(t *testing.T) {
+	const (
+		actorID = "171f1c6f-7b10-4c92-91a2-b39bf5af5302"
+		tokenID = "22222222-3333-4444-5555-666666666666"
+		rawTok  = "hkst_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+	)
+	mode := "ok"
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/api/v1/service-tokens/verify" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch mode {
+		case "ok":
+			_, _ = io.WriteString(w, `{"request_id":"req_1","data":{"allowed":true,"token_id":"`+tokenID+`","token_name":"owner-automation","operator_label":"owner-automation","actor_user_id":"`+actorID+`","product":"quizcraft","scopes":["quizcraft.workshop.read"],"effective_permissions":["quizcraft.workshop.read"],"expires_at":"2027-03-23T00:00:00Z","checked_at":"2026-12-23T00:00:00Z"}}`)
+		case "invalid_token":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"code":"SERVICE_TOKEN_INVALID","message":"invalid"}}`)
+		case "client_auth":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"code":"CLIENT_AUTH_FAILED","message":"client"}}`)
+		case "forbidden":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":"PERMISSION_DENIED","message":"denied"}}`)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, "console-gateway", "console-platform-secret-at-least-32-bytes", "console-key", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := map[string]string{"kind": "product", "product_code": "quizcraft"}
+	decision, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.read", scope)
+	if err != nil || decision.ActorUserID != actorID || decision.TokenID != tokenID || decision.TokenName != "owner-automation" || decision.Product != "quizcraft" {
+		t.Fatalf("ok verify = %+v, err = %v", decision, err)
+	}
+	mode = "invalid_token"
+	if _, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.read", scope); err != ErrUnauthorized {
+		t.Fatalf("invalid token err = %v, want ErrUnauthorized", err)
+	}
+	mode = "client_auth"
+	if _, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.read", scope); err != ErrAuthorizationUnknown {
+		t.Fatalf("client auth err = %v, want ErrAuthorizationUnknown", err)
+	}
+	mode = "forbidden"
+	if _, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.publish", scope); err != ErrForbidden {
+		t.Fatalf("forbidden err = %v, want ErrForbidden", err)
+	}
+	callsBeforeLocalReject := calls
+	for _, bad := range []string{"hkw_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG", "wrong_prefix_token", "hkst_short"} {
+		if _, err := client.VerifyServiceToken(t.Context(), bad, "quizcraft", "quizcraft.workshop.read", scope); err != ErrUnauthorized {
+			t.Fatalf("bad prefix %q err = %v, want ErrUnauthorized", bad, err)
+		}
+	}
+	if calls != callsBeforeLocalReject {
+		t.Fatal("locally rejected call hit Platform Core")
+	}
+}

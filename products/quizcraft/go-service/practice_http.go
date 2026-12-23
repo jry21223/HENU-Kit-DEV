@@ -107,6 +107,9 @@ type practiceActor struct {
 	scopes               []workshopScope
 	exchangeToken        string
 	platformProductScope bool
+	tokenID              *uuid.UUID
+	tokenName            string
+	operatorLabel        string
 }
 
 type workshopScope struct {

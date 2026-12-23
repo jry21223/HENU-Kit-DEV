@@ -109,7 +109,18 @@ func Match(method, path string) (permission, bank string, ok bool) {
 	}
 	return "", "", false
 }
+
+type TokenAudit struct {
+	TokenID       string
+	TokenName     string
+	OperatorLabel string
+}
+
 func (c *Client) Request(ctx context.Context, method, path, actor, permission, bank, key string, body []byte) (int, []byte, error) {
+	return c.RequestWithTokenAudit(ctx, method, path, actor, permission, bank, key, body, nil)
+}
+
+func (c *Client) RequestWithTokenAudit(ctx context.Context, method, path, actor, permission, bank, key string, body []byte, audit *TokenAudit) (int, []byte, error) {
 	expected, resource, valid := Match(method, path)
 	if !valid || expected != permission || resource != bank {
 		return 0, nil, errors.New("unsupported management operation")
@@ -125,11 +136,34 @@ func (c *Client) Request(ctx context.Context, method, path, actor, permission, b
 	nonce := base64.RawURLEncoding.EncodeToString(n)
 	ts := fmt.Sprint(time.Now().Unix())
 	d := sha256.Sum256(body)
-	canonical := strings.Join([]string{method, r.URL.RequestURI(), ts, nonce, hex.EncodeToString(d[:]), actor, permission, bank, key}, "\n")
+	lines := []string{method, r.URL.RequestURI(), ts, nonce, hex.EncodeToString(d[:]), actor, permission, bank, key}
+	headers := map[string]string{
+		"Content-Type":      "application/json",
+		"X-Service-Id":      c.clientID,
+		"X-Key-Id":          c.keyID,
+		"X-Timestamp":       ts,
+		"X-Nonce":           nonce,
+		"X-Actor-User-Id":   actor,
+		"X-Permission-Code": permission,
+		"X-Resource-Id":     bank,
+		"Idempotency-Key":   key,
+	}
+	if audit != nil && (audit.TokenID != "" || audit.TokenName != "" || audit.OperatorLabel != "") {
+		tokenUUID, parseErr := uuid.Parse(audit.TokenID)
+		if parseErr != nil || tokenUUID == uuid.Nil || tokenUUID.String() != audit.TokenID || audit.TokenName == "" || audit.OperatorLabel == "" {
+			return 0, nil, errors.New("invalid workshop token audit identity")
+		}
+		lines = append(lines, audit.TokenID, audit.TokenName, audit.OperatorLabel)
+		headers["X-Actor-Token-Id"] = audit.TokenID
+		headers["X-Actor-Token-Name"] = audit.TokenName
+		headers["X-Actor-Operator-Label"] = audit.OperatorLabel
+	}
+	canonical := strings.Join(lines, "\n")
 	mac := hmac.New(sha256.New, []byte(c.secret))
 	_, _ = mac.Write([]byte(canonical))
 	r.SetBasicAuth(c.clientID, c.secret)
-	for k, v := range map[string]string{"Content-Type": "application/json", "X-Service-Id": c.clientID, "X-Key-Id": c.keyID, "X-Timestamp": ts, "X-Nonce": nonce, "X-Signature": base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "X-Actor-User-Id": actor, "X-Permission-Code": permission, "X-Resource-Id": bank, "Idempotency-Key": key} {
+	headers["X-Signature"] = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	for k, v := range headers {
 		r.Header.Set(k, v)
 	}
 	res, err := c.httpClient.Do(r)

@@ -219,3 +219,127 @@ func TestConsoleManagementRejectsPlatformAndSessionSecrets(t *testing.T) {
 		})
 	}
 }
+
+func managementTokenRequest(t *testing.T, method, target, actor, permission, bank, key, tokenID, tokenName, operatorLabel string, payload any) *http.Request {
+	t.Helper()
+	var body []byte
+	if payload != nil {
+		body, _ = json.Marshal(payload)
+	}
+	r, _ := http.NewRequest(method, target, bytes.NewReader(body))
+	n := make([]byte, 24)
+	_, _ = rand.Read(n)
+	nonce := base64.RawURLEncoding.EncodeToString(n)
+	ts := fmt.Sprint(time.Now().Unix())
+	d := sha256.Sum256(body)
+	lines := []string{method, r.URL.RequestURI(), ts, nonce, hex.EncodeToString(d[:]), actor, permission, bank, key, tokenID, tokenName, operatorLabel}
+	mac := hmac.New(sha256.New, []byte(managementSecret))
+	_, _ = mac.Write([]byte(strings.Join(lines, "\n")))
+	r.SetBasicAuth("console-management", managementSecret)
+	for k, v := range map[string]string{
+		"X-Service-Id":           "console-management",
+		"X-Key-Id":               "management-1",
+		"X-Timestamp":            ts,
+		"X-Nonce":                nonce,
+		"X-Signature":            base64.RawURLEncoding.EncodeToString(mac.Sum(nil)),
+		"X-Actor-User-Id":        actor,
+		"X-Permission-Code":      permission,
+		"X-Resource-Id":          bank,
+		"Idempotency-Key":        key,
+		"X-Actor-Token-Id":       tokenID,
+		"X-Actor-Token-Name":     tokenName,
+		"X-Actor-Operator-Label": operatorLabel,
+	} {
+		r.Header.Set(k, v)
+	}
+	return r
+}
+
+func TestConsoleManagementServiceTokenAuditAndTamperRejection(t *testing.T) {
+	pool := practicePool(t)
+	handler, err := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{
+		Database:                  pool,
+		AuthHMACSecret:            []byte(practiceAuthSecret),
+		ConsoleManagementEnabled:  true,
+		ConsoleManagementClientID: "console-management",
+		ConsoleManagementKeys:     map[string]string{"management-1": managementSecret},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	actor := uuid.NewString()
+	tokenID := uuid.NewString()
+	const tokenName = "owner-automation"
+	const operatorLabel = "owner-automation"
+	base := server.URL + "/api/v1/console/workshop"
+
+	callToken := func(method, path, permission, bank, key string, payload any, want int) []byte {
+		t.Helper()
+		r := managementTokenRequest(t, method, base+path, actor, permission, bank, key, tokenID, tokenName, operatorLabel, payload)
+		res, doErr := server.Client().Do(r)
+		if doErr != nil {
+			t.Fatal(doErr)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want {
+			t.Fatalf("%s %s=%d %s, want %d", method, path, res.StatusCode, b, want)
+		}
+		return b
+	}
+
+	created := callToken("POST", "/banks", "quizcraft.workshop.write", "", "token-audit-create-bank", map[string]any{"bank_key": "token-audit-" + uuid.NewString(), "name": "Token 审计验证"}, 201)
+	bank := operationResourceID(t, created)
+	questions := []map[string]any{{"source_question_id": "q1", "type": "single", "chapter_id": "ch1", "chapter": "第一章", "content": "2+2=?", "options": []string{"3", "4"}, "answer": 1, "analysis": "2+2=4"}}
+	imported := callToken("POST", "/banks/"+bank+"/imports", "quizcraft.workshop.write", bank, "token-audit-import-bank", map[string]any{"expected_version": 1, "source_sha256": strings.Repeat("c", 64), "questions": questions}, 201)
+	var env struct {
+		Data struct {
+			BankVersionID string `json:"bank_version_id"`
+		}
+	}
+	_ = json.Unmarshal(imported, &env)
+	v1 := env.Data.BankVersionID
+	callToken("POST", "/banks/"+bank+"/versions/"+v1+"/validate", "quizcraft.workshop.write", bank, "token-audit-validate", map[string]any{"expected_version": 2, "note": "automated validate"}, 200)
+	callToken("POST", "/banks/"+bank+"/versions/"+v1+"/publish", "quizcraft.workshop.publish", bank, "token-audit-publish", map[string]any{"expected_version": 3, "note": "automated publish"}, 200)
+	callToken("POST", "/banks/"+bank+"/rollback", "quizcraft.workshop.publish", bank, "token-audit-rollback", map[string]any{"expected_version": 4, "target_bank_version_id": v1, "note": "automated rollback"}, 200)
+
+	// Verify every audit event carries exact actor_user_id, actor_token_id, actor_token_name, actor_operator_label.
+	var matchingRows int
+	if err := pool.QueryRow(context.Background(), `
+		SELECT count(*)
+		FROM quizcraft_workshop_audit_events
+		WHERE bank_id = $1::uuid
+		  AND actor_user_id = $2::uuid
+		  AND actor_token_id = $3::uuid
+		  AND actor_token_name = $4
+		  AND actor_operator_label = $5
+	`, bank, actor, tokenID, tokenName, operatorLabel).Scan(&matchingRows); err != nil {
+		t.Fatalf("query audit events: %v", err)
+	}
+	if matchingRows != 5 {
+		t.Fatalf("matching token audit rows = %d, want 5", matchingRows)
+	}
+
+	// Tampering with token audit headers or injecting them onto a cookie-signed request fails with 401.
+	for _, hdr := range []string{"X-Actor-Token-Id", "X-Actor-Token-Name", "X-Actor-Operator-Label"} {
+		r := managementTokenRequest(t, "GET", base+"/catalog", actor, "quizcraft.workshop.read", "", "", tokenID, tokenName, operatorLabel, nil)
+		r.Header.Set(hdr, uuid.NewString())
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("tampered %s status=%d, want 401", hdr, w.Code)
+		}
+	}
+	injected := managementRequest(t, "GET", base+"/catalog", actor, "quizcraft.workshop.read", "", "", nil)
+	injected.Header.Set("X-Actor-Token-Id", tokenID)
+	injected.Header.Set("X-Actor-Token-Name", tokenName)
+	injected.Header.Set("X-Actor-Operator-Label", operatorLabel)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, injected)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("injected token headers on cookie-signed request status=%d, want 401", w.Code)
+	}
+}

@@ -4,17 +4,33 @@ info:
   version: 0.1.0
   description: |
     API-only, default-off management bridge. Console checks its own normal OAuth
-    Session with Platform Core on every request; no product OAuth, new grants or
-    direct activation are introduced. Read and write bodies are limited to 2 MiB;
-    complete owner responses are bounded to 8 MiB. Existing Workshop lifecycle,
-    optimistic versions, idempotency and review-before-publish remain mandatory.
+    Session or a platform-wide scoped Service Token (`hkst_...`) with Platform
+    Core on every request via route-level opt-in Bearer authentication; non-opt-in
+    Console routes reject Service Tokens unconditionally. Read and write bodies
+    are limited to 2 MiB; complete owner responses are bounded to 8 MiB. Existing
+    Workshop lifecycle, optimistic versions, idempotency and review-before-publish
+    remain mandatory.
     Owner signature canonical lines are METHOD, request URI, timestamp, nonce,
     raw-body SHA256 hex, actor UUID, permission, bank UUID (empty for product),
-    and Idempotency-Key (empty for GET), joined by LF. Dedicated management keys
-    cannot be shared with Portal, summary or browser Session credentials.
+    and Idempotency-Key (empty for GET), joined by LF; when authenticated via a
+    platform Service Token, X-Actor-Token-Id, X-Actor-Token-Name, and
+    X-Actor-Operator-Label are appended as three additional LF-joined lines.
+    Dedicated management keys cannot be shared with Portal, summary or browser
+    Session credentials.
 servers:
   - url: https://console.henukit.cn
 paths:
+  /api/v1/quizcraft/workshop/whoami:
+    get:
+      summary: Verify Workshop operator identity and effective permissions
+      tags: [Workshop]
+      operationId: consoleManagementGatewayWhoami
+      security: [{ consoleSession: [] }, { platformServiceToken: [] }]
+      responses:
+        '200': { description: Verified Workshop operator identity and scopes, content: { application/json: { schema: { $ref: '#/components/schemas/WorkshopWhoamiEnvelope' } } } }
+        '401': { $ref: './quizcraft.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './quizcraft.yaml#/components/responses/Forbidden' }
+        '503': { $ref: './quizcraft.yaml#/components/responses/ServiceUnavailable' }
   /api/v1/quizcraft/workshop/banks:
     get:
       summary: List workshop banks and active versions
@@ -629,6 +645,7 @@ paths:
 components:
   securitySchemes:
     consoleSession: { type: apiKey, in: cookie, name: __Host-henukit_console_session }
+    platformServiceToken: { type: http, scheme: bearer, bearerFormat: hkst_ }
     managementBasic: { type: http, scheme: basic }
     managementSignature: { type: apiKey, in: header, name: X-Signature }
   parameters:
@@ -686,3 +703,40 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/NodePrecheckTask' }
+    WorkshopWhoamiToken:
+      type: object
+      required: [id, name, operator_label]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        operator_label: { type: string }
+    WorkshopWhoamiScope:
+      type: object
+      required: [kind, product_code]
+      properties:
+        kind: { type: string, enum: [product] }
+        product_code: { type: string, enum: [quizcraft] }
+    WorkshopWhoami:
+      type: object
+      required: [auth_type, user, permissions, scopes, expires_at]
+      properties:
+        auth_type: { type: string, enum: [console_session, service_token] }
+        user:
+          type: object
+          required: [id]
+          properties:
+            id: { type: string, format: uuid }
+        token: { $ref: '#/components/schemas/WorkshopWhoamiToken' }
+        permissions:
+          type: array
+          items: { type: string, enum: [quizcraft.workshop.read, quizcraft.workshop.write, quizcraft.workshop.publish] }
+        scopes:
+          type: array
+          items: { $ref: '#/components/schemas/WorkshopWhoamiScope' }
+        expires_at: { type: string, format: date-time }
+    WorkshopWhoamiEnvelope:
+      type: object
+      required: [request_id, data]
+      properties:
+        request_id: { $ref: './quizcraft.yaml#/components/schemas/RequestID' }
+        data: { $ref: '#/components/schemas/WorkshopWhoami' }

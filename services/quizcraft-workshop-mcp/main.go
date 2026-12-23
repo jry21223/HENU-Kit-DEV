@@ -3,13 +3,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-
+	"flag"
 	"io"
 	"log"
 	"log/slog"
@@ -24,9 +25,10 @@ import (
 )
 
 const (
-	address = "127.0.0.1:8791"
-	origin  = "https://console.henukit.cn"
-	maxBody = 2 << 20
+	address             = "127.0.0.1:8791"
+	origin              = "https://console.henukit.cn"
+	maxBody             = 2 << 20
+	workshopTokenPrefix = "hkst_"
 )
 
 var (
@@ -50,6 +52,7 @@ type config struct {
 	Grants         []grant `json:"grants"`
 	enabled        bool
 	token, session string
+	workshopToken  string
 	transport      http.RoundTripper
 }
 
@@ -58,17 +61,48 @@ func validID(s string) bool {
 	return err == nil && id != uuid.Nil && id.String() == s
 }
 
-func (c config) valid() bool {
-	token, err := base64.RawURLEncoding.Strict().DecodeString(c.token)
-	distinct := map[byte]bool{}
-	for _, v := range token {
+func validEntropyBytes(raw []byte) bool {
+	if len(raw) != 32 {
+		return false
+	}
+	distinct := make(map[byte]bool, len(raw))
+	for _, v := range raw {
 		distinct[v] = true
 	}
-	if !c.enabled || err != nil || len(token) != 32 || len(distinct) < 20 || !validID(c.Operator) || len(c.session) < 64 || len(c.session) > 4096 || strings.Contains(c.session, c.token) {
+	return len(distinct) >= 20
+}
+
+func validWorkshopServiceToken(s string) bool {
+	if !strings.HasPrefix(s, workshopTokenPrefix) || strings.ContainsAny(s, " \t\r\n") {
 		return false
 	}
-	if _, err := base64.RawURLEncoding.Strict().DecodeString(c.session); err != nil || strings.ContainsAny(c.session+c.token, "\r\n") {
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimPrefix(s, workshopTokenPrefix))
+	return err == nil && validEntropyBytes(decoded)
+}
+
+func (c config) valid() bool {
+	token, err := base64.RawURLEncoding.Strict().DecodeString(c.token)
+	if !c.enabled || err != nil || !validEntropyBytes(token) || !validID(c.Operator) || strings.ContainsAny(c.token, "\r\n") {
 		return false
+	}
+	hasSession := c.session != ""
+	hasWorkshopToken := c.workshopToken != ""
+	// Exactly one upstream credential mode must be configured.
+	if hasSession == hasWorkshopToken {
+		return false
+	}
+	if hasSession {
+		if len(c.session) < 64 || len(c.session) > 4096 || strings.Contains(c.session, c.token) {
+			return false
+		}
+		if _, err := base64.RawURLEncoding.Strict().DecodeString(c.session); err != nil || strings.ContainsAny(c.session, "\r\n") {
+			return false
+		}
+	}
+	if hasWorkshopToken {
+		if !validWorkshopServiceToken(c.workshopToken) || strings.Contains(c.workshopToken, c.token) || strings.Contains(c.token, c.workshopToken) {
+			return false
+		}
 	}
 	switch c.Mode {
 	case "read", "draft", "validate", "publish", "unpublish":
@@ -90,10 +124,22 @@ func (c config) valid() bool {
 }
 
 func (c config) sensitive(s string) bool {
-	return strings.Contains(s, c.token) || strings.Contains(s, c.session)
+	if c.token != "" && strings.Contains(s, c.token) {
+		return true
+	}
+	if c.session != "" && strings.Contains(s, c.session) {
+		return true
+	}
+	if c.workshopToken != "" && strings.Contains(s, c.workshopToken) {
+		return true
+	}
+	return false
 }
 
 func privateFile(path string) ([]byte, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, invalid
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, invalid
@@ -106,23 +152,95 @@ func privateFile(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 128<<10))
 }
 
+// strictTokenFile enforces exact 0600 permissions and rejects symlinks for
+// persistent Workshop Service Token files.
+func strictTokenFile(path string) ([]byte, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, invalid
+	}
+	lst, err := os.Lstat(path)
+	if err != nil || !lst.Mode().IsRegular() || lst.Mode().Perm() != 0600 || lst.Size() > 128<<10 {
+		return nil, invalid
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, invalid
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !os.SameFile(lst, st) || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() > 128<<10 {
+		return nil, invalid
+	}
+	return io.ReadAll(io.LimitReader(f, 128<<10))
+}
+
+type loadOptions struct {
+	tokenFile   string
+	sessionFile string
+}
+
 func load() (config, error) {
+	return loadWithOptions(loadOptions{})
+}
+
+func loadWithOptions(opts loadOptions) (config, error) {
 	var c config
 	if os.Getenv("QC_MCP_ENABLED") != "1" {
 		return c, invalid
 	}
 	policy, e1 := privateFile(os.Getenv("QC_MCP_POLICY_FILE"))
 	token, e2 := privateFile(os.Getenv("QC_MCP_TOKEN_FILE"))
-	session, e3 := privateFile(os.Getenv("QC_MCP_SESSION_FILE"))
 	dec := json.NewDecoder(bytes.NewReader(policy))
 	dec.DisallowUnknownFields()
-	if e1 != nil || e2 != nil || e3 != nil || dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF {
+	if e1 != nil || e2 != nil || dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF {
 		return config{}, invalid
 	}
+
+	tokenFilePath := strings.TrimSpace(opts.tokenFile)
+	if tokenFilePath == "" {
+		tokenFilePath = strings.TrimSpace(os.Getenv("QUIZCRAFT_WORKSHOP_TOKEN_FILE"))
+	}
+	sessionFilePath := strings.TrimSpace(opts.sessionFile)
+	if sessionFilePath == "" {
+		sessionFilePath = strings.TrimSpace(os.Getenv("QC_MCP_SESSION_FILE"))
+	}
+	// Fail closed if both or neither upstream credential source is configured.
+	if (tokenFilePath != "") == (sessionFilePath != "") {
+		return config{}, invalid
+	}
+
+	if tokenFilePath != "" {
+		raw, err := strictTokenFile(tokenFilePath)
+		if err != nil {
+			return config{}, invalid
+		}
+		c.workshopToken = strings.TrimSpace(string(raw))
+	} else {
+		raw, err := privateFile(sessionFilePath)
+		if err != nil {
+			return config{}, invalid
+		}
+		c.session = strings.TrimSpace(string(raw))
+	}
+
 	c.enabled = true
 	c.token = strings.TrimSpace(string(token))
-	c.session = strings.TrimSpace(string(session))
 	return c, nil
+}
+
+func parseCLIOptions(args []string) (loadOptions, error) {
+	fs := flag.NewFlagSet("quizcraft-workshop-mcp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var opts loadOptions
+	fs.StringVar(&opts.tokenFile, "token-file", "", "path to 0600 Platform Service Token (hkst_...) file")
+	fs.StringVar(&opts.sessionFile, "session-file", "", "path to private Console session cookie file")
+	if err := fs.Parse(args); err != nil {
+		return loadOptions{}, invalid
+	}
+	if fs.NArg() != 0 {
+		return loadOptions{}, invalid
+	}
+	return opts, nil
 }
 
 func newHandler(c config) (http.Handler, error) {
@@ -194,13 +312,26 @@ func main() {
 		}
 		return
 	}
-	c, err := load()
+	opts, err := parseCLIOptions(os.Args[1:])
 	if err != nil {
-		log.Fatal("Set QC_MCP_ENABLED and private policy, token and session files.")
+		log.Fatal("Use --token-file (0600) or --session-file with QC_MCP_ENABLED=1.")
+	}
+	c, err := loadWithOptions(opts)
+	if err != nil {
+		log.Fatal("Set QC_MCP_ENABLED and private policy, loopback MCP token, and either --token-file (0600) or --session-file.")
 	}
 	h, err := newHandler(c)
 	if err != nil {
 		log.Fatal("Check operator, grants, mode and credentials.")
+	}
+	if c.workshopToken != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		identity, checkErr := c.verifyWorkshopToken(ctx)
+		cancel()
+		if checkErr != nil {
+			log.Fatal("Platform service token startup self-check failed. Verify token status, operator UUID, and required scopes.")
+		}
+		log.Printf("platform service token verified operator=%s token_id=%s token_name=%s mode=%s", identity.User.ID, identity.Token.ID, identity.Token.Name, c.Mode)
 	}
 	server := http.Server{Addr: address, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0)}
 	if server.ListenAndServe() != nil {
