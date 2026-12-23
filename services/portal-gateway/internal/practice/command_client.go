@@ -27,9 +27,27 @@ var (
 	ErrPracticeCommandForbidden    = errors.New("QuizCraft denied access to the practice session")
 	ErrPracticeCommandNotFound     = errors.New("QuizCraft practice session was not found")
 	ErrPracticeCommandConflict     = errors.New("QuizCraft practice command conflicted")
+	ErrPracticeCommandRateLimited  = errors.New("QuizCraft rate-limited the practice command")
 	ErrPracticeCommandUnavailable  = errors.New("QuizCraft practice commands are unavailable")
 	ErrPracticeCommandInvalid      = errors.New("QuizCraft returned an invalid practice command response")
 )
+
+// PracticeCommandIneligibleError carries the backend-verified progress when a
+// learner tries to rate bank difficulty before meeting the practice threshold.
+type PracticeCommandIneligibleError struct {
+	Message               string
+	AnsweredCount         int64
+	RequiredCount         int64
+	CompletedSessionCount int64
+	RequiredSessions      int64
+}
+
+func (e *PracticeCommandIneligibleError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return "在本题库作答满 10 题或完成 1 轮练习后即可评价体感难度"
+}
 
 // CommandClient owns only the two Portal-initiated practice commands. Its
 // service credential must never be the catalog/read credential.
@@ -111,6 +129,19 @@ func (c *CommandClient) CreateFavoritesSession(ctx context.Context, bankID, acto
 	return c.command(ctx, http.MethodPost, path, actorUserID, requestID, idempotencyKey, []byte("{}"), anonymousCookie, http.StatusCreated, validateFavoritesSessionEnvelope)
 }
 
+// UpsertBankDifficultyRating creates or updates one signed-in learner's
+// subjective difficulty rating for a published bank.
+func (c *CommandClient) UpsertBankDifficultyRating(ctx context.Context, bankID, actorUserID, requestID, idempotencyKey string, raw []byte, anonymousCookie *http.Cookie) (CommandResult, error) {
+	if !validPracticeCommandUUID(bankID) {
+		return CommandResult{}, ErrPracticeCommandBadRequest
+	}
+	path := strings.Replace(UpsertPortalBankDifficultyRatingPath, "{bank_id}", url.PathEscape(bankID), 1)
+	return c.command(ctx, http.MethodPut, path, actorUserID, requestID, idempotencyKey, raw, anonymousCookie, http.StatusOK, func(body []byte) error {
+		_, err := decodeBankDifficultyResponse(bytes.NewReader(body), bankID)
+		return err
+	})
+}
+
 type commandEnvelopeValidator func([]byte) error
 
 func (c *CommandClient) command(ctx context.Context, method, path, actorUserID, requestID, idempotencyKey string, raw []byte, anonymousCookie *http.Cookie, expectedStatus int, validate commandEnvelopeValidator) (CommandResult, error) {
@@ -153,11 +184,18 @@ func (c *CommandClient) command(ctx context.Context, method, path, actorUserID, 
 	case http.StatusUnauthorized:
 		return CommandResult{}, ErrPracticeCommandUnauthorized
 	case http.StatusForbidden:
+		errBody, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
+		if ineligible, ok := parsePracticeDifficultyIneligible(errBody); ok {
+			return CommandResult{}, ineligible
+		}
 		return CommandResult{}, ErrPracticeCommandForbidden
 	case http.StatusNotFound:
 		return CommandResult{}, ErrPracticeCommandNotFound
 	case http.StatusConflict:
 		return CommandResult{}, ErrPracticeCommandConflict
+	case http.StatusTooManyRequests:
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 16<<10))
+		return CommandResult{}, ErrPracticeCommandRateLimited
 	default:
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 		return CommandResult{}, fmt.Errorf("QuizCraft Portal command status %d: %w", response.StatusCode, ErrPracticeCommandUnavailable)
@@ -469,4 +507,30 @@ func practiceStringArray(raw json.RawMessage) bool {
 
 func isPracticeJSONNull(raw json.RawMessage) bool {
 	return strings.TrimSpace(string(raw)) == "null"
+}
+
+func parsePracticeDifficultyIneligible(body []byte) (*PracticeCommandIneligibleError, bool) {
+	var parsed struct {
+		Error struct {
+			Code                  string `json:"code"`
+			Message               string `json:"message"`
+			AnsweredCount         int64  `json:"answered_count"`
+			RequiredCount         int64  `json:"required_count"`
+			CompletedSessionCount int64  `json:"completed_session_count"`
+			RequiredSessions      int64  `json:"required_sessions"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, false
+	}
+	if parsed.Error.Code != "difficulty_rating_ineligible" || parsed.Error.RequiredCount < 1 || parsed.Error.RequiredSessions < 1 || parsed.Error.AnsweredCount < 0 || parsed.Error.CompletedSessionCount < 0 {
+		return nil, false
+	}
+	return &PracticeCommandIneligibleError{
+		Message:               strings.TrimSpace(parsed.Error.Message),
+		AnsweredCount:         parsed.Error.AnsweredCount,
+		RequiredCount:         parsed.Error.RequiredCount,
+		CompletedSessionCount: parsed.Error.CompletedSessionCount,
+		RequiredSessions:      parsed.Error.RequiredSessions,
+	}, true
 }

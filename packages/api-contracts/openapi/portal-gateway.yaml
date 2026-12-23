@@ -1172,6 +1172,96 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/practice/banks/{bank_id}/difficulty:
+    get:
+      operationId: practiceBankDifficulty
+      summary: Read one published bank's objective and community difficulty summary plus optional signed-in rating eligibility
+      description: Anonymous callers receive public aggregates with can_rate false; signed-in callers also receive my_rating and progress toward rating eligibility.
+      security:
+        - {}
+        - portalSession: []
+      parameters:
+        - name: bank_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Bank difficulty aggregates and caller rating status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeBankDifficultyEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/practice/banks/{bank_id}/difficulty-rating:
+    put:
+      operationId: upsertPracticeBankDifficultyRating
+      summary: Submit or update the signed-in user's subjective difficulty rating for a published bank
+      description: Requires a verified Portal Session, Idempotency-Key, and backend-verified practice eligibility (at least 10 valid attempts or 1 completed session in the bank).
+      security:
+        - portalSession: []
+      parameters:
+        - name: bank_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertPracticeBankDifficultyRating"
+      responses:
+        "200":
+          description: Updated bank difficulty aggregates and caller rating
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeBankDifficultyEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Caller has not yet met the bank practice threshold to submit a difficulty rating
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeDifficultyIneligibleError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          description: Too many rating updates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /api/v1/rankings/overall:
     get:
       operationId: quizCraftOverallRanking
@@ -2441,6 +2531,155 @@ components:
           items:
             $ref: "#/components/schemas/MasterySubject"
 
+    PracticeDifficultyLevel:
+      type: string
+      enum: [easy, medium, hard, insufficient_data]
+
+    PracticeObjectiveDifficulty:
+      type: object
+      additionalProperties: false
+      required: [level, correct_rate, sample_count]
+      properties:
+        level:
+          $ref: "#/components/schemas/PracticeDifficultyLevel"
+        correct_rate:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        sample_count:
+          type: integer
+          format: int64
+          minimum: 0
+
+    PracticeDifficultyDistribution:
+      type: object
+      additionalProperties: false
+      required: [easy, medium, hard]
+      properties:
+        easy:
+          type: integer
+          format: int64
+          minimum: 0
+        medium:
+          type: integer
+          format: int64
+          minimum: 0
+        hard:
+          type: integer
+          format: int64
+          minimum: 0
+
+    PracticeCommunityDifficulty:
+      type: object
+      additionalProperties: false
+      required: [summary_level, average_score, rating_count, distribution]
+      properties:
+        summary_level:
+          $ref: "#/components/schemas/PracticeDifficultyLevel"
+        average_score:
+          type: [number, "null"]
+          minimum: 1
+          maximum: 3
+        rating_count:
+          type: integer
+          format: int64
+          minimum: 0
+        distribution:
+          $ref: "#/components/schemas/PracticeDifficultyDistribution"
+
+    PracticeBankDifficultyDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - bank_id
+        - objective_difficulty
+        - community_difficulty
+        - my_rating
+        - can_rate
+        - answered_count
+        - required_count
+        - completed_session_count
+        - required_sessions
+      properties:
+        bank_id:
+          type: string
+          format: uuid
+        objective_difficulty:
+          $ref: "#/components/schemas/PracticeObjectiveDifficulty"
+        community_difficulty:
+          $ref: "#/components/schemas/PracticeCommunityDifficulty"
+        my_rating:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 3
+        can_rate:
+          type: boolean
+        answered_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_count:
+          type: integer
+          format: int64
+          minimum: 1
+        completed_session_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_sessions:
+          type: integer
+          format: int64
+          minimum: 1
+
+    PracticeBankDifficultyEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id:
+          type: string
+          minLength: 1
+        data:
+          $ref: "#/components/schemas/PracticeBankDifficultyDetail"
+
+    UpsertPracticeBankDifficultyRating:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 3
+
+    PracticeDifficultyIneligibleError:
+      type: object
+      additionalProperties: false
+      required: [error, message, request_id, answered_count, required_count, completed_session_count, required_sessions]
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+        answered_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_count:
+          type: integer
+          format: int64
+          minimum: 1
+        completed_session_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_sessions:
+          type: integer
+          format: int64
+          minimum: 1
+
     QuizCraftCatalogResponse:
       type: object
       additionalProperties: false
@@ -2482,6 +2721,10 @@ components:
                       type: string
                       minLength: 1
                       maxLength: 240
+              objective_difficulty:
+                $ref: "#/components/schemas/PracticeObjectiveDifficulty"
+              community_difficulty:
+                $ref: "#/components/schemas/PracticeCommunityDifficulty"
         request_id:
           type: string
           minLength: 1

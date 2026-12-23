@@ -1,6 +1,11 @@
 "use client";
 
 import { matchesSearchText } from "@/lib/search-text";
+import {
+  formatCommunityDifficultySummary,
+  formatObjectiveDifficultyBadge,
+} from "@/lib/practice/difficulty";
+import { cn } from "@/lib/cn";
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,6 +31,8 @@ function QuizCraftCatalogCard({
   index: number;
 }) {
   const href = `/practice/quiz?bank_id=${encodeURIComponent(bank.bank_id)}&bank_version_id=${encodeURIComponent(bank.bank_version_id)}`;
+  const objectiveBadge = formatObjectiveDifficultyBadge(bank.objective_difficulty);
+  const communitySummary = formatCommunityDifficultySummary(bank.community_difficulty);
   return (
     <article
       data-testid="quizcraft-catalog"
@@ -43,6 +50,32 @@ function QuizCraftCatalogCard({
       <p className="mt-2 font-mono text-xs text-ink/60">
         {bank.question_count} 题
       </p>
+      {(objectiveBadge || communitySummary) && (
+        <div
+          data-testid="quizcraft-catalog-difficulty"
+          className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-xs"
+        >
+          {objectiveBadge && (
+            <span
+              className={cn(
+                "border px-2 py-0.5",
+                objectiveBadge.level === "hard"
+                  ? "border-accent bg-accent/5 text-accent-text"
+                  : objectiveBadge.level === "medium"
+                    ? "border-ink/30 text-ink"
+                    : objectiveBadge.level === "easy"
+                      ? "border-line text-ink/80"
+                      : "border-line text-ink/60"
+              )}
+            >
+              {objectiveBadge.text}
+            </span>
+          )}
+          {communitySummary && (
+            <span className="text-ink/60">{communitySummary}</span>
+          )}
+        </div>
+      )}
       <div className="mt-5 border-t border-line pt-3">
         {bank.available ? (
           <Link

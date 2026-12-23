@@ -60,9 +60,11 @@ import type {
 	PortalPracticeFeedbackStatusResponse,
 	PortalPracticeSessionInput,
 	PortalPracticeSessionResponse,
+	PracticeBankDifficultyResponse,
 	QuizCraftCatalogResponse,
   QuizCraftRankingPeriod,
   QuizCraftRankingResponse,
+  SubjectiveDifficultyRating,
   CareerProfileInput,
   CareerProfileResponse,
   CareerResumeExtractionResponse,
@@ -654,6 +656,43 @@ export async function fetchFoodPost(id: string): Promise<FoodPostDetailResponse>
  */
 export async function fetchQuizCraftCatalog(): Promise<QuizCraftCatalogResponse> {
   return apiFetchRequired<QuizCraftCatalogResponse>("/api/v1/practice/catalog");
+}
+
+/** 读取题库客观难度与同学体感评价聚合（已登录时一并返回个人评价资格与记录）。 */
+export async function fetchPracticeBankDifficulty(
+  bankID: string
+): Promise<PracticeBankDifficultyResponse> {
+  return apiFetchRequired<PracticeBankDifficultyResponse>(
+    `/api/v1/practice/banks/${encodeURIComponent(bankID)}/difficulty`,
+    { cache: "no-store" }
+  );
+}
+
+/** 提交或修改当前登录用户在指定题库的体感难度评价（1=偏易，2=适中，3=偏难）。 */
+export async function upsertPracticeBankDifficultyRating(
+  bankID: string,
+  rating: SubjectiveDifficultyRating,
+  idempotencyKey: string
+): Promise<PracticeBankDifficultyResponse> {
+  const key = idempotencyKey.trim();
+  if (key.length < 16 || key.length > 160) {
+    throw new PortalApiError("Invalid Practice idempotency key", {
+      code: "PORTAL_INVALID_PRACTICE_IDEMPOTENCY_KEY",
+    });
+  }
+  return apiFetchRequired<PracticeBankDifficultyResponse>(
+    `/api/v1/practice/banks/${encodeURIComponent(bankID)}/difficulty-rating`,
+    {
+      method: "PUT",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": key,
+      },
+      body: JSON.stringify({ rating }),
+    }
+  );
 }
 
 /** Read the public ranking as supplied, preserving missing accuracy on older gateways. */

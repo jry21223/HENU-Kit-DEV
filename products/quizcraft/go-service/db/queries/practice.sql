@@ -5,8 +5,20 @@ WHERE actor_key = $1 AND operation_kind = $2 AND idempotency_key = $3;
 
 -- name: ListPublishedBanks :many
 WITH usage_by_bank AS (
-  SELECT bank_id, count(*) AS attempts, max(submitted_at) AS last_attempt
+  SELECT bank_id,
+         count(*)::bigint AS attempts,
+         count(*) FILTER (WHERE correct)::bigint AS correct_attempts,
+         max(submitted_at) AS last_attempt
   FROM quizcraft_practice_attempts
+  GROUP BY bank_id
+), rating_by_bank AS (
+  SELECT bank_id,
+         count(*)::bigint AS rating_count,
+         COALESCE(sum(rating), 0)::bigint AS rating_sum,
+         count(*) FILTER (WHERE rating = 1)::bigint AS easy_count,
+         count(*) FILTER (WHERE rating = 2)::bigint AS medium_count,
+         count(*) FILTER (WHERE rating = 3)::bigint AS hard_count
+  FROM quizcraft_bank_difficulty_ratings
   GROUP BY bank_id
 ), chapters AS (
   SELECT m.bank_version_id, qv.chapter_id, qv.chapter_name, count(*) AS questions
@@ -19,13 +31,111 @@ SELECT b.id, b.active_version_id, b.bank_key, b.name, bv.content_sha256,
        COALESCE(sum(c.questions),0)::bigint AS question_count,
        COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id',c.chapter_id,'name',c.chapter_name)) FILTER (WHERE c.bank_version_id IS NOT NULL),'[]'::jsonb) AS chapters,
        COALESCE(u.attempts,0)::bigint AS attempt_count,
-       COALESCE(u.last_attempt,b.updated_at)::timestamptz AS activity_at
+       COALESCE(u.correct_attempts,0)::bigint AS correct_attempt_count,
+       COALESCE(u.last_attempt,b.updated_at)::timestamptz AS activity_at,
+       COALESCE(r.rating_count,0)::bigint AS rating_count,
+       COALESCE(r.rating_sum,0)::bigint AS rating_sum,
+       COALESCE(r.easy_count,0)::bigint AS easy_rating_count,
+       COALESCE(r.medium_count,0)::bigint AS medium_rating_count,
+       COALESCE(r.hard_count,0)::bigint AS hard_rating_count
 FROM quizcraft_banks b
 JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id AND bv.sealed_at IS NOT NULL
 LEFT JOIN chapters c ON c.bank_version_id=bv.id
 LEFT JOIN usage_by_bank u ON u.bank_id=b.id
-GROUP BY b.id,b.active_version_id,b.bank_key,b.name,bv.content_sha256,u.attempts,u.last_attempt
+LEFT JOIN rating_by_bank r ON r.bank_id=b.id
+GROUP BY b.id,b.active_version_id,b.bank_key,b.name,bv.content_sha256,u.attempts,u.correct_attempts,u.last_attempt,r.rating_count,r.rating_sum,r.easy_count,r.medium_count,r.hard_count
 ORDER BY b.name,b.id;
+
+-- name: GetPublishedBankDifficultyAggregate :one
+WITH usage AS (
+  SELECT count(*)::bigint AS attempts,
+         count(*) FILTER (WHERE correct)::bigint AS correct_attempts
+  FROM quizcraft_practice_attempts
+  WHERE bank_id = sqlc.arg(bank_id)::uuid
+), ratings AS (
+  SELECT count(*)::bigint AS rating_count,
+         COALESCE(sum(rating), 0)::bigint AS rating_sum,
+         count(*) FILTER (WHERE rating = 1)::bigint AS easy_count,
+         count(*) FILTER (WHERE rating = 2)::bigint AS medium_count,
+         count(*) FILTER (WHERE rating = 3)::bigint AS hard_count
+  FROM quizcraft_bank_difficulty_ratings
+  WHERE bank_id = sqlc.arg(bank_id)::uuid
+)
+SELECT b.id AS bank_id,
+       u.attempts AS attempt_count,
+       u.correct_attempts AS correct_attempt_count,
+       r.rating_count,
+       r.rating_sum,
+       r.easy_count AS easy_rating_count,
+       r.medium_count AS medium_rating_count,
+       r.hard_count AS hard_rating_count
+FROM quizcraft_banks b
+JOIN quizcraft_bank_versions bv ON bv.id = b.active_version_id AND bv.bank_id = b.id AND bv.sealed_at IS NOT NULL
+CROSS JOIN usage u
+CROSS JOIN ratings r
+WHERE b.id = sqlc.arg(bank_id)::uuid;
+
+-- name: GetUserBankDifficultyState :one
+WITH direct_attempts AS (
+  SELECT count(*)::bigint AS cnt
+  FROM quizcraft_practice_attempts
+  WHERE user_id = sqlc.arg(user_id)::uuid AND bank_id = sqlc.arg(bank_id)::uuid
+), claimed_attempts AS (
+  SELECT count(*)::bigint AS cnt
+  FROM quizcraft_practice_attempts a
+  JOIN quizcraft_practice_session_claims c ON c.session_id = a.session_id
+  WHERE a.bank_id = sqlc.arg(bank_id)::uuid AND a.user_id IS NULL AND c.user_id = sqlc.arg(user_id)::uuid
+), user_sessions AS (
+  SELECT s.id
+  FROM quizcraft_practice_sessions s
+  WHERE s.user_id = sqlc.arg(user_id)::uuid AND s.bank_id = sqlc.arg(bank_id)::uuid
+  UNION
+  SELECT s.id
+  FROM quizcraft_practice_sessions s
+  JOIN quizcraft_practice_session_claims c ON c.session_id = s.id
+  WHERE c.user_id = sqlc.arg(user_id)::uuid AND s.bank_id = sqlc.arg(bank_id)::uuid
+), practice_sessions AS (
+  SELECT us.id
+  FROM user_sessions us
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM quizcraft_idempotency_results ir
+    WHERE ir.actor_key = 'user:' || sqlc.arg(user_id)::uuid::text
+      AND ir.operation_kind = 'submit_assistant_quiz'
+      AND ir.resource_id = us.id
+  )
+), completed_sessions AS (
+  SELECT count(*)::bigint AS cnt
+  FROM practice_sessions ps
+  WHERE EXISTS (
+    SELECT 1 FROM quizcraft_practice_session_questions sq WHERE sq.session_id = ps.id
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM quizcraft_practice_session_questions sq
+    LEFT JOIN quizcraft_practice_attempts a
+      ON a.session_id = sq.session_id AND a.question_id = sq.question_id
+    WHERE sq.session_id = ps.id AND a.id IS NULL
+  )
+), my_vote AS (
+  SELECT rating
+  FROM quizcraft_bank_difficulty_ratings
+  WHERE bank_id = sqlc.arg(bank_id)::uuid AND user_id = sqlc.arg(user_id)::uuid
+)
+SELECT (da.cnt + ca.cnt)::bigint AS answered_count,
+       cs.cnt::bigint AS completed_session_count,
+       COALESCE((SELECT rating FROM my_vote), 0)::smallint AS my_rating
+FROM direct_attempts da, claimed_attempts ca, completed_sessions cs;
+
+-- name: LockBankDifficultyRating :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1, 0));
+
+-- name: UpsertBankDifficultyRating :exec
+INSERT INTO quizcraft_bank_difficulty_ratings(bank_id, user_id, rating, created_at, updated_at)
+VALUES($1, $2, $3, now(), now())
+ON CONFLICT(bank_id, user_id) DO UPDATE
+SET rating = EXCLUDED.rating,
+    updated_at = now();
 
 -- name: IsPublishedBankVersion :one
 SELECT true AS published
