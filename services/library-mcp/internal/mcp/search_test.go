@@ -151,3 +151,51 @@ func TestStudyPriorityOrdering(t *testing.T) {
 		t.Fatalf("expected slides (%d) > textbook (%d)", studyPriority(slides), studyPriority(textbook))
 	}
 }
+
+func TestMatchScoreMatchesTagsAndIntroWithExpectedWeights(t *testing.T) {
+	tagged := libraryclient.PublicMaterial{
+		ID:       "33333333-3333-4333-8333-333333333333",
+		Type:     "handout",
+		Subject:  "算法设计与分析",
+		Title:    "算法设计与分析_总复习",
+		Role:     "复习讲义",
+		FileName: "algo-review.pptx",
+		Intro:    "梳理递归、分治与贪心等解题方法，适合考前系统梳理。",
+		Tags:     []string{"动态规划", "分治法", "贪心策略"},
+	}
+	introOnly := libraryclient.PublicMaterial{
+		ID:       "44444444-4444-4444-8444-444444444444",
+		Type:     "note",
+		Subject:  "算法设计与分析",
+		Title:    "算法课堂记录",
+		Role:     "笔记总结",
+		FileName: "algo-notes.pdf",
+		Intro:    "整理课堂板书，涵盖动态规划状态转移方程与背包问题示例。",
+	}
+	plain := libraryclient.PublicMaterial{
+		ID:       "55555555-5555-4555-8555-555555555555",
+		Type:     "note",
+		Subject:  "算法设计与分析",
+		Title:    "算法课堂记录",
+		Role:     "笔记总结",
+		FileName: "algo-plain.pdf",
+	}
+
+	tokens := tokenizeQuery("动态规划")
+	tagScore, tagOK := matchScore(tagged, tokens)
+	introScore, introOK := matchScore(introOnly, tokens)
+	if !tagOK || !introOK {
+		t.Fatalf("expected both tag and intro matches for 动态规划, got tagOK=%v introOK=%v", tagOK, introOK)
+	}
+	if tagScore <= introScore {
+		t.Fatalf("expected exact tag score (%d) > intro-only score (%d)", tagScore, introScore)
+	}
+	if _, ok := matchScore(plain, tokens); ok {
+		t.Fatal("plain material without matching tag/intro should not match 动态规划")
+	}
+
+	// Intro-only concept recall works even when not present in title/subject/tags.
+	if score, ok := matchScore(introOnly, tokenizeQuery("背包问题")); !ok || score == 0 {
+		t.Fatalf("expected intro recall for 背包问题, got ok=%v score=%d", ok, score)
+	}
+}

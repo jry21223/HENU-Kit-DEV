@@ -211,7 +211,9 @@ func TestReviewedManifestAcceptsCanonicalProvenanceFields(t *testing.T) {
       "sourceNote": "公开资料",
       "sourceType": "repository",
       "uncertainty": "none",
-      "year": "2026"
+      "year": "2026",
+      "intro": "高等数学复习讲义，覆盖极限、导数与积分核心考点，适合期末复习。",
+      "tags": ["函数与极限", "导数与微分", "期末复习"]
     }]
   }]
 }`)
@@ -221,6 +223,47 @@ func TestReviewedManifestAcceptsCanonicalProvenanceFields(t *testing.T) {
 	}
 	if len(manifest.Subjects) != 1 || len(manifest.Subjects[0].Assets) != 1 {
 		t.Fatalf("decoded manifest shape = %#v", manifest)
+	}
+	asset := manifest.Subjects[0].Assets[0]
+	if asset.Intro == "" || len(asset.Tags) != 3 {
+		t.Fatalf("decoded intro/tags = %q / %#v", asset.Intro, asset.Tags)
+	}
+}
+
+func TestNormalizeManifestIntroAndTags(t *testing.T) {
+	intro, err := normalizeManifestIntro("  离散数学期末复习笔记，覆盖命题逻辑与图论。  ")
+	if err != nil || intro != "离散数学期末复习笔记，覆盖命题逻辑与图论。" {
+		t.Fatalf("normalizeManifestIntro = %q, %v", intro, err)
+	}
+	emptyIntro, err := normalizeManifestIntro("   ")
+	if err != nil || emptyIntro != "" {
+		t.Fatalf("blank intro = %q, %v", emptyIntro, err)
+	}
+	if _, err := normalizeManifestIntro(strings.Repeat("数", 301)); err == nil {
+		t.Fatal("oversized intro was accepted")
+	}
+	if _, err := normalizeManifestIntro("含换行\n简介"); err == nil {
+		t.Fatal("control char intro was accepted")
+	}
+
+	tags, err := normalizeManifestTags([]string{" 布尔代数 ", "期末复习", "布尔代数", "TCP", "tcp"})
+	if err != nil || len(tags) != 3 || tags[0] != "布尔代数" || tags[1] != "期末复习" || tags[2] != "TCP" {
+		t.Fatalf("normalizeManifestTags = %#v, %v", tags, err)
+	}
+	nilTags, err := normalizeManifestTags(nil)
+	if err != nil || len(nilTags) != 0 {
+		t.Fatalf("nil tags = %#v, %v", nilTags, err)
+	}
+	for _, bad := range [][]string{
+		{""},
+		{"   "},
+		{"合法标签", "含控制符\n标签"},
+		{strings.Repeat("标", 25)},
+		{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"},
+	} {
+		if _, err := normalizeManifestTags(bad); err == nil {
+			t.Fatalf("invalid tags %#v were accepted", bad)
+		}
 	}
 }
 

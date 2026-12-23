@@ -23,6 +23,7 @@ export default function MaterialCard({ material }: { material: Material }) {
   const sourceLabel = formatCollectionSource(material.author);
 
   const metaItems = [formatBadge, sizeLabel, sourceLabel].filter(Boolean);
+  const visibleTags = (material.tags ?? []).slice(0, 3);
 
   return (
     <Link
@@ -47,6 +48,21 @@ export default function MaterialCard({ material }: { material: Material }) {
           <h2 className="mt-1 line-clamp-2 break-words font-display text-base font-bold leading-snug transition-colors group-hover:text-accent-text">
             {title}
           </h2>
+          {visibleTags.length > 0 && (
+            <div
+              data-card-tags
+              className="mt-2 flex flex-wrap items-center gap-1.5 overflow-hidden"
+            >
+              {visibleTags.map((tag, idx) => (
+                <span
+                  key={tag}
+                  className={`max-w-full truncate border border-line bg-paper px-1.5 py-0.5 font-mono text-xs text-ink/70 ${idx === 2 ? "hidden md:inline-block" : "inline-block"}`}
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-line pt-2 font-mono text-xs text-ink/60">

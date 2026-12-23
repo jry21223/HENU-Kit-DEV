@@ -60,6 +60,90 @@ func TestActivatePublicReleaseVerifiesCompleteManifestAndPublishesOneCatalog(t *
 	}
 }
 
+func TestActivatePublicReleasePersistsAndServesIntroAndTags(t *testing.T) {
+	store := &activationStore{objects: map[string]library.DownloadObjectState{}}
+	server, pool := newLibraryDownloadServer(t, store)
+	defer server.Close()
+	defer pool.Close()
+	clearPublicCatalog(t, pool)
+
+	bundle := activationBundle(t, []manifestAsset{
+		{
+			Subject: "离散数学", Role: "复习讲义", Title: "离散数学复习提纲.pdf",
+			PublicPath: "materials/discrete/outline.pdf", Body: "outline",
+			Intro: "  面向离散数学课程，梳理命题逻辑、集合论与图论核心考点，供期末复习。  ",
+			Tags:  []string{" 命题逻辑 ", "集合论", "命题逻辑", "图论"},
+		},
+		{
+			Subject: "高等数学", Role: "往年真题", Title: "高等数学真题.pdf",
+			PublicPath: "materials/calculus/exam.pdf", Body: "exam",
+		},
+	}, store)
+
+	result, err := library.ActivatePublicRelease(context.Background(), pool, store, bundle, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.MaterialCount != 2 || result.Replayed {
+		t.Fatalf("activation result = %#v", result)
+	}
+	// Replay must match persisted intro & tags cleanly.
+	replay, err := library.ActivatePublicRelease(context.Background(), pool, store, bundle, time.Now)
+	if err != nil || !replay.Replayed {
+		t.Fatalf("replay result = %#v, err = %v", replay, err)
+	}
+
+	response := sendDownload(t, server.URL, http.MethodGet, "/api/v1/public-materials", nil)
+	defer response.Body.Close()
+	var catalog struct {
+		Data struct {
+			Materials []struct {
+				Title string   `json:"title"`
+				Intro string   `json:"intro"`
+				Tags  []string `json:"tags"`
+			} `json:"materials"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&catalog); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("catalog status=%d err=%v", response.StatusCode, err)
+	}
+	if len(catalog.Data.Materials) != 2 {
+		t.Fatalf("materials = %#v", catalog.Data.Materials)
+	}
+	byTitle := map[string]struct {
+		Intro string
+		Tags  []string
+	}{}
+	for _, m := range catalog.Data.Materials {
+		byTitle[m.Title] = struct {
+			Intro string
+			Tags  []string
+		}{Intro: m.Intro, Tags: m.Tags}
+	}
+	discrete := byTitle["离散数学复习提纲"]
+	if discrete.Intro != "面向离散数学课程，梳理命题逻辑、集合论与图论核心考点，供期末复习。" || len(discrete.Tags) != 3 || discrete.Tags[0] != "命题逻辑" {
+		t.Fatalf("discrete catalog item = %#v", discrete)
+	}
+	legacy := byTitle["高等数学真题"]
+	if legacy.Intro != "" || len(legacy.Tags) != 0 {
+		t.Fatalf("legacy catalog item should have empty intro/tags = %#v", legacy)
+	}
+
+	// Invalid tags must be rejected fail-closed before touching OSS.
+	badStore := &activationStore{objects: map[string]library.DownloadObjectState{}}
+	badBundle := activationBundle(t, []manifestAsset{{
+		Subject: "离散数学", Role: "复习讲义", Title: "坏标签资料.pdf",
+		PublicPath: "materials/discrete/bad.pdf", Body: "bad",
+		Tags: []string{"合法", "含换行\n标签"},
+	}}, badStore)
+	if _, err := library.ActivatePublicRelease(context.Background(), pool, badStore, badBundle, time.Now); err == nil {
+		t.Fatal("activation accepted invalid tags")
+	}
+	if badStore.headCalls != 0 {
+		t.Fatalf("invalid tags reached OSS %d times", badStore.headCalls)
+	}
+}
+
 func TestActivatePublicReleaseFailureLeavesPreviousCatalogActive(t *testing.T) {
 	pool := activationPool(t)
 	firstStore := &activationStore{objects: map[string]library.DownloadObjectState{}}
@@ -636,6 +720,8 @@ type manifestAsset struct {
 	ContainsPersonalInfo                     bool
 	LicenseStatus, ReviewStatus, Uncertainty string
 	SourceType, SourceNote                   string
+	Intro                                    string
+	Tags                                     []string
 	SHA256Override, BytesOverride            string
 }
 
@@ -703,13 +789,20 @@ func activationBundle(t *testing.T, assets []manifestAsset, store *activationSto
 		if _, ok := grouped[asset.Subject]; !ok {
 			order = append(order, asset.Subject)
 		}
-		grouped[asset.Subject] = append(grouped[asset.Subject], map[string]any{
+		entry := map[string]any{
 			"subject": asset.Subject, "role": asset.Role, "title": asset.Title, "publicPath": asset.PublicPath,
 			"bytes": asset.bytesValue(), "sha256": sha,
 			"containsPersonalInfo": asset.ContainsPersonalInfo, "licenseStatus": asset.LicenseStatus,
 			"reviewStatus": asset.ReviewStatus, "uncertainty": asset.Uncertainty,
 			"sourceType": asset.SourceType, "sourceNote": asset.SourceNote,
-		})
+		}
+		if asset.Intro != "" {
+			entry["intro"] = asset.Intro
+		}
+		if len(asset.Tags) > 0 {
+			entry["tags"] = asset.Tags
+		}
+		grouped[asset.Subject] = append(grouped[asset.Subject], entry)
 	}
 	for _, subject := range order {
 		subjects = append(subjects, map[string]any{"name": subject, "note": "受审资料", "assets": grouped[subject]})
