@@ -106,8 +106,8 @@ export function QqGroupDialog({
               <img
                 src={QQ_GROUP_QR_SRC}
                 alt={`${QQ_GROUP_NAME} QQ 群二维码（群号 ${QQ_GROUP_NUMBER}）`}
-                width={1230}
-                height={1230}
+                width={1024}
+                height={1024}
                 loading="lazy"
                 decoding="async"
                 className="block h-full w-full object-contain"
