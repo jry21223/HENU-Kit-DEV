@@ -39,6 +39,7 @@ import {
   QuizMobileAnswerSheetDialog,
 } from "@/components/practice/quiz-answer-sheet";
 import { QuizFeedbackPanel } from "@/components/practice/quiz-feedback-panel";
+import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel";
 import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
 import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
@@ -636,6 +637,11 @@ export default function QuizPage() {
               )}
             </div>
           </div>
+          <BankDifficultyPanel
+            bankID={session.bank_id}
+            refreshKey={answeredCount}
+            className="mt-6"
+          />
           <div data-enter className="mt-8 flex flex-wrap gap-4">
             <button
               type="button"

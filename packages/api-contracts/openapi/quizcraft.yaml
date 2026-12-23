@@ -67,6 +67,41 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/ServiceReplay' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/banks/{bank_id}/difficulty:
+    get:
+      summary: Read one published bank's objective and community difficulty aggregates through the internal Portal read contract
+      tags: [Practice]
+      operationId: getBankDifficulty
+      security: [{ portalCatalogBasic: [], portalCatalogSignature: [], portalCatalogPermission: [], portalCatalogScope: [], portalCatalogProduct: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BankID'
+      responses:
+        '200': { description: Bank difficulty aggregate, content: { application/json: { schema: { $ref: '#/components/schemas/BankDifficultyEnvelope' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ServiceReplay' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/banks/{bank_id}/difficulty-rating:
+    put:
+      summary: Create or update the signed-in learner's subjective difficulty rating for a published bank
+      tags: [Practice]
+      operationId: upsertBankDifficultyRating
+      security: [{ userSession: [] }, { userSessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BankID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpsertBankDifficultyRating' } } } }
+      responses:
+        '200': { description: Updated bank difficulty aggregates and caller rating, content: { application/json: { schema: { $ref: '#/components/schemas/BankDifficultyEnvelope' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { description: Too many rating updates, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v1/practice/sessions:
     post:
       summary: Create a random, difficult, chapter, or favorites practice session
@@ -285,6 +320,49 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/portal/practice/banks/{bank_id}/difficulty:
+    get:
+      x-internal: true
+      summary: Read one bank's difficulty aggregates and signed-in learner rating eligibility for Portal
+      description: The trusted Portal actor header is bound as the sixth line of the signed service request.
+      tags: [Practice]
+      operationId: getPortalBankDifficulty
+      security: [{ portalCatalogBasic: [], portalCatalogSignature: [], portalCatalogPermission: [], portalCatalogScope: [], portalCatalogProduct: [], portalCatalogActor: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BankID'
+        - name: X-Actor-User-Id
+          in: header
+          required: true
+          description: UUID of the Portal Session subject; it is the sixth line of the HMAC canonical request.
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Bank difficulty aggregates with caller eligibility and rating, content: { application/json: { schema: { $ref: '#/components/schemas/BankDifficultyEnvelope' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/ServiceReplay' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/portal/practice/banks/{bank_id}/difficulty-rating:
+    put:
+      x-internal: true
+      summary: Create or update one signed-in learner's subjective difficulty rating through the Portal Gateway command boundary
+      tags: [Practice]
+      operationId: upsertPortalBankDifficultyRating
+      security: [{ portalPracticeBasic: [], portalPracticeSignature: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BankID'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpsertBankDifficultyRating' } } } }
+      responses:
+        '200': { description: Updated bank difficulty aggregates and caller rating, content: { application/json: { schema: { $ref: '#/components/schemas/BankDifficultyEnvelope' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { description: Too many rating updates, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorEnvelope' } } } }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/v1/learning-state:
     get:
@@ -771,7 +849,55 @@ components:
     PracticeSessionMode: { type: string, enum: [random, difficult, chapter, favorites] }
     OperationKind:
       type: string
-      enum: [create_practice_session, submit_practice_answer, favorite_question, unfavorite_question, create_favorites_session, create_feedback, create_workshop_bank, create_bank_version, import_bank, validate_version, publish_version, unpublish_version, rollback_bank]
+      enum: [create_practice_session, submit_practice_answer, favorite_question, unfavorite_question, create_favorites_session, upsert_bank_difficulty_rating, create_feedback, create_workshop_bank, create_bank_version, import_bank, validate_version, publish_version, unpublish_version, rollback_bank]
+    DifficultyLevel:
+      type: string
+      enum: [easy, medium, hard, insufficient_data]
+    ObjectiveDifficultySummary:
+      type: object
+      additionalProperties: false
+      required: [level, sample_count]
+      properties:
+        level: { $ref: '#/components/schemas/DifficultyLevel' }
+        correct_rate: { type: number, minimum: 0, maximum: 1 }
+        sample_count: { type: integer, format: int64, minimum: 0 }
+    DifficultyDistribution:
+      type: object
+      additionalProperties: false
+      required: [easy, medium, hard]
+      properties:
+        easy: { type: integer, format: int64, minimum: 0 }
+        medium: { type: integer, format: int64, minimum: 0 }
+        hard: { type: integer, format: int64, minimum: 0 }
+    CommunityDifficultySummary:
+      type: object
+      additionalProperties: false
+      required: [summary_level, rating_count, distribution]
+      properties:
+        summary_level: { $ref: '#/components/schemas/DifficultyLevel' }
+        average_score: { type: number, minimum: 1, maximum: 3 }
+        rating_count: { type: integer, format: int64, minimum: 0 }
+        distribution: { $ref: '#/components/schemas/DifficultyDistribution' }
+    BankDifficultyDetail:
+      type: object
+      additionalProperties: false
+      required: [bank_id, objective_difficulty, community_difficulty, my_rating, can_rate, answered_count, required_count, completed_session_count, required_sessions]
+      properties:
+        bank_id: { type: string, format: uuid }
+        objective_difficulty: { $ref: '#/components/schemas/ObjectiveDifficultySummary' }
+        community_difficulty: { $ref: '#/components/schemas/CommunityDifficultySummary' }
+        my_rating: { type: [integer, 'null'], minimum: 1, maximum: 3 }
+        can_rate: { type: boolean }
+        answered_count: { type: integer, format: int64, minimum: 0 }
+        required_count: { type: integer, format: int64, minimum: 1 }
+        completed_session_count: { type: integer, format: int64, minimum: 0 }
+        required_sessions: { type: integer, format: int64, minimum: 1 }
+    UpsertBankDifficultyRating:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating: { type: integer, minimum: 1, maximum: 3 }
     BankVersion:
       type: object
       required: [bank_id, bank_version_id, bank_key, name, content_sha256, question_count, chapters]
@@ -783,6 +909,8 @@ components:
         content_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
         question_count: { type: integer, minimum: 0 }
         chapters: { type: array, items: { $ref: '#/components/schemas/Chapter' } }
+        objective_difficulty: { $ref: '#/components/schemas/ObjectiveDifficultySummary' }
+        community_difficulty: { $ref: '#/components/schemas/CommunityDifficultySummary' }
     Chapter:
       type: object
       required: [id, name]
@@ -1117,6 +1245,11 @@ components:
       type: object
       required: [request_id, data]
       properties: { request_id: { $ref: '#/components/schemas/RequestID' }, data: { type: array, items: { $ref: '#/components/schemas/BankVersion' } } }
+    BankDifficultyEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties: { request_id: { $ref: '#/components/schemas/RequestID' }, data: { $ref: '#/components/schemas/BankDifficultyDetail' } }
     WorkshopBankListEnvelope:
       type: object
       required: [request_id, data]

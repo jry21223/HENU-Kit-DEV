@@ -3,8 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import TransitionLink from "@/components/practice/transition/transition-link";
 import { Select, type SelectOption } from "@/components/ui/select";
+import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel";
 import { fetchQuizCraftCatalog } from "@/lib/api/client";
-import type { QuizCraftCatalogChapter } from "@/lib/api/types";
+import type {
+  PracticeCommunityDifficulty,
+  PracticeObjectiveDifficulty,
+  QuizCraftCatalogChapter,
+} from "@/lib/api/types";
 import { cn } from "@/lib/cn";
 import {
   isValidQuestionCount,
@@ -29,7 +34,13 @@ export interface SessionSelection {
 
 type ChaptersState =
   | { kind: "loading" }
-  | { kind: "ready"; bankName?: string; chapters: QuizCraftCatalogChapter[] }
+  | {
+      kind: "ready";
+      bankName?: string;
+      chapters: QuizCraftCatalogChapter[];
+      objectiveDifficulty?: PracticeObjectiveDifficulty;
+      communityDifficulty?: PracticeCommunityDifficulty;
+    }
   | { kind: "missing" }
   | { kind: "error" };
 
@@ -80,7 +91,13 @@ export default function SessionSetup({
           setChaptersState({ kind: "error" });
           return;
         }
-        setChaptersState({ kind: "ready", bankName: bank.name, chapters: bank.chapters });
+        setChaptersState({
+          kind: "ready",
+          bankName: bank.name,
+          chapters: bank.chapters,
+          objectiveDifficulty: bank.objective_difficulty,
+          communityDifficulty: bank.community_difficulty,
+        });
       } catch {
         if (!cancelled) setChaptersState({ kind: "error" });
       }
@@ -311,6 +328,15 @@ export default function SessionSetup({
             </TransitionLink>
           </div>
         </div>
+
+        {chaptersState.kind === "ready" && (
+          <BankDifficultyPanel
+            bankID={bankID}
+            initialObjective={chaptersState.objectiveDifficulty}
+            initialCommunity={chaptersState.communityDifficulty}
+            className="mt-6"
+          />
+        )}
       </div>
     </main>
   );

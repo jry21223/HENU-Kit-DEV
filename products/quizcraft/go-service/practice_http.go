@@ -97,6 +97,7 @@ type practiceHTTP struct {
 	nodePrecheckKeys          map[string]string
 	nodePrecheck              *NodePrecheckCoordinator
 	nodePrecheckNonceRecorder func(ctx context.Context, client, keyID, nonce string) (bool, error)
+	difficultyLimiter         *difficultyRateLimiter
 }
 
 type practiceActor struct {
@@ -285,7 +286,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 			return nil, coordErr
 		}
 	}
-	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret, nodePrecheckClientID: config.NodePrecheckClientID, nodePrecheckKeys: config.NodePrecheckKeys, nodePrecheck: nodeCoordinator}
+	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret, nodePrecheckClientID: config.NodePrecheckClientID, nodePrecheckKeys: config.NodePrecheckKeys, nodePrecheck: nodeCoordinator, difficultyLimiter: newDifficultyRateLimiter()}
 	if platformCount == len(platformValues) {
 		platform, err := newPlatformClient(config.PlatformCoreURL, config.PlatformClientID, config.PlatformClientSecret, config.PlatformKeyID, client)
 		if err != nil {
@@ -319,6 +320,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	if service.catalogClientID != "" {
 		portalRead := router.With(service.authenticatePortalRead)
 		portalRead.Get("/api/v1/banks", service.listBanks)
+		portalRead.Get("/api/v1/banks/{bank_id}/difficulty", service.getPublicBankDifficulty)
 		portalRead.Get("/api/v1/rankings/overall", service.overallRanking)
 		portalRead.Get("/api/v1/banks/{bank_id}/rankings", service.bankRanking)
 		// This is the one read endpoint whose signed identity is an account
@@ -328,6 +330,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/feedback/{feedback_id}/status", service.portalFeedbackStatus)
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/favorites", service.portalFavoritesOverview)
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/banks/{bank_id}/favorites", service.portalFavoritesList)
+		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/banks/{bank_id}/difficulty", service.getPortalBankDifficulty)
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/review-questions", service.portalReviewQuestions)
 	}
 	writes := router.With(service.requireWritesEnabled)
@@ -359,6 +362,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	writes.Put("/api/v1/banks/{bank_id}/favorites/{question_id}", service.favoriteQuestion)
 	writes.Delete("/api/v1/banks/{bank_id}/favorites/{question_id}", service.unfavoriteQuestion)
 	writes.Post("/api/v1/banks/{bank_id}/favorites/practice-sessions", service.createFavoritesSession)
+	writes.Put("/api/v1/banks/{bank_id}/difficulty-rating", service.upsertBankDifficultyRating)
 	router.Get("/api/v1/rankings/legacy", service.legacyRanking)
 	writes.Post("/api/v1/practice/sessions", service.createSession)
 	writes.Post("/api/v1/practice/sessions/{session_id}/answers", service.submitAnswer)
@@ -375,6 +379,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		portalCommands.Put("/api/v1/portal/practice/banks/{bank_id}/favorites/{question_id}", service.portalFavoriteQuestion)
 		portalCommands.Delete("/api/v1/portal/practice/banks/{bank_id}/favorites/{question_id}", service.portalUnfavoriteQuestion)
 		portalCommands.Post("/api/v1/portal/practice/banks/{bank_id}/favorites/practice-sessions", service.portalCreateFavoritesSession)
+		portalCommands.Put("/api/v1/portal/practice/banks/{bank_id}/difficulty-rating", service.portalUpsertBankDifficultyRating)
 	}
 	router.Get("/api/v1/operations/{operation_kind}", service.operationStatus)
 	router.Get("/api/v1/learning-state", service.learningState)
@@ -399,7 +404,7 @@ func (service *practiceHTTP) operationStatus(writer http.ResponseWriter, request
 		return
 	}
 	kind := chi.URLParam(request, "operation_kind")
-	if kind != "create_practice_session" && kind != "submit_practice_answer" && kind != "favorite_question" && kind != "unfavorite_question" && kind != "create_favorites_session" && kind != "create_feedback" && kind != "create_workshop_bank" && kind != "create_bank_version" && kind != "import_bank" && kind != "validate_version" && kind != "publish_version" && kind != "unpublish_version" && kind != "rollback_bank" {
+	if kind != "create_practice_session" && kind != "submit_practice_answer" && kind != "favorite_question" && kind != "unfavorite_question" && kind != "create_favorites_session" && kind != "upsert_bank_difficulty_rating" && kind != "create_feedback" && kind != "create_workshop_bank" && kind != "create_bank_version" && kind != "import_bank" && kind != "validate_version" && kind != "publish_version" && kind != "unpublish_version" && kind != "rollback_bank" {
 		writeError(writer, http.StatusNotFound, "operation_unknown", "operation is not implemented by Practice Core")
 		return
 	}
@@ -939,7 +944,17 @@ func (service *practiceHTTP) listBanks(writer http.ResponseWriter, request *http
 			writeError(writer, http.StatusServiceUnavailable, "invalid_bank", "QuizCraft bank chapters are invalid")
 			return
 		}
-		banks = append(banks, map[string]any{"bank_id": row.ID, "bank_version_id": row.ActiveVersionID.UUID, "bank_key": row.BankKey, "name": row.Name, "content_sha256": row.ContentSha256, "question_count": row.QuestionCount, "chapters": chapters})
+		banks = append(banks, map[string]any{
+			"bank_id":              row.ID,
+			"bank_version_id":      row.ActiveVersionID.UUID,
+			"bank_key":             row.BankKey,
+			"name":                 row.Name,
+			"content_sha256":       row.ContentSha256,
+			"question_count":       row.QuestionCount,
+			"chapters":             chapters,
+			"objective_difficulty": buildObjectiveDifficulty(row.AttemptCount, row.CorrectAttemptCount),
+			"community_difficulty": buildCommunityDifficulty(row.RatingCount, row.RatingSum, row.EasyRatingCount, row.MediumRatingCount, row.HardRatingCount),
+		})
 	}
 	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: banks})
 }

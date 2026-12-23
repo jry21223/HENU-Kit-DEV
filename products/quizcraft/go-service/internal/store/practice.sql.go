@@ -470,6 +470,63 @@ func (q *Queries) GetPracticeSessionActor(ctx context.Context, id uuid.UUID) (st
 	return actor_key, err
 }
 
+const getPublishedBankDifficultyAggregate = `-- name: GetPublishedBankDifficultyAggregate :one
+WITH usage AS (
+  SELECT count(*)::bigint AS attempts,
+         count(*) FILTER (WHERE correct)::bigint AS correct_attempts
+  FROM quizcraft_practice_attempts
+  WHERE bank_id = $1::uuid
+), ratings AS (
+  SELECT count(*)::bigint AS rating_count,
+         COALESCE(sum(rating), 0)::bigint AS rating_sum,
+         count(*) FILTER (WHERE rating = 1)::bigint AS easy_count,
+         count(*) FILTER (WHERE rating = 2)::bigint AS medium_count,
+         count(*) FILTER (WHERE rating = 3)::bigint AS hard_count
+  FROM quizcraft_bank_difficulty_ratings
+  WHERE bank_id = $1::uuid
+)
+SELECT b.id AS bank_id,
+       u.attempts AS attempt_count,
+       u.correct_attempts AS correct_attempt_count,
+       r.rating_count,
+       r.rating_sum,
+       r.easy_count AS easy_rating_count,
+       r.medium_count AS medium_rating_count,
+       r.hard_count AS hard_rating_count
+FROM quizcraft_banks b
+JOIN quizcraft_bank_versions bv ON bv.id = b.active_version_id AND bv.bank_id = b.id AND bv.sealed_at IS NOT NULL
+CROSS JOIN usage u
+CROSS JOIN ratings r
+WHERE b.id = $1::uuid
+`
+
+type GetPublishedBankDifficultyAggregateRow struct {
+	BankID              uuid.UUID `json:"bank_id"`
+	AttemptCount        int64     `json:"attempt_count"`
+	CorrectAttemptCount int64     `json:"correct_attempt_count"`
+	RatingCount         int64     `json:"rating_count"`
+	RatingSum           int64     `json:"rating_sum"`
+	EasyRatingCount     int64     `json:"easy_rating_count"`
+	MediumRatingCount   int64     `json:"medium_rating_count"`
+	HardRatingCount     int64     `json:"hard_rating_count"`
+}
+
+func (q *Queries) GetPublishedBankDifficultyAggregate(ctx context.Context, bankID uuid.UUID) (GetPublishedBankDifficultyAggregateRow, error) {
+	row := q.db.QueryRow(ctx, getPublishedBankDifficultyAggregate, bankID)
+	var i GetPublishedBankDifficultyAggregateRow
+	err := row.Scan(
+		&i.BankID,
+		&i.AttemptCount,
+		&i.CorrectAttemptCount,
+		&i.RatingCount,
+		&i.RatingSum,
+		&i.EasyRatingCount,
+		&i.MediumRatingCount,
+		&i.HardRatingCount,
+	)
+	return i, err
+}
+
 const getSessionQuestion = `-- name: GetSessionQuestion :one
 SELECT s.bank_id,s.bank_version_id,COALESCE(c.user_id,s.user_id) AS user_id,COALESCE(c.user_actor_key,s.actor_key) AS actor_key,qv.type,qv.answer,COALESCE(qv.options,'null'::jsonb) AS options,qv.analysis,b.bank_key,q.source_question_id
 FROM quizcraft_practice_sessions s
@@ -515,6 +572,77 @@ func (q *Queries) GetSessionQuestion(ctx context.Context, arg GetSessionQuestion
 		&i.BankKey,
 		&i.SourceQuestionID,
 	)
+	return i, err
+}
+
+const getUserBankDifficultyState = `-- name: GetUserBankDifficultyState :one
+WITH direct_attempts AS (
+  SELECT count(*)::bigint AS cnt
+  FROM quizcraft_practice_attempts
+  WHERE user_id = $1::uuid AND bank_id = $2::uuid
+), claimed_attempts AS (
+  SELECT count(*)::bigint AS cnt
+  FROM quizcraft_practice_attempts a
+  JOIN quizcraft_practice_session_claims c ON c.session_id = a.session_id
+  WHERE a.bank_id = $2::uuid AND a.user_id IS NULL AND c.user_id = $1::uuid
+), user_sessions AS (
+  SELECT s.id
+  FROM quizcraft_practice_sessions s
+  WHERE s.user_id = $1::uuid AND s.bank_id = $2::uuid
+  UNION
+  SELECT s.id
+  FROM quizcraft_practice_sessions s
+  JOIN quizcraft_practice_session_claims c ON c.session_id = s.id
+  WHERE c.user_id = $1::uuid AND s.bank_id = $2::uuid
+), practice_sessions AS (
+  SELECT us.id
+  FROM user_sessions us
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM quizcraft_idempotency_results ir
+    WHERE ir.actor_key = 'user:' || $1::uuid::text
+      AND ir.operation_kind = 'submit_assistant_quiz'
+      AND ir.resource_id = us.id
+  )
+), completed_sessions AS (
+  SELECT count(*)::bigint AS cnt
+  FROM practice_sessions ps
+  WHERE EXISTS (
+    SELECT 1 FROM quizcraft_practice_session_questions sq WHERE sq.session_id = ps.id
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM quizcraft_practice_session_questions sq
+    LEFT JOIN quizcraft_practice_attempts a
+      ON a.session_id = sq.session_id AND a.question_id = sq.question_id
+    WHERE sq.session_id = ps.id AND a.id IS NULL
+  )
+), my_vote AS (
+  SELECT rating
+  FROM quizcraft_bank_difficulty_ratings
+  WHERE bank_id = $2::uuid AND user_id = $1::uuid
+)
+SELECT (da.cnt + ca.cnt)::bigint AS answered_count,
+       cs.cnt::bigint AS completed_session_count,
+       COALESCE((SELECT rating FROM my_vote), 0)::smallint AS my_rating
+FROM direct_attempts da, claimed_attempts ca, completed_sessions cs
+`
+
+type GetUserBankDifficultyStateParams struct {
+	UserID uuid.UUID `json:"user_id"`
+	BankID uuid.UUID `json:"bank_id"`
+}
+
+type GetUserBankDifficultyStateRow struct {
+	AnsweredCount         int64 `json:"answered_count"`
+	CompletedSessionCount int64 `json:"completed_session_count"`
+	MyRating              int16 `json:"my_rating"`
+}
+
+func (q *Queries) GetUserBankDifficultyState(ctx context.Context, arg GetUserBankDifficultyStateParams) (GetUserBankDifficultyStateRow, error) {
+	row := q.db.QueryRow(ctx, getUserBankDifficultyState, arg.UserID, arg.BankID)
+	var i GetUserBankDifficultyStateRow
+	err := row.Scan(&i.AnsweredCount, &i.CompletedSessionCount, &i.MyRating)
 	return i, err
 }
 
@@ -1217,8 +1345,20 @@ func (q *Queries) ListPracticeQuestions(ctx context.Context, arg ListPracticeQue
 
 const listPublishedBanks = `-- name: ListPublishedBanks :many
 WITH usage_by_bank AS (
-  SELECT bank_id, count(*) AS attempts, max(submitted_at) AS last_attempt
+  SELECT bank_id,
+         count(*)::bigint AS attempts,
+         count(*) FILTER (WHERE correct)::bigint AS correct_attempts,
+         max(submitted_at) AS last_attempt
   FROM quizcraft_practice_attempts
+  GROUP BY bank_id
+), rating_by_bank AS (
+  SELECT bank_id,
+         count(*)::bigint AS rating_count,
+         COALESCE(sum(rating), 0)::bigint AS rating_sum,
+         count(*) FILTER (WHERE rating = 1)::bigint AS easy_count,
+         count(*) FILTER (WHERE rating = 2)::bigint AS medium_count,
+         count(*) FILTER (WHERE rating = 3)::bigint AS hard_count
+  FROM quizcraft_bank_difficulty_ratings
   GROUP BY bank_id
 ), chapters AS (
   SELECT m.bank_version_id, qv.chapter_id, qv.chapter_name, count(*) AS questions
@@ -1231,25 +1371,38 @@ SELECT b.id, b.active_version_id, b.bank_key, b.name, bv.content_sha256,
        COALESCE(sum(c.questions),0)::bigint AS question_count,
        COALESCE(jsonb_agg(DISTINCT jsonb_build_object('id',c.chapter_id,'name',c.chapter_name)) FILTER (WHERE c.bank_version_id IS NOT NULL),'[]'::jsonb) AS chapters,
        COALESCE(u.attempts,0)::bigint AS attempt_count,
-       COALESCE(u.last_attempt,b.updated_at)::timestamptz AS activity_at
+       COALESCE(u.correct_attempts,0)::bigint AS correct_attempt_count,
+       COALESCE(u.last_attempt,b.updated_at)::timestamptz AS activity_at,
+       COALESCE(r.rating_count,0)::bigint AS rating_count,
+       COALESCE(r.rating_sum,0)::bigint AS rating_sum,
+       COALESCE(r.easy_count,0)::bigint AS easy_rating_count,
+       COALESCE(r.medium_count,0)::bigint AS medium_rating_count,
+       COALESCE(r.hard_count,0)::bigint AS hard_rating_count
 FROM quizcraft_banks b
 JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id AND bv.sealed_at IS NOT NULL
 LEFT JOIN chapters c ON c.bank_version_id=bv.id
 LEFT JOIN usage_by_bank u ON u.bank_id=b.id
-GROUP BY b.id,b.active_version_id,b.bank_key,b.name,bv.content_sha256,u.attempts,u.last_attempt
+LEFT JOIN rating_by_bank r ON r.bank_id=b.id
+GROUP BY b.id,b.active_version_id,b.bank_key,b.name,bv.content_sha256,u.attempts,u.correct_attempts,u.last_attempt,r.rating_count,r.rating_sum,r.easy_count,r.medium_count,r.hard_count
 ORDER BY b.name,b.id
 `
 
 type ListPublishedBanksRow struct {
-	ID              uuid.UUID          `json:"id"`
-	ActiveVersionID uuid.NullUUID      `json:"active_version_id"`
-	BankKey         string             `json:"bank_key"`
-	Name            string             `json:"name"`
-	ContentSha256   string             `json:"content_sha256"`
-	QuestionCount   int64              `json:"question_count"`
-	Chapters        interface{}        `json:"chapters"`
-	AttemptCount    int64              `json:"attempt_count"`
-	ActivityAt      pgtype.Timestamptz `json:"activity_at"`
+	ID                  uuid.UUID          `json:"id"`
+	ActiveVersionID     uuid.NullUUID      `json:"active_version_id"`
+	BankKey             string             `json:"bank_key"`
+	Name                string             `json:"name"`
+	ContentSha256       string             `json:"content_sha256"`
+	QuestionCount       int64              `json:"question_count"`
+	Chapters            interface{}        `json:"chapters"`
+	AttemptCount        int64              `json:"attempt_count"`
+	CorrectAttemptCount int64              `json:"correct_attempt_count"`
+	ActivityAt          pgtype.Timestamptz `json:"activity_at"`
+	RatingCount         int64              `json:"rating_count"`
+	RatingSum           int64              `json:"rating_sum"`
+	EasyRatingCount     int64              `json:"easy_rating_count"`
+	MediumRatingCount   int64              `json:"medium_rating_count"`
+	HardRatingCount     int64              `json:"hard_rating_count"`
 }
 
 func (q *Queries) ListPublishedBanks(ctx context.Context) ([]ListPublishedBanksRow, error) {
@@ -1270,7 +1423,13 @@ func (q *Queries) ListPublishedBanks(ctx context.Context) ([]ListPublishedBanksR
 			&i.QuestionCount,
 			&i.Chapters,
 			&i.AttemptCount,
+			&i.CorrectAttemptCount,
 			&i.ActivityAt,
+			&i.RatingCount,
+			&i.RatingSum,
+			&i.EasyRatingCount,
+			&i.MediumRatingCount,
+			&i.HardRatingCount,
 		); err != nil {
 			return nil, err
 		}
@@ -1400,6 +1559,15 @@ func (q *Queries) ListWrongReviewQuestions(ctx context.Context, arg ListWrongRev
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockBankDifficultyRating = `-- name: LockBankDifficultyRating :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+`
+
+func (q *Queries) LockBankDifficultyRating(ctx context.Context, hashtextextended string) error {
+	_, err := q.db.Exec(ctx, lockBankDifficultyRating, hashtextextended)
+	return err
 }
 
 const lockFavorite = `-- name: LockFavorite :exec
@@ -1567,5 +1735,24 @@ type UpdateQuestionStatsParams struct {
 
 func (q *Queries) UpdateQuestionStats(ctx context.Context, arg UpdateQuestionStatsParams) error {
 	_, err := q.db.Exec(ctx, updateQuestionStats, arg.QuestionID, arg.CorrectCount)
+	return err
+}
+
+const upsertBankDifficultyRating = `-- name: UpsertBankDifficultyRating :exec
+INSERT INTO quizcraft_bank_difficulty_ratings(bank_id, user_id, rating, created_at, updated_at)
+VALUES($1, $2, $3, now(), now())
+ON CONFLICT(bank_id, user_id) DO UPDATE
+SET rating = EXCLUDED.rating,
+    updated_at = now()
+`
+
+type UpsertBankDifficultyRatingParams struct {
+	BankID uuid.UUID `json:"bank_id"`
+	UserID uuid.UUID `json:"user_id"`
+	Rating int16     `json:"rating"`
+}
+
+func (q *Queries) UpsertBankDifficultyRating(ctx context.Context, arg UpsertBankDifficultyRatingParams) error {
+	_, err := q.db.Exec(ctx, upsertBankDifficultyRating, arg.BankID, arg.UserID, arg.Rating)
 	return err
 }

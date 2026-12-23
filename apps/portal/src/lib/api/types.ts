@@ -661,10 +661,33 @@ export interface PortalPracticeAnswerResponse {
  * the immutable QuizCraft bank-version identifier required to start V2 work.
  */
 export type {
+  PracticeCommunityDifficulty,
+  PracticeDifficultyDistribution,
+  PracticeDifficultyLevel,
+  PracticeObjectiveDifficulty,
   QuizCraftCatalogBank,
   QuizCraftCatalogChapter,
   QuizCraftCatalogResponse,
 } from "./portal-session.generated";
+
+export type SubjectiveDifficultyRating = 1 | 2 | 3;
+
+export interface PracticeBankDifficultyDetail {
+  bank_id: string;
+  objective_difficulty: import("./portal-session.generated").PracticeObjectiveDifficulty;
+  community_difficulty: import("./portal-session.generated").PracticeCommunityDifficulty;
+  my_rating: SubjectiveDifficultyRating | null;
+  can_rate: boolean;
+  answered_count: number;
+  required_count: number;
+  completed_session_count: number;
+  required_sessions: number;
+}
+
+export interface PracticeBankDifficultyResponse {
+  request_id: string;
+  data: PracticeBankDifficultyDetail;
+}
 
 export type QuizCraftRankingPeriod = "weekly" | "lifetime";
 

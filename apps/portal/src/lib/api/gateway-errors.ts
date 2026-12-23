@@ -41,6 +41,11 @@ export const GATEWAY_USER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   "quizcraft_catalog_unavailable",
   "quizcraft_ranking_invalid_response",
   "quizcraft_ranking_unavailable",
+  "practice_difficulty_unavailable",
+  "practice_difficulty_invalid_response",
+  "practice_bank_not_found",
+  "practice_difficulty_rating_invalid",
+  "difficulty_rating_ineligible",
   "invalid_bank_id",
   "invalid_ranking_period",
   // 美食

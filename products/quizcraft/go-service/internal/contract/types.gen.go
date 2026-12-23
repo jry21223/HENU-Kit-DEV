@@ -110,6 +110,30 @@ func (e DifficultPracticeSelectionMode) Valid() bool {
 	}
 }
 
+// Defines values for DifficultyLevel.
+const (
+	Easy             DifficultyLevel = "easy"
+	Hard             DifficultyLevel = "hard"
+	InsufficientData DifficultyLevel = "insufficient_data"
+	Medium           DifficultyLevel = "medium"
+)
+
+// Valid indicates whether the value is a known member of the DifficultyLevel enum.
+func (e DifficultyLevel) Valid() bool {
+	switch e {
+	case Easy:
+		return true
+	case Hard:
+		return true
+	case InsufficientData:
+		return true
+	case Medium:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FeedbackStatusCategory.
 const (
 	FeedbackStatusCategoryAmbiguous   FeedbackStatusCategory = "ambiguous"
@@ -223,19 +247,20 @@ func (e OperationState) Valid() bool {
 
 // Defines values for OperationKind.
 const (
-	OperationKindCreateBankVersion      OperationKind = "create_bank_version"
-	OperationKindCreateFavoritesSession OperationKind = "create_favorites_session"
-	OperationKindCreateFeedback         OperationKind = "create_feedback"
-	OperationKindCreatePracticeSession  OperationKind = "create_practice_session"
-	OperationKindCreateWorkshopBank     OperationKind = "create_workshop_bank"
-	OperationKindFavoriteQuestion       OperationKind = "favorite_question"
-	OperationKindImportBank             OperationKind = "import_bank"
-	OperationKindPublishVersion         OperationKind = "publish_version"
-	OperationKindRollbackBank           OperationKind = "rollback_bank"
-	OperationKindSubmitPracticeAnswer   OperationKind = "submit_practice_answer"
-	OperationKindUnfavoriteQuestion     OperationKind = "unfavorite_question"
-	OperationKindUnpublishVersion       OperationKind = "unpublish_version"
-	OperationKindValidateVersion        OperationKind = "validate_version"
+	OperationKindCreateBankVersion          OperationKind = "create_bank_version"
+	OperationKindCreateFavoritesSession     OperationKind = "create_favorites_session"
+	OperationKindCreateFeedback             OperationKind = "create_feedback"
+	OperationKindCreatePracticeSession      OperationKind = "create_practice_session"
+	OperationKindCreateWorkshopBank         OperationKind = "create_workshop_bank"
+	OperationKindFavoriteQuestion           OperationKind = "favorite_question"
+	OperationKindImportBank                 OperationKind = "import_bank"
+	OperationKindPublishVersion             OperationKind = "publish_version"
+	OperationKindRollbackBank               OperationKind = "rollback_bank"
+	OperationKindSubmitPracticeAnswer       OperationKind = "submit_practice_answer"
+	OperationKindUnfavoriteQuestion         OperationKind = "unfavorite_question"
+	OperationKindUnpublishVersion           OperationKind = "unpublish_version"
+	OperationKindUpsertBankDifficultyRating OperationKind = "upsert_bank_difficulty_rating"
+	OperationKindValidateVersion            OperationKind = "validate_version"
 )
 
 // Valid indicates whether the value is a known member of the OperationKind enum.
@@ -264,6 +289,8 @@ func (e OperationKind) Valid() bool {
 	case OperationKindUnfavoriteQuestion:
 		return true
 	case OperationKindUnpublishVersion:
+		return true
+	case OperationKindUpsertBankDifficultyRating:
 		return true
 	case OperationKindValidateVersion:
 		return true
@@ -571,6 +598,25 @@ type AnswerSubmission struct {
 	QuestionVersionId openapi_types.UUID `json:"question_version_id"`
 }
 
+// BankDifficultyDetail defines model for BankDifficultyDetail.
+type BankDifficultyDetail struct {
+	AnsweredCount         int64                      `json:"answered_count"`
+	BankId                openapi_types.UUID         `json:"bank_id"`
+	CanRate               bool                       `json:"can_rate"`
+	CommunityDifficulty   CommunityDifficultySummary `json:"community_difficulty"`
+	CompletedSessionCount int64                      `json:"completed_session_count"`
+	MyRating              *int                       `json:"my_rating"`
+	ObjectiveDifficulty   ObjectiveDifficultySummary `json:"objective_difficulty"`
+	RequiredCount         int64                      `json:"required_count"`
+	RequiredSessions      int64                      `json:"required_sessions"`
+}
+
+// BankDifficultyEnvelope defines model for BankDifficultyEnvelope.
+type BankDifficultyEnvelope struct {
+	Data      BankDifficultyDetail `json:"data"`
+	RequestId RequestID            `json:"request_id"`
+}
+
 // BankImportRequest defines model for BankImportRequest.
 type BankImportRequest struct {
 	// ExpectedVersion Workshop clients send the observed lifecycle version. Omission is retained for older import clients and serializes against the current version while still creating only an unpublished draft.
@@ -592,11 +638,13 @@ type BankVersion struct {
 	BankKey string             `json:"bank_key"`
 
 	// BankVersionId Immutable identifier for exact bank content.
-	BankVersionId openapi_types.UUID `json:"bank_version_id"`
-	Chapters      []Chapter          `json:"chapters"`
-	ContentSha256 string             `json:"content_sha256"`
-	Name          string             `json:"name"`
-	QuestionCount int                `json:"question_count"`
+	BankVersionId       openapi_types.UUID          `json:"bank_version_id"`
+	Chapters            []Chapter                   `json:"chapters"`
+	CommunityDifficulty *CommunityDifficultySummary `json:"community_difficulty,omitempty"`
+	ContentSha256       string                      `json:"content_sha256"`
+	Name                string                      `json:"name"`
+	ObjectiveDifficulty *ObjectiveDifficultySummary `json:"objective_difficulty,omitempty"`
+	QuestionCount       int                         `json:"question_count"`
 }
 
 // Chapter defines model for Chapter.
@@ -630,6 +678,14 @@ type ChoicePracticeQuestion struct {
 
 // ChoicePracticeQuestionType defines model for ChoicePracticeQuestion.Type.
 type ChoicePracticeQuestionType string
+
+// CommunityDifficultySummary defines model for CommunityDifficultySummary.
+type CommunityDifficultySummary struct {
+	AverageScore *float32               `json:"average_score,omitempty"`
+	Distribution DifficultyDistribution `json:"distribution"`
+	RatingCount  int64                  `json:"rating_count"`
+	SummaryLevel DifficultyLevel        `json:"summary_level"`
+}
 
 // ConsoleSummaryEnvelope defines model for ConsoleSummaryEnvelope.
 type ConsoleSummaryEnvelope struct {
@@ -695,6 +751,16 @@ type DifficultPracticeSelection struct {
 
 // DifficultPracticeSelectionMode defines model for DifficultPracticeSelection.Mode.
 type DifficultPracticeSelectionMode string
+
+// DifficultyDistribution defines model for DifficultyDistribution.
+type DifficultyDistribution struct {
+	Easy   int64 `json:"easy"`
+	Hard   int64 `json:"hard"`
+	Medium int64 `json:"medium"`
+}
+
+// DifficultyLevel defines model for DifficultyLevel.
+type DifficultyLevel string
 
 // Error defines model for Error.
 type Error struct {
@@ -900,6 +966,13 @@ type NonChoicePracticeQuestion struct {
 // NonChoicePracticeQuestionType defines model for NonChoicePracticeQuestion.Type.
 type NonChoicePracticeQuestionType string
 
+// ObjectiveDifficultySummary defines model for ObjectiveDifficultySummary.
+type ObjectiveDifficultySummary struct {
+	CorrectRate *float32        `json:"correct_rate,omitempty"`
+	Level       DifficultyLevel `json:"level"`
+	SampleCount int64           `json:"sample_count"`
+}
+
 // Operation defines model for Operation.
 type Operation struct {
 	IdempotencyKey string              `json:"idempotency_key"`
@@ -1058,6 +1131,11 @@ type RollbackCommand struct {
 	TargetBankVersionId openapi_types.UUID `json:"target_bank_version_id"`
 }
 
+// UpsertBankDifficultyRating defines model for UpsertBankDifficultyRating.
+type UpsertBankDifficultyRating struct {
+	Rating int `json:"rating"`
+}
+
 // VersionCommand defines model for VersionCommand.
 type VersionCommand struct {
 	ExpectedVersion int     `json:"expected_version"`
@@ -1191,6 +1269,11 @@ type ServiceUnavailable = ErrorEnvelope
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = ErrorEnvelope
 
+// UpsertBankDifficultyRatingParams defines parameters for UpsertBankDifficultyRating.
+type UpsertBankDifficultyRatingParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // CreateFavoritesPracticeSessionParams defines parameters for CreateFavoritesPracticeSession.
 type CreateFavoritesPracticeSessionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -1230,6 +1313,17 @@ type CreateQuestionFeedbackParams struct {
 
 // GetQuizCraftOperationParams defines parameters for GetQuizCraftOperation.
 type GetQuizCraftOperationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// GetPortalBankDifficultyParams defines parameters for GetPortalBankDifficulty.
+type GetPortalBankDifficultyParams struct {
+	// XActorUserId UUID of the Portal Session subject; it is the sixth line of the HMAC canonical request.
+	XActorUserId openapi_types.UUID `json:"X-Actor-User-Id"`
+}
+
+// UpsertPortalBankDifficultyRatingParams defines parameters for UpsertPortalBankDifficultyRating.
+type UpsertPortalBankDifficultyRatingParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -1343,8 +1437,14 @@ type ValidateWorkshopBankVersionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// UpsertBankDifficultyRatingJSONRequestBody defines body for UpsertBankDifficultyRating for application/json ContentType.
+type UpsertBankDifficultyRatingJSONRequestBody = UpsertBankDifficultyRating
+
 // CreateQuestionFeedbackJSONRequestBody defines body for CreateQuestionFeedback for application/json ContentType.
 type CreateQuestionFeedbackJSONRequestBody = QuestionFeedback
+
+// UpsertPortalBankDifficultyRatingJSONRequestBody defines body for UpsertPortalBankDifficultyRating for application/json ContentType.
+type UpsertPortalBankDifficultyRatingJSONRequestBody = UpsertBankDifficultyRating
 
 // CreatePortalPracticeFeedbackJSONRequestBody defines body for CreatePortalPracticeFeedback for application/json ContentType.
 type CreatePortalPracticeFeedbackJSONRequestBody = QuestionFeedback

@@ -19,6 +19,14 @@ type QuizcraftBank struct {
 	LifecycleVersion int64              `json:"lifecycle_version"`
 }
 
+type QuizcraftBankDifficultyRating struct {
+	BankID    uuid.UUID          `json:"bank_id"`
+	UserID    uuid.UUID          `json:"user_id"`
+	Rating    int16              `json:"rating"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type QuizcraftBankVersion struct {
 	ID            uuid.UUID          `json:"id"`
 	BankID        uuid.UUID          `json:"bank_id"`
