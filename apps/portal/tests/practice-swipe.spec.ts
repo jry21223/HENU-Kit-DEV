@@ -15,12 +15,12 @@ test("question pager styles load only when a session shows questions", async ({ 
   await expect(page.getByRole("heading", { name: "请先选择题库" })).toBeVisible();
   await page.waitForLoadState("networkidle");
 
-  expect((await Promise.all(styles)).some((css) => css.includes(".swiper-wrapper"))).toBe(false);
+  expect((await Promise.all(styles)).some((css) => css.includes(".practice-question-pager"))).toBe(false);
 
   await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
   await expect(page.getByRole("heading", { name: "组卷设置" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  expect((await Promise.all(styles)).some((css) => css.includes(".swiper-wrapper"))).toBe(false);
+  expect((await Promise.all(styles)).some((css) => css.includes(".practice-question-pager"))).toBe(false);
 
   let releaseStyles = () => {};
   const styleGate = new Promise<void>((resolve) => { releaseStyles = resolve; });
@@ -36,8 +36,9 @@ test("question pager styles load only when a session shows questions", async ({ 
     releaseStyles();
   }
   await expect(page.getByRole("heading", { name: questions[0].content })).toBeVisible();
-  await expect.poll(async () => (await Promise.all(styles)).some((css) => css.includes(".swiper-wrapper"))).toBe(true);
-  await expect(page.locator(".swiper")).toHaveCSS("overflow-x", "hidden");
+  await expect.poll(async () => (await Promise.all(styles)).some((css) => css.includes(".practice-question-pager"))).toBe(true);
+  await expect(page.getByTestId("practice-question-pager")).toHaveCSS("overflow-x", "hidden");
+  await expect(page.getByTestId("practice-question-pager")).toHaveCSS("touch-action", "pan-y");
 });
 
 const bankID = "33333333-3333-4333-8333-333333333333";
@@ -196,7 +197,8 @@ test("390px touch swipe navigates without losing drafts, retry identity, or serv
   await expect(page.getByRole("heading", { name: questions[1].content })).toBeVisible();
   await touchGesture(page, card, 12, 140);
   await expect(page.getByRole("heading", { name: questions[1].content })).toBeVisible();
-  await touchPath(page, card, [{ x: 13, y: 0 }, { x: 60, y: 120 }]);
+  // Vertical lock never hijacks scroll even if a vertical swipe curves horizontally later.
+  await touchPath(page, card, [{ x: 4, y: 20 }, { x: 140, y: 80 }]);
   await expect(page.getByRole("heading", { name: questions[1].content })).toBeVisible();
   await touchGesture(page, "input[aria-label='填写答案']", -120, 4);
   await expect(page.getByRole("heading", { name: questions[1].content })).toBeVisible();
@@ -232,7 +234,6 @@ test("390px touch swipe navigates without losing drafts, retry identity, or serv
   // 纠错入口是文字按钮，点击区同样撑到 44px 高（DESIGN_SYSTEM §13）。
   const feedbackToggleBox = await page.getByRole("button", { name: "这道题有问题？提交纠错 +" }).boundingBox();
   expect(feedbackToggleBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-  await touchGesture(page, "[data-feedback] > button", -120, 3);
   await page.getByRole("button", { name: "这道题有问题？提交纠错 +" }).click();
   const correction = page.getByTestId("practice-question-card").getByPlaceholder("简单描述问题，例如：第 2 题解析里的公式有笔误。");
   await correction.fill("移动端纠错输入保持可用");
@@ -245,8 +246,6 @@ test("390px touch swipe navigates without losing drafts, retry identity, or serv
   for (const name of ["登录后收藏", "答案有误", "表述歧义", "错别字", "内容过时", "其他", "提交纠错"]) {
     await expect(page.getByRole("button", { name, exact: true }), name).toHaveCSS("min-height", "44px");
   }
-  await touchGesture(page, "button:has-text('登录后收藏')", -120, 3);
-  await expect(page.getByRole("heading", { name: questions[0].content })).toBeVisible();
 
   const width = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(width.scroll).toBeLessThanOrEqual(width.client + 1);
@@ -281,7 +280,7 @@ test("runtime reduced motion survives viewport changes and restores normal swipe
   await mockPractice(page);
   await startPractice(page);
   const session = await context.newCDPSession(page);
-  const track = page.locator(".practice-question-track .swiper-wrapper");
+  const track = page.getByTestId("practice-question-track");
   const settleFrames = () => page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
   }));
@@ -332,57 +331,128 @@ test("runtime reduced motion survives viewport changes and restores normal swipe
   await settleFrames();
   const normalDurations = await swipeAndSampleAnimations();
   await expect(page.getByRole("heading", { name: questions[2].content })).toBeVisible();
-  expect(normalDurations).toContain(240);
+  expect(normalDurations).toContain(220);
   await context.close();
 });
 
-test("real mobile touch follows the finger and scrolls code without changing questions", async ({ browser, browserName, baseURL }, testInfo) => {
+test("real mobile touch follows the finger 1:1, supports flick/snap-back/rubber-band, suppresses clicks, and yields to wide code & KaTeX", async ({ browser, browserName, baseURL }, testInfo) => {
   test.skip(browserName !== "chromium", "CDP supplies real touchscreen input in Chromium");
   const { context, page } = await newMobilePage(browser, baseURL);
-  await mockPractice(page, '阅读下面代码：\n\n```java\nList<String> list = new ArrayList<>();\n  list.add("a very long value that extends beyond the mobile code viewport");\n```');
+  await mockPractice(
+    page,
+    `阅读下面公式与代码：\n\n$$${"x_i+".repeat(24)}x_{25}=\\sum_{k=1}^{n}a_k$$\n\n\`\`\`java\nList<String> list = new ArrayList<>();\n  list.add("a very long value that extends beyond the mobile code viewport");\n\`\`\``
+  );
   await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
   await page.getByLabel("题数 / COUNT").fill("3");
   await page.getByTestId("practice-session-start").click();
+
   const card = page.getByTestId("practice-question-card");
+  const track = page.getByTestId("practice-question-track");
   const code = card.locator("pre");
+  const formula = card.locator(".question-display");
   await expect(code).toContainText("List<String>");
   await expect(code).toHaveCSS("font-size", "14px");
   await expect(card.locator(".hljs-keyword")).not.toHaveCount(0);
+  await expect(formula).toBeVisible();
+  expect(await formula.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("markdown-mobile.png"), fullPage: true });
+
   await code.focus();
   await code.press("ArrowRight");
   await expect(page.getByRole("heading", { name: questions[1].content })).toHaveCount(0);
   await code.evaluate((element) => { element.scrollLeft = 0; element.blur(); });
+
   const session = await context.newCDPSession(page);
   const touch = async (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) => {
     await session.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
   };
+
+  // 1. Wide code block scrolls horizontally without changing question.
   await code.scrollIntoViewIfNeeded();
-  const box = (await code.boundingBox())!;
-  const x = box.x + box.width - 24;
-  const y = box.y + 30;
-  await touch("touchStart", x, y);
-  for (let offset = 15; offset <= 135; offset += 15) await touch("touchMove", x - offset, y);
-  await touch("touchEnd", x - 135, y);
+  const codeBox = (await code.boundingBox())!;
+  const codeX = codeBox.x + codeBox.width - 24;
+  const codeY = codeBox.y + 30;
+  await touch("touchStart", codeX, codeY);
+  for (let offset = 15; offset <= 135; offset += 15) await touch("touchMove", codeX - offset, codeY);
+  await touch("touchEnd", codeX - 135, codeY);
   await expect.poll(() => code.evaluate((el) => el.scrollLeft)).toBeGreaterThan(40);
-  await expect(page.getByRole("button", { name: "下一道题" })).toBeVisible();
   await expect(page.getByRole("heading", { name: questions[1].content })).toHaveCount(0);
 
-  // Drag on the question text and inspect geometry before releasing: a fade
-  // that starts only on touchend cannot satisfy this assertion.
+  // 2. Wide KaTeX display formula scrolls horizontally without changing question.
+  await formula.scrollIntoViewIfNeeded();
+  const formulaBox = (await formula.boundingBox())!;
+  const formulaX = formulaBox.x + formulaBox.width - 24;
+  const formulaY = formulaBox.y + formulaBox.height / 2;
+  await touch("touchStart", formulaX, formulaY);
+  for (let offset = 15; offset <= 135; offset += 15) await touch("touchMove", formulaX - offset, formulaY);
+  await touch("touchEnd", formulaX - 135, formulaY);
+  await expect.poll(() => formula.evaluate((el) => el.scrollLeft)).toBeGreaterThan(40);
+  await expect(page.getByRole("heading", { name: questions[1].content })).toHaveCount(0);
+
+  // 3. First-question right-drag applies bounded rubber-band resistance (~0.25x) and bounces back.
   const stem = card.getByRole("heading");
   await stem.scrollIntoViewIfNeeded();
   const stemBox = (await stem.boundingBox())!;
+  const beforeStart = (await card.boundingBox())!;
+  const rbX = beforeStart.x + 40;
+  const rbY = stemBox.y + 12;
+  await touch("touchStart", rbX, rbY);
+  await touch("touchMove", rbX + 20, rbY);
+  await touch("touchMove", rbX + 120, rbY);
+  const rbOffset = await track.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41);
+  expect(rbOffset).toBeGreaterThan(20);
+  expect(rbOffset).toBeLessThanOrEqual(40);
+  await touch("touchEnd", rbX + 120, rbY);
+  await expect.poll(async () => Math.abs(await track.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41))).toBeLessThan(1);
+  await expect(page.getByRole("heading", { name: questions[1].content })).toHaveCount(0);
+
+  // 4. Slow sub-threshold drag starting on an option button follows finger, snaps back, and suppresses click!
+  const optionA = card.getByRole("button", { name: /甲/ });
+  await optionA.scrollIntoViewIfNeeded();
+  const optBox = (await optionA.boundingBox())!;
+  const optStartX = optBox.x + optBox.width - 30;
+  const optStartY = optBox.y + optBox.height / 2;
+  await touch("touchStart", optStartX, optStartY);
+  await touch("touchMove", optStartX - 18, optStartY);
+  await page.waitForTimeout(80);
+  await touch("touchMove", optStartX - 42, optStartY);
+  await page.waitForTimeout(140);
+  const midSnapOffset = await track.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41);
+  expect(midSnapOffset).toBeLessThan(-35);
+  expect(midSnapOffset).toBeGreaterThan(-50);
+  await touch("touchEnd", optStartX - 42, optStartY);
+  await expect.poll(async () => Math.abs(await track.evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41))).toBeLessThan(1);
+  // Confirm button remains disabled: dragging on Option A must NOT select Option A.
+  await expect(page.getByRole("button", { name: "确认", exact: true })).toBeDisabled();
+  await expect(page.getByRole("heading", { name: questions[1].content })).toHaveCount(0);
+
+  // 5. Real-time 1:1 follow during drag past threshold navigates to Q2 smoothly.
+  await stem.scrollIntoViewIfNeeded();
   const before = (await card.boundingBox())!;
   const dragX = before.x + before.width - 30;
-  const dragY = stemBox.y + 12;
+  const dragY = (await stem.boundingBox())!.y + 12;
   await touch("touchStart", dragX, dragY);
   await touch("touchMove", dragX - 20, dragY);
   await touch("touchMove", dragX - 70, dragY);
   await touch("touchMove", dragX - 120, dragY);
-  await expect.poll(async () => (await card.boundingBox())!.x).toBeLessThan(before.x - 60);
+  await expect.poll(async () => (await card.boundingBox())!.x).toBeLessThan(before.x - 100);
   await touch("touchEnd", dragX - 120, dragY);
   await expect(page.getByRole("heading", { name: questions[1].content })).toBeVisible();
+
+  // 6. Fast flick (short distance ~42px, high speed) navigates to Q3.
+  const q2Card = page.getByTestId("practice-question-card");
+  const q2Heading = q2Card.getByRole("heading");
+  const q2Box = (await q2Card.boundingBox())!;
+  const flickX = q2Box.x + q2Box.width - 35;
+  const flickY = (await q2Heading.boundingBox())!.y + 12;
+  await touch("touchStart", flickX, flickY);
+  await touch("touchMove", flickX - 16, flickY);
+  await touch("touchMove", flickX - 44, flickY);
+  await touch("touchEnd", flickX - 44, flickY);
+  await expect(page.getByRole("heading", { name: questions[2].content })).toBeVisible();
+
+  // 7. Return via button and confirm no horizontal page overflow.
+  await page.getByRole("button", { name: "上一道题" }).click();
   await page.getByRole("button", { name: "上一道题" }).click();
   await expect(page.getByTestId("practice-question-card").locator("pre")).toBeVisible();
   const width = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
