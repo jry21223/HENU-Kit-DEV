@@ -30,5 +30,6 @@ describe("HENU Kit dual-state QQ group QR SVGs", () => {
 
     expect(darkSvg).toContain('<rect width="410" height="410" fill="#161513"');
     expect(darkSvg).toContain('" fill="#F2F0EA"');
+    expect(darkSvg).toContain('<rect x="152" y="186" width="106" height="38" fill="#161513" stroke="#F2F0EA" stroke-width="1.5"');
   });
 });
