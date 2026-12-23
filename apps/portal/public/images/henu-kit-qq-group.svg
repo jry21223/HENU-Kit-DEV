@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 410 410" width="1024" height="1024" role="img" aria-label="河大Kit | Keep In Touch QQ 群二维码（群号 1031855485）">
   <title>河大Kit | Keep In Touch QQ 群二维码</title>
+  <rect width="410" height="410" fill="#F2F0EA" shape-rendering="crispEdges"/>
   <g id="qr-finders" shape-rendering="crispEdges">
     <path d="M40 40h70v70h-70ZM50 50v50h50v-50Z" fill="#161513" fill-rule="evenodd"/><rect x="60" y="60" width="30" height="30" fill="#161513"/>
     <path d="M300 40h70v70h-70ZM310 50v50h50v-50Z" fill="#161513" fill-rule="evenodd"/><rect x="320" y="60" width="30" height="30" fill="#FF4500"/>

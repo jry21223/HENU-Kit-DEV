@@ -39,6 +39,10 @@ test.describe("QQ 交流群入口与二维码弹窗", () => {
     const qrBox = await qrImage.boundingBox();
     expect(qrBox).not.toBeNull();
     expect(Math.abs((qrBox?.width ?? 0) - (qrBox?.height ?? 0))).toBeLessThanOrEqual(2);
+    const svgRes = await page.request.get("/images/henu-kit-qq-group.svg");
+    expect(svgRes.ok()).toBe(true);
+    const svgBody = await svgRes.text();
+    expect(svgBody).toContain('fill="#F2F0EA"');
 
     const copyBtn = dialog.getByRole("button", { name: "复制群号", exact: true });
     await copyBtn.click();

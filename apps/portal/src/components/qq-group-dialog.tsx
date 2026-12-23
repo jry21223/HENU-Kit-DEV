@@ -101,7 +101,7 @@ export function QqGroupDialog({
 
         <div className="mt-4 space-y-4">
           <div className="space-y-2">
-            <div className="mx-auto aspect-square w-full max-w-[240px]">
+            <div className="mx-auto aspect-square w-full max-w-[240px] bg-paper">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={QQ_GROUP_QR_SRC}
