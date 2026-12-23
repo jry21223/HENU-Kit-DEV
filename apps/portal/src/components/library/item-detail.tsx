@@ -146,6 +146,25 @@ export default function ItemDetail({ id }: { id: string }) {
             ))}
           </div>
 
+          {material.tags && material.tags.length > 0 && (
+            <div
+              data-enter
+              data-library-tags
+              aria-label="知识点标签"
+              className="mt-3 flex flex-wrap items-center gap-2"
+            >
+              {material.tags.map((tag) => (
+                <Link
+                  key={tag}
+                  href={`/library?q=${encodeURIComponent(tag)}`}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink/25 bg-paper px-3 py-1.5 font-mono text-xs text-ink/75 transition-colors hover:border-ink hover:bg-accent-soft hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                >
+                  {tag}
+                </Link>
+              ))}
+            </div>
+          )}
+
           {hasNonEmptyAttribution(material.attribution) && (
             <div
               data-enter
@@ -163,7 +182,7 @@ export default function ItemDetail({ id }: { id: string }) {
 
           {material.intro && (
             <div data-enter className="mt-5">
-              <p className="font-mono text-xs text-ink/55">
+              <p className="font-mono text-xs text-ink/60">
                 <span className="tracking-[0.2em]">SUMMARY</span> / 资料简介
               </p>
               <p className="mt-1.5 text-sm leading-7 text-ink/80">

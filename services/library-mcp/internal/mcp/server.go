@@ -299,7 +299,7 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 }
 
 type searchMaterialsInput struct {
-	Query        string `json:"query,omitempty" jsonschema:"搜索关键词（可选，支持空格分词、常见课程简称及资料类型词，不区分大小写与全半角，匹配标题、科目、文件名、类型或贡献者署名）"`
+	Query        string `json:"query,omitempty" jsonschema:"搜索关键词（可选，支持空格分词、常见课程简称及资料类型词，不区分大小写与全半角，匹配标题、科目、知识点标签、资料简介、文件名、类型或贡献者署名）"`
 	Subject      string `json:"subject,omitempty" jsonschema:"科目筛选（可选，支持不区分大小写/全半角及常见课程简称包含匹配）"`
 	MaterialType string `json:"material_type,omitempty" jsonschema:"资料类型筛选（可选）：handout|exam|slides|exercise|answer|note|textbook"`
 	Sort         string `json:"sort,omitempty" jsonschema:"排序方式（可选，默认 relevance）：relevance（相关度与讲义/真题优先）|downloads|title"`
@@ -317,6 +317,8 @@ type materialResult struct {
 	FileSize          int64                              `json:"file_size"`
 	Downloads         int64                              `json:"downloads"`
 	DownloadAvailable bool                               `json:"download_available"`
+	Intro             string                             `json:"intro,omitempty"`
+	Tags              []string                           `json:"tags,omitempty"`
 	Attribution       *libraryclient.MaterialAttribution `json:"attribution,omitempty"`
 	CoverURL          string                             `json:"cover_url,omitempty" jsonschema:"资料首页封面的公开 HTTPS 地址，无封面时省略"`
 	DownloadPageURL   string                             `json:"download_page_url"`
@@ -470,8 +472,20 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 			metaParts = append(metaParts, strings.ToUpper(item.FileFormat))
 		}
 		metaParts = append(metaParts, formatFileSize(item.FileSize))
-		lines = append(lines, fmt.Sprintf("%d. [%s] %s（%s，下载 %d 次）\n   页面: %s\n   下载链接: %s",
-			idx+1, item.Subject, item.Title, strings.Join(metaParts, " · "), item.Downloads, item.DownloadPageURL, item.DownloadAPIURL))
+		entryLines := []string{
+			fmt.Sprintf("%d. [%s] %s（%s，下载 %d 次）", idx+1, item.Subject, item.Title, strings.Join(metaParts, " · "), item.Downloads),
+		}
+		if item.Intro != "" {
+			entryLines = append(entryLines, fmt.Sprintf("   简介: %s", item.Intro))
+		}
+		if len(item.Tags) > 0 {
+			entryLines = append(entryLines, fmt.Sprintf("   标签: %s", strings.Join(item.Tags, "、")))
+		}
+		entryLines = append(entryLines,
+			fmt.Sprintf("   页面: %s", item.DownloadPageURL),
+			fmt.Sprintf("   下载链接: %s", item.DownloadAPIURL),
+		)
+		lines = append(lines, strings.Join(entryLines, "\n"))
 	}
 
 	out := searchMaterialsOutput{
@@ -531,6 +545,12 @@ func (h *Handler) getMaterial(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 			fmt.Sprintf("文件名：%s（%s，下载 %d 次）", item.FileName, formatFileSize(item.FileSize), item.Downloads),
 		}
 		detailLines = append(detailLines, formatAttributionLines(item.Attribution)...)
+		if item.Intro != "" {
+			detailLines = append(detailLines, fmt.Sprintf("简介：%s", item.Intro))
+		}
+		if len(item.Tags) > 0 {
+			detailLines = append(detailLines, fmt.Sprintf("知识点标签：%s", strings.Join(item.Tags, "、")))
+		}
 		detailLines = append(detailLines,
 			fmt.Sprintf("详情页：%s", item.DownloadPageURL),
 			fmt.Sprintf("下载链接：%s", item.DownloadAPIURL),
@@ -683,6 +703,10 @@ func formatMatchedTypeSummary(counts map[string]int64) string {
 }
 
 func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMaterial) materialResult {
+	var tags []string
+	if len(m.Tags) > 0 {
+		tags = slices.Clone(m.Tags)
+	}
 	return materialResult{
 		ID:                m.ID,
 		Title:             m.Title,
@@ -694,6 +718,8 @@ func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMateri
 		FileSize:          m.FileSize,
 		Downloads:         m.Downloads,
 		DownloadAvailable: m.DownloadAvailable,
+		Intro:             m.Intro,
+		Tags:              tags,
 		Attribution:       m.Attribution,
 		CoverURL:          client.CoverURL(m),
 		DownloadPageURL:   client.DownloadPageURL(m.ID),

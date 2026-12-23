@@ -26,6 +26,7 @@ export interface Material {
   title: string;
   author: string; // 上传学长
   intro: string;
+  tags?: string[];
   toc: string[];
   pages: string[][]; // OSS-only contract: always empty
   price: number; // 0 = 免费（积分）

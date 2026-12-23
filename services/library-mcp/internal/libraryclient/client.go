@@ -72,6 +72,8 @@ type PublicMaterial struct {
 	Downloads         int64                `json:"downloads"`
 	DownloadAvailable bool                 `json:"download_available"`
 	CoverURL          string               `json:"cover_url,omitempty"`
+	Intro             string               `json:"intro,omitempty"`
+	Tags              []string             `json:"tags,omitempty"`
 	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 

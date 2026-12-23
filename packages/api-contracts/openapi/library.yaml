@@ -1177,6 +1177,11 @@ components:
         downloads: { type: integer, format: int64, minimum: 0 }
         download_available: { type: boolean, const: true }
         cover_url: { type: string, format: uri, maxLength: 512 }
+        intro: { type: string, maxLength: 300 }
+        tags:
+          type: array
+          maxItems: 8
+          items: { type: string, minLength: 1, maxLength: 24 }
         attribution: { $ref: "#/components/schemas/MaterialAttribution" }
     MaterialAttribution:
       type: object

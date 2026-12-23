@@ -978,3 +978,64 @@ func TestPublicMaterialCovers(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchAndGetMaterialExposeIntroAndTags(t *testing.T) {
+	body := `{
+		"data": {
+			"release_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-1111111111111111",
+			"materials": [
+				{
+					"id": "` + matHandoutID + `",
+					"type": "handout",
+					"subject": "离散数学",
+					"title": "离散数学总复习",
+					"role": "复习讲义",
+					"file_name": "discrete-review.pdf",
+					"file_size": 2048,
+					"downloads": 18,
+					"download_available": true,
+					"intro": "梳理命题逻辑、布尔代数与图论高频考点，适合考前查漏补缺。",
+					"tags": ["布尔代数", "命题逻辑", "图论"]
+				}
+			],
+			"material_count": 1,
+			"download_starts": 18,
+			"as_of": "2026-12-01T00:00:00Z"
+		},
+		"request_id": "req_intro_tags"
+	}`
+	session := connectMCPClient(t, newTestHarness(t, &fakeLibrary{catalogBody: body}).URL)
+
+	searchRes, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+		Name:      "search_library_materials",
+		Arguments: map[string]any{"query": "布尔代数"},
+	})
+	if err != nil || searchRes.IsError {
+		t.Fatalf("search by tag failed: err=%v res=%+v", err, searchRes)
+	}
+	searchText := resultText(searchRes)
+	if !strings.Contains(searchText, "简介: 梳理命题逻辑、布尔代数与图论高频考点") || !strings.Contains(searchText, "标签: 布尔代数、命题逻辑、图论") {
+		t.Fatalf("search text missing intro/tags: %s", searchText)
+	}
+	searchOut := searchRes.StructuredContent.(map[string]any)
+	mats := searchOut["materials"].([]any)
+	if len(mats) != 1 {
+		t.Fatalf("expected 1 match for tag query, got %d", len(mats))
+	}
+	first := mats[0].(map[string]any)
+	if first["intro"] != "梳理命题逻辑、布尔代数与图论高频考点，适合考前查漏补缺。" {
+		t.Fatalf("structured intro = %v", first["intro"])
+	}
+
+	getRes, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+		Name:      "get_library_material",
+		Arguments: map[string]any{"material_id": matHandoutID},
+	})
+	if err != nil || getRes.IsError {
+		t.Fatalf("get_library_material failed: err=%v res=%+v", err, getRes)
+	}
+	getText := resultText(getRes)
+	if !strings.Contains(getText, "简介：梳理命题逻辑、布尔代数与图论高频考点") || !strings.Contains(getText, "知识点标签：布尔代数、命题逻辑、图论") {
+		t.Fatalf("get text missing intro/tags: %s", getText)
+	}
+}

@@ -73,6 +73,8 @@ type PublicMaterial struct {
 	Downloads         int64                `json:"downloads"`
 	DownloadAvailable bool                 `json:"download_available"`
 	CoverURL          string               `json:"cover_url,omitempty"`
+	Intro             string               `json:"intro,omitempty"`
+	Tags              []string             `json:"tags,omitempty"`
 	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 
@@ -431,8 +433,46 @@ func validPublicMaterial(material PublicMaterial) bool {
 	if strings.ContainsAny(material.FileName, `/\\`) {
 		return false
 	}
+	if !validMaterialIntro(material.Intro) {
+		return false
+	}
+	if !validMaterialTags(material.Tags) {
+		return false
+	}
 	if material.Attribution != nil && !validMaterialAttribution(*material.Attribution) {
 		return false
+	}
+	return true
+}
+
+func validMaterialIntro(intro string) bool {
+	if intro == "" {
+		return true
+	}
+	if !utf8.ValidString(intro) || strings.TrimSpace(intro) != intro || utf8.RuneCountInString(intro) > 300 {
+		return false
+	}
+	for _, char := range intro {
+		if unicode.IsControl(char) {
+			return false
+		}
+	}
+	return true
+}
+
+func validMaterialTags(tags []string) bool {
+	if len(tags) > 8 {
+		return false
+	}
+	for _, tag := range tags {
+		if !utf8.ValidString(tag) || strings.TrimSpace(tag) == "" || strings.TrimSpace(tag) != tag || utf8.RuneCountInString(tag) > 24 {
+			return false
+		}
+		for _, char := range tag {
+			if unicode.IsControl(char) {
+				return false
+			}
+		}
 	}
 	return true
 }
