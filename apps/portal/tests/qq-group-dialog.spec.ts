@@ -5,7 +5,7 @@ test.describe("QQ 交流群入口与二维码弹窗", () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const qrRequests: string[] = [];
     page.on("request", (request) => {
-      if (request.url().includes("henu-kit-qq-group.png")) {
+      if (request.url().includes("henu-kit-qq-group.svg")) {
         qrRequests.push(request.url());
       }
     });
@@ -36,6 +36,9 @@ test.describe("QQ 交流群入口与二维码弹窗", () => {
       )
       .toBe(true);
     expect(qrRequests.length).toBeGreaterThanOrEqual(1);
+    const qrBox = await qrImage.boundingBox();
+    expect(qrBox).not.toBeNull();
+    expect(Math.abs((qrBox?.width ?? 0) - (qrBox?.height ?? 0))).toBeLessThanOrEqual(2);
 
     const copyBtn = dialog.getByRole("button", { name: "复制群号", exact: true });
     await copyBtn.click();
