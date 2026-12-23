@@ -227,3 +227,81 @@ body {
 }
 .question-markdown .katex-display { width: max-content; min-width: 100%; margin: 0.5em 0; }
 .question-markdown .katex { font-size: 1.08em; white-space: normal; }
+
+/* 错题本与收藏题导出：A4 印刷级打印视图，彻底隐藏站点导航/页脚/弹窗噪点。 */
+.practice-print-root {
+  display: none;
+}
+
+.practice-print-root[data-preview="true"] {
+  display: block;
+}
+
+.practice-print-sheet {
+  background: var(--color-paper-raised);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  line-height: 1.65;
+}
+
+.practice-print-question {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.practice-print-answer-sheet {
+  break-before: page;
+  page-break-before: always;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 16mm 15mm 18mm 15mm;
+}
+
+@media print {
+  body.practice-print-active {
+    background: var(--color-paper-raised) !important;
+    color: var(--color-ink) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.practice-print-active > :not(.practice-print-root) {
+    display: none !important;
+  }
+
+  body.practice-print-active > .practice-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: var(--color-paper-raised) !important;
+    color: var(--color-ink) !important;
+  }
+
+  .practice-print-sheet .question-code {
+    white-space: pre-wrap !important;
+    overflow: visible !important;
+    word-break: break-word !important;
+    background: var(--color-paper) !important;
+  }
+
+  .practice-print-sheet .question-display {
+    overflow: visible !important;
+  }
+
+  .practice-print-sheet .katex-display {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+
+  .practice-print-sheet table {
+    width: 100%;
+    border-collapse: collapse;
+    break-inside: avoid;
+  }
+}

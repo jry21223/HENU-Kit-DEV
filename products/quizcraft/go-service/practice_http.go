@@ -328,6 +328,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/feedback/{feedback_id}/status", service.portalFeedbackStatus)
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/favorites", service.portalFavoritesOverview)
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/banks/{bank_id}/favorites", service.portalFavoritesList)
+		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/review-questions", service.portalReviewQuestions)
 	}
 	writes := router.With(service.requireWritesEnabled)
 	writes.Get("/api/v1/feedback", service.listFeedbackStatuses)

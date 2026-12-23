@@ -599,6 +599,48 @@ export interface FavoriteWriteResponse {
   data: PracticeFeedbackOperation;
 }
 
+export type PracticeReviewSource = "wrong" | "favorites";
+
+export interface PracticeReviewBankCount {
+  bank_id: string;
+  bank_name: string;
+  count: number;
+}
+
+export interface PracticeReviewQuestion {
+  bank_id: string;
+  bank_name: string;
+  question_id: string;
+  question_version_id: string;
+  type: "single" | "multi" | "judge" | "blank";
+  chapter_id: string;
+  chapter: string;
+  content: string;
+  options?: string[];
+  answer: unknown;
+  analysis: string;
+  attempt_count?: number;
+  correct_count?: number;
+  recorded_at: string;
+}
+
+export interface PracticeReviewQuestionsPage {
+  source: PracticeReviewSource;
+  bank_id?: string;
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  next_offset: number | null;
+  banks: PracticeReviewBankCount[];
+  items: PracticeReviewQuestion[];
+}
+
+export interface PracticeReviewQuestionsResponse {
+  request_id: string;
+  data: PracticeReviewQuestionsPage;
+}
+
 /** Correctness and answer disclosure arrive only after server-side scoring. */
 export interface PortalPracticeAnswerResponse {
   request_id: string;

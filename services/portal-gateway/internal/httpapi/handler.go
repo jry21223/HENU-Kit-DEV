@@ -297,6 +297,7 @@ func (h *Handler) Router() chi.Router {
 	// commands, reads are actor-bound like personal stats.
 	r.Get("/api/v1/practice/favorites", h.favoritesOverview)
 	r.Get("/api/v1/practice/banks/{bank_id}/favorites", h.favoritesList)
+	r.Get("/api/v1/practice/review-questions", h.practiceReviewQuestions)
 	r.Put("/api/v1/practice/banks/{bank_id}/favorites/{question_id}", h.favoriteQuestion)
 	r.Delete("/api/v1/practice/banks/{bank_id}/favorites/{question_id}", h.unfavoriteQuestion)
 	r.Post("/api/v1/practice/banks/{bank_id}/favorites/practice-sessions", h.createFavoritesSession)
@@ -1325,6 +1326,53 @@ func (h *Handler) favoritesList(w http.ResponseWriter, r *http.Request) {
 	h.favoritesRead(w, r, func(userID, requestID string) (any, error) {
 		return h.quizCraft.FavoriteList(r.Context(), userID, requestID, bankID)
 	})
+}
+
+// practiceReviewQuestions reads one paginated page of the signed-in user's
+// wrong or favorited questions (with stems, options, answers, and analyses)
+// for review and export under ADR-0052's self-service session boundary.
+func (h *Handler) practiceReviewQuestions(w http.ResponseWriter, r *http.Request) {
+	setPrivateResponseHeaders(w)
+	if h.quizCraft == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "practice review questions are not enabled", "错题与收藏导出暂不可用，请稍后再试")
+		return
+	}
+	actorUserID, err := h.practiceSelfServiceReadActor(r)
+	if err != nil {
+		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
+		return
+	}
+	query := r.URL.Query()
+	source := strings.TrimSpace(query.Get("source"))
+	bankID := strings.TrimSpace(query.Get("bank_id"))
+	limit := 50
+	if rawLimit := strings.TrimSpace(query.Get("limit")); rawLimit != "" {
+		parsedLimit, parseErr := strconv.Atoi(rawLimit)
+		if parseErr != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_review_query", "查询参数无效，请刷新页面后重试")
+			return
+		}
+		limit = parsedLimit
+	}
+	offset := 0
+	if rawOffset := strings.TrimSpace(query.Get("offset")); rawOffset != "" {
+		parsedOffset, parseErr := strconv.Atoi(rawOffset)
+		if parseErr != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_review_query", "查询参数无效，请刷新页面后重试")
+			return
+		}
+		offset = parsedOffset
+	}
+	envelope, err := h.quizCraft.ReviewQuestions(r.Context(), actorUserID, requestIDOf(w, r), source, bankID, limit, offset)
+	if err != nil {
+		if errors.Is(err, practice.ErrInvalidReviewQuery) {
+			writeError(w, r, http.StatusBadRequest, "invalid_review_query", "查询参数无效，请刷新页面后重试")
+			return
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "practice review questions are temporarily unavailable", "错题与收藏内容暂时加载不出来，请稍后再试")
+		return
+	}
+	writeJSON(w, http.StatusOK, envelope)
 }
 
 // favoriteQuestion and unfavoriteQuestion are signed-in-only favorites writes.
