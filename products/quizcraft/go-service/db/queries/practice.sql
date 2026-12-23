@@ -401,3 +401,68 @@ FROM quizcraft_practice_attempts a
 LEFT JOIN quizcraft_practice_sessions s ON s.id=a.session_id
 WHERE a.correct AND COALESCE(a.user_id::text,s.actor_key) IS NOT NULL AND a.submitted_at >= $1 AND a.submitted_at < $2
 ORDER BY a.bank_id;
+
+-- name: CountWrongReviewQuestionsByBank :many
+SELECT b.id AS bank_id, b.name AS bank_name, count(*)::bigint AS question_count
+FROM quizcraft_learning_state ls
+JOIN quizcraft_banks b ON b.id=ls.bank_id
+JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id AND bv.sealed_at IS NOT NULL
+JOIN quizcraft_bank_version_questions m
+  ON m.bank_id=ls.bank_id AND m.question_id=ls.question_id AND m.bank_version_id=bv.id
+JOIN quizcraft_question_versions qv
+  ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+WHERE ls.user_id=$1 AND ls.wrong=true
+GROUP BY b.id, b.name
+ORDER BY max(ls.updated_at) DESC, b.name, b.id;
+
+-- name: ListWrongReviewQuestions :many
+SELECT b.id AS bank_id, b.name AS bank_name,
+       m.question_id, m.question_version_id,
+       qv.type, qv.chapter_id, qv.chapter_name,
+       qv.content, COALESCE(qv.options,'null'::jsonb) AS options,
+       qv.answer, qv.analysis,
+       ls.attempt_count, ls.correct_count, ls.updated_at AS recorded_at
+FROM quizcraft_learning_state ls
+JOIN quizcraft_banks b ON b.id=ls.bank_id
+JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id AND bv.sealed_at IS NOT NULL
+JOIN quizcraft_bank_version_questions m
+  ON m.bank_id=ls.bank_id AND m.question_id=ls.question_id AND m.bank_version_id=bv.id
+JOIN quizcraft_question_versions qv
+  ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+WHERE ls.user_id=sqlc.arg(user_id)
+  AND ls.wrong=true
+  AND (NOT sqlc.arg(filter_bank)::boolean OR ls.bank_id=sqlc.arg(bank_id))
+ORDER BY ls.updated_at DESC, m.question_id ASC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: CountFavoriteReviewQuestionsByBank :many
+SELECT b.id AS bank_id, b.name AS bank_name, count(*)::bigint AS question_count
+FROM quizcraft_favorites f
+JOIN quizcraft_banks b ON b.id=f.bank_id
+JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id AND bv.sealed_at IS NOT NULL
+JOIN quizcraft_bank_version_questions m
+  ON m.bank_id=f.bank_id AND m.question_id=f.question_id AND m.bank_version_id=bv.id
+JOIN quizcraft_question_versions qv
+  ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+WHERE f.user_id=$1
+GROUP BY b.id, b.name
+ORDER BY b.name, b.id;
+
+-- name: ListFavoriteReviewQuestions :many
+SELECT b.id AS bank_id, b.name AS bank_name,
+       m.question_id, m.question_version_id,
+       qv.type, qv.chapter_id, qv.chapter_name,
+       qv.content, COALESCE(qv.options,'null'::jsonb) AS options,
+       qv.answer, qv.analysis,
+       f.created_at AS recorded_at
+FROM quizcraft_favorites f
+JOIN quizcraft_banks b ON b.id=f.bank_id
+JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id AND bv.sealed_at IS NOT NULL
+JOIN quizcraft_bank_version_questions m
+  ON m.bank_id=f.bank_id AND m.question_id=f.question_id AND m.bank_version_id=bv.id
+JOIN quizcraft_question_versions qv
+  ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+WHERE f.user_id=sqlc.arg(user_id)
+  AND (NOT sqlc.arg(filter_bank)::boolean OR f.bank_id=sqlc.arg(bank_id))
+ORDER BY b.name ASC, f.created_at ASC, m.question_id ASC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);

@@ -35,6 +35,8 @@ import type {
   FavoritesOverviewResponse,
   FavoriteListResponse,
   FavoriteWriteResponse,
+  PracticeReviewQuestionsResponse,
+  PracticeReviewSource,
   FoodPostDetailResponse,
   FoodPostListResponse,
   LibraryCoursesResponse,
@@ -818,6 +820,24 @@ export async function createFavoritesSession(
   return apiFetchRequired<PortalPracticeSessionResponse>(
     `/api/v1/practice/banks/${encodeURIComponent(bankID)}/favorites/practice-sessions`,
     favoriteCommandInit(idempotencyKey, "POST")
+  );
+}
+
+/** Reads one paginated page of the signed-in user's wrong or favorited questions. */
+export async function fetchPracticeReviewQuestions(params: {
+  source: PracticeReviewSource;
+  bankID?: string;
+  limit?: number;
+  offset?: number;
+  signal?: AbortSignal;
+}): Promise<PracticeReviewQuestionsResponse> {
+  const qs = new URLSearchParams({ source: params.source });
+  if (params.bankID?.trim()) qs.set("bank_id", params.bankID.trim());
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  return apiFetchRequired<PracticeReviewQuestionsResponse>(
+    `/api/v1/practice/review-questions?${qs.toString()}`,
+    { cache: "no-store", signal: params.signal }
   );
 }
 

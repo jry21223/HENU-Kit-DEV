@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import BackLink from "@/components/back-link";
 import { EmptyBlock, ErrorBanner, LoadingBlock } from "@/components/data-state";
 import FavoritesLoginPrompt from "@/components/practice/favorites-login-prompt";
+import PracticeExportDialog from "@/components/practice/practice-export-dialog";
 import { usePageEnter } from "@/components/practice/transition/use-page-enter";
 import { useDocumentTitle } from "@/components/use-document-title";
 import {
@@ -197,19 +198,30 @@ export default function FavoritesFolder({ bankID }: { bankID: string }) {
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
-          <button
-            type="button"
-            onClick={() => void startSession()}
-            disabled={!canStart}
-            className={cn(
-              "border px-6 py-3 font-mono text-sm transition-colors",
-              canStart
-                ? "border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-ink"
-                : "cursor-not-allowed border-line text-ink/30"
-            )}
-          >
-            {starting ? "正在发起…" : "发起收藏练习 →"}
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <PracticeExportDialog
+              source="favorites"
+              lockedBank={{
+                bank_id: bankID,
+                bank_name: bankName || "题库收藏夹",
+                count: availableCount,
+              }}
+              availableCount={state.status === "ready" ? availableCount : 0}
+            />
+            <button
+              type="button"
+              onClick={() => void startSession()}
+              disabled={!canStart}
+              className={cn(
+                "min-h-11 border px-6 py-3 font-mono text-sm transition-colors",
+                canStart
+                  ? "border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-ink"
+                  : "cursor-not-allowed border-line text-ink/30"
+              )}
+            >
+              {starting ? "正在发起…" : "发起收藏练习 →"}
+            </button>
+          </div>
           {state.status === "ready" && items.length > 0 && availableCount === 0 && (
             <p className="font-mono text-xs text-ink/60">
               没有可练习的收藏，练习按钮不可用
