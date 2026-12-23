@@ -11,7 +11,8 @@ import {
 
 export const QQ_GROUP_NAME = "河大Kit | Keep In Touch";
 export const QQ_GROUP_NUMBER = "1031855485";
-export const QQ_GROUP_QR_SRC = "/images/henu-kit-qq-group.png";
+export const QQ_GROUP_QR_SRC = "/images/henu-kit-qq-group.svg";
+export const QQ_GROUP_QR_DARK_SRC = "/images/henu-kit-qq-group-dark.svg";
 
 /**
  * 复制文本到剪贴板：优先使用 Clipboard API，不支持或受限时降级到临时 textarea。
@@ -100,15 +101,20 @@ export function QqGroupDialog({
         </DialogHeader>
 
         <div className="mt-4 space-y-4">
-          <div className="mx-auto aspect-[3/4] w-full max-w-[240px] overflow-hidden border border-line bg-[#1b1b1b]">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={QQ_GROUP_QR_SRC}
-              alt={`${QQ_GROUP_NAME} QQ 群二维码（群号 ${QQ_GROUP_NUMBER}）`}
-              loading="lazy"
-              decoding="async"
-              className="block h-full w-full object-cover object-center"
-            />
+          <div className="space-y-2">
+            <div className="mx-auto aspect-square w-full max-w-[240px] bg-paper">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={QQ_GROUP_QR_SRC}
+                alt={`${QQ_GROUP_NAME} QQ 群二维码（群号 ${QQ_GROUP_NUMBER}）`}
+                width={1024}
+                height={1024}
+                loading="lazy"
+                decoding="async"
+                className="block h-full w-full object-contain"
+              />
+            </div>
+            <p className="text-center text-xs text-ink/65">使用手机 QQ 扫码入群</p>
           </div>
 
           <div className="flex items-center justify-between gap-3 border border-line bg-paper px-3.5 py-2">
