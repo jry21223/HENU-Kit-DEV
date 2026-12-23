@@ -68,10 +68,11 @@ body {
 .question-markdown a { color: var(--color-accent-text); text-decoration: underline; }
 .question-markdown img { max-width: 100%; height: auto; }
 
-/* A scrollable code block must not inherit Swiper's pan-y restriction. The
-   library declines drags at data-no-question-swipe; the browser owns scrolling. */
-.practice-question-track.swiper { touch-action: pan-x pan-y pinch-zoom; }
-.practice-question-track .swiper-slide { height: auto; }
+/* Horizontally scrollable code, tables, and display formulas retain native
+   pan-x scrolling inside the pager's pan-y container. */
+.question-markdown [data-no-question-swipe] {
+  touch-action: pan-x pan-y pinch-zoom;
+}
 
 /* 强调橙底上用墨色字（5.49:1），纸白字只有 2.92:1。 */
 ::selection {

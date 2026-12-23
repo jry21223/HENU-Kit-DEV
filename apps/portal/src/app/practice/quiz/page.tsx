@@ -43,7 +43,7 @@ import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
 import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
 
-// The pager owns Swiper's CSS; catalog prefetch and setup do not need it.
+// The pager owns its swipe track CSS; catalog prefetch and setup do not need it.
 const QuestionPager = dynamic(() => import("@/components/practice/question-pager"), {
   ssr: false,
   loading: () => <LoadingBlock label="加载题目" />,
