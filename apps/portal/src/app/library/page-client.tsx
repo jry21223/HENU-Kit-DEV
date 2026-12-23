@@ -61,9 +61,30 @@ export default function LibraryHomePage() {
   useReveal();
   useScrollRestoration(loadState === "ready");
 
+  useEffect(() => {
+    const rawQuery = new URLSearchParams(window.location.search).get("q");
+    const nextQuery = rawQuery?.trim() ?? "";
+    if (!nextQuery) return;
+    const nextView: LibraryView = { ...DEFAULT_VIEW, query: nextQuery };
+    rememberedView = nextView;
+    const timer = window.setTimeout(() => {
+      setView(nextView);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   useEffect(() => { rememberedView = view; }, [view]);
 
+  function clearSearchParamFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("q")) return;
+    params.delete("q");
+    const nextSearch = params.toString();
+    window.history.replaceState(null, "", nextSearch ? `/library?${nextSearch}` : "/library");
+  }
+
   function changeFilters(filters: Partial<Pick<LibraryView, "query" | "type" | "subject">>) {
+    if ("query" in filters) clearSearchParamFromUrl();
     setView((current) => ({ ...current, ...filters, visibleCount: PAGE_SIZE }));
   }
 
@@ -144,10 +165,19 @@ export default function LibraryHomePage() {
     (m) =>
       (type === "all" || m.type === type) &&
       (subject === "all" || m.subject === subject) &&
-      matchesSearchText(query, m.title, readableMaterialTitle(m), m.subject, m.author, m.intro)
+      matchesSearchText(
+        query,
+        m.title,
+        readableMaterialTitle(m),
+        m.subject,
+        m.author,
+        m.intro,
+        ...(m.tags ?? [])
+      )
   );
   const hasActiveFilter = query.trim() !== "" || type !== "all" || subject !== "all";
   const clearFilters = () => {
+    clearSearchParamFromUrl();
     setView(DEFAULT_VIEW);
     // 清除筛选按钮会随空状态一起消失；焦点交给刚复位的搜索与筛选区，键盘和读屏用户不丢位置。
     // 不直接聚焦搜索框：手机上会弹出输入法，挡住刚恢复的书架。

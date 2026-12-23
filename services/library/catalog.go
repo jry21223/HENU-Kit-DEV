@@ -20,6 +20,8 @@ type publicCatalogMaterial struct {
 	Downloads         int64                `json:"downloads"`
 	DownloadAvailable bool                 `json:"download_available"`
 	CoverURL          string               `json:"cover_url,omitempty"`
+	Intro             string               `json:"intro,omitempty"`
+	Tags              []string             `json:"tags,omitempty"`
 	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 
@@ -46,7 +48,7 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 	materials := make([]publicCatalogMaterial, 0)
 	if releaseID != "" {
 		rows, queryErr := tx.Query(r.Context(), `
-			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,COALESCE(c.cover_url,''),m.attribution,
+			SELECT m.material_id::text,m.material_type,m.subject,m.title,m.role,m.file_name,m.byte_size,COALESCE(c.cover_url,''),m.intro,m.tags,m.attribution,
 				(SELECT count(*) FROM library_download_start_events e JOIN library_public_releases er ON er.release_id=e.release_id WHERE e.material_id=m.material_id AND er.activation_digest IS NOT NULL)
 			FROM library_public_material_snapshots m
 			LEFT JOIN library_material_covers c ON c.sha256=m.sha256
@@ -58,11 +60,18 @@ func (h *service) publicMaterialCatalog(w http.ResponseWriter, r *http.Request) 
 		}
 		for rows.Next() {
 			var material publicCatalogMaterial
+			var tagsRaw []byte
 			var attrRaw []byte
-			if err := rows.Scan(&material.ID, &material.Type, &material.Subject, &material.Title, &material.Role, &material.FileName, &material.FileSize, &material.CoverURL, &attrRaw, &material.Downloads); err != nil {
+			if err := rows.Scan(&material.ID, &material.Type, &material.Subject, &material.Title, &material.Role, &material.FileName, &material.FileSize, &material.CoverURL, &material.Intro, &tagsRaw, &attrRaw, &material.Downloads); err != nil {
 				rows.Close()
 				writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "public material catalog is temporarily unavailable")
 				return
+			}
+			if len(tagsRaw) > 0 {
+				var tags []string
+				if json.Unmarshal(tagsRaw, &tags) == nil && len(tags) > 0 {
+					material.Tags = tags
+				}
 			}
 			if h.exposeCatalogAttribution && len(attrRaw) > 0 {
 				var attr MaterialAttribution

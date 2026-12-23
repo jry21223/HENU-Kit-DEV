@@ -256,6 +256,20 @@ func matchScore(m libraryclient.PublicMaterial, tokens []string) (int, bool) {
 	subjectCompact := compactSearchText(subjectNorm)
 	fileNameNorm := normalizeSearchText(m.FileName)
 	roleNorm := normalizeSearchText(strings.TrimSpace(m.Role + " " + formatMaterialTypeLabel(m.Type)))
+	introNorm := normalizeSearchText(m.Intro)
+	introCompact := compactSearchText(introNorm)
+
+	type normalizedTag struct {
+		norm    string
+		compact string
+	}
+	tagsNorm := make([]normalizedTag, 0, len(m.Tags))
+	for _, rawTag := range m.Tags {
+		tn := normalizeSearchText(rawTag)
+		if tn != "" {
+			tagsNorm = append(tagsNorm, normalizedTag{norm: tn, compact: compactSearchText(tn)})
+		}
+	}
 
 	var attrParts []string
 	if m.Attribution != nil {
@@ -277,8 +291,24 @@ func matchScore(m libraryclient.PublicMaterial, tokens []string) (int, bool) {
 			} else if strings.Contains(titleNorm, variant) || (vCompact != "" && strings.Contains(titleCompact, vCompact)) {
 				ts += 40
 			}
+			tagScore := 0
+			for _, tg := range tagsNorm {
+				if tg.norm == variant || (vCompact != "" && tg.compact == vCompact) {
+					if tagScore < 35 {
+						tagScore = 35
+					}
+				} else if strings.Contains(tg.norm, variant) || (vCompact != "" && strings.Contains(tg.compact, vCompact)) {
+					if tagScore < 25 {
+						tagScore = 25
+					}
+				}
+			}
+			ts += tagScore
 			if strings.Contains(subjectNorm, variant) || (vCompact != "" && strings.Contains(subjectCompact, vCompact)) {
 				ts += 25
+			}
+			if introNorm != "" && (strings.Contains(introNorm, variant) || (vCompact != "" && strings.Contains(introCompact, vCompact))) {
+				ts += 18
 			}
 			if strings.Contains(fileNameNorm, variant) {
 				ts += 15

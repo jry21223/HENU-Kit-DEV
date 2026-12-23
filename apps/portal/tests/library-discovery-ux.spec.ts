@@ -165,3 +165,102 @@ test("readable titles show segments with middle dots while the source title stay
   await expect(page.locator("main").getByText("免费", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /下载资料/ })).toBeVisible();
 });
+
+test("material intro and clickable knowledge tags render cleanly, filter search, and stay overflow-free at 390px", async ({ page }) => {
+  const enrichedMaterials = [
+    {
+      id: "library-discrete",
+      type: "note",
+      subject: "离散数学",
+      title: "离散数学_笔记_期末复习自总结",
+      author: "资料库收录",
+      intro: "梳理命题逻辑、布尔代数与图论高频考点，含真题例题，适合考前查漏补缺。",
+      tags: ["布尔代数", "命题逻辑", "图论", "期末复习"],
+      toc: [],
+      pages: [],
+      price: 0,
+      previewPages: 0,
+      downloads: 42,
+      downloadAvailable: true,
+      fileSize: 20480,
+      fileFormat: "pdf",
+    },
+    {
+      id: "library-algo",
+      type: "handout",
+      subject: "算法设计与分析",
+      title: "算法设计与分析_复习讲义_总复习",
+      author: "资料库收录",
+      intro: "面向算法设计与分析课程总复习，梳理分治、贪心、动态规划与回溯方法。",
+      tags: ["动态规划", "分治法", "贪心策略"],
+      toc: [],
+      pages: [],
+      price: 0,
+      previewPages: 0,
+      downloads: 31,
+      downloadAvailable: true,
+      fileSize: 51200,
+      fileFormat: "pptx",
+    },
+  ];
+  await page.route("**/api/v1/library/materials", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({
+      materials: enrichedMaterials,
+      statistics: {
+        releaseId: "0123456789abcdef0123456789abcdef01234567-0123456789abcdef",
+        materialCount: enrichedMaterials.length,
+        downloadStarts: 73,
+        countingSince: "2026-08-11T00:00:00Z",
+        asOf: "2026-08-11T01:00:00Z",
+      },
+      request_id: "req_library_intro_tags",
+    }),
+  }));
+  await page.route("**/api/v1/library/materials/library-discrete", (route) => route.fulfill({
+    contentType: "application/json",
+    body: JSON.stringify({ material: enrichedMaterials[0], request_id: "req_library_discrete" }),
+  }));
+
+  // Desktop 1440px: cards show up to 3 tags, search matches intro & tags, clicking tag on detail filters list
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/library");
+  const discreteCard = page.getByRole("link", { name: /期末复习自总结/ });
+  await expect(discreteCard).toBeVisible();
+  await expect(discreteCard.locator("[data-card-tags] span")).toHaveCount(3);
+  await expect(discreteCard.getByText("布尔代数", { exact: true })).toBeVisible();
+
+  const search = page.getByLabel("搜索资料");
+  await search.fill("动态规划");
+  await expect(page.getByRole("link", { name: /总复习/ })).toBeVisible();
+  await expect(discreteCard).toHaveCount(0);
+  await search.fill("查漏补缺");
+  await expect(discreteCard).toBeVisible();
+
+  await discreteCard.click();
+  await expect(page.getByText(enrichedMaterials[0].intro, { exact: true })).toBeVisible();
+  const tagLinks = page.locator("[data-library-tags] a");
+  await expect(tagLinks).toHaveCount(4);
+  for (const link of await tagLinks.all()) {
+    const box = await link.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+  }
+  await page.locator("[data-library-tags]").getByRole("link", { name: "布尔代数", exact: true }).click();
+  await expect(page).toHaveURL(/\/library\?q=/);
+  await expect(page.getByLabel("搜索资料")).toHaveValue("布尔代数");
+  await expect(page.getByRole("link", { name: /期末复习自总结/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /总复习/ })).toHaveCount(0);
+
+  // Mobile 390px: zero horizontal overflow on both list and detail
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/library");
+  await expect(page.getByRole("link", { name: /期末复习自总结/ })).toBeVisible();
+  const listSizes = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  expect(listSizes.scroll).toBeLessThanOrEqual(listSizes.client);
+
+  await page.goto("/library/item/library-discrete");
+  await expect(page.getByText(enrichedMaterials[0].intro, { exact: true })).toBeVisible();
+  const detailSizes = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+  expect(detailSizes.scroll).toBeLessThanOrEqual(detailSizes.client);
+});

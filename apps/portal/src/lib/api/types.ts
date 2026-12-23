@@ -221,6 +221,7 @@ export interface Material {
   title: string;
   author: string;
   intro: string;
+  tags?: string[];
   toc: string[];
   pages: string[][];
   price: number;

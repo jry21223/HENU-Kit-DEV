@@ -388,6 +388,7 @@ type browserLibraryMaterial struct {
 	Title             string                               `json:"title"`
 	Author            string                               `json:"author"`
 	Intro             string                               `json:"intro"`
+	Tags              []string                             `json:"tags,omitempty"`
 	TOC               []string                             `json:"toc"`
 	Pages             [][]string                           `json:"pages"`
 	Price             int64                                `json:"price"`
@@ -503,9 +504,13 @@ func toBrowserLibraryMaterial(material librarydownload.PublicMaterial) browserLi
 			Collectors: slices.Clone(material.Attribution.Collectors),
 		}
 	}
+	var tags []string
+	if len(material.Tags) > 0 {
+		tags = slices.Clone(material.Tags)
+	}
 	return browserLibraryMaterial{
 		ID: material.ID, Type: material.Type, Subject: material.Subject, Title: material.Title,
-		Author: "资料库收录", Intro: "", TOC: []string{}, Pages: [][]string{}, Price: 0,
+		Author: "资料库收录", Intro: material.Intro, Tags: tags, TOC: []string{}, Pages: [][]string{}, Price: 0,
 		PreviewPages: 0, Downloads: material.Downloads, DownloadAvailable: material.DownloadAvailable,
 		FileSize: material.FileSize, FileFormat: extractFileFormat(material.FileName),
 		CoverURL: browserCoverURL(material.ID, material.CoverURL), Attribution: attribution,

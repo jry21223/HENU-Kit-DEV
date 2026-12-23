@@ -13,6 +13,22 @@ import { STATIC_MATERIALS, type Material } from "./mock";
 let cachedMaterials: Material[] | null = null;
 let inflight: Promise<Material[]> | null = null;
 
+export function normalizeMaterialTags(raw?: string[]): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function toMaterial(m: ApiMaterial): Material {
   const authors = m.attribution?.authors?.filter((item) => item.trim().length > 0);
   const collectors = m.attribution?.collectors?.filter((item) => item.trim().length > 0);
@@ -23,13 +39,15 @@ export function toMaterial(m: ApiMaterial): Material {
           ...(collectors && collectors.length > 0 ? { collectors } : {}),
         }
       : undefined;
+  const tags = normalizeMaterialTags(m.tags);
   return {
     id: m.id,
     type: m.type,
     subject: m.subject,
     title: m.title,
     author: m.author,
-    intro: m.intro,
+    intro: m.intro ?? "",
+    ...(tags ? { tags } : {}),
     toc: m.toc ?? [],
     pages: [],
     price: m.price,
