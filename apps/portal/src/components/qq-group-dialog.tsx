@@ -12,6 +12,7 @@ import {
 export const QQ_GROUP_NAME = "河大Kit | Keep In Touch";
 export const QQ_GROUP_NUMBER = "1031855485";
 export const QQ_GROUP_QR_SRC = "/images/henu-kit-qq-group.svg";
+export const QQ_GROUP_QR_DARK_SRC = "/images/henu-kit-qq-group-dark.svg";
 
 /**
  * 复制文本到剪贴板：优先使用 Clipboard API，不支持或受限时降级到临时 textarea。
