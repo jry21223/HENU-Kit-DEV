@@ -11,4 +11,5 @@ export type PracticeSession = {
     mode: PracticeSessionMode;
     excluded_unavailable_count: number;
     questions: Array<PracticeQuestion>;
+    repeat_notice?: string;
 };

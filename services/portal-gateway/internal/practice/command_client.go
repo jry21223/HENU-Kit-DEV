@@ -286,7 +286,7 @@ func validateSessionEnvelope(raw []byte, validMode func(string) bool) error {
 		return errors.New("invalid practice session data")
 	}
 	session, valid := practiceRequiredObject(sessionRaw)
-	if !valid || !practiceOnlyKeys(session, "session_id", "bank_id", "bank_version_id", "mode", "excluded_unavailable_count", "questions") {
+	if !valid || !practiceOnlyKeys(session, "session_id", "bank_id", "bank_version_id", "mode", "excluded_unavailable_count", "repeat_notice", "questions") {
 		return errors.New("invalid practice session data")
 	}
 	sessionID, sessionIDOK := practiceRequiredString(session, "session_id")
@@ -297,6 +297,12 @@ func validateSessionEnvelope(raw []byte, validMode func(string) bool) error {
 	questions, questionsOK := practiceRequiredArray(session, "questions")
 	if !sessionIDOK || !validPracticeCommandUUID(sessionID) || !bankIDOK || !validPracticeCommandUUID(bankID) || !bankVersionIDOK || !validPracticeCommandUUID(bankVersionID) || !modeOK || !validMode(mode) || !excludedUnavailableCountOK || excludedUnavailableCount < 0 || !questionsOK {
 		return errors.New("invalid practice session data")
+	}
+	if noticeRaw, present := session["repeat_notice"]; present {
+		var notice string
+		if err := json.Unmarshal(noticeRaw, &notice); err != nil || strings.TrimSpace(notice) == "" {
+			return errors.New("invalid practice session data")
+		}
 	}
 	for _, rawQuestion := range questions {
 		question, questionOK := practiceRequiredObject(rawQuestion)

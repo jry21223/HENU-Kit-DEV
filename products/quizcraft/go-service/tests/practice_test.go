@@ -38,6 +38,7 @@ type practiceSessionResponse struct {
 	BankVersionID            string                     `json:"bank_version_id"`
 	Mode                     string                     `json:"mode"`
 	ExcludedUnavailableCount int                        `json:"excluded_unavailable_count"`
+	RepeatNotice             string                     `json:"repeat_notice"`
 	Questions                []practiceQuestionResponse `json:"questions"`
 }
 

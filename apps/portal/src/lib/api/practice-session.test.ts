@@ -30,6 +30,7 @@ describe("QuizCraft Practice commands", () => {
             bank_version_id: bankVersionID,
             mode: "random",
             excluded_unavailable_count: 0,
+            repeat_notice: "这一章还没做过的题只剩这些了。剩下的都是已经做过、会重复出现的题。",
             questions: [
               {
                 question_id: questionID,
@@ -55,6 +56,7 @@ describe("QuizCraft Practice commands", () => {
     );
 
     expect(result.data.questions[0]).not.toHaveProperty("answer");
+    expect(result.data.repeat_notice).toBe("这一章还没做过的题只剩这些了。剩下的都是已经做过、会重复出现的题。");
     expect(fetch).toHaveBeenCalledWith(
       "/api/v1/practice/sessions",
       expect.objectContaining({

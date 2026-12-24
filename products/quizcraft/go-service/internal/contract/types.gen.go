@@ -1055,6 +1055,7 @@ type PracticeSession struct {
 	ExcludedUnavailableCount int                 `json:"excluded_unavailable_count"`
 	Mode                     PracticeSessionMode `json:"mode"`
 	Questions                []PracticeQuestion  `json:"questions"`
+	RepeatNotice             *string             `json:"repeat_notice,omitempty"`
 	SessionId                openapi_types.UUID  `json:"session_id"`
 }
 

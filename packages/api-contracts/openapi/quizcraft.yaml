@@ -962,6 +962,10 @@ components:
         bank_version_id: { type: string, format: uuid }
         mode: { $ref: '#/components/schemas/PracticeSessionMode' }
         excluded_unavailable_count: { type: integer, minimum: 0 }
+        repeat_notice:
+          type: string
+          minLength: 1
+          description: Shown only for a chapter group that cannot be filled with questions this student has not answered yet.
         questions: { type: array, items: { $ref: '#/components/schemas/PracticeQuestion' } }
     PracticeQuestion:
       oneOf:
