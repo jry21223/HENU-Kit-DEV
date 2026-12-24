@@ -517,6 +517,8 @@ export interface PortalPracticeSessionResponse {
     bank_version_id: string;
     mode: "random" | "difficult" | "chapter" | "favorites";
     excluded_unavailable_count: number;
+    /** 章节题不够一组时，说明剩下的是已经做过的题。 */
+    repeat_notice?: string;
     questions: PortalPracticeQuestion[];
   };
 }

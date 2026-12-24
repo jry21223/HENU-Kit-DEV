@@ -2441,6 +2441,10 @@ components:
             excluded_unavailable_count:
               type: integer
               minimum: 0
+            repeat_notice:
+              type: string
+              minLength: 1
+              description: 章节练习题不够一组时，告诉学生剩下的是已经做过的题。
             questions:
               type: array
               items:

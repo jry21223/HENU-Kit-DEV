@@ -149,6 +149,7 @@ type practiceSession struct {
 	BankVersionID            uuid.UUID          `json:"bank_version_id"`
 	Mode                     string             `json:"mode"`
 	ExcludedUnavailableCount int                `json:"excluded_unavailable_count"`
+	RepeatNotice             string             `json:"repeat_notice,omitempty"`
 	Questions                []practiceQuestion `json:"questions"`
 }
 
@@ -1025,7 +1026,7 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 		return
 	}
 	sessionID := uuid.New()
-	questions, err := selectPracticeQuestions(request.Context(), queries, input, sessionID)
+	questions, repeatNotice, err := selectPracticeQuestions(request.Context(), queries, actor, input, sessionID)
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
 		return
@@ -1044,7 +1045,7 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 			return
 		}
 	}
-	response := responseEnvelope{RequestID: requestID(), Data: practiceSession{SessionID: sessionID, BankID: input.BankID, BankVersionID: input.BankVersionID, Mode: input.Mode, ExcludedUnavailableCount: 0, Questions: questions}}
+	response := responseEnvelope{RequestID: requestID(), Data: practiceSession{SessionID: sessionID, BankID: input.BankID, BankVersionID: input.BankVersionID, Mode: input.Mode, ExcludedUnavailableCount: 0, RepeatNotice: repeatNotice, Questions: questions}}
 	encoded, _ := json.Marshal(response)
 	if err := storeIdempotency(request.Context(), queries, actor.key, "create_practice_session", idempotencyKey, requestHash, http.StatusCreated, encoded, sessionID); err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
@@ -1057,22 +1058,90 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 	writeRawJSON(writer, http.StatusCreated, encoded)
 }
 
-func selectPracticeQuestions(ctx context.Context, queries *store.Queries, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, error) {
+const (
+	chapterTailRepeatNotice      = "这一章还没做过的题只剩这些了。剩下的都是已经做过、会重复出现的题。"
+	chapterExhaustedRepeatNotice = "这一章的题都做过了，这一组是重复出现的题。"
+)
+
+func selectPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	if input.Mode == "chapter" {
+		return selectChapterPracticeQuestions(ctx, queries, actor, input, sessionID)
+	}
 	rows, err := queries.ListPracticeQuestions(ctx, store.ListPracticeQuestionsParams{BankVersionID: input.BankVersionID, ChapterID: strings.TrimSpace(input.ChapterID), Difficult: input.Mode == "difficult", SessionID: sessionID, QuestionCount: int32(input.QuestionCount)})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	questions := make([]practiceQuestion, 0, input.QuestionCount)
+	questions, err := practiceQuestionsFromList(rows)
+	return questions, "", err
+}
+
+func selectChapterPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	params := store.ListChapterPracticeQuestionsParams{
+		BankVersionID:  input.BankVersionID,
+		ChapterID:      strings.TrimSpace(input.ChapterID),
+		UnansweredOnly: true,
+		UserID:         nullableUUID(actor.userID),
+		ActorKey:       actor.key,
+		SessionID:      sessionID,
+		QuestionCount:  int32(input.QuestionCount),
+	}
+	unanswered, err := queries.ListChapterPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == input.QuestionCount {
+		questions, err := practiceQuestionsFromChapter(unanswered)
+		return questions, "", err
+	}
+	params.UnansweredOnly = false
+	chapterQuestions, err := queries.ListChapterPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == len(chapterQuestions) {
+		questions, err := practiceQuestionsFromChapter(unanswered)
+		return questions, "", err
+	}
+	if len(unanswered) == 0 {
+		questions, err := practiceQuestionsFromChapter(chapterQuestions)
+		return questions, chapterExhaustedRepeatNotice, err
+	}
+	questions, err := practiceQuestionsFromChapter(unanswered)
+	return questions, chapterTailRepeatNotice, err
+}
+
+func practiceQuestionsFromList(rows []store.ListPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
 	for _, row := range rows {
-		question := practiceQuestion{QuestionID: row.QuestionID, QuestionVersionID: row.QuestionVersionID, Type: row.Type, ChapterID: row.ChapterID, Chapter: row.ChapterName, Content: row.Content}
-		if question.Type == "single" || question.Type == "multi" {
-			if err := json.Unmarshal(row.Options, &question.Options); err != nil {
-				return nil, err
-			}
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options)
+		if err != nil {
+			return nil, err
 		}
 		questions = append(questions, question)
 	}
 	return questions, nil
+}
+
+func practiceQuestionsFromChapter(rows []store.ListChapterPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
+	for _, row := range rows {
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options)
+		if err != nil {
+			return nil, err
+		}
+		questions = append(questions, question)
+	}
+	return questions, nil
+}
+
+func newPracticeQuestion(questionID, questionVersionID uuid.UUID, questionType, chapterID, chapterName, content string, options []byte) (practiceQuestion, error) {
+	question := practiceQuestion{QuestionID: questionID, QuestionVersionID: questionVersionID, Type: questionType, ChapterID: chapterID, Chapter: chapterName, Content: content}
+	if question.Type == "single" || question.Type == "multi" {
+		if err := json.Unmarshal(options, &question.Options); err != nil {
+			return practiceQuestion{}, err
+		}
+	}
+	return question, nil
 }
 
 func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *http.Request) {

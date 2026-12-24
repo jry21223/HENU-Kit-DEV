@@ -162,6 +162,33 @@ ORDER BY
   md5(m.question_id::text || sqlc.arg(session_id)::uuid::text)
 LIMIT sqlc.arg(question_count);
 
+-- name: ListChapterPracticeQuestions :many
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options
+FROM quizcraft_bank_version_questions m
+JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+WHERE m.bank_version_id=sqlc.arg(bank_version_id)
+  AND (qv.chapter_id=sqlc.arg(chapter_id) OR qv.chapter_name=sqlc.arg(chapter_id))
+  AND (
+    NOT sqlc.arg(unanswered_only)::boolean
+    OR NOT EXISTS (
+      SELECT 1
+      FROM quizcraft_practice_attempts a
+      JOIN quizcraft_practice_sessions s ON s.id=a.session_id
+      LEFT JOIN quizcraft_practice_session_claims c ON c.session_id=s.id
+      WHERE a.question_id=m.question_id
+        AND a.bank_version_id=m.bank_version_id
+        AND s.bank_version_id=m.bank_version_id
+        AND s.mode='chapter'
+        AND s.chapter_id=sqlc.arg(chapter_id)
+        AND (
+          (sqlc.narg(user_id)::uuid IS NOT NULL AND (a.user_id=sqlc.narg(user_id)::uuid OR c.user_id=sqlc.narg(user_id)::uuid OR s.actor_key=sqlc.arg(actor_key)))
+          OR (sqlc.narg(user_id)::uuid IS NULL AND s.actor_key=sqlc.arg(actor_key))
+        )
+    )
+  )
+ORDER BY md5(m.question_id::text || sqlc.arg(session_id)::uuid::text)
+LIMIT sqlc.arg(question_count);
+
 -- name: LockSubmission :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1,0));
 

@@ -644,6 +644,11 @@ export default function QuizPage() {
             <span className="mx-2">/</span>
             本组结算
           </p>
+          {session.repeat_notice ? (
+            <p data-testid="chapter-repeat-notice" className="mt-6 border border-ink/20 px-4 py-3 text-sm leading-6 text-ink">
+              {session.repeat_notice}
+            </p>
+          ) : null}
           <div data-enter className="mt-6 border border-ink p-8 md:p-12">
             <p className="font-display text-7xl font-bold md:text-8xl">
               {accuracy}
@@ -1013,6 +1018,12 @@ export default function QuizPage() {
         <p className="font-mono text-xs text-ink/60">已答 <span className="text-accent-text">{answeredCount}</span></p>
         <p className="font-mono text-xs text-ink/60">连对 <span className={streak >= 3 ? "text-accent-text" : ""}>{streak}</span></p>
       </div>
+
+      {session.repeat_notice ? (
+        <p data-testid="chapter-repeat-notice" className="mt-6 max-w-6xl border border-ink/20 px-4 py-3 text-sm leading-6 text-ink">
+          {session.repeat_notice}
+        </p>
+      ) : null}
 
       <div className="mt-8 grid max-w-6xl gap-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
         <div data-block className="min-w-0 overflow-x-clip">
