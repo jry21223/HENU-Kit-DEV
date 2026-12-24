@@ -10,6 +10,9 @@ export type PracticeSession = {
     bank_version_id: string;
     mode: PracticeSessionMode;
     excluded_unavailable_count: number;
-    questions: Array<PracticeQuestion>;
+    /**
+     * Shown only for a chapter group that cannot be filled with questions this student has not answered yet.
+     */
     repeat_notice?: string;
+    questions: Array<PracticeQuestion>;
 };

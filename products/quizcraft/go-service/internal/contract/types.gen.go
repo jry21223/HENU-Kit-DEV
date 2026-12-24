@@ -1055,8 +1055,10 @@ type PracticeSession struct {
 	ExcludedUnavailableCount int                 `json:"excluded_unavailable_count"`
 	Mode                     PracticeSessionMode `json:"mode"`
 	Questions                []PracticeQuestion  `json:"questions"`
-	RepeatNotice             *string             `json:"repeat_notice,omitempty"`
-	SessionId                openapi_types.UUID  `json:"session_id"`
+
+	// RepeatNotice Shown only for a chapter group that cannot be filled with questions this student has not answered yet.
+	RepeatNotice *string            `json:"repeat_notice,omitempty"`
+	SessionId    openapi_types.UUID `json:"session_id"`
 }
 
 // PracticeSessionEnvelope defines model for PracticeSessionEnvelope.
