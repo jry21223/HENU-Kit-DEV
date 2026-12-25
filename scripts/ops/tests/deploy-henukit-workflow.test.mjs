@@ -115,6 +115,8 @@ test("release artifacts are blocked on the pinned read-only getWork MCP smoke", 
   assert.match(careerWorkflow, /python3 -m unittest services\/getwork-mcp\/deploy\/test_verify_node\.py/);
   assert.match(actionsWatcher, /getwork_relay_matches "\$release_sha"/);
   assert.match(actionsWatcher, /getwork_relay_is_healthy "\$release_sha"/);
+  assert.match(actionsWatcher, /HENUKIT_SKIP_OPTIONAL_IMAGES/);
+  assert.match(actionsWatcher, /verify_artifact_inventory/);
 });
 
 test("main Actions builds publish an OIDC-attested getWork WSL handoff manifest", () => {
