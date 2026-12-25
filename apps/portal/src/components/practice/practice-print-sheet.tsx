@@ -2,12 +2,47 @@
 
 import QuestionMarkdown from "@/components/practice/question-markdown";
 import {
+  EXPORT_FOOTER_TEXT,
+  EXPORT_WATERMARK_PRIMARY,
+  EXPORT_WATERMARK_SECONDARY,
   formatReferenceAnswer,
   hasQuestionAnalysis,
   optionLetter,
   questionTypeLabel,
   type ReviewExportDocument,
 } from "@/lib/practice/review-export";
+
+function WatermarkStamp({ x, y }: { x: number; y: number }) {
+  return (
+    <g transform={`translate(${x} ${y}) rotate(-26)`}>
+      <text
+        x="0"
+        y="0"
+        textAnchor="middle"
+        fill="currentColor"
+        fillOpacity="0.078"
+        fontSize="14"
+        fontWeight="600"
+        letterSpacing="0.06em"
+        fontFamily='"IBM Plex Mono", "Space Grotesk", "PingFang SC", "Microsoft YaHei", sans-serif'
+      >
+        {EXPORT_WATERMARK_PRIMARY}
+      </text>
+      <text
+        x="0"
+        y="19"
+        textAnchor="middle"
+        fill="currentColor"
+        fillOpacity="0.06"
+        fontSize="12"
+        fontWeight="400"
+        fontFamily='"PingFang SC", "Microsoft YaHei", sans-serif'
+      >
+        {EXPORT_WATERMARK_SECONDARY}
+      </text>
+    </g>
+  );
+}
 
 export default function PracticePrintSheet({
   document: doc,
@@ -16,11 +51,38 @@ export default function PracticePrintSheet({
   document: ReviewExportDocument;
   preview?: boolean;
 }) {
+  const watermarkPatternId = preview
+    ? "hk-practice-watermark-preview"
+    : "hk-practice-watermark-print";
+
   return (
     <article
       data-testid={preview ? "practice-print-preview-sheet" : "practice-print-sheet"}
-      className="practice-print-sheet mx-auto max-w-[210mm] bg-paper-raised text-ink"
+      className="practice-print-sheet relative mx-auto max-w-[210mm] overflow-hidden bg-paper-raised text-ink"
     >
+      {/* Repeating diagonal vector watermark: repeats on every printed PDF page via fixed print layer */}
+      <div
+        aria-hidden="true"
+        data-testid={preview ? "practice-print-preview-watermark" : "practice-print-watermark"}
+        className="practice-print-watermark pointer-events-none select-none text-ink"
+      >
+        <svg className="h-full w-full" width="100%" height="100%" focusable="false">
+          <defs>
+            <pattern
+              id={watermarkPatternId}
+              width="460"
+              height="300"
+              patternUnits="userSpaceOnUse"
+            >
+              <WatermarkStamp x={115} y={80} />
+              <WatermarkStamp x={345} y={230} />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill={`url(#${watermarkPatternId})`} />
+        </svg>
+      </div>
+
+      <div className="practice-print-content relative z-10">
       {/* Print Header */}
       <header className="border-b-2 border-ink pb-4">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -38,6 +100,7 @@ export default function PracticePrintSheet({
             {doc.truncated ? `（总计 ${doc.totalAvailable} 题，已导出前 ${doc.totalCount} 题）` : ""}
           </span>
           <span>导出日期：{doc.exportedDate}</span>
+          <span>出处：henukit.cn</span>
         </div>
       </header>
 
@@ -166,8 +229,9 @@ export default function PracticePrintSheet({
       )}
 
       <footer className="mt-8 border-t border-line pt-3 text-center font-mono text-xs text-ink/60">
-        HENU Kit 在线刷题 · 仅供个人学习复习使用
+        {EXPORT_FOOTER_TEXT}
       </footer>
+      </div>
     </article>
   );
 }
