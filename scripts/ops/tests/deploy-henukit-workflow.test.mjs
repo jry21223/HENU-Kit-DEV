@@ -177,11 +177,11 @@ test("release artifacts are blocked on the cumulative cross-product OAuth journe
   assert.match(workflow, /oauth-continuation:\s+name: oauth-continuation/);
   assert.match(
     workflow,
-    /build-image:[\s\S]*needs: \[validate-release-contract, oauth-continuation, release-image-matrix\]/,
+    /build-image:[\s\S]*needs: \[validate-release-contract, oauth-continuation, oauth-continuation-main-receipt, release-image-matrix\]/,
   );
   assert.match(
     workflow,
-    /package-runtime:[\s\S]*needs: \[validate-release-contract, oauth-continuation\]/,
+    /package-runtime:[\s\S]*needs: \[validate-release-contract, oauth-continuation, oauth-continuation-main-receipt\]/,
   );
   assert.match(workflow, /oauth-continuation-release-gate\.sh run[\s\S]*--sha "\$GITHUB_SHA"/);
   assert.match(workflow, /actions\/upload-artifact@[0-9a-f]{40} # v4[\s\S]*henukit-oauth-continuation-gate-/);
@@ -364,12 +364,13 @@ test("release-contract aggregate rejects every unsuccessful or missing group res
 
 test("release artifact and browser jobs retain the existing aggregate dependency", () => {
   for (const name of [
-    "portal-responsive", "portal-practice-and-binding", "oauth-continuation", "release-image-matrix",
+    "portal-responsive", "portal-practice-and-binding", "oauth-continuation", "oauth-continuation-main-receipt", "release-image-matrix",
   ]) {
     assert.match(workflowJob(name), /\n    needs: validate-release-contract\n/);
   }
-  assert.match(workflowJob("build-image"), /\n    needs: \[validate-release-contract, oauth-continuation, release-image-matrix\]\n/);
-  assert.match(workflowJob("package-runtime"), /\n    needs: \[validate-release-contract, oauth-continuation\]\n/);
+  assert.match(workflowJob("build-image"), /\n    needs: \[validate-release-contract, oauth-continuation, oauth-continuation-main-receipt, release-image-matrix\]\n/);
+  assert.match(workflowJob("build-image-acr"), /\n    needs: \[validate-release-contract, oauth-continuation, oauth-continuation-main-receipt, release-image-matrix\]\n/);
+  assert.match(workflowJob("package-runtime"), /\n    needs: \[validate-release-contract, oauth-continuation, oauth-continuation-main-receipt\]\n/);
   assert.match(workflow, /\npermissions:\n  contents: read\n/);
   assert.match(workflow, /\nconcurrency:\n  group: henukit-artifacts-\$\{\{ github.ref \}\}\n  cancel-in-progress: false\n/);
 });
@@ -1085,4 +1086,80 @@ test("release workflow publishes a GitHub-trusted checksum manifest and optional
   assert.match(actionsWatcher, /HENUKIT_ARTIFACT_MIRROR_TYPE/);
   assert.match(actionsWatcher, /HENUKIT_ARTIFACT_DOWNLOAD_JOBS/);
   assert.match(actionsWatcher, /HENUKIT_ARTIFACT_CACHE_DIR/);
+});
+
+test("PR retains full Chromium E2E gates while main push uses fast-lane receipt with workflow_dispatch overrides", () => {
+  assert.match(workflow, /workflow_dispatch:\n\s+inputs:\n[\s\S]*full_rebuild:[\s\S]*run_full_e2e:/);
+  for (const e2eJob of ["portal-responsive", "portal-practice-and-binding", "oauth-continuation"]) {
+    const job = workflowJob(e2eJob);
+    assert.match(
+      job,
+      /\n    if: github\.event_name == 'pull_request' \|\| inputs\.run_full_e2e == true\n/,
+      `${e2eJob} must stay mandatory on pull_request and optional via run_full_e2e on main`,
+    );
+  }
+  const fastReceipt = workflowJob("oauth-continuation-main-receipt");
+  assert.match(
+    fastReceipt,
+    /\n    if: github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main' && inputs\.run_full_e2e != true\n/,
+  );
+  assert.match(fastReceipt, /oauth-continuation-release-gate\.sh issue-main-receipt/);
+  assert.match(fastReceipt, /name: henukit-oauth-continuation-gate-\$\{\{ github\.sha \}\}/);
+
+  for (const gatedJob of ["build-image", "build-image-acr", "package-runtime"]) {
+    const job = workflowJob(gatedJob);
+    assert.match(
+      job,
+      /\(\(github\.event_name == 'pull_request' \|\| inputs\.run_full_e2e == true\) && needs\.oauth-continuation\.result == 'success'\)/,
+      `${gatedJob} must stay fail-closed on oauth-continuation for PR and run_full_e2e runs`,
+    );
+    assert.match(
+      job,
+      /needs\.oauth-continuation-main-receipt\.result == 'success'/,
+      `${gatedJob} must require oauth-continuation-main-receipt on fast-lane main push`,
+    );
+  }
+});
+
+test("ACR incremental delivery pushes immutable @sha256 digests, publishes Release Digest Manifest, and supports optional self-hosted runner", () => {
+  const planner = workflowJob("release-image-matrix");
+  assert.match(planner, /scripts\/ops\/detect-changed-services\.mjs/);
+  assert.match(planner, /HENUKIT_ACR_REGISTRY/);
+  assert.match(planner, /HENUKIT_ACR_NAMESPACE/);
+  assert.match(planner, /HENUKIT_BUILD_RUNNER_JSON/);
+  assert.match(planner, /HENUKIT_USE_SELF_HOSTED_BUILDER/);
+  assert.match(planner, /build_runner='"ubuntu-24\.04"'/);
+  assert.match(planner, /\["self-hosted","linux","x64","henukit-builder"\]/);
+  assert.match(planner, /name: henukit-incremental-plan-\$\{\{ github\.sha \}\}/);
+
+  const acrBuild = workflowJob("build-image-acr");
+  assert.match(acrBuild, /runs-on: \$\{\{ fromJSON\(needs\.release-image-matrix\.outputs\.build_runner\) \}\}/);
+  assert.match(acrBuild, /matrix: \$\{\{ fromJSON\(needs\.release-image-matrix\.outputs\.acr_matrix\) \}\}/);
+  assert.match(acrBuild, /uses: docker\/setup-buildx-action@[0-9a-f]{40} # v3/);
+  assert.match(acrBuild, /uses: docker\/login-action@[0-9a-f]{40} # v3/);
+  assert.match(acrBuild, /--platform linux\/amd64/);
+  assert.match(acrBuild, /--provenance=false/);
+  assert.match(acrBuild, /--metadata-file/);
+  assert.match(acrBuild, /containerimage\.digest/);
+  assert.match(acrBuild, /name: henukit-acr-digest-\$\{\{ matrix\.name \}\}-\$\{\{ github\.sha \}\}/);
+  assert.doesNotMatch(
+    workflow,
+    /uses: (actions|docker)\/[a-z-]+@v\d/,
+    "all GitHub and Docker actions must be pinned to immutable commit SHAs",
+  );
+
+  const manifestJob = workflowJob("publish-release-digest-manifest");
+  assert.match(manifestJob, /needs: \[validate-release-contract, release-image-matrix, build-image-acr, package-runtime\]/);
+  assert.match(manifestJob, /needs\.release-image-matrix\.outputs\.has_acr_builds == 'false' && needs\.build-image-acr\.result == 'skipped'/);
+  assert.match(manifestJob, /scripts\/ops\/build-release-digest-manifest\.mjs/);
+  assert.match(manifestJob, /name: henukit-release-digest-manifest-\$\{\{ github\.sha \}\}/);
+
+  assert.match(workflow, /scripts\/ops\/tests\/detect-changed-services\.test\.mjs/);
+  assert.match(workflow, /scripts\/ops\/tests\/build-release-digest-manifest\.test\.mjs/);
+  assert.match(workflow, /scripts\/ops\/tests\/watch-henukit-acr-digest\.test\.mjs/);
+  assert.match(actionsWatcher, /HENUKIT_ARTIFACT_DELIVERY_MODE/);
+  assert.match(actionsWatcher, /HENUKIT_ACR_REGISTRY/);
+  assert.match(actionsWatcher, /HENUKIT_ACR_NAMESPACE/);
+  assert.match(actionsWatcher, /HENUKIT_ACR_AUTH_FILE/);
+  assert.match(actionsWatcher, /pull_and_verify_acr_images/);
 });

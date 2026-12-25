@@ -131,6 +131,10 @@ epay_gateway_dir="${HENUKIT_EPAY_GATEWAY_DIR:-/root/epay-gateway}"
 retained_release_owner_uid="${HENUKIT_RETAINED_RELEASE_OWNER_UID:-}"
 retained_release_adopter="${HENUKIT_RETAINED_RELEASE_ADOPTER:-/usr/local/sbin/adopt-henukit-degraded-baseline}"
 notice_url_helper="${HENUKIT_NOTICE_URL_HELPER:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/henukit-notice-url-transaction.py}"
+artifact_delivery_mode="${HENUKIT_ARTIFACT_DELIVERY_MODE:-}"
+acr_registry="${HENUKIT_ACR_REGISTRY:-}"
+acr_namespace="${HENUKIT_ACR_NAMESPACE:-}"
+acr_auth_file="${HENUKIT_ACR_AUTH_FILE:-/etc/henukit/acr-pull.env}"
 
 [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]] || die "release SHA must be 40 lowercase hexadecimal characters"
 if [[ -n "$recovery_baseline_sha" ]]; then
@@ -156,6 +160,23 @@ if [[ -n "$retained_release_owner_uid" ]]; then
     die "HENUKIT_RETAINED_RELEASE_OWNER_UID is only valid for normal activation"
   [[ "$retained_release_owner_uid" =~ ^[1-9][0-9]*$ ]] ||
     die "HENUKIT_RETAINED_RELEASE_OWNER_UID must be a non-root numeric UID"
+fi
+[[ -z "$artifact_delivery_mode" || "$artifact_delivery_mode" == "tar" ||
+   "$artifact_delivery_mode" == "acr-digest" || "$artifact_delivery_mode" == "auto" ]] ||
+  die "HENUKIT_ARTIFACT_DELIVERY_MODE must be empty, tar, acr-digest, or auto"
+if [[ "$artifact_delivery_mode" == "acr-digest" ]]; then
+  [[ "$acr_registry" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$ ]] ||
+    die "HENUKIT_ACR_REGISTRY must be a valid registry hostname when HENUKIT_ARTIFACT_DELIVERY_MODE=acr-digest"
+  [[ "$acr_namespace" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] ||
+    die "HENUKIT_ACR_NAMESPACE must be a valid namespace when HENUKIT_ARTIFACT_DELIVERY_MODE=acr-digest"
+  [[ "$acr_auth_file" == /* && -f "$acr_auth_file" && -r "$acr_auth_file" && ! -L "$acr_auth_file" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE must point to a readable regular non-symlink file"
+  acr_auth_mode="$(stat -c '%a' "$acr_auth_file" 2>/dev/null || stat -f '%Lp' "$acr_auth_file")"
+  acr_auth_owner="$(stat -c '%u' "$acr_auth_file" 2>/dev/null || stat -f '%u' "$acr_auth_file")"
+  [[ "$acr_auth_mode" == "400" || "$acr_auth_mode" == "600" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE mode must be 0400 or 0600"
+  [[ "$acr_auth_owner" == "$(id -u)" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE must be owned by the release user"
 fi
 [[ -x "$watcher" ]] || die "watcher is not executable: $watcher"
 command -v gh >/dev/null 2>&1 || die "gh CLI is required"
