@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { EmptyBlock, ErrorBanner, LoadingBlock } from "@/components/data-state";
 import FavoritesLoginPrompt from "@/components/practice/favorites-login-prompt";
 import PracticeExportDialog from "@/components/practice/practice-export-dialog";
+import { PracticeAskAiWidget } from "@/components/practice/practice-ask-ai";
 import QuestionMarkdown from "@/components/practice/question-markdown";
 import {
   fetchPracticeReviewQuestions,
@@ -16,6 +17,7 @@ import type {
   PracticeReviewQuestion,
 } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
+import type { PracticeAskAiQuestionContext } from "@/lib/practice/ask-ai";
 import {
   formatReferenceAnswer,
   hasQuestionAnalysis,
@@ -41,9 +43,15 @@ type WrongPanelState =
 function WrongQuestionCard({
   item,
   index,
+  onAskAi,
 }: {
   item: PracticeReviewQuestion;
   index: number;
+  onAskAi: (target: {
+    questionKey: string;
+    questionLabel: string;
+    context: PracticeAskAiQuestionContext;
+  }) => void;
 }) {
   const [revealed, setRevealed] = useState(false);
   const answerText = formatReferenceAnswer(item);
@@ -108,6 +116,32 @@ function WrongQuestionCard({
         >
           {revealed ? "收起答案与解析" : "查看答案与解析"}
         </button>
+        <button
+          type="button"
+          data-testid={`practice-wrong-ask-ai-${index}`}
+          onClick={() =>
+            onAskAi({
+              questionKey: `${item.question_id}:${item.question_version_id}`,
+              questionLabel: `W-${String(index + 1).padStart(2, "0")}`,
+              context: {
+                bank_id: item.bank_id,
+                question_id: item.question_id,
+                bank_name: item.bank_name,
+                chapter: item.chapter,
+                question_type: item.type,
+                stem: item.content,
+                ...(item.options && item.options.length > 0 ? { options: item.options } : {}),
+                submitted: revealed,
+                ...(revealed ? { correct: false } : {}),
+                ...(revealed && answerText ? { expected_answer: answerText } : {}),
+                ...(revealed && showAnalysis ? { analysis: item.analysis } : {}),
+              },
+            })
+          }
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-ink bg-ink px-4 py-1.5 text-xs font-medium text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          问 AI
+        </button>
       </div>
 
       {revealed && (
@@ -137,6 +171,12 @@ export default function WrongQuestionsPanel() {
   const [state, setState] = useState<WrongPanelState>({ status: "loading" });
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [askAiTarget, setAskAiTarget] = useState<{
+    questionKey: string;
+    questionLabel: string;
+    context: PracticeAskAiQuestionContext;
+  } | null>(null);
+  const [askAiOpen, setAskAiOpen] = useState(false);
 
   const loadFirstPage = useCallback(async (bankID: string) => {
     setState({ status: "loading" });
@@ -330,6 +370,10 @@ export default function WrongQuestionsPanel() {
                 key={item.question_id}
                 item={item}
                 index={index}
+                onAskAi={(target) => {
+                  setAskAiTarget(target);
+                  setAskAiOpen(true);
+                }}
               />
             ))}
           </div>
@@ -353,6 +397,17 @@ export default function WrongQuestionsPanel() {
             </div>
           )}
         </>
+      )}
+
+      {askAiTarget && (
+        <PracticeAskAiWidget
+          questionKey={askAiTarget.questionKey}
+          questionLabel={askAiTarget.questionLabel}
+          context={askAiTarget.context}
+          open={askAiOpen}
+          onOpenChange={setAskAiOpen}
+          showFab={false}
+        />
       )}
     </section>
   );

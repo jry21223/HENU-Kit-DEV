@@ -1275,6 +1275,56 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/practice/ask-ai:
+    post:
+      operationId: practiceAskAI
+      summary: Ask the lightweight Practice AI tutor about the current question
+      description: >
+        Accepts the current question context (stem, options, user answer, and
+        post-submission expected answer/analysis only after submission) and
+        bounded follow-up turns. Enforces same-origin JSON, payload bounds,
+        anti-spoiler prompt construction before submission, and optional
+        sliding-window per-user/per-IP rate limits (disabled by default when
+        quotas are 0). Upstream OpenAI-compatible credentials are read strictly
+        from server environment variables.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PracticeAskAIRequest"
+      responses:
+        "200":
+          description: Streaming SSE deltas (default) or JSON tutor reply
+          content:
+            text/event-stream:
+              schema:
+                type: string
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeAskAIResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          description: Practice AI quota exceeded; retry after the indicated seconds
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /api/v1/practice/catalog:
     get:
       operationId: quizCraftCatalog
@@ -2947,6 +2997,104 @@ components:
         published_at:
           type: string
           format: date-time
+
+    PracticeAskAIQuestionContext:
+      type: object
+      additionalProperties: false
+      required:
+        - question_type
+        - stem
+        - submitted
+      properties:
+        bank_name:
+          type: string
+          maxLength: 120
+        chapter:
+          type: string
+          maxLength: 160
+        question_type:
+          type: string
+          enum: [single, multi, judge, blank]
+        stem:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        options:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+            maxLength: 1000
+        user_answer:
+          type: string
+          maxLength: 1000
+        submitted:
+          type: boolean
+        correct:
+          type: ["boolean", "null"]
+        expected_answer:
+          type: string
+          maxLength: 1000
+        analysis:
+          type: string
+          maxLength: 3000
+
+    PracticeAskAIMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+          minLength: 1
+          maxLength: 2500
+
+    PracticeAskAIRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - question
+        - messages
+      properties:
+        question:
+          $ref: "#/components/schemas/PracticeAskAIQuestionContext"
+        mode:
+          type: string
+          enum: [hint, direct_answer, explain]
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            $ref: "#/components/schemas/PracticeAskAIMessage"
+        stream:
+          type: boolean
+          default: true
+
+    PracticeAskAIResponse:
+      type: object
+      required:
+        - request_id
+        - data
+      properties:
+        request_id:
+          type: string
+        data:
+          type: object
+          required:
+            - reply
+            - mode
+          properties:
+            reply:
+              type: string
+            mode:
+              type: string
+              enum: [hint, direct_answer, explain]
 
   responses:
     MaterialNotAvailable:

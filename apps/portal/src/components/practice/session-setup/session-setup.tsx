@@ -30,6 +30,7 @@ export interface SessionSelection {
   mode: SessionMode;
   chapterID?: string;
   questionCount: number;
+  bankName?: string;
 }
 
 type ChaptersState =
@@ -167,6 +168,9 @@ export default function SessionSetup({
         mode,
         ...(mode === "chapter" && chapterID ? { chapterID } : {}),
         questionCount: countValue,
+        ...(chaptersState.kind === "ready" && chaptersState.bankName
+          ? { bankName: chaptersState.bankName }
+          : {}),
       });
       if (error) setStartError(error);
     } catch {

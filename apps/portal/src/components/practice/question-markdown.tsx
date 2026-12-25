@@ -8,6 +8,7 @@ import java from "highlight.js/lib/languages/java";
 import javascript from "highlight.js/lib/languages/javascript";
 import typescript from "highlight.js/lib/languages/typescript";
 import python from "highlight.js/lib/languages/python";
+import c from "highlight.js/lib/languages/c";
 import cpp from "highlight.js/lib/languages/cpp";
 import sql from "highlight.js/lib/languages/sql";
 import { cn } from "@/lib/cn";
@@ -18,7 +19,7 @@ const remarkPlugins = [remarkGfm, remarkMath];
 const rehypePlugins: NonNullable<React.ComponentProps<typeof Markdown>["rehypePlugins"]> = [
   rehypeFigureRows,
   rehypeQuestionMath,
-  [rehypeHighlight, { languages: { java, javascript, typescript, python, cpp, sql }, detect: false, ignoreMissing: true }],
+  [rehypeHighlight, { languages: { java, javascript, typescript, python, c, cpp, sql }, detect: false, ignoreMissing: true }],
 ];
 
 const components: Components = {
