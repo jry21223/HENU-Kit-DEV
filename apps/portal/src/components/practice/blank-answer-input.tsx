@@ -23,6 +23,10 @@ export interface BlankAnswerInputProps {
   onSubmit: () => void;
 }
 
+function formatSlotCode(slotNumber: number) {
+  return String(slotNumber).padStart(2, "0");
+}
+
 export function BlankAnswerInput({
   blankCount,
   inputModeHint,
@@ -80,60 +84,139 @@ export function BlankAnswerInput({
   };
 
   if (resolvedResults) {
+    const correctCount = resolvedResults.filter((item) => item.correct).length;
     return (
-      <div
-        data-testid="blank-results-comparison"
-        className={cn(
-          isCompactGrid ? "grid grid-cols-1 gap-2.5 sm:grid-cols-2" : "space-y-2.5"
-        )}
-      >
-        {resolvedResults.map((item) => {
-          const emptyUser = item.user_value.trim() === "";
-          return (
-            <div
-              key={item.index}
-              data-testid={`blank-result-${item.index}`}
-              className={cn(
-                "border p-3.5",
-                item.correct ? "border-easy bg-paper-raised" : "border-accent bg-accent/5"
-              )}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-                <span className="font-mono text-xs text-ink">
-                  {isMulti ? `空 ${item.index}` : "作答对照"}
-                </span>
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs",
-                    item.correct ? "bg-easy text-paper-raised" : "bg-accent text-ink"
-                  )}
+      <div data-testid="blank-results-comparison" className="space-y-2">
+        <div className="flex items-center justify-between gap-2 font-mono text-xs text-ink/60">
+          <span>作答校对</span>
+          {isMulti && (
+            <span className="tabular-nums">
+              {correctCount} / {resolvedResults.length} 正确
+            </span>
+          )}
+        </div>
+        {isCompactGrid ? (
+          <div className="grid grid-cols-1 border-t border-t-ink sm:grid-cols-2 sm:border-l sm:border-l-line lg:grid-cols-3">
+            {resolvedResults.map((item) => {
+              const emptyUser = item.user_value.trim() === "";
+              const slotCode = formatSlotCode(item.index);
+              return (
+                <div
+                  key={item.index}
+                  data-testid={`blank-result-${item.index}`}
+                  data-correct={item.correct ? "true" : "false"}
+                  className="flex min-w-0 items-baseline gap-2.5 border-b border-line py-2 sm:border-r sm:px-2.5"
                 >
-                  <span aria-hidden="true">{item.correct ? "✓" : "✗"}</span>
-                  <span>{item.correct ? "正确" : "错误"}</span>
-                </span>
-              </div>
-              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div className="min-w-0">
-                  <p className="font-mono text-xs text-ink/65">你的答案</p>
-                  <p
+                  <span
                     className={cn(
-                      "mt-1 break-all font-mono text-sm",
-                      emptyUser ? "text-ink/65" : item.correct ? "text-ink" : "text-accent-text"
+                      "w-6 shrink-0 font-mono text-xs leading-5 tabular-nums",
+                      item.correct ? "text-ink/60" : "text-accent-text"
                     )}
                   >
-                    {emptyUser ? "未填写" : item.user_value}
-                  </p>
+                    {slotCode}
+                  </span>
+                  <div className="min-w-0 flex-1 font-mono text-xs leading-5">
+                    {item.correct ? (
+                      <p className="wrap-anywhere text-ink">
+                        {emptyUser ? "未填写" : item.user_value}
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                        <span
+                          className={cn(
+                            "wrap-anywhere text-accent-text",
+                            !emptyUser && "line-through decoration-accent-text/70"
+                          )}
+                        >
+                          {emptyUser ? "未填写" : item.user_value}
+                        </span>
+                        <span className="inline-flex min-w-0 items-baseline gap-x-1.5">
+                          <span aria-hidden="true" className="shrink-0 text-ink/60">
+                            →
+                          </span>
+                          <span className="sr-only">参考答案</span>
+                          <span className="wrap-anywhere font-semibold text-ink">
+                            {item.expected_value}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    className={cn(
+                      "shrink-0 font-mono text-xs leading-5",
+                      item.correct ? "text-ink" : "text-accent-text"
+                    )}
+                  >
+                    <span aria-hidden="true">{item.correct ? "✓" : "✗"}</span>
+                    <span className="sr-only">{item.correct ? "正确" : "错误"}</span>
+                  </span>
                 </div>
-                <div className="min-w-0 border-t border-line pt-2 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-3">
-                  <p className="font-mono text-xs text-ink/65">参考答案</p>
-                  <p className="mt-1 break-all font-mono text-sm text-ink">
-                    {item.expected_value}
-                  </p>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="border-t border-ink">
+            {resolvedResults.map((item) => {
+              const emptyUser = item.user_value.trim() === "";
+              const slotCode = formatSlotCode(item.index);
+              return (
+                <div
+                  key={item.index}
+                  data-testid={`blank-result-${item.index}`}
+                  data-correct={item.correct ? "true" : "false"}
+                  className="flex items-baseline gap-3 border-b border-line py-2.5"
+                >
+                  <span
+                    className={cn(
+                      "shrink-0 font-mono text-xs tabular-nums",
+                      isMulti ? "w-8" : "w-10",
+                      item.correct ? "text-ink/60" : "text-accent-text"
+                    )}
+                  >
+                    {isMulti ? slotCode : "作答"}
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-1 font-mono text-sm">
+                    {item.correct ? (
+                      <span className="wrap-anywhere text-ink">
+                        {emptyUser ? "未填写" : item.user_value}
+                      </span>
+                    ) : (
+                      <>
+                        <span
+                          className={cn(
+                            "wrap-anywhere text-accent-text",
+                            !emptyUser && "line-through decoration-accent-text/70"
+                          )}
+                        >
+                          {emptyUser ? "未填写" : item.user_value}
+                        </span>
+                        <span className="inline-flex min-w-0 items-baseline gap-x-2">
+                          <span aria-hidden="true" className="shrink-0 text-ink/60">
+                            →
+                          </span>
+                          <span className="sr-only">参考答案</span>
+                          <span className="wrap-anywhere font-semibold text-ink">
+                            {item.expected_value}
+                          </span>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <span
+                    className={cn(
+                      "shrink-0 font-mono text-sm",
+                      item.correct ? "text-ink" : "text-accent-text"
+                    )}
+                  >
+                    <span aria-hidden="true">{item.correct ? "✓" : "✗"}</span>
+                    <span className="sr-only">{item.correct ? "正确" : "错误"}</span>
+                  </span>
                 </div>
-              </div>
-            </div>
-          );
-        })}
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   }
@@ -141,55 +224,63 @@ export function BlankAnswerInput({
   if (!isMulti) {
     const inputId = `${baseId}-blank-1`;
     return (
-      <div className="space-y-1.5">
-        <label htmlFor={inputId} className="block font-mono text-xs text-ink/60">
-          填写答案
-        </label>
-        <input
-          id={inputId}
-          ref={(node) => {
-            inputRefs.current[0] = node;
-          }}
-          aria-label="填写答案"
-          type="text"
-          disabled={disabled}
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="done"
-          value={values[0] ?? ""}
-          onChange={(event) => handleSlotChange(0, event.target.value)}
-          onKeyDown={(event) => handleKeyDown(0, event)}
-          className="min-h-11 w-full border border-ink/30 bg-paper-raised px-4 py-2.5 font-mono text-sm text-ink outline-none transition-colors placeholder:text-ink/60 focus:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:bg-paper disabled:opacity-60"
-          placeholder={placeholder}
-        />
+      <div className="border-t border-line">
+        <div className="group flex items-stretch border-b border-line transition-colors focus-within:border-b-focus-ring">
+          <label
+            htmlFor={inputId}
+            className="flex min-h-11 shrink-0 cursor-text items-center pr-4 font-mono text-xs text-ink/60 transition-colors group-focus-within:text-accent-text"
+          >
+            填写答案
+          </label>
+          <input
+            id={inputId}
+            ref={(node) => {
+              inputRefs.current[0] = node;
+            }}
+            aria-label="填写答案"
+            type="text"
+            disabled={disabled}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
+            value={values[0] ?? ""}
+            onChange={(event) => handleSlotChange(0, event.target.value)}
+            onKeyDown={(event) => handleKeyDown(0, event)}
+            className="min-h-11 min-w-0 flex-1 bg-paper-raised px-3.5 py-2.5 font-mono text-sm text-ink outline-none transition-colors placeholder:text-ink/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:bg-paper disabled:text-ink/60"
+            placeholder={placeholder}
+          />
+        </div>
       </div>
     );
   }
 
-  return (
-    <div className="space-y-3" data-testid="multi-blank-group" data-blank-count={count}>
-      <p className="font-mono text-xs text-ink/60">
-        共 {count} 空 · 按 Enter 跳转下一空，支持粘贴多段内容自动拆分
-      </p>
+  if (isCompactGrid) {
+    return (
       <div
-        className={cn(
-          isCompactGrid
-            ? "grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4"
-            : "space-y-3"
-        )}
+        data-testid="multi-blank-group"
+        data-blank-count={count}
+        className="grid grid-cols-2 border-t border-l border-line sm:grid-cols-3 lg:grid-cols-4"
       >
         {values.map((slotValue, index) => {
           const slotNumber = index + 1;
+          const slotCode = formatSlotCode(slotNumber);
           const inputId = `${baseId}-blank-${slotNumber}`;
           const isLast = index === count - 1;
-          return isCompactGrid ? (
-            <div key={slotNumber} className="min-w-0 space-y-1">
+          return (
+            <div
+              key={slotNumber}
+              className={cn(
+                "group relative flex min-h-11 min-w-0 items-stretch border-r border-b border-line transition-colors focus-within:z-10 focus-within:ring-2 focus-within:ring-inset focus-within:ring-focus-ring",
+                disabled ? "bg-paper" : "bg-paper-raised"
+              )}
+            >
               <label
                 htmlFor={inputId}
-                className="block font-mono text-xs text-ink/60"
+                className="flex min-h-11 w-8 shrink-0 cursor-text items-center justify-center pl-1 font-mono text-xs tabular-nums text-ink/60 transition-colors group-focus-within:text-accent-text"
               >
-                空 {slotNumber}
+                <span className="sr-only">空 </span>
+                {slotCode}
               </label>
               <input
                 id={inputId}
@@ -206,40 +297,59 @@ export function BlankAnswerInput({
                 onChange={(event) => handleSlotChange(index, event.target.value)}
                 onPaste={(event) => handlePaste(index, event)}
                 onKeyDown={(event) => handleKeyDown(index, event)}
-                className="min-h-11 w-full border border-ink/30 bg-paper-raised px-3 py-2 font-mono text-sm text-ink outline-none transition-colors placeholder:text-ink/60 focus:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:bg-paper disabled:opacity-60"
-                placeholder={`第 ${slotNumber} 空`}
-              />
-            </div>
-          ) : (
-            <div key={slotNumber} className="flex items-stretch">
-              <label
-                htmlFor={inputId}
-                className="flex min-h-11 w-16 shrink-0 items-center justify-center border border-r-0 border-ink/30 bg-ink/5 px-2 font-mono text-xs text-ink/65"
-              >
-                空 {slotNumber}
-              </label>
-              <input
-                id={inputId}
-                ref={(node) => {
-                  inputRefs.current[index] = node;
-                }}
-                type="text"
-                disabled={disabled}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                enterKeyHint={isLast ? "done" : "next"}
-                value={slotValue}
-                onChange={(event) => handleSlotChange(index, event.target.value)}
-                onPaste={(event) => handlePaste(index, event)}
-                onKeyDown={(event) => handleKeyDown(index, event)}
-                className="min-h-11 min-w-0 flex-1 border border-ink/30 bg-paper-raised px-4 py-2.5 font-mono text-sm text-ink outline-none transition-colors placeholder:text-ink/60 focus:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:bg-paper disabled:opacity-60"
-                placeholder={placeholder}
+                className="min-h-11 min-w-0 flex-1 bg-transparent py-2 pr-2.5 pl-1 font-mono text-sm text-ink outline-none disabled:cursor-not-allowed disabled:text-ink/60"
               />
             </div>
           );
         })}
       </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="multi-blank-group"
+      data-blank-count={count}
+      className="border-t border-line"
+    >
+      {values.map((slotValue, index) => {
+        const slotNumber = index + 1;
+        const slotCode = formatSlotCode(slotNumber);
+        const inputId = `${baseId}-blank-${slotNumber}`;
+        const isLast = index === count - 1;
+        return (
+          <div
+            key={slotNumber}
+            className="group relative flex items-stretch border-b border-line transition-colors focus-within:z-10 focus-within:border-b-focus-ring"
+          >
+            <label
+              htmlFor={inputId}
+              className="flex min-h-11 w-9 shrink-0 cursor-text items-center font-mono text-xs tabular-nums text-ink/60 transition-colors group-focus-within:text-accent-text"
+            >
+              <span className="sr-only">空 </span>
+              {slotCode}
+            </label>
+            <input
+              id={inputId}
+              ref={(node) => {
+                inputRefs.current[index] = node;
+              }}
+              type="text"
+              disabled={disabled}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint={isLast ? "done" : "next"}
+              value={slotValue}
+              onChange={(event) => handleSlotChange(index, event.target.value)}
+              onPaste={(event) => handlePaste(index, event)}
+              onKeyDown={(event) => handleKeyDown(index, event)}
+              className="min-h-11 min-w-0 flex-1 bg-paper-raised px-3.5 py-2.5 font-mono text-sm text-ink outline-none transition-colors placeholder:text-ink/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:bg-paper disabled:text-ink/60"
+              placeholder={placeholder}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
