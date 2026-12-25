@@ -17,6 +17,7 @@ export type { BankImportRequest } from './models/BankImportRequest';
 export type { BankListEnvelope } from './models/BankListEnvelope';
 export type { BankVersion } from './models/BankVersion';
 export type { BankVersionID } from './models/BankVersionID';
+export type { BlankAnswerResult } from './models/BlankAnswerResult';
 export type { Chapter } from './models/Chapter';
 export type { ChapterPracticeSelection } from './models/ChapterPracticeSelection';
 export type { ChoicePracticeQuestion } from './models/ChoicePracticeQuestion';

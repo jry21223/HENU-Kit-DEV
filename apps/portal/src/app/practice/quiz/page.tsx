@@ -39,10 +39,18 @@ import {
   QuizMobileAnswerSheetDialog,
 } from "@/components/practice/quiz-answer-sheet";
 import { QuizFeedbackPanel } from "@/components/practice/quiz-feedback-panel";
+import { BlankAnswerInput } from "@/components/practice/blank-answer-input";
 import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel";
 import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
 import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
+import {
+  formatBlankExpectedSummary,
+  hasBlankAnswer,
+  resolveBlankCount,
+  resolveBlankResults,
+  stripLegacyBlankSeparatorHint,
+} from "@/lib/practice/blank-answer";
 import {
   DEFAULT_FEEDBACK_CATEGORY,
   quickAnswerChoicesForQuestion,
@@ -135,7 +143,7 @@ function clearIdempotencyKey(scope: string, memory: IdempotencyMemory) {
 
 function hasAnswer(question: PortalPracticeQuestion, value: unknown) {
   if (question.type === "multi") return Array.isArray(value) && value.length > 0;
-  if (question.type === "blank") return typeof value === "string" && value.trim().length > 0;
+  if (question.type === "blank") return hasBlankAnswer(value, resolveBlankCount(question));
   if (question.type === "judge") return typeof value === "boolean";
   return typeof value === "number";
 }
@@ -172,6 +180,9 @@ function OptionFeedbackMark({ state }: { state: OptionFeedbackState }) {
 }
 
 function expectedAnswerText(expected: unknown, question: PortalPracticeQuestion) {
+  if (question.type === "blank") {
+    return formatBlankExpectedSummary(expected);
+  }
   const textFor = (value: unknown): string => {
     if (typeof value === "number" && Number.isInteger(value) && question.options?.[value]) {
       return `${OPTION_LABEL[value] ?? value + 1}. ${question.options[value]}`;
@@ -756,6 +767,12 @@ export default function QuizPage() {
     const selected = answerLocked ? lockedDrafts[currentKey] : drafts[currentKey];
     const answerError = answerErrors[currentKey];
     const options = question.options ?? [];
+    const blankCount = resolveBlankCount(question);
+    const stemContent =
+      question.type === "blank"
+        ? stripLegacyBlankSeparatorHint(question.content, blankCount)
+        : question.content;
+    const blankResults = confirmed ? resolveBlankResults(result?.blank_results) : null;
     const optionIndexes = Array.isArray(selected) ? selected.filter((value): value is number => typeof value === "number") : [];
     const isFavorited = !!(user && favorites?.has(question.question_id));
     const favoriteLabel = !authReady
@@ -828,7 +845,7 @@ export default function QuizPage() {
                 </p>
               ) : null}
             </div>
-            <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-4" : "mt-5")}><QuestionMarkdown content={question.content} /></div>
+            <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-4" : "mt-5")}><QuestionMarkdown content={stemContent} /></div>
 
             <div className="mt-8 space-y-3">
               {(question.type === "single" || question.type === "multi") && options.map((option, optionIndex) => {
@@ -893,14 +910,15 @@ export default function QuizPage() {
                 </div>
               )}
               {question.type === "blank" && (
-                <input
-                  aria-label="填写答案"
-                  type="text"
+                <BlankAnswerInput
+                  blankCount={blankCount}
+                  inputModeHint={question.blank_input_mode}
+                  value={selected}
                   disabled={confirmed || answerLocked}
-                  value={typeof selected === "string" ? selected : ""}
-                  onChange={(event) => setSelected(event.target.value)}
-                  className="w-full border border-line bg-transparent px-4 py-3 text-sm outline-none transition-colors placeholder:text-ink/60 focus:border-ink disabled:opacity-60"
-                  placeholder="输入答案"
+                  confirmed={confirmed}
+                  blankResults={result?.blank_results}
+                  onChange={(next) => setSelected(next)}
+                  onSubmit={submit}
                 />
               )}
               {(question.type === "single" || question.type === "multi") && options.length === 0 && (
@@ -914,7 +932,12 @@ export default function QuizPage() {
                   <p className="font-mono text-xs text-accent-text">
                     解析 / <span className="tracking-[0.25em]">EXPLAIN</span>
                   </p>
-                  <QuestionMarkdown className="mt-2 font-mono text-xs text-ink/60" content={`参考答案：${expectedAnswerText(result.expected_answer, question)}`} />
+                  {(!blankResults || (Array.isArray(result.expected_answer) && result.expected_answer.length > 1)) && (
+                    <QuestionMarkdown
+                      className="mt-2 font-mono text-xs text-ink/60"
+                      content={`${blankResults ? "其他可接受参考答案" : "参考答案"}：${expectedAnswerText(result.expected_answer, question)}`}
+                    />
+                  )}
                   <QuestionMarkdown className="mt-2 text-sm leading-7 text-ink/80" content={result.analysis || "本题暂无补充解析。"} />
                   {result.replayed && <p className="mt-2 font-mono text-xs text-ink/60">这次作答之前已提交成功，显示的是当时的判题结果。</p>}
                 </div>

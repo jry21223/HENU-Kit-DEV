@@ -152,7 +152,7 @@ INSERT INTO quizcraft_practice_session_questions(session_id,bank_id,bank_version
 VALUES($1,$2,$3,$4,$5,$6);
 
 -- name: ListPracticeQuestions :many
-SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
 FROM quizcraft_bank_version_questions m
 JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
 LEFT JOIN quizcraft_question_stats stats ON stats.question_id=m.question_id
@@ -163,7 +163,7 @@ ORDER BY
 LIMIT sqlc.arg(question_count);
 
 -- name: ListChapterPracticeQuestions :many
-SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
 FROM quizcraft_bank_version_questions m
 JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
 WHERE m.bank_version_id=sqlc.arg(bank_version_id)
@@ -199,7 +199,7 @@ LEFT JOIN quizcraft_practice_session_claims c ON c.session_id=s.id
 WHERE s.id=$1;
 
 -- name: GetSessionQuestion :one
-SELECT s.bank_id,s.bank_version_id,COALESCE(c.user_id,s.user_id) AS user_id,COALESCE(c.user_actor_key,s.actor_key) AS actor_key,qv.type,qv.answer,COALESCE(qv.options,'null'::jsonb) AS options,qv.analysis,b.bank_key,q.source_question_id
+SELECT s.bank_id,s.bank_version_id,COALESCE(c.user_id,s.user_id) AS user_id,COALESCE(c.user_actor_key,s.actor_key) AS actor_key,qv.type,qv.content,qv.answer,COALESCE(qv.options,'null'::jsonb) AS options,qv.analysis,b.bank_key,q.source_question_id
 FROM quizcraft_practice_sessions s
 JOIN quizcraft_practice_session_questions sq ON sq.session_id=s.id
 JOIN quizcraft_question_versions qv ON qv.id=sq.question_version_id AND qv.question_id=sq.question_id
@@ -439,7 +439,7 @@ JOIN quizcraft_bank_versions bv ON bv.id=b.active_version_id AND bv.bank_id=b.id
 WHERE b.id=$1;
 
 -- name: ListFavoritePracticeQuestions :many
-SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
 FROM quizcraft_favorites f
 JOIN quizcraft_bank_version_questions m
   ON m.bank_id=f.bank_id AND m.question_id=f.question_id AND m.bank_version_id=sqlc.arg(bank_version_id)

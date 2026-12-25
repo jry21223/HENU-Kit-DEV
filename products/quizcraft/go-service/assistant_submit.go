@@ -129,8 +129,25 @@ func validAssistantAnswer(kind string, value any, n int) bool {
 		_, ok := value.(bool)
 		return ok
 	case "blank":
-		s, ok := value.(string)
-		return ok && strings.TrimSpace(s) != "" && len(s) <= 8192
+		if s, ok := value.(string); ok {
+			return strings.TrimSpace(s) != "" && len(s) <= 8192
+		}
+		if values, ok := value.([]any); ok && len(values) > 0 && len(values) <= maxInferredBlankCount {
+			total := 0
+			hasNonEmpty := false
+			for _, v := range values {
+				s, ok := v.(string)
+				if !ok {
+					return false
+				}
+				total += len(s)
+				if strings.TrimSpace(s) != "" {
+					hasNonEmpty = true
+				}
+			}
+			return hasNonEmpty && total <= 8192
+		}
+		return false
 	case "single":
 		return index(value)
 	case "multi":
