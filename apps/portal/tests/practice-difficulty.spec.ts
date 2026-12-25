@@ -155,6 +155,7 @@ for (const viewport of [
 
       // 2. 切换为达标态（can_rate: true），验证首次评价提交与二次修改回显聚合。
       let currentRating: number | null = null;
+      let currentRatingUpdatedAt: string | null = null;
       const distribution = { easy: 2, medium: 3, hard: 7 };
       const putBodies: unknown[] = [];
       const putKeys: string[] = [];
@@ -175,6 +176,7 @@ for (const viewport of [
                 distribution: { ...distribution },
               },
               my_rating: currentRating,
+              ...(currentRatingUpdatedAt ? { my_rating_updated_at: currentRatingUpdatedAt } : {}),
               can_rate: true,
               answered_count: 12,
               required_count: 10,
@@ -197,6 +199,8 @@ for (const viewport of [
         if (currentRating === 2) distribution.medium -= 1;
         if (currentRating === 3) distribution.hard -= 1;
         currentRating = body.rating;
+        currentRatingUpdatedAt =
+          putBodies.length === 1 ? "2026-12-25T09:50:00Z" : "2026-12-25T09:52:00Z";
         if (currentRating === 1) distribution.easy += 1;
         if (currentRating === 2) distribution.medium += 1;
         if (currentRating === 3) distribution.hard += 1;
@@ -217,6 +221,7 @@ for (const viewport of [
                 distribution: { ...distribution },
               },
               my_rating: currentRating,
+              my_rating_updated_at: currentRatingUpdatedAt,
               can_rate: true,
               answered_count: 12,
               required_count: 10,
@@ -233,6 +238,7 @@ for (const viewport of [
       // 首次提交：偏难
       await page.getByTestId("difficulty-rate-hard").click();
       await expect(page.getByText("体感评价已保存：偏难")).toBeVisible();
+      await expect(page.getByText("已评为「偏难」（2026-12-25），点击可随时修改")).toBeVisible();
       await expect(page.getByTestId("difficulty-rate-hard")).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("community-difficulty-box")).toContainText("偏难（13 人）");
       await expect(page.getByTestId("community-difficulty-box")).toContainText("8 人");

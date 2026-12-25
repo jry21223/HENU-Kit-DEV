@@ -692,6 +692,7 @@ export interface PracticeBankDifficultyDetail {
   objective_difficulty: import("./portal-session.generated").PracticeObjectiveDifficulty;
   community_difficulty: import("./portal-session.generated").PracticeCommunityDifficulty;
   my_rating: SubjectiveDifficultyRating | null;
+  my_rating_updated_at?: string | null;
   can_rate: boolean;
   answered_count: number;
   required_count: number;

@@ -364,6 +364,14 @@ func validateBankDifficulty(result BankDifficultyEnvelope, expectedBankID string
 	if detail.MyRating != nil && (*detail.MyRating < 1 || *detail.MyRating > 3) {
 		return ErrInvalidPortalRead
 	}
+	if detail.MyRatingUpdatedAt != nil {
+		if detail.MyRating == nil {
+			return ErrInvalidPortalRead
+		}
+		if _, err := time.Parse(time.RFC3339Nano, *detail.MyRatingUpdatedAt); err != nil {
+			return ErrInvalidPortalRead
+		}
+	}
 	return nil
 }
 

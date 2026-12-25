@@ -118,24 +118,26 @@ WITH direct_attempts AS (
     WHERE sq.session_id = ps.id AND a.id IS NULL
   )
 ), my_vote AS (
-  SELECT rating
+  SELECT rating, updated_at
   FROM quizcraft_bank_difficulty_ratings
   WHERE bank_id = sqlc.arg(bank_id)::uuid AND user_id = sqlc.arg(user_id)::uuid
 )
 SELECT (da.cnt + ca.cnt)::bigint AS answered_count,
        cs.cnt::bigint AS completed_session_count,
-       COALESCE((SELECT rating FROM my_vote), 0)::smallint AS my_rating
+       COALESCE((SELECT rating FROM my_vote), 0)::smallint AS my_rating,
+       (SELECT updated_at FROM my_vote)::timestamptz AS my_rating_updated_at
 FROM direct_attempts da, claimed_attempts ca, completed_sessions cs;
 
 -- name: LockBankDifficultyRating :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1, 0));
 
--- name: UpsertBankDifficultyRating :exec
+-- name: UpsertBankDifficultyRating :one
 INSERT INTO quizcraft_bank_difficulty_ratings(bank_id, user_id, rating, created_at, updated_at)
 VALUES($1, $2, $3, now(), now())
 ON CONFLICT(bank_id, user_id) DO UPDATE
 SET rating = EXCLUDED.rating,
-    updated_at = now();
+    updated_at = now()
+RETURNING updated_at;
 
 -- name: IsPublishedBankVersion :one
 SELECT true AS published

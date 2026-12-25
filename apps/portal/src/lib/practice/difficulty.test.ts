@@ -3,6 +3,7 @@ import {
   difficultyDistributionPercents,
   formatCommunityDifficultySummary,
   formatObjectiveDifficultyBadge,
+  formatRatingUpdatedDate,
   subjectiveRatingLabel,
 } from "./difficulty";
 
@@ -81,5 +82,15 @@ describe("practice difficulty presentation helpers", () => {
     expect(subjectiveRatingLabel(1)).toBe("偏易");
     expect(subjectiveRatingLabel(2)).toBe("适中");
     expect(subjectiveRatingLabel(3)).toBe("偏难");
+  });
+
+  it("formats optional rating updated timestamps into Asia/Shanghai YYYY-MM-DD dates", () => {
+    expect(formatRatingUpdatedDate("2026-12-25T09:50:00Z")).toBe("2026-12-25");
+    expect(formatRatingUpdatedDate("2026-12-25T09:50:00.123456Z")).toBe("2026-12-25");
+    expect(formatRatingUpdatedDate("2026-12-25T16:30:00Z")).toBe("2026-12-26");
+    expect(formatRatingUpdatedDate(null)).toBeNull();
+    expect(formatRatingUpdatedDate(undefined)).toBeNull();
+    expect(formatRatingUpdatedDate("")).toBeNull();
+    expect(formatRatingUpdatedDate("not-a-timestamp")).toBeNull();
   });
 });

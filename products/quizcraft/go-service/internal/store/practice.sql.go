@@ -620,13 +620,14 @@ WITH direct_attempts AS (
     WHERE sq.session_id = ps.id AND a.id IS NULL
   )
 ), my_vote AS (
-  SELECT rating
+  SELECT rating, updated_at
   FROM quizcraft_bank_difficulty_ratings
   WHERE bank_id = $2::uuid AND user_id = $1::uuid
 )
 SELECT (da.cnt + ca.cnt)::bigint AS answered_count,
        cs.cnt::bigint AS completed_session_count,
-       COALESCE((SELECT rating FROM my_vote), 0)::smallint AS my_rating
+       COALESCE((SELECT rating FROM my_vote), 0)::smallint AS my_rating,
+       (SELECT updated_at FROM my_vote)::timestamptz AS my_rating_updated_at
 FROM direct_attempts da, claimed_attempts ca, completed_sessions cs
 `
 
@@ -636,15 +637,21 @@ type GetUserBankDifficultyStateParams struct {
 }
 
 type GetUserBankDifficultyStateRow struct {
-	AnsweredCount         int64 `json:"answered_count"`
-	CompletedSessionCount int64 `json:"completed_session_count"`
-	MyRating              int16 `json:"my_rating"`
+	AnsweredCount         int64              `json:"answered_count"`
+	CompletedSessionCount int64              `json:"completed_session_count"`
+	MyRating              int16              `json:"my_rating"`
+	MyRatingUpdatedAt     pgtype.Timestamptz `json:"my_rating_updated_at"`
 }
 
 func (q *Queries) GetUserBankDifficultyState(ctx context.Context, arg GetUserBankDifficultyStateParams) (GetUserBankDifficultyStateRow, error) {
 	row := q.db.QueryRow(ctx, getUserBankDifficultyState, arg.UserID, arg.BankID)
 	var i GetUserBankDifficultyStateRow
-	err := row.Scan(&i.AnsweredCount, &i.CompletedSessionCount, &i.MyRating)
+	err := row.Scan(
+		&i.AnsweredCount,
+		&i.CompletedSessionCount,
+		&i.MyRating,
+		&i.MyRatingUpdatedAt,
+	)
 	return i, err
 }
 
@@ -1830,12 +1837,13 @@ func (q *Queries) UpdateQuestionStats(ctx context.Context, arg UpdateQuestionSta
 	return err
 }
 
-const upsertBankDifficultyRating = `-- name: UpsertBankDifficultyRating :exec
+const upsertBankDifficultyRating = `-- name: UpsertBankDifficultyRating :one
 INSERT INTO quizcraft_bank_difficulty_ratings(bank_id, user_id, rating, created_at, updated_at)
 VALUES($1, $2, $3, now(), now())
 ON CONFLICT(bank_id, user_id) DO UPDATE
 SET rating = EXCLUDED.rating,
     updated_at = now()
+RETURNING updated_at
 `
 
 type UpsertBankDifficultyRatingParams struct {
@@ -1844,7 +1852,9 @@ type UpsertBankDifficultyRatingParams struct {
 	Rating int16     `json:"rating"`
 }
 
-func (q *Queries) UpsertBankDifficultyRating(ctx context.Context, arg UpsertBankDifficultyRatingParams) error {
-	_, err := q.db.Exec(ctx, upsertBankDifficultyRating, arg.BankID, arg.UserID, arg.Rating)
-	return err
+func (q *Queries) UpsertBankDifficultyRating(ctx context.Context, arg UpsertBankDifficultyRatingParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, upsertBankDifficultyRating, arg.BankID, arg.UserID, arg.Rating)
+	var updated_at pgtype.Timestamptz
+	err := row.Scan(&updated_at)
+	return updated_at, err
 }

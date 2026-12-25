@@ -1,10 +1,14 @@
 package quizcraft
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"henukit.dev/quizcraft/internal/store"
 )
 
 func TestBuildObjectiveDifficultyThresholdsAndBoundaries(t *testing.T) {
@@ -107,4 +111,62 @@ func TestDifficultyRateLimiterEnforcesWindowCap(t *testing.T) {
 	if !limiter.allow(userID, base.Add(difficultyRatingRateLimitWindow+time.Second)) {
 		t.Fatal("request after window expiry was rejected")
 	}
+}
+
+func TestBuildBankDifficultyDetailMyRatingUpdatedAt(t *testing.T) {
+	bankID := uuid.New()
+	agg := store.GetPublishedBankDifficultyAggregateRow{BankID: bankID}
+
+	t.Run("unrated omits my_rating_updated_at", func(t *testing.T) {
+		detail := buildBankDifficultyDetail(agg, store.GetUserBankDifficultyStateRow{
+			AnsweredCount:         4,
+			CompletedSessionCount: 0,
+			MyRating:              0,
+			MyRatingUpdatedAt:     pgtype.Timestamptz{Valid: false},
+		})
+		if detail.MyRating != nil || detail.MyRatingUpdatedAt != nil {
+			t.Fatalf("expected nil rating & timestamp, got rating=%v updatedAt=%v", detail.MyRating, detail.MyRatingUpdatedAt)
+		}
+		raw, err := json.Marshal(detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte("my_rating_updated_at")) {
+			t.Fatalf("expected my_rating_updated_at to be omitted from JSON, got %s", raw)
+		}
+	})
+
+	t.Run("rated normalizes timestamp to RFC3339 UTC", func(t *testing.T) {
+		cst := time.FixedZone("CST", 8*3600)
+		ratedAt := time.Date(2026, 12, 25, 17, 50, 0, 0, cst)
+		detail := buildBankDifficultyDetail(agg, store.GetUserBankDifficultyStateRow{
+			AnsweredCount:         12,
+			CompletedSessionCount: 1,
+			MyRating:              2,
+			MyRatingUpdatedAt:     pgtype.Timestamptz{Time: ratedAt, Valid: true},
+		})
+		if detail.MyRating == nil || *detail.MyRating != 2 {
+			t.Fatalf("my_rating = %v, want 2", detail.MyRating)
+		}
+		if detail.MyRatingUpdatedAt == nil || *detail.MyRatingUpdatedAt != "2026-12-25T09:50:00Z" {
+			t.Fatalf("my_rating_updated_at = %v, want 2026-12-25T09:50:00Z", detail.MyRatingUpdatedAt)
+		}
+		raw, err := json.Marshal(detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(raw, []byte(`"my_rating_updated_at":"2026-12-25T09:50:00Z"`)) {
+			t.Fatalf("expected RFC3339 UTC timestamp in JSON, got %s", raw)
+		}
+	})
+
+	t.Run("unrated ignores stray timestamp", func(t *testing.T) {
+		detail := buildBankDifficultyDetail(agg, store.GetUserBankDifficultyStateRow{
+			MyRating:          0,
+			MyRatingUpdatedAt: pgtype.Timestamptz{Time: time.Date(2026, 12, 25, 9, 50, 0, 0, time.UTC), Valid: true},
+		})
+		if detail.MyRatingUpdatedAt != nil {
+			t.Fatalf("expected nil my_rating_updated_at when my_rating is absent, got %q", *detail.MyRatingUpdatedAt)
+		}
+	})
 }

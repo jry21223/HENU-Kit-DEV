@@ -76,3 +76,17 @@ export function difficultyDistributionPercents(summary: PracticeCommunityDifficu
     hard: Math.round((summary.distribution.hard / total) * 100),
   };
 }
+
+const ASIA_SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/** 将评价更新时间戳格式化为轻量日期（YYYY-MM-DD，按东八区口径）；未评或非法时返回 null。 */
+export function formatRatingUpdatedDate(iso?: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const shanghai = new Date(ms + ASIA_SHANGHAI_OFFSET_MS);
+  const year = shanghai.getUTCFullYear();
+  const month = String(shanghai.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shanghai.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}

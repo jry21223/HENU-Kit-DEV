@@ -19,6 +19,7 @@ import { cn } from "@/lib/cn";
 import {
   DIFFICULTY_LEVEL_LABELS,
   difficultyDistributionPercents,
+  formatRatingUpdatedDate,
   SUBJECTIVE_RATING_OPTIONS,
   subjectiveRatingLabel,
 } from "@/lib/practice/difficulty";
@@ -80,6 +81,7 @@ export function BankDifficultyPanel({
   const effectiveObjective = detail?.objective_difficulty ?? initialObjective;
   const effectiveCommunity = detail?.community_difficulty ?? initialCommunity;
   const loading = loadedBankKey !== requestKey;
+  const myRatingUpdatedDate = formatRatingUpdatedDate(detail?.my_rating_updated_at);
 
   const percents = useMemo(
     () =>
@@ -256,7 +258,9 @@ export function BankDifficultyPanel({
                 <p className="font-mono text-xs text-ink">我的体感评价</p>
                 <p className="font-mono text-xs text-ink/60">
                   {detail.my_rating
-                    ? `已评为「${subjectiveRatingLabel(detail.my_rating)}」，点击可随时修改`
+                    ? myRatingUpdatedDate
+                      ? `已评为「${subjectiveRatingLabel(detail.my_rating)}」（${myRatingUpdatedDate}），点击可随时修改`
+                      : `已评为「${subjectiveRatingLabel(detail.my_rating)}」，点击可随时修改`
                     : "结合本题库作答体验，点选一档即可提交"}
                 </p>
               </div>

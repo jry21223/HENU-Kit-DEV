@@ -654,9 +654,12 @@ type BankDifficultyDetail struct {
 	CommunityDifficulty   CommunityDifficultySummary `json:"community_difficulty"`
 	CompletedSessionCount int64                      `json:"completed_session_count"`
 	MyRating              *int                       `json:"my_rating"`
-	ObjectiveDifficulty   ObjectiveDifficultySummary `json:"objective_difficulty"`
-	RequiredCount         int64                      `json:"required_count"`
-	RequiredSessions      int64                      `json:"required_sessions"`
+
+	// MyRatingUpdatedAt RFC3339 UTC timestamp of the caller's latest subjective difficulty rating; omitted or null when anonymous or not yet rated.
+	MyRatingUpdatedAt   *time.Time                 `json:"my_rating_updated_at,omitempty"`
+	ObjectiveDifficulty ObjectiveDifficultySummary `json:"objective_difficulty"`
+	RequiredCount       int64                      `json:"required_count"`
+	RequiredSessions    int64                      `json:"required_sessions"`
 }
 
 // BankDifficultyEnvelope defines model for BankDifficultyEnvelope.
