@@ -39,6 +39,7 @@ const PAGES = [
   { path: "/account/notifications", title: "系统通知 — 账户中心 | HENU Kit" },
   { path: "/account/posts", title: "我的投稿 — 账户中心 | HENU Kit" },
   { path: "/account/profile", title: "求职画像 — 账户中心 | HENU Kit" },
+  { path: "/exam-scope", title: "期末范围墙 | HENU Kit" },
   { path: "/changelog", title: "更新日志 | HENU Kit" },
   { path: "/privacy", title: "隐私政策 | HENU Kit" },
   { path: "/terms", title: "用户协议 | HENU Kit" },
