@@ -2176,6 +2176,21 @@ components:
         role: { type: string, enum: [collector, author] }
         count: { type: integer, minimum: 1 }
 
+    PublicLibraryUnifiedContributorEntry:
+      type: object
+      additionalProperties: false
+      required: [rank, display_name, is_anonymous, roles, count]
+      properties:
+        rank: { type: integer, minimum: 1 }
+        display_name: { type: string, minLength: 1, maxLength: 80 }
+        is_anonymous: { type: boolean }
+        roles:
+          type: array
+          maxItems: 2
+          items: { type: string, enum: [collector, author] }
+        count: { type: integer, minimum: 1 }
+        last_credited_at: { type: string, format: date-time }
+
     PublicLibraryLeaderboardResponse:
       type: object
       additionalProperties: false
@@ -2206,6 +2221,10 @@ components:
               type: array
               maxItems: 200
               items: { $ref: "#/components/schemas/PublicLibraryHistoricalAcknowledgement" }
+            contributors:
+              type: array
+              maxItems: 200
+              items: { $ref: "#/components/schemas/PublicLibraryUnifiedContributorEntry" }
             as_of: { type: string, format: date-time }
         request_id: { type: string }
 

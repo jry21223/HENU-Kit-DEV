@@ -8,12 +8,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type {
-  PublicLibraryHistoricalAcknowledgement,
-  PublicLibraryLeaderboardData,
-  PublicLibraryLeaderboardEntry,
-} from "@/lib/api/types";
+import type { PublicLibraryLeaderboardData } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
+import {
+  buildUnifiedLibraryLeaderboard,
+  type UnifiedContributorBadgeTone,
+  type UnifiedLeaderboardItem,
+} from "@/lib/library/leaderboard";
 
 export interface LeaderboardDrawerProps {
   open: boolean;
@@ -24,22 +25,11 @@ export interface LeaderboardDrawerProps {
   onStartSubmit: () => void;
 }
 
-type BadgeTone = "author" | "collector" | "anonymous";
-
-interface HonorItem {
-  key: string;
-  rank: number;
-  name: string;
-  count: number;
-  badge?: {
-    label: string;
-    tone: BadgeTone;
-  };
-}
-
-const BADGE_STYLES: Record<BadgeTone, string> = {
-  author: "border-[#2f5d46]/25 bg-[#f3f7f3] text-[#234836]",
-  collector: "border-[#2c4a6e]/25 bg-[#f2f5f8] text-[#233d5c]",
+const BADGE_STYLES: Record<UnifiedContributorBadgeTone, string> = {
+  author: "border-accent-text/30 bg-accent-soft text-accent-text",
+  both: "border-accent-text/30 bg-accent-soft text-accent-text",
+  collector: "border-ink/20 bg-paper text-ink/75",
+  submission: "border-ink/25 bg-paper text-ink/80",
   anonymous: "border-line bg-paper text-ink/70",
 };
 
@@ -48,19 +38,19 @@ const PODIUM_STYLES: Record<
   { card: string; accent: string; rankText: string }
 > = {
   1: {
-    card: "border-[#8b5e34]/35 bg-[#faf6ee]",
-    accent: "bg-[#8b5e34]/25",
-    rankText: "text-[#6b4423]",
+    card: "border-ink/35 bg-paper-raised",
+    accent: "bg-accent",
+    rankText: "text-accent-text",
   },
   2: {
-    card: "border-[#4f5459]/30 bg-[#f4f5f6]",
-    accent: "bg-[#4f5459]/20",
-    rankText: "text-[#3b3f44]",
+    card: "border-ink/25 bg-paper-raised",
+    accent: "bg-ink/45",
+    rankText: "text-ink",
   },
   3: {
-    card: "border-[#7c4d3a]/30 bg-[#f8f3ee]",
-    accent: "bg-[#7c4d3a]/20",
-    rankText: "text-[#5c3626]",
+    card: "border-line bg-paper-raised",
+    accent: "bg-ink/20",
+    rankText: "text-ink/75",
   },
 };
 
@@ -68,45 +58,16 @@ function formatRankNumber(rank: number): string {
   return String(rank).padStart(2, "0");
 }
 
-function mapRankingEntries(entries: PublicLibraryLeaderboardEntry[]): HonorItem[] {
-  return entries.slice(0, 10).map((entry) => ({
-    key: `${entry.rank}-${entry.display_name}`,
-    rank: entry.rank,
-    name: entry.display_name,
-    count: entry.count,
-    badge: entry.is_anonymous
-      ? { label: "匿名保护", tone: "anonymous" }
-      : undefined,
-  }));
-}
-
-function mapHistoricalAcks(
-  acks: PublicLibraryHistoricalAcknowledgement[]
-): HonorItem[] {
-  return [...acks]
-    .sort((a, b) => b.count - a.count)
-    .map((ack, index) => ({
-      key: `${ack.role}-${ack.name}-${index}`,
-      rank: index + 1,
-      name: ack.name,
-      count: ack.count,
-      badge: {
-        label: ack.role === "author" ? "原创" : "整理",
-        tone: ack.role === "author" ? "author" : "collector",
-      },
-    }));
-}
-
-function HonorLeaderboard({
+function UnifiedHonorLeaderboard({
   items,
   emptyText,
 }: {
-  items: HonorItem[];
+  items: UnifiedLeaderboardItem[];
   emptyText: string;
 }) {
   if (items.length === 0) {
     return (
-      <p className="border-y border-line py-5 text-center font-mono text-xs text-ink/70">
+      <p className="border-y border-line py-6 text-center font-mono text-xs text-ink/70">
         {emptyText}
       </p>
     );
@@ -117,8 +78,9 @@ function HonorLeaderboard({
   const maxCount = Math.max(1, ...items.map((item) => item.count));
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" data-library-unified-leaderboard>
       <ol
+        aria-label="贡献榜前三名"
         className={cn(
           "grid gap-2.5",
           topThree.length === 1
@@ -133,6 +95,7 @@ function HonorLeaderboard({
           return (
             <li
               key={item.key}
+              data-leaderboard-entry
               className={cn(
                 "relative flex flex-col justify-between overflow-hidden border p-3.5",
                 style.card
@@ -170,11 +133,11 @@ function HonorLeaderboard({
                   {item.name}
                 </p>
               </div>
-              <div className="mt-3 flex items-baseline gap-1 border-t border-ink/10 pt-2">
+              <div className="mt-3 flex items-baseline gap-1 border-t border-line pt-2">
                 <span className="font-mono text-xl font-bold tabular-nums text-ink">
                   {item.count}
                 </span>
-                <span className="font-mono text-xs text-ink/70">{" "}份</span>
+                <span className="font-mono text-xs text-ink/70"> 份</span>
               </div>
             </li>
           );
@@ -182,7 +145,11 @@ function HonorLeaderboard({
       </ol>
 
       {rest.length > 0 ? (
-        <ol className="border-t border-ink/20" start={4}>
+        <ol
+          aria-label="更多贡献同学"
+          className="border-t border-ink/20"
+          start={4}
+        >
           {rest.map((item) => {
             const ratioPercent = Math.max(
               6,
@@ -191,6 +158,7 @@ function HonorLeaderboard({
             return (
               <li
                 key={item.key}
+                data-leaderboard-entry
                 className="flex items-center justify-between gap-2.5 border-b border-line py-2.5 text-sm"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -217,14 +185,14 @@ function HonorLeaderboard({
                 <div className="flex shrink-0 items-center gap-2.5">
                   <div
                     aria-hidden="true"
-                    className="hidden h-1.5 w-20 overflow-hidden bg-ink/8 sm:block"
+                    className="hidden h-1.5 w-20 overflow-hidden bg-ink/10 sm:block"
                   >
                     <div
-                      className="h-full bg-[#8b5e34]/45"
+                      className="h-full bg-ink/40"
                       style={{ width: `${ratioPercent}%` }}
                     />
                   </div>
-                  <span className="w-12 text-right font-mono text-xs font-medium tabular-nums text-ink/80">
+                  <span className="w-14 text-right font-mono text-xs font-medium tabular-nums text-ink/80">
                     {item.count} 份
                   </span>
                 </div>
@@ -245,30 +213,10 @@ export default function LeaderboardDrawer({
   onRetry,
   onStartSubmit,
 }: LeaderboardDrawerProps) {
-  const allTimeRankings = useMemo(
-    () => leaderboard?.all_time_rankings ?? [],
-    [leaderboard?.all_time_rankings]
+  const unified = useMemo(
+    () => buildUnifiedLibraryLeaderboard(leaderboard),
+    [leaderboard]
   );
-  const historicalAcks = useMemo(
-    () => leaderboard?.historical_acknowledgements ?? [],
-    [leaderboard?.historical_acknowledgements]
-  );
-  const allTimeItems = useMemo(
-    () => mapRankingEntries(allTimeRankings),
-    [allTimeRankings]
-  );
-  const historicalItems = useMemo(
-    () => mapHistoricalAcks(historicalAcks),
-    [historicalAcks]
-  );
-
-  const historicalSummary = useMemo(() => {
-    const totalDocs = historicalAcks.reduce((sum, ack) => sum + ack.count, 0);
-    return {
-      contributors: historicalAcks.length,
-      totalDocs,
-    };
-  }, [historicalAcks]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -281,11 +229,9 @@ export default function LeaderboardDrawer({
             <p className="font-mono text-xs text-ink/70">
               <span className="tracking-[0.2em]">LEADERBOARD</span> / 资料贡献榜与规则
             </p>
-            <DialogTitle className="mt-1">
-              资料库贡献榜
-            </DialogTitle>
+            <DialogTitle className="mt-1">资料库贡献榜</DialogTitle>
             <DialogDescription className="mt-1 text-xs leading-5 sm:text-sm sm:leading-6">
-              经审核并正式上架的公开资料计入贡献统计；仅展示公开署名或匿名代号，不公开邮箱与学号。
+              经审核并正式上架的公开资料统一计入贡献榜；按署名去重统计，不公开邮箱与学号。
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -312,40 +258,30 @@ export default function LeaderboardDrawer({
             </p>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 sm:px-6">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 sm:px-6">
             <section>
-              <h3 className="mb-2.5 font-mono text-xs text-ink/70">
-                历史贡献总榜（前十名）
-              </h3>
-              <HonorLeaderboard
-                items={allTimeItems}
-                emptyText="总榜尚无计分记录，期待你的第一份贡献。"
-              />
-            </section>
-            <section className="border-t border-line pt-4">
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-ink/70">
-                <h3>贡献者致谢</h3>
-                {historicalItems.length > 0 ? (
-                  <span data-library-leaderboard-summary>
-                    已署名贡献 · {historicalSummary.contributors} 位同学 ·{" "}
-                    {historicalSummary.totalDocs} 份资料
+              {unified.items.length > 0 ? (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5 font-mono text-xs text-ink/70">
+                  <span data-library-leaderboard-summary className="text-ink/80">
+                    已署名贡献 · {unified.contributorCount} 位同学 ·{" "}
+                    {unified.totalMaterials} 份资料
                   </span>
-                ) : null}
-              </div>
-              <HonorLeaderboard
-                items={historicalItems}
-                emptyText="暂无历史署名致谢记录。"
+                </div>
+              ) : null}
+              <UnifiedHonorLeaderboard
+                items={unified.items}
+                emptyText="贡献榜尚无记录，期待你的第一份贡献。"
               />
             </section>
             <div className="border-t border-line pt-3 text-xs leading-6 text-ink/70">
               <p className="font-mono font-medium text-ink">计分与隐私规则</p>
               <ul className="mt-1.5 list-disc space-y-1 pl-4">
                 <li>
-                  每份经审核并正式上架的资料计 1 分，同分按更早达到该分数的上架时间排序。
+                  每份经审核并正式上架的公开资料计 1 份，同一资料按署名去重不重复计数；同分按更早达到该份数的上架时间排序。
                 </li>
-                <li>若资料因版权、隐私或勘误原因下架回滚，对应分值同步扣减。</li>
+                <li>若资料因版权、隐私或勘误原因下架回滚，对应计数同步扣减。</li>
                 <li>
-                  同一同学在榜单范围内若既有实名投稿又有匿名投稿，将统一展示为「匿名同学 #xxxx」，避免匿名记录与实名署名被关联。
+                  同一同学在线投稿若既有实名记录又有匿名记录，在线投稿将统一展示为「匿名同学 #xxxx」，避免匿名记录与实名署名被关联。
                 </li>
               </ul>
             </div>

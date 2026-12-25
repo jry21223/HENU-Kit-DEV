@@ -296,12 +296,22 @@ export interface PublicLibraryHistoricalAcknowledgement {
   count: number;
 }
 
+export interface PublicLibraryUnifiedContributorEntry {
+  rank: number;
+  display_name: string;
+  is_anonymous: boolean;
+  roles: Array<"collector" | "author">;
+  count: number;
+  last_credited_at?: string;
+}
+
 export interface PublicLibraryLeaderboardData {
   season: PublicLibraryLeaderboardSeason | null;
   season_rankings: PublicLibraryLeaderboardEntry[];
   my_rank: PublicLibraryLeaderboardEntry | null;
   all_time_rankings: PublicLibraryLeaderboardEntry[];
   historical_acknowledgements: PublicLibraryHistoricalAcknowledgement[];
+  contributors?: PublicLibraryUnifiedContributorEntry[];
   as_of: string;
 }
 

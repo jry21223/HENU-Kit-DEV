@@ -1576,6 +1576,20 @@ components:
         name: { type: string, minLength: 1, maxLength: 80 }
         role: { $ref: "#/components/schemas/LibrarySubmissionAttributionRole" }
         count: { type: integer, minimum: 1 }
+    UnifiedContributorEntry:
+      type: object
+      additionalProperties: false
+      required: [rank, display_name, is_anonymous, roles, count]
+      properties:
+        rank: { type: integer, minimum: 1 }
+        display_name: { type: string, minLength: 1, maxLength: 80 }
+        is_anonymous: { type: boolean }
+        roles:
+          type: array
+          maxItems: 2
+          items: { $ref: "#/components/schemas/LibrarySubmissionAttributionRole" }
+        count: { type: integer, minimum: 1 }
+        last_credited_at: { type: string, format: date-time }
     PublicLeaderboard:
       type: object
       additionalProperties: false
@@ -1601,6 +1615,10 @@ components:
           type: array
           maxItems: 200
           items: { $ref: "#/components/schemas/HistoricalAcknowledgement" }
+        contributors:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/UnifiedContributorEntry" }
         as_of: { type: string, format: date-time }
     InternalSubmissionIngestPayloadRequest:
       type: object
