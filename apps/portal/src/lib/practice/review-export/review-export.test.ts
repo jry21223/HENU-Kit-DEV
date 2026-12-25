@@ -4,6 +4,9 @@ import {
   buildExportDocument,
   buildExportFilename,
   buildReviewDocxBytes,
+  EXPORT_FOOTER_TEXT,
+  EXPORT_WATERMARK_LINE,
+  EXPORT_WATERMARK_PRIMARY,
   fetchAllReviewQuestionsForExport,
   formatLatexForWord,
   formatReferenceAnswer,
@@ -246,9 +249,37 @@ describe("Word (.docx) OOXML binary builder", () => {
     expect(entries.has("_rels/.rels")).toBe(true);
     expect(entries.has("word/document.xml")).toBe(true);
     expect(entries.has("word/styles.xml")).toBe(true);
+    expect(entries.has("word/header1.xml")).toBe(true);
+    expect(entries.has("word/footer1.xml")).toBe(true);
     expect(entries.has("docProps/core.xml")).toBe(true);
 
+    const contentTypes = entries.get("[Content_Types].xml") ?? "";
+    expect(contentTypes).toContain('PartName="/word/header1.xml"');
+    expect(contentTypes).toContain('PartName="/word/footer1.xml"');
+
+    const docRels = entries.get("word/_rels/document.xml.rels") ?? "";
+    expect(docRels).toContain('Id="rId2"');
+    expect(docRels).toContain('Target="header1.xml"');
+    expect(docRels).toContain('Id="rId3"');
+    expect(docRels).toContain('Target="footer1.xml"');
+
+    const headerXml = entries.get("word/header1.xml") ?? "";
+    expect(headerXml).toContain('id="PowerPlusWaterMarkObject1"');
+    expect(headerXml).toContain(`string="${EXPORT_WATERMARK_PRIMARY}"`);
+    expect(headerXml).toContain(EXPORT_WATERMARK_LINE);
+    expect(headerXml).toContain("rotation:325");
+    expect(headerXml).toContain("z-index:-251658240");
+
+    const footerXml = entries.get("word/footer1.xml") ?? "";
+    expect(footerXml).toContain(EXPORT_WATERMARK_LINE);
+    expect(footerXml).toContain(" PAGE ");
+    expect(footerXml).toContain(" NUMPAGES ");
+
     const xml = entries.get("word/document.xml") ?? "";
+    expect(xml).toContain('xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"');
+    expect(xml).toContain('<w:headerReference w:type="default" r:id="rId2"/>');
+    expect(xml).toContain('<w:footerReference w:type="default" r:id="rId3"/>');
+    expect(xml).toContain(EXPORT_FOOTER_TEXT);
     expect(xml).toContain("HENU Kit 错题本导出");
     expect(xml).toContain("¬(A ⊕ B)");
     expect(xml).toContain("A ⊙ B");
@@ -292,5 +323,36 @@ describe("Word (.docx) OOXML binary builder", () => {
     expect(xml).toContain("参考答案速查区");
     expect(xml).toContain("A、B、D");
     expect(xml).not.toContain("异或运算取反即为同或运算");
+  });
+
+  it("includes consistent HENU Kit watermark headers and footers across all export modes", () => {
+    const modes = [
+      { mode: "with_answers" as const, includeAnswerSheet: false },
+      { mode: "questions_only" as const, includeAnswerSheet: false },
+      { mode: "questions_only" as const, includeAnswerSheet: true },
+    ];
+    for (const cfg of modes) {
+      const doc = buildExportDocument(SAMPLE_QUESTIONS, {
+        source: "favorites",
+        bankName: "数据结构",
+        mode: cfg.mode,
+        includeAnswerSheet: cfg.includeAnswerSheet,
+        exportedAt: new Date(2026, 11, 25),
+      });
+      const entries = readZipEntries(buildReviewDocxBytes(doc));
+      const headerXml = entries.get("word/header1.xml") ?? "";
+      const footerXml = entries.get("word/footer1.xml") ?? "";
+      const docXml = entries.get("word/document.xml") ?? "";
+      const coreXml = entries.get("docProps/core.xml") ?? "";
+
+      expect(headerXml).toContain("PowerPlusWaterMarkObject1");
+      expect(headerXml).toContain(EXPORT_WATERMARK_LINE);
+      expect(footerXml).toContain(EXPORT_WATERMARK_LINE);
+      expect(docXml).toContain('<w:headerReference w:type="default" r:id="rId2"/>');
+      expect(docXml).toContain('<w:footerReference w:type="default" r:id="rId3"/>');
+      expect(coreXml).toContain(`<dc:description>${EXPORT_WATERMARK_LINE}</dc:description>`);
+      // Confirm headerReference precedes pgSz per ECMA-376 CT_SectPr order.
+      expect(docXml.indexOf("<w:headerReference")).toBeLessThan(docXml.indexOf("<w:pgSz"));
+    }
   });
 });

@@ -1,6 +1,12 @@
 import type { PracticeReviewQuestion, PracticeReviewSource } from "@/lib/api/types";
 import type { ReviewExportDocument, ReviewExportMode, ReviewExportOptions } from "./types";
 
+/** Restrained brand watermark & attribution copy shared by PDF and Word exports. */
+export const EXPORT_WATERMARK_PRIMARY = "HENU Kit · henukit.cn";
+export const EXPORT_WATERMARK_SECONDARY = "免费开源复习资料 · 仅供个人学习";
+export const EXPORT_WATERMARK_LINE = "HENU Kit · henukit.cn · 免费开源复习资料";
+export const EXPORT_FOOTER_TEXT = "HENU Kit · henukit.cn · 免费开源复习资料 · 仅供个人学习复习使用";
+
 export const QUESTION_TYPE_LABELS: Record<PracticeReviewQuestion["type"], string> = {
   single: "单选题",
   multi: "多选题",

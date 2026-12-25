@@ -198,8 +198,11 @@ test("Desktop 1440px: wrong questions export dialog, KaTeX print preview, and re
   expect(withAnswersBytes.length).toBeGreaterThan(1000);
   saveEvidenceFile("wrong-with-answers.docx", withAnswersBytes);
 
-  const xmlWithAnswers = readZipXml(withAnswersBytes).get("word/document.xml") ?? "";
+  const withAnswersEntries = readZipXml(withAnswersBytes);
+  const xmlWithAnswers = withAnswersEntries.get("word/document.xml") ?? "";
   expect(xmlWithAnswers).toContain("HENU Kit 错题本导出");
+  expect(xmlWithAnswers).toContain('<w:headerReference w:type="default" r:id="rId2"/>');
+  expect(xmlWithAnswers).toContain('<w:footerReference w:type="default" r:id="rId3"/>');
   expect(xmlWithAnswers).toContain("¬(A ⊕ B)");
   expect(xmlWithAnswers).toContain("A ⊙ B");
   expect(xmlWithAnswers).toContain("参考答案：");
@@ -208,6 +211,12 @@ test("Desktop 1440px: wrong questions export dialog, KaTeX print preview, and re
   expect(xmlWithAnswers).toContain("return !(a ^ b);");
   expect(xmlWithAnswers).not.toContain("暂无解析");
   expect(xmlWithAnswers).not.toContain("QuizCraft");
+
+  const headerWithAnswers = withAnswersEntries.get("word/header1.xml") ?? "";
+  expect(headerWithAnswers).toContain("PowerPlusWaterMarkObject1");
+  expect(headerWithAnswers).toContain("HENU Kit · henukit.cn · 免费开源复习资料");
+  const footerWithAnswers = withAnswersEntries.get("word/footer1.xml") ?? "";
+  expect(footerWithAnswers).toContain("HENU Kit · henukit.cn · 免费开源复习资料");
 
   // 2) Switch to questions_only (pure blank paper, answer sheet unchecked) and verify ZERO answer leak.
   await page.getByRole("radio", { name: /仅题目自测卷版/ }).check();
@@ -235,6 +244,10 @@ test("Desktop 1440px: wrong questions export dialog, KaTeX print preview, and re
   const previewSheet = page.getByTestId("practice-print-preview-sheet");
   await expect(previewSheet).toBeVisible();
   await expect(previewSheet).toContainText("HENU Kit 错题本导出");
+  const previewWatermark = previewSheet.getByTestId("practice-print-preview-watermark");
+  await expect(previewWatermark).toBeVisible();
+  await expect(previewWatermark).toHaveAttribute("aria-hidden", "true");
+  await expect(previewWatermark).toContainText("HENU Kit · henukit.cn");
   await expect(previewSheet.locator(".katex")).toHaveCount(14);
   await expect(previewSheet.locator(".katex-error")).toHaveCount(0);
   await expect(previewSheet.locator("table")).toHaveCount(1);
@@ -263,11 +276,21 @@ test("Desktop 1440px: wrong questions export dialog, KaTeX print preview, and re
   await page.emulateMedia({ media: "print" });
   const printSheet = page.getByTestId("practice-print-sheet");
   await expect(printSheet).toBeVisible();
+  const printWatermark = printSheet.getByTestId("practice-print-watermark");
+  await expect(printWatermark).toBeVisible();
+  await expect(printWatermark).toHaveAttribute("aria-hidden", "true");
+  await expect(printWatermark).toContainText("HENU Kit · henukit.cn");
   await expect(page.locator("header").first()).toBeHidden();
   if (EVIDENCE_DIR) {
     await page.screenshot({
       path: path.join(EVIDENCE_DIR, "print-media-pdf-layout.png"),
       fullPage: true,
+    });
+    await page.pdf({
+      path: path.join(EVIDENCE_DIR, "sample-export-watermark.pdf"),
+      format: "A4",
+      printBackground: true,
+      preferCSSPageSize: true,
     });
   }
   await page.emulateMedia({ media: "screen" });

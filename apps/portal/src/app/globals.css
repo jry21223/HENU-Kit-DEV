@@ -239,10 +239,25 @@ body {
 }
 
 .practice-print-sheet {
+  position: relative;
   background: var(--color-paper-raised);
   color: var(--color-ink);
   font-family: var(--font-sans);
   line-height: 1.65;
+}
+
+.practice-print-watermark {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.practice-print-content {
+  position: relative;
+  z-index: 1;
 }
 
 .practice-print-question {
@@ -257,7 +272,19 @@ body {
 
 @page {
   size: A4 portrait;
-  margin: 16mm 15mm 18mm 15mm;
+  margin: 16mm 15mm 20mm 15mm;
+  @bottom-left {
+    content: "HENU Kit · henukit.cn · 免费开源复习资料";
+    font-family: "IBM Plex Mono", "PingFang SC", "Microsoft YaHei", monospace;
+    font-size: 8.5pt;
+    color: rgba(22, 21, 19, 0.55);
+  }
+  @bottom-right {
+    content: "第 " counter(page) " / " counter(pages) " 页";
+    font-family: "IBM Plex Mono", "PingFang SC", "Microsoft YaHei", monospace;
+    font-size: 8.5pt;
+    color: rgba(22, 21, 19, 0.55);
+  }
 }
 
 @media print {
@@ -280,8 +307,21 @@ body {
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
-    background: var(--color-paper-raised) !important;
+    background: transparent !important;
     color: var(--color-ink) !important;
+  }
+
+  body.practice-print-active .practice-print-sheet {
+    overflow: visible !important;
+    background: transparent !important;
+  }
+
+  body.practice-print-active .practice-print-watermark {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    z-index: 0 !important;
   }
 
   .practice-print-sheet .question-code {

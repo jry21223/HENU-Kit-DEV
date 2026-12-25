@@ -1,4 +1,7 @@
 import {
+  EXPORT_FOOTER_TEXT,
+  EXPORT_WATERMARK_LINE,
+  EXPORT_WATERMARK_PRIMARY,
   formatReferenceAnswer,
   hasQuestionAnalysis,
   optionLetter,
@@ -24,6 +27,9 @@ const COLOR_BORDER = "CFCBC3";
 const COLOR_SHADE_SOFT = "F5F3EE";
 const COLOR_SHADE_CODE = "F4F4F2";
 const COLOR_SHADE_ANSWER = "FAF6F2";
+const COLOR_WATERMARK_HEADER = "8A867E";
+const COLOR_WATERMARK_RULE = "E2DFD8";
+const COLOR_WATERMARK_FILL = "DDDAD3";
 
 const FONT_BODY_LATIN = "Calibri";
 const FONT_BODY_CJK = "Microsoft YaHei";
@@ -121,6 +127,7 @@ function renderParagraph(
     keepLines?: boolean;
     align?: "left" | "center" | "right";
     shade?: string;
+    borderTop?: { color: string; size: number; space: number };
     borderLeft?: { color: string; size: number; space: number };
     borderBottom?: { color: string; size: number; space: number };
     borderBox?: { color: string; size: number; space: number };
@@ -141,7 +148,7 @@ function renderParagraph(
   if (opts.shade) {
     pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${opts.shade}"/>`);
   }
-  if (opts.borderLeft || opts.borderBottom || opts.borderBox) {
+  if (opts.borderTop || opts.borderLeft || opts.borderBottom || opts.borderBox) {
     const borders: string[] = [];
     if (opts.borderBox) {
       const b = opts.borderBox;
@@ -151,6 +158,12 @@ function renderParagraph(
         );
       }
     } else {
+      if (opts.borderTop) {
+        const b = opts.borderTop;
+        borders.push(
+          `<w:top w:val="single" w:sz="${b.size}" w:space="${b.space}" w:color="${b.color}"/>`
+        );
+      }
       if (opts.borderLeft) {
         const b = opts.borderLeft;
         borders.push(
@@ -521,7 +534,7 @@ function buildDocumentXml(doc: ReviewExportDocument): string {
   // Footer note
   parts.push(
     renderParagraph(
-      renderTextRun("由 HENU Kit 在线刷题生成 · 仅供个人学习复习使用", {
+      renderTextRun(EXPORT_FOOTER_TEXT, {
         sizeHalfPt: 16,
         color: COLOR_MUTED,
       }),
@@ -529,18 +542,137 @@ function buildDocumentXml(doc: ReviewExportDocument): string {
     )
   );
 
-  // A4 Portrait: 210mm x 297mm = 11906 x 16838 twips, 20mm margins = 1134 twips
+  // A4 Portrait: 210mm x 297mm = 11906 x 16838 twips, 20mm margins = 1134 twips.
+  // ECMA-376 CT_SectPr requires headerReference/footerReference before pgSz/pgMar.
   const sectPr =
     `<w:sectPr>` +
+    `<w:headerReference w:type="default" r:id="rId2"/>` +
+    `<w:footerReference w:type="default" r:id="rId3"/>` +
     `<w:pgSz w:w="11906" w:h="16838"/>` +
-    `<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/>` +
+    `<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/>` +
     `</w:sectPr>`;
 
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
     `<w:body>${parts.join("")}${sectPr}</w:body>` +
     `</w:document>`
+  );
+}
+
+function renderFieldXml(fieldName: "PAGE" | "NUMPAGES"): string {
+  const rPr =
+    `<w:rPr>` +
+    runFontsXml(FONT_BODY_LATIN, FONT_BODY_CJK) +
+    `<w:color w:val="${COLOR_WATERMARK_HEADER}"/>` +
+    `<w:sz w:val="16"/><w:szCs w:val="16"/>` +
+    `</w:rPr>`;
+  return (
+    `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r>` +
+    `<w:r>${rPr}<w:instrText xml:space="preserve"> ${fieldName} </w:instrText></w:r>` +
+    `<w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r>` +
+    `<w:r>${rPr}<w:t>1</w:t></w:r>` +
+    `<w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`
+  );
+}
+
+/**
+ * Builds `word/header1.xml` with:
+ * 1. A standard OOXML VML diagonal background watermark (`PowerPlusWaterMarkObject`)
+ *    natively supported by Microsoft Word, WPS Office, and LibreOffice Writer.
+ *    Uses a soft warm-stone fill (`#DDDAD3`) + `.55` opacity so it stays calm and
+ *    never obscures text even in viewers that ignore VML fill opacity.
+ * 2. A restrained Swiss editorial running header attribution line.
+ */
+function buildHeaderXml(): string {
+  const watermarkText = escapeXml(EXPORT_WATERMARK_PRIMARY);
+  const runningHeaderRun = renderTextRun(EXPORT_WATERMARK_LINE, {
+    sizeHalfPt: 16,
+    color: COLOR_WATERMARK_HEADER,
+  });
+
+  const vmlPict =
+    `<w:r><w:rPr><w:noProof/></w:rPr><w:pict>` +
+    `<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e">` +
+    `<v:formulas>` +
+    `<v:f eqn="sum #0 0 10800"/>` +
+    `<v:f eqn="prod #0 2 1"/>` +
+    `<v:f eqn="sum 21600 0 @1"/>` +
+    `<v:f eqn="sum 0 0 @2"/>` +
+    `<v:f eqn="sum 21600 0 @3"/>` +
+    `<v:f eqn="if @0 @3 0"/>` +
+    `<v:f eqn="if @0 21600 @1"/>` +
+    `<v:f eqn="if @0 0 @2"/>` +
+    `<v:f eqn="if @0 @4 21600"/>` +
+    `<v:f eqn="mid @5 @6"/>` +
+    `<v:f eqn="mid @8 @5"/>` +
+    `<v:f eqn="mid @7 @8"/>` +
+    `<v:f eqn="mid @6 @7"/>` +
+    `<v:f eqn="sum @6 0 @5"/>` +
+    `</v:formulas>` +
+    `<v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/>` +
+    `<v:textpath on="t" fitshape="t"/>` +
+    `<v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>` +
+    `<o:lock v:ext="edit" text="t" shapetype="t"/>` +
+    `</v:shapetype>` +
+    `<v:shape id="PowerPlusWaterMarkObject1" o:spid="_x0000_s2049" type="#_x0000_t136" ` +
+    `style="position:absolute;margin-left:0;margin-top:0;width:380pt;height:32pt;rotation:325;z-index:-251658240;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" ` +
+    `o:allowincell="f" fillcolor="#${COLOR_WATERMARK_FILL}" stroked="f">` +
+    `<v:fill opacity=".55"/>` +
+    `<v:textpath style="font-family:&quot;${FONT_BODY_LATIN}&quot;;font-size:1pt" string="${watermarkText}"/>` +
+    `<w10:wrap anchorx="margin" anchory="margin"/>` +
+    `</v:shape>` +
+    `</w:pict></w:r>`;
+
+  const paragraph = renderParagraph(vmlPict + runningHeaderRun, {
+    before: 0,
+    after: 40,
+    align: "right",
+    borderBottom: { color: COLOR_WATERMARK_RULE, size: 4, space: 4 },
+  });
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+    `xmlns:v="urn:schemas-microsoft-com:vml" ` +
+    `xmlns:o="urn:schemas-microsoft-com:office:office" ` +
+    `xmlns:w10="urn:schemas-microsoft-com:office:word">` +
+    paragraph +
+    `</w:hdr>`
+  );
+}
+
+/** Builds `word/footer1.xml` with source attribution and native page numbering. */
+function buildFooterXml(): string {
+  const runs =
+    renderTextRun(`${EXPORT_WATERMARK_LINE}  |  第 `, {
+      sizeHalfPt: 16,
+      color: COLOR_WATERMARK_HEADER,
+    }) +
+    renderFieldXml("PAGE") +
+    renderTextRun(" / ", {
+      sizeHalfPt: 16,
+      color: COLOR_WATERMARK_HEADER,
+    }) +
+    renderFieldXml("NUMPAGES") +
+    renderTextRun(" 页", {
+      sizeHalfPt: 16,
+      color: COLOR_WATERMARK_HEADER,
+    });
+
+  const paragraph = renderParagraph(runs, {
+    before: 40,
+    after: 0,
+    align: "center",
+    borderTop: { color: COLOR_WATERMARK_RULE, size: 4, space: 4 },
+  });
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    paragraph +
+    `</w:ftr>`
   );
 }
 
@@ -550,6 +682,8 @@ const CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
+  <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
   <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
   <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
 </Types>`;
@@ -564,6 +698,8 @@ const ROOT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 const DOCUMENT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
 </Relationships>`;
 
 const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -595,6 +731,7 @@ function buildCorePropsXml(doc: ReviewExportDocument): string {
   <dc:title>${escapeXml(doc.title)}</dc:title>
   <dc:creator>HENU Kit</dc:creator>
   <dc:subject>${escapeXml(doc.scopeLabel)}</dc:subject>
+  <dc:description>${escapeXml(EXPORT_WATERMARK_LINE)}</dc:description>
   <dcterms:created xsi:type="dcterms:W3CDTF">${isoDate}</dcterms:created>
   <dcterms:modified xsi:type="dcterms:W3CDTF">${isoDate}</dcterms:modified>
 </cp:coreProperties>`;
@@ -614,6 +751,8 @@ export function buildReviewDocxBytes(doc: ReviewExportDocument): Uint8Array {
     { name: "docProps/app.xml", data: utf8Bytes(APP_PROPS_XML) },
     { name: "word/_rels/document.xml.rels", data: utf8Bytes(DOCUMENT_RELS_XML) },
     { name: "word/styles.xml", data: utf8Bytes(STYLES_XML) },
+    { name: "word/header1.xml", data: utf8Bytes(buildHeaderXml()) },
+    { name: "word/footer1.xml", data: utf8Bytes(buildFooterXml()) },
     { name: "word/document.xml", data: utf8Bytes(buildDocumentXml(doc)) },
   ]);
 }
