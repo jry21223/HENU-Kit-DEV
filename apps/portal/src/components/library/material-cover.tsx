@@ -305,6 +305,7 @@ export function MaterialCoverModal({
   formatLabel,
   sizeLabel,
   pageCount,
+  onOpenOnlinePreview,
 }: {
   open: boolean;
   onClose: () => void;
@@ -313,6 +314,7 @@ export function MaterialCoverModal({
   formatLabel: string;
   sizeLabel: string;
   pageCount?: number;
+  onOpenOnlinePreview?: () => void;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -337,25 +339,36 @@ export function MaterialCoverModal({
         className="relative flex max-h-[90vh] w-full max-w-2xl flex-col border border-ink bg-paper shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper-raised px-4 py-3">
+          <div className="min-w-0 flex-1">
             <p className="truncate font-display text-sm font-bold text-ink">
               {title}
             </p>
-            <p className="mt-0.5 font-mono text-xs text-ink/60">
+            <p className="mt-0.5 font-mono text-xs text-ink/65">
               {[formatLabel, sizeLabel, pageCount && pageCount > 0 ? `共 ${pageCount} 页` : ""]
                 .filter(Boolean)
                 .join(" · ")}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭封面预览"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border border-ink/25 px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper"
-          >
-            关闭 ×
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {onOpenOnlinePreview && (
+              <button
+                type="button"
+                onClick={onOpenOnlinePreview}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink bg-accent px-3.5 font-mono text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                在线预览
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭封面预览"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border border-ink/25 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              关闭 ×
+            </button>
+          </div>
         </div>
         <div className="overflow-auto bg-blueprint p-4 sm:p-6">
           {/* eslint-disable-next-line @next/next/no-img-element */}

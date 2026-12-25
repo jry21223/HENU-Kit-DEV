@@ -51,6 +51,7 @@
 
 48. [`0048-materials-admin-resync.md`](./0048-materials-admin-resync.md) — 过期资料投递的 root 管理员恢复、共同锁与持久收敛边界。
 61. [`0061-library-material-submissions-and-contributor-leaderboard.md`](./0061-library-material-submissions-and-contributor-leaderboard.md) — 资料库学生投稿（OSS 暂存 + Git PR 闭环）、赛季制贡献排行榜、激活自动记分/冲销与跨服务独立密钥环通知边界（amends 0029, 0031, 0039）。
+64. [`0064-library-pdf-online-preview.md`](./0064-library-pdf-online-preview.md) — 公开免费 PDF 资料免转换安全在线多页预览边界：Library `preview-grant` + Portal Gateway Range 流式代理 + Portal 多页浏览与非 PDF 降级（amends 0031）。
 
 ## 使用规则
 

@@ -15,6 +15,7 @@ import { readableMaterialTitle } from "@/lib/library/material-title";
 import ContributorStrip from "@/components/library/contributor-strip";
 import LeaderboardDrawer from "@/components/library/leaderboard-drawer";
 import MaterialCard from "@/components/library/material-card";
+import MaterialPreviewModal from "@/components/library/material-preview-modal";
 import SubmissionModal from "@/components/library/submission-modal";
 import { Combobox } from "@/components/ui/combobox";
 import type { SelectOption } from "@/components/ui/select";
@@ -57,6 +58,7 @@ export default function LibraryHomePage() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
   const [submitTab, setSubmitTab] = useState<"upload" | "mine">("upload");
+  const [previewMaterial, setPreviewMaterial] = useState<Material | null>(null);
   const filtersRef = useRef<HTMLDivElement>(null);
   useReveal();
   useScrollRestoration(loadState === "ready");
@@ -312,7 +314,11 @@ export default function LibraryHomePage() {
               </p>
               <div className="grid gap-2 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
                 {items.slice(0, visibleCount).map((m) => (
-                  <MaterialCard key={m.id} material={m} />
+                  <MaterialCard
+                    key={m.id}
+                    material={m}
+                    onPreview={(target) => setPreviewMaterial(target)}
+                  />
                 ))}
               </div>
               {visibleCount < items.length && (
@@ -350,6 +356,12 @@ export default function LibraryHomePage() {
         session={session}
         onSessionResolved={setSession}
         onOpenChange={setSubmitModalOpen}
+      />
+
+      <MaterialPreviewModal
+        material={previewMaterial}
+        onClose={() => setPreviewMaterial(null)}
+        showDetailLink
       />
     </main>
   );

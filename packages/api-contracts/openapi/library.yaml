@@ -245,6 +245,36 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/public-materials/{material_id}/preview-grant:
+    get:
+      tags: [Library]
+      operationId: getPublicMaterialPreviewGrant
+      summary: Create a bounded read-only inline grant for an active public PDF material
+      description: Verifies the active public-free PDF material, exact OSS object metadata, and private bucket boundary, returning a transient GET capability for Portal Gateway streaming preview without recording a download-start event. Rejects non-PDF materials with 415.
+      security:
+        - downloadServiceBasic: []
+          downloadServiceSignature: []
+      parameters:
+        - $ref: "#/components/parameters/MaterialID"
+        - $ref: "#/components/parameters/DownloadServiceID"
+        - $ref: "#/components/parameters/DownloadKeyID"
+        - $ref: "#/components/parameters/ServiceTimestamp"
+        - $ref: "#/components/parameters/ServiceNonce"
+      responses:
+        "200":
+          description: Bounded PDF preview GET grant created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/PreviewGrant" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/public-materials/download-starts/aggregate:
     get:
       tags: [Library]
@@ -1106,6 +1136,18 @@ components:
         method: { type: string, const: GET }
         location: { type: string, format: uri, description: Transient exact-object OSS bearer capability; never persist or log }
         expires_at: { type: string, format: date-time }
+    PreviewGrant:
+      type: object
+      additionalProperties: false
+      required: [method, location, expires_at, file_name, content_type, byte_size, sha256]
+      properties:
+        method: { type: string, const: GET }
+        location: { type: string, format: uri, description: Transient exact-object OSS inline PDF bearer capability; never persist or expose to browsers }
+        expires_at: { type: string, format: date-time }
+        file_name: { type: string, minLength: 5, maxLength: 255 }
+        content_type: { type: string, const: application/pdf }
+        byte_size: { type: integer, format: int64, minimum: 1, maximum: 100000000 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
     DownloadStartAggregate:
       type: object
       additionalProperties: false
@@ -2107,5 +2149,6 @@ components:
     Forbidden: { description: Required Library permission or product Scope is missing, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     Conflict: { description: "Idempotency, version, or legacy state conflict", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     NotFound: { description: "Public material is unknown, inactive, withdrawn, or not public-free", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    UnsupportedMediaType: { description: "Material format is not eligible for online preview (PDF only)", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     RateLimited: { description: "Per-user, per-operation submission rate limit exceeded (SUBMISSION_RATE_LIMITED)", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     ServiceUnavailable: { description: "Coordination or legacy result is unavailable or unknown", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }

@@ -33,6 +33,15 @@ and returns a no-store, no-referrer `303`. This exact route fails closed before
 the legacy Library wildcard; it never forwards browser storage authority,
 returns the grant as page JSON, or falls back to Portal API or `/materials/`.
 
+ADR-0064 adds the companion same-origin PDF preview proxy:
+`GET`/`HEAD /api/v1/library/materials/{material_id}/preview` requests Library's
+`preview-grant`, validates the exact OSS PDF capability, supports `ETag`/`304`
+and single-range `206 Partial Content` streaming without buffering full files in
+memory or recording a Download Start, verifies the `%PDF-` magic header on
+byte-0 reads, and enforces `Content-Type: application/pdf`, `nosniff`,
+`no-referrer`, and `frame-ancestors 'self'`. Non-PDF materials fail closed with
+`415 PREVIEW_FORMAT_UNSUPPORTED`.
+
 Issue #334 also shadows the legacy Portal API material list/detail routes with
 an anonymous, signed Library owner catalog read. Gateway exposes only the
 browser-safe active public-free fields plus the owner material/global Download

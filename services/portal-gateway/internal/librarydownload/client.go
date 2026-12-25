@@ -104,10 +104,11 @@ type Grant struct {
 }
 
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
-	signer     *serviceauth.Signer
-	now        func() time.Time
+	baseURL      string
+	httpClient   *http.Client
+	streamClient *http.Client
+	signer       *serviceauth.Signer
+	now          func() time.Time
 }
 
 func NewClient(baseURL, clientID, clientSecret, keyID string) (*Client, error) {
@@ -115,13 +116,24 @@ func NewClient(baseURL, clientID, clientSecret, keyID string) (*Client, error) {
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(clientID) == "" || len(clientSecret) < 32 || strings.TrimSpace(keyID) == "" {
 		return nil, errors.New("invalid Library download client configuration")
 	}
+	noRedirect := func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	var streamTransport http.RoundTripper
+	if baseTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		cloned := baseTransport.Clone()
+		cloned.ResponseHeaderTimeout = 15 * time.Second
+		streamTransport = cloned
+	}
 	return &Client{
 		baseURL: strings.TrimRight(parsed.String(), "/"),
 		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+			Timeout:       10 * time.Second,
+			CheckRedirect: noRedirect,
+		},
+		streamClient: &http.Client{
+			Transport:     streamTransport,
+			CheckRedirect: noRedirect,
 		},
 		signer: serviceauth.NewSigner(clientID, clientSecret, keyID),
 		now:    time.Now,
