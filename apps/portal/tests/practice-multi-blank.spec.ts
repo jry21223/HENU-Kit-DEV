@@ -33,6 +33,21 @@ const screenshotDir = process.env.BLANK_UX_SCREENSHOT_DIR ?? "";
 async function saveShot(page: Page, name: string) {
   if (!screenshotDir) return;
   mkdirSync(screenshotDir, { recursive: true });
+  // Wait for GSAP wrong-answer shake / explanation height reveal to settle before capturing.
+  await page.waitForFunction(() => {
+    const card = document.querySelector('[data-testid="practice-question-card"]');
+    if (!card) return true;
+    const transform = getComputedStyle(card).transform;
+    if (transform && transform !== "none" && transform !== "matrix(1, 0, 0, 1, 0, 0)") return false;
+    const verdict = card.querySelector('[data-testid="practice-verdict"]');
+    if (verdict && verdict.textContent?.trim()) {
+      const explain = Array.from(card.querySelectorAll("div")).find((el) =>
+        el.textContent?.includes("解析 / EXPLAIN")
+      );
+      if (explain && explain.getBoundingClientRect().height < 40) return false;
+    }
+    return true;
+  });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: path.join(screenshotDir, name), fullPage: true, animations: "disabled" });
 }
@@ -91,6 +106,48 @@ const NETWORK_15_BLANK: MockQuestion = {
   blank_count: 15,
   blank_input_mode: "text",
 };
+
+const NETWORK_15_EXPECTED = [
+  "255.255.255.0",
+  "/24",
+  "192.168.1.0",
+  "192.168.1.1",
+  "192.168.1.254",
+  "192.168.1.255",
+  "254",
+  "0.0.0.0",
+  "GE0/0",
+  "GE0/1",
+  "10.0.0.1",
+  "10.0.0.2",
+  "OSPF",
+  "Area 0",
+  "64",
+];
+
+function build15BlankResult(userAnswer: unknown) {
+  const userSlots = Array.isArray(userAnswer)
+    ? userAnswer.map((item) => (typeof item === "string" ? item : ""))
+    : [];
+  const blank_results = NETWORK_15_EXPECTED.map((expected, index) => {
+    const user_value = userSlots[index] ?? "";
+    return {
+      index: index + 1,
+      user_value,
+      correct: user_value.trim() === expected,
+      expected_value: expected,
+    };
+  });
+  return {
+    question_id: q15BlankID,
+    question_version_id: q15BlankVerID,
+    correct: blank_results.every((item) => item.correct),
+    replayed: false,
+    expected_answer: [NETWORK_15_EXPECTED.join(";")],
+    analysis: "按前缀长度 /24 计算子网掩码、网络号、可用主机范围与默认路由出口。",
+    blank_results,
+  };
+}
 
 const PYTHON_SINGLE_BLANK: MockQuestion = {
   question_id: q1BlankID,
@@ -166,7 +223,7 @@ async function openBlankSession(
   return submittedPayloads;
 }
 
-test("desktop 1440px: 3-blank Python question strips semicolon hint, advances on Enter, splits paste, and renders per-blank comparison", async ({
+test("desktop 1440px: 3-blank Python question strips semicolon hint, advances on Enter, splits paste, and renders Swiss proofread table", async ({
   page,
 }) => {
   const submitted = await openBlankSession(
@@ -189,6 +246,9 @@ test("desktop 1440px: 3-blank Python question strips semicolon hint, advances on
           ],
         };
       }
+      if (payload.question_id === q15BlankID) {
+        return build15BlankResult(payload.answer);
+      }
       return {
         question_id: payload.question_id,
         question_version_id: q1BlankVerID,
@@ -204,12 +264,13 @@ test("desktop 1440px: 3-blank Python question strips semicolon hint, advances on
   );
 
   const card = page.getByTestId("practice-question-card");
-  // Legacy manual semicolon boilerplate is automatically stripped.
+  // Legacy manual semicolon boilerplate and verbose helper prose are absent.
   await expect(card).not.toContainText("英文分号");
+  await expect(card).not.toContainText("按 Enter 跳转");
 
-  const blank1 = card.getByLabel("空 1", { exact: true });
-  const blank2 = card.getByLabel("空 2", { exact: true });
-  const blank3 = card.getByLabel("空 3", { exact: true });
+  const blank1 = card.getByLabel("空 01", { exact: true });
+  const blank2 = card.getByLabel("空 02", { exact: true });
+  const blank3 = card.getByLabel("空 03", { exact: true });
 
   await expect(blank1).toBeVisible();
   await expect(blank2).toBeVisible();
@@ -252,21 +313,50 @@ test("desktop 1440px: 3-blank Python question strips semicolon hint, advances on
   expect(submitted).toHaveLength(1);
   expect(submitted[0].answer).toEqual(["1000", "100", "10"]);
 
-  // Per-blank side-by-side comparison renders ✓ / ✗ with expected values.
+  // Per-blank hairline proofread table renders ✓ / ✗ with expected values and zero raw semicolon dump.
   await expect(card.getByTestId("blank-result-1")).toContainText("正确");
   await expect(card.getByTestId("blank-result-2")).toContainText("错误");
   await expect(card.getByTestId("blank-result-2")).toContainText("1000");
   await expect(card.getByTestId("blank-result-3")).toContainText("正确");
+  await expect(card).not.toContainText("其他可接受参考答案");
+  await expect(card).not.toContainText("1000;1000;10");
 
   await saveShot(page, "desktop-1440-multi-blank-feedback.png");
   await expectCardContrast(page);
 
-  // Next question: 15-blank compact multi-column grid.
+  // Next question: 15-blank compact Swiss grid input and feedback.
   await card.getByRole("button", { name: "下一题 →" }).click();
   await expect(card.getByTestId("multi-blank-group")).toHaveAttribute("data-blank-count", "15");
-  await expect(card.getByLabel("空 15", { exact: true })).toBeVisible();
+  const slot1 = card.getByLabel("空 01", { exact: true });
+  const slot15 = card.getByLabel("空 15", { exact: true });
+  await expect(slot15).toBeVisible();
   await expect(card).not.toContainText("英文分号");
-  await saveShot(page, "desktop-1440-15-blank-grid.png");
+  expect(await slot1.getAttribute("placeholder")).toBeNull();
+  await slot1.focus();
+  await saveShot(page, "desktop-1440-15-blank-input.png");
+  await expectCardContrast(page);
+
+  // Paste 15 answers (with 3 intentional mistakes) and submit to verify compact proofread grid.
+  const fifteenAnswers = NETWORK_15_EXPECTED.map((val, index) => {
+    if (index === 3) return "192.168.1.2";
+    if (index === 7) return "";
+    if (index === 12) return "RIP";
+    return val;
+  });
+  await slot1.evaluate((el, text) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", text);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, fifteenAnswers.join(";"));
+  await card.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(card.getByTestId("blank-results-comparison")).toBeVisible();
+  await expect(card.getByTestId("blank-result-4")).toHaveAttribute("data-correct", "false");
+  await expect(card.getByTestId("blank-result-4")).toContainText("192.168.1.1");
+  await expect(card.getByTestId("blank-result-8")).toContainText("未填写");
+  await expect(card.getByTestId("blank-result-13")).toContainText("OSPF");
+  await expect(card).not.toContainText("255.255.255.0;/24");
+  await saveShot(page, "desktop-1440-15-blank-feedback.png");
+  await expectCardContrast(page);
 
   // Third question: single-blank input submits on Enter.
   await page.getByRole("button", { name: "第 3 题，未答" }).click();
@@ -275,7 +365,7 @@ test("desktop 1440px: 3-blank Python question strips semicolon hint, advances on
   await singleInput.fill("@score.setter");
   await singleInput.press("Enter");
   await expect(card.getByTestId("practice-verdict")).toContainText("回答正确");
-  expect(submitted[1].answer).toBe("@score.setter");
+  expect(submitted[2].answer).toBe("@score.setter");
 });
 
 test("mobile 390px: multi-blank inputs and 15-blank compact grid satisfy touch targets and contrast", async ({
@@ -285,42 +375,71 @@ test("mobile 390px: multi-blank inputs and 15-blank compact grid satisfy touch t
     page,
     [PYTHON_3_BLANK, NETWORK_15_BLANK],
     { width: 390, height: 844 },
-    () => ({
-      question_id: q3BlankID,
-      question_version_id: q3BlankVerID,
-      correct: false,
-      replayed: false,
-      expected_answer: ["1000;1000;10", "func2中的a= 1000;func1中的a= 1000;10"],
-      analysis: "func2 中的 nonlocal a 修改外层 func1 的局部变量 a。",
-      blank_results: [
-        { index: 1, user_value: "1000", correct: true, expected_value: "1000" },
-        { index: 2, user_value: "100", correct: false, expected_value: "1000" },
-        { index: 3, user_value: "10", correct: true, expected_value: "10" },
-      ],
-    })
+    (payload) => {
+      if (payload.question_id === q15BlankID) {
+        return build15BlankResult(payload.answer);
+      }
+      return {
+        question_id: q3BlankID,
+        question_version_id: q3BlankVerID,
+        correct: false,
+        replayed: false,
+        expected_answer: ["1000;1000;10", "func2中的a= 1000;func1中的a= 1000;10"],
+        analysis: "func2 中的 nonlocal a 修改外层 func1 的局部变量 a。",
+        blank_results: [
+          { index: 1, user_value: "1000", correct: true, expected_value: "1000" },
+          { index: 2, user_value: "100", correct: false, expected_value: "1000" },
+          { index: 3, user_value: "10", correct: true, expected_value: "10" },
+        ],
+      };
+    }
   );
 
   const card = page.getByTestId("practice-question-card");
-  await expect(card.getByLabel("空 1", { exact: true })).toBeVisible();
+  await expect(card.getByLabel("空 01", { exact: true })).toBeVisible();
   await expectTouchTargets(page, "mobile 3-blank input", { within: '[data-testid="practice-question-card"]' });
   await saveShot(page, "mobile-390-multi-blank-input.png");
   await expectCardContrast(page);
 
-  await card.getByLabel("空 1", { exact: true }).fill("1000");
-  await card.getByLabel("空 2", { exact: true }).fill("100");
-  await card.getByLabel("空 3", { exact: true }).fill("10");
+  await card.getByLabel("空 01", { exact: true }).fill("1000");
+  await card.getByLabel("空 02", { exact: true }).fill("100");
+  await card.getByLabel("空 03", { exact: true }).fill("10");
   await card.getByRole("button", { name: "确认", exact: true }).click();
   await expect(card.getByTestId("blank-results-comparison")).toBeVisible();
+  await expect(card).not.toContainText("其他可接受参考答案");
   await saveShot(page, "mobile-390-multi-blank-feedback.png");
   await expectCardContrast(page);
 
   // Verify 15-blank compact 2-column grid on mobile has zero horizontal overflow.
   await card.getByRole("button", { name: "下一题 →" }).click();
+  const mobileSlot1 = card.getByLabel("空 01", { exact: true });
   await expect(card.getByLabel("空 15", { exact: true })).toBeVisible();
-  const hasOverflow = await page.evaluate(
+  const hasInputOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth
   );
-  expect(hasOverflow).toBe(false);
+  expect(hasInputOverflow).toBe(false);
   await expectTouchTargets(page, "mobile 15-blank grid", { within: '[data-testid="practice-question-card"]' });
-  await saveShot(page, "mobile-390-15-blank-grid.png");
+  await mobileSlot1.focus();
+  await saveShot(page, "mobile-390-15-blank-input.png");
+  await expectCardContrast(page);
+
+  const fifteenAnswers = NETWORK_15_EXPECTED.map((val, index) => {
+    if (index === 3) return "192.168.1.2";
+    if (index === 7) return "";
+    if (index === 12) return "RIP";
+    return val;
+  });
+  await mobileSlot1.evaluate((el, text) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", text);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, fifteenAnswers.join(";"));
+  await card.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(card.getByTestId("blank-results-comparison")).toBeVisible();
+  const hasFeedbackOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+  );
+  expect(hasFeedbackOverflow).toBe(false);
+  await saveShot(page, "mobile-390-15-blank-feedback.png");
+  await expectCardContrast(page);
 });

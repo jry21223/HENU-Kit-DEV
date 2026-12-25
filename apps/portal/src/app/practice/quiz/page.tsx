@@ -932,10 +932,10 @@ export default function QuizPage() {
                   <p className="font-mono text-xs text-accent-text">
                     解析 / <span className="tracking-[0.25em]">EXPLAIN</span>
                   </p>
-                  {(!blankResults || (Array.isArray(result.expected_answer) && result.expected_answer.length > 1)) && (
+                  {!blankResults && (
                     <QuestionMarkdown
                       className="mt-2 font-mono text-xs text-ink/60"
-                      content={`${blankResults ? "其他可接受参考答案" : "参考答案"}：${expectedAnswerText(result.expected_answer, question)}`}
+                      content={`参考答案：${expectedAnswerText(result.expected_answer, question)}`}
                     />
                   )}
                   <QuestionMarkdown className="mt-2 text-sm leading-7 text-ink/80" content={result.analysis || "本题暂无补充解析。"} />
