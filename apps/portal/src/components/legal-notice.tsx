@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { ChangelogFooterLink } from "@/components/changelog-footer-link";
 import { QqGroupTrigger } from "@/components/qq-group-dialog";
+import { getLatestChangelogEntry } from "@/data/changelog";
 import { cn } from "@/lib/cn";
 import {
   ICP_FILING,
@@ -9,13 +11,15 @@ import {
 } from "@/lib/site-legal";
 
 const LINK_CLASS =
-  "inline-flex min-h-11 items-center underline-offset-4 transition-colors hover:text-ink hover:underline";
+  "inline-flex min-h-11 items-center underline-offset-4 transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring";
 
 /**
  * 主体声明、协议入口与备案号这一行。首页大页脚与子站页脚共用它，
  * 所以任何页面看到的都是同一份声明和同一组链接。
  */
 export default function LegalNotice({ className }: { className?: string }) {
+  const latestChangelog = getLatestChangelogEntry();
+
   return (
     <div
       className={cn(
@@ -25,6 +29,7 @@ export default function LegalNotice({ className }: { className?: string }) {
     >
       <p className="py-2 md:py-0">{SITE_DISCLAIMER_SHORT}</p>
       <nav aria-label="法律信息" className="flex flex-wrap items-center gap-x-6">
+        <ChangelogFooterLink shortDate={latestChangelog.shortDate} />
         <QqGroupTrigger className={cn(LINK_CLASS, "min-w-11 cursor-pointer justify-center")} />
         {LEGAL_LINKS.map((link) => (
           <Link key={link.href} href={link.href} className={LINK_CLASS}>
