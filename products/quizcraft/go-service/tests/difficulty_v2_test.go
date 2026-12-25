@@ -44,6 +44,7 @@ type bankDifficultyDetailResponse struct {
 	ObjectiveDifficulty   objectiveDifficultyResponse `json:"objective_difficulty"`
 	CommunityDifficulty   communityDifficultyResponse `json:"community_difficulty"`
 	MyRating              *int                        `json:"my_rating"`
+	MyRatingUpdatedAt     *string                     `json:"my_rating_updated_at"`
 	CanRate               bool                        `json:"can_rate"`
 	AnsweredCount         int64                       `json:"answered_count"`
 	RequiredCount         int64                       `json:"required_count"`
@@ -190,8 +191,11 @@ func TestBankDifficultyObjectiveThresholdsEligibilityUpsertAndCatalogAggregation
 	if pubEmpty.Data.CommunityDifficulty.SummaryLevel != "insufficient_data" || pubEmpty.Data.CommunityDifficulty.AverageScore != nil || pubEmpty.Data.CommunityDifficulty.RatingCount != 0 {
 		t.Fatalf("unexpected empty community difficulty: %+v", pubEmpty.Data.CommunityDifficulty)
 	}
-	if pubEmpty.Data.CanRate || pubEmpty.Data.MyRating != nil || pubEmpty.Data.RequiredCount != 10 || pubEmpty.Data.RequiredSessions != 1 {
+	if pubEmpty.Data.CanRate || pubEmpty.Data.MyRating != nil || pubEmpty.Data.MyRatingUpdatedAt != nil || pubEmpty.Data.RequiredCount != 10 || pubEmpty.Data.RequiredSessions != 1 {
 		t.Fatalf("unexpected anonymous personal fields: %+v", pubEmpty.Data)
+	}
+	if bytes.Contains(pubBody, []byte("my_rating_updated_at")) {
+		t.Fatalf("anonymous response should omit my_rating_updated_at: %s", pubBody)
 	}
 
 	// 2. Guest (no actor) PUT rating -> 401 authentication_required.
@@ -212,8 +216,11 @@ func TestBankDifficultyObjectiveThresholdsEligibilityUpsertAndCatalogAggregation
 	}
 	var userABefore apiEnvelope[bankDifficultyDetailResponse]
 	decodeJSON(t, actorBody, &userABefore)
-	if userABefore.Data.CanRate || userABefore.Data.AnsweredCount != 3 || userABefore.Data.CompletedSessionCount != 0 || userABefore.Data.MyRating != nil {
+	if userABefore.Data.CanRate || userABefore.Data.AnsweredCount != 3 || userABefore.Data.CompletedSessionCount != 0 || userABefore.Data.MyRating != nil || userABefore.Data.MyRatingUpdatedAt != nil {
 		t.Fatalf("expected userA ineligible with 3/10 answered, got %+v", userABefore.Data)
+	}
+	if bytes.Contains(actorBody, []byte("my_rating_updated_at")) {
+		t.Fatalf("unrated signed-in response should omit my_rating_updated_at: %s", actorBody)
 	}
 
 	ineligibleReq := newPortalPracticeCommandRequest(t, http.MethodPut, server.URL, "/api/v1/portal/practice/banks/"+bankIDStr+"/difficulty-rating", []byte(`{"rating":3}`), userA.String(), "difficulty-ineligible-0001")
@@ -269,8 +276,41 @@ func TestBankDifficultyObjectiveThresholdsEligibilityUpsertAndCatalogAggregation
 	if !firstRes.Data.CanRate || firstRes.Data.MyRating == nil || *firstRes.Data.MyRating != 3 || firstRes.Data.CommunityDifficulty.RatingCount != 1 || firstRes.Data.CommunityDifficulty.Distribution.Hard != 1 || firstRes.Data.CommunityDifficulty.SummaryLevel != "insufficient_data" {
 		t.Fatalf("unexpected first vote response: %+v", firstRes.Data)
 	}
+	if firstRes.Data.MyRatingUpdatedAt == nil || !strings.HasSuffix(*firstRes.Data.MyRatingUpdatedAt, "Z") {
+		t.Fatalf("expected RFC3339 UTC my_rating_updated_at after first vote, got %+v", firstRes.Data.MyRatingUpdatedAt)
+	}
+	firstUpdatedAt, err := time.Parse(time.RFC3339Nano, *firstRes.Data.MyRatingUpdatedAt)
+	if err != nil {
+		t.Fatalf("parse first my_rating_updated_at %q: %v", *firstRes.Data.MyRatingUpdatedAt, err)
+	}
+	// GET immediately reflects the exact same my_rating_updated_at.
+	afterFirstGetReq := newPortalActorReadRequest(t, server.URL, "/api/v1/portal/practice/banks/"+bankIDStr+"/difficulty", userA.String())
+	afterFirstGetStatus, afterFirstGetBody := sendCatalogRequest(t, afterFirstGetReq)
+	if afterFirstGetStatus != http.StatusOK {
+		t.Fatalf("actor difficulty after first vote = %d %s", afterFirstGetStatus, afterFirstGetBody)
+	}
+	var afterFirstGet apiEnvelope[bankDifficultyDetailResponse]
+	decodeJSON(t, afterFirstGetBody, &afterFirstGet)
+	if afterFirstGet.Data.MyRatingUpdatedAt == nil || *afterFirstGet.Data.MyRatingUpdatedAt != *firstRes.Data.MyRatingUpdatedAt {
+		t.Fatalf("GET my_rating_updated_at = %v, want %q", afterFirstGet.Data.MyRatingUpdatedAt, *firstRes.Data.MyRatingUpdatedAt)
+	}
 
-	// Update vote (UPSERT) to 2 (medium) -> rating_count stays 1.
+	// Idempotent replay preserves exact my_rating_updated_at.
+	replayVoteReq := newPortalPracticeCommandRequest(t, http.MethodPut, server.URL, "/api/v1/portal/practice/banks/"+bankIDStr+"/difficulty-rating", []byte(`{"rating":3}`), userA.String(), "difficulty-usera-vote-0001")
+	replayStatus, replayBody, _ := sendPortalPracticeCommand(t, replayVoteReq)
+	if replayStatus != http.StatusOK {
+		t.Fatalf("userA replay vote = %d %s", replayStatus, replayBody)
+	}
+	var replayRes apiEnvelope[bankDifficultyDetailResponse]
+	decodeJSON(t, replayBody, &replayRes)
+	if replayRes.Data.MyRatingUpdatedAt == nil || *replayRes.Data.MyRatingUpdatedAt != *firstRes.Data.MyRatingUpdatedAt {
+		t.Fatalf("idempotent replay my_rating_updated_at = %v, want %q", replayRes.Data.MyRatingUpdatedAt, *firstRes.Data.MyRatingUpdatedAt)
+	}
+
+	// Ensure a distinct DB timestamp for the overwrite PUT.
+	time.Sleep(5 * time.Millisecond)
+
+	// Update vote (UPSERT) to 2 (medium) -> rating_count stays 1, my_rating_updated_at advances.
 	updateVoteReq := newPortalPracticeCommandRequest(t, http.MethodPut, server.URL, "/api/v1/portal/practice/banks/"+bankIDStr+"/difficulty-rating", []byte(`{"rating":2}`), userA.String(), "difficulty-usera-vote-0002")
 	updateStatus, updateBody, _ := sendPortalPracticeCommand(t, updateVoteReq)
 	if updateStatus != http.StatusOK {
@@ -280,6 +320,26 @@ func TestBankDifficultyObjectiveThresholdsEligibilityUpsertAndCatalogAggregation
 	decodeJSON(t, updateBody, &updateRes)
 	if updateRes.Data.MyRating == nil || *updateRes.Data.MyRating != 2 || updateRes.Data.CommunityDifficulty.RatingCount != 1 || updateRes.Data.CommunityDifficulty.Distribution.Medium != 1 || updateRes.Data.CommunityDifficulty.Distribution.Hard != 0 {
 		t.Fatalf("unexpected UPSERT response: %+v", updateRes.Data)
+	}
+	if updateRes.Data.MyRatingUpdatedAt == nil || !strings.HasSuffix(*updateRes.Data.MyRatingUpdatedAt, "Z") {
+		t.Fatalf("expected RFC3339 UTC my_rating_updated_at after update vote, got %+v", updateRes.Data.MyRatingUpdatedAt)
+	}
+	secondUpdatedAt, err := time.Parse(time.RFC3339Nano, *updateRes.Data.MyRatingUpdatedAt)
+	if err != nil {
+		t.Fatalf("parse updated my_rating_updated_at %q: %v", *updateRes.Data.MyRatingUpdatedAt, err)
+	}
+	if !secondUpdatedAt.After(firstUpdatedAt) {
+		t.Fatalf("expected second my_rating_updated_at (%s) to be after first (%s)", *updateRes.Data.MyRatingUpdatedAt, *firstRes.Data.MyRatingUpdatedAt)
+	}
+	afterUpdateGetReq := newPortalActorReadRequest(t, server.URL, "/api/v1/portal/practice/banks/"+bankIDStr+"/difficulty", userA.String())
+	afterUpdateGetStatus, afterUpdateGetBody := sendCatalogRequest(t, afterUpdateGetReq)
+	if afterUpdateGetStatus != http.StatusOK {
+		t.Fatalf("actor difficulty after update vote = %d %s", afterUpdateGetStatus, afterUpdateGetBody)
+	}
+	var afterUpdateGet apiEnvelope[bankDifficultyDetailResponse]
+	decodeJSON(t, afterUpdateGetBody, &afterUpdateGet)
+	if afterUpdateGet.Data.MyRatingUpdatedAt == nil || *afterUpdateGet.Data.MyRatingUpdatedAt != *updateRes.Data.MyRatingUpdatedAt {
+		t.Fatalf("GET after update my_rating_updated_at = %v, want %q", afterUpdateGet.Data.MyRatingUpdatedAt, *updateRes.Data.MyRatingUpdatedAt)
 	}
 
 	// 5. User B unlocks purely via >= 10 cumulative valid attempts across incomplete sessions (3 + 3 + 4 = 10 attempts, 0 completed sessions).

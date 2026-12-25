@@ -9,6 +9,10 @@ export type BankDifficultyDetail = {
     objective_difficulty: ObjectiveDifficultySummary;
     community_difficulty: CommunityDifficultySummary;
     my_rating: number | null;
+    /**
+     * RFC3339 UTC timestamp of the caller's latest subjective difficulty rating; omitted or null when anonymous or not yet rated.
+     */
+    readonly my_rating_updated_at?: string | null;
     can_rate: boolean;
     answered_count: number;
     required_count: number;

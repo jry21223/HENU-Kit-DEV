@@ -3,7 +3,7 @@ package contract
 
 import "time"
 
-const PortalSessionSourceSHA256 = "7ac5b6d9288380e3723a26aa178a9a01cf5200b8e4900a09b0d71198a1cce29f"
+const PortalSessionSourceSHA256 = "626f15c944005f67904f67709b9302d6290709f01b913e8e36e5093d56399911"
 const LibraryDownloadRoute = "/api/v1/library/materials/{material_id}/download"
 
 type PortalSession struct {

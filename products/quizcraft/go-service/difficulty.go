@@ -59,6 +59,7 @@ type bankDifficultyDetail struct {
 	ObjectiveDifficulty   objectiveDifficultySummary `json:"objective_difficulty"`
 	CommunityDifficulty   communityDifficultySummary `json:"community_difficulty"`
 	MyRating              *int                       `json:"my_rating"`
+	MyRatingUpdatedAt     *string                    `json:"my_rating_updated_at,omitempty"`
 	CanRate               bool                       `json:"can_rate"`
 	AnsweredCount         int64                      `json:"answered_count"`
 	RequiredCount         int64                      `json:"required_count"`
@@ -403,11 +404,12 @@ func (service *practiceHTTP) upsertBankDifficultyRatingForActor(writer http.Resp
 		return
 	}
 
-	if err := queries.UpsertBankDifficultyRating(request.Context(), store.UpsertBankDifficultyRatingParams{
+	updatedAt, err := queries.UpsertBankDifficultyRating(request.Context(), store.UpsertBankDifficultyRatingParams{
 		BankID: bankID,
 		UserID: *actor.userID,
 		Rating: int16(*input.Rating),
-	}); err != nil {
+	})
+	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft difficulty rating is temporarily unavailable")
 		return
 	}
@@ -421,6 +423,7 @@ func (service *practiceHTTP) upsertBankDifficultyRatingForActor(writer http.Resp
 		AnsweredCount:         userState.AnsweredCount,
 		CompletedSessionCount: userState.CompletedSessionCount,
 		MyRating:              int16(*input.Rating),
+		MyRatingUpdatedAt:     updatedAt,
 	}
 	detail := buildBankDifficultyDetail(agg, updatedUserState)
 	response := responseEnvelope{RequestID: reqID, Data: detail}
@@ -438,15 +441,21 @@ func (service *practiceHTTP) upsertBankDifficultyRatingForActor(writer http.Resp
 
 func buildBankDifficultyDetail(agg store.GetPublishedBankDifficultyAggregateRow, userState store.GetUserBankDifficultyStateRow) bankDifficultyDetail {
 	var myRating *int
+	var myRatingUpdatedAt *string
 	if userState.MyRating >= 1 && userState.MyRating <= 3 {
 		value := int(userState.MyRating)
 		myRating = &value
+		if userState.MyRatingUpdatedAt.Valid {
+			formatted := userState.MyRatingUpdatedAt.Time.UTC().Format(time.RFC3339Nano)
+			myRatingUpdatedAt = &formatted
+		}
 	}
 	return bankDifficultyDetail{
 		BankID:                agg.BankID,
 		ObjectiveDifficulty:   buildObjectiveDifficulty(agg.AttemptCount, agg.CorrectAttemptCount),
 		CommunityDifficulty:   buildCommunityDifficulty(agg.RatingCount, agg.RatingSum, agg.EasyRatingCount, agg.MediumRatingCount, agg.HardRatingCount),
 		MyRating:              myRating,
+		MyRatingUpdatedAt:     myRatingUpdatedAt,
 		CanRate:               canRateDifficulty(userState.AnsweredCount, userState.CompletedSessionCount),
 		AnsweredCount:         userState.AnsweredCount,
 		RequiredCount:         DifficultyRatingMinAnsweredCount,

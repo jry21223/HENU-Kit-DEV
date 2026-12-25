@@ -417,7 +417,14 @@ func validateBankDifficultySchema(schemas map[string]schema) {
 		fail(fmt.Errorf("BankDifficultyEnvelope.data must reference BankDifficultyDetail"))
 	}
 	requireObject(schemas, "BankDifficultyDetail", []string{"bank_id", "objective_difficulty", "community_difficulty", "my_rating", "can_rate", "answered_count", "required_count", "completed_session_count", "required_sessions"})
-	requireClosedObject(schemas["BankDifficultyDetail"], "BankDifficultyDetail")
+	detail := schemas["BankDifficultyDetail"]
+	requireClosedObject(detail, "BankDifficultyDetail")
+	if updatedAt, ok := detail.Properties["my_rating_updated_at"]; !ok || (updatedAt.Type != "string|null" && updatedAt.Type != "string") || updatedAt.Format != "date-time" {
+		fail(fmt.Errorf("BankDifficultyDetail.my_rating_updated_at must be a nullable date-time string"))
+	}
+	if contains(detail.Required, "my_rating_updated_at") {
+		fail(fmt.Errorf("BankDifficultyDetail.my_rating_updated_at must remain optional for backward compatibility"))
+	}
 	requireObject(schemas, "ObjectiveDifficultySummary", []string{"level", "sample_count"})
 	requireClosedObject(schemas["ObjectiveDifficultySummary"], "ObjectiveDifficultySummary")
 	requireObject(schemas, "DifficultyDistribution", []string{"easy", "medium", "hard"})
@@ -521,6 +528,7 @@ type BankDifficultyDetail struct {
 	ObjectiveDifficulty   ObjectiveDifficulty `+"`json:\"objective_difficulty\"`"+`
 	CommunityDifficulty   CommunityDifficulty `+"`json:\"community_difficulty\"`"+`
 	MyRating              *int                `+"`json:\"my_rating\"`"+`
+	MyRatingUpdatedAt     *string             `+"`json:\"my_rating_updated_at,omitempty\"`"+`
 	CanRate               bool                `+"`json:\"can_rate\"`"+`
 	AnsweredCount         int64               `+"`json:\"answered_count\"`"+`
 	RequiredCount         int64               `+"`json:\"required_count\"`"+`

@@ -887,6 +887,7 @@ components:
         objective_difficulty: { $ref: '#/components/schemas/ObjectiveDifficultySummary' }
         community_difficulty: { $ref: '#/components/schemas/CommunityDifficultySummary' }
         my_rating: { type: [integer, 'null'], minimum: 1, maximum: 3 }
+        my_rating_updated_at: { type: [string, 'null'], format: date-time, readOnly: true, description: RFC3339 UTC timestamp of the caller's latest subjective difficulty rating; omitted or null when anonymous or not yet rated. }
         can_rate: { type: boolean }
         answered_count: { type: integer, format: int64, minimum: 0 }
         required_count: { type: integer, format: int64, minimum: 1 }
