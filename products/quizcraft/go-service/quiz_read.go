@@ -181,7 +181,7 @@ func (service *practiceHTTP) readQuiz(ctx context.Context, op string, f quizRead
 	if op == "sample" {
 		order = "random()"
 	}
-	rows, err := tx.Query(ctx, `SELECT b.id::text,b.bank_key,b.name,m.question_version_id::text,b.bank_key,m.question_id::text,q.type,q.chapter_name,q.content,q.options `+publishedQuizBanks+`
+	rows, err := tx.Query(ctx, `SELECT b.id::text,b.bank_key,b.name,m.question_version_id::text,b.bank_key,m.question_id::text,q.type,q.chapter_name,q.content,q.options,q.answer `+publishedQuizBanks+`
  JOIN quizcraft_bank_version_questions m ON m.bank_id=b.id AND m.bank_version_id=v.id
  JOIN quizcraft_question_versions q ON q.bank_id=b.id AND q.question_id=m.question_id AND q.id=m.question_version_id
  WHERE ($1::text='' OR b.bank_key=$1)
@@ -191,13 +191,17 @@ func (service *practiceHTTP) readQuiz(ctx context.Context, op string, f quizRead
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (quizItem, error) {
-		q, err := pgx.RowToStructByPos[quizRow](row)
-		if err != nil {
+		var q quizRow
+		var rawAnswer []byte
+		if err := row.Scan(&q.BankID, &q.SubjectCode, &q.SubjectName, &q.QuestionVersionID, &q.Subject, &q.QuestionID, &q.Type, &q.Chapter, &q.Content, &q.Options, &rawAnswer); err != nil {
 			return quizItem{}, err
 		}
 		info, err := describeQuizType(q.Type)
 		if q.Type == "judge" {
 			q.Options = []string{"正确", "错误"}
+		}
+		if q.Type == "blank" {
+			info.BlankCount = inferBlankCountFromRaw(q.Content, rawAnswer)
 		}
 		return quizItem{quizRow: q, quizType: info}, err
 	})

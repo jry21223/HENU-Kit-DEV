@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
@@ -141,6 +140,8 @@ type practiceQuestion struct {
 	Chapter           string    `json:"chapter"`
 	Content           string    `json:"content"`
 	Options           []string  `json:"options,omitempty"`
+	BlankCount        int       `json:"blank_count,omitempty"`
+	BlankInputMode    string    `json:"blank_input_mode,omitempty"`
 }
 
 type practiceSession struct {
@@ -154,12 +155,13 @@ type practiceSession struct {
 }
 
 type answerResult struct {
-	QuestionID        uuid.UUID `json:"question_id"`
-	QuestionVersionID uuid.UUID `json:"question_version_id"`
-	Correct           bool      `json:"correct"`
-	Replayed          bool      `json:"replayed"`
-	ExpectedAnswer    any       `json:"expected_answer"`
-	Analysis          string    `json:"analysis"`
+	QuestionID        uuid.UUID     `json:"question_id"`
+	QuestionVersionID uuid.UUID     `json:"question_version_id"`
+	Correct           bool          `json:"correct"`
+	Replayed          bool          `json:"replayed"`
+	ExpectedAnswer    any           `json:"expected_answer"`
+	Analysis          string        `json:"analysis"`
+	BlankResults      []blankResult `json:"blank_results,omitempty"`
 }
 
 type masterySubject struct {
@@ -824,12 +826,10 @@ func (service *practiceHTTP) createFavoritesSessionForActor(writer http.Response
 	}
 	questions := make([]practiceQuestion, 0, len(rows))
 	for index, row := range rows {
-		question := practiceQuestion{QuestionID: row.QuestionID, QuestionVersionID: row.QuestionVersionID, Type: row.Type, ChapterID: row.ChapterID, Chapter: row.ChapterName, Content: row.Content}
-		if question.Type == "single" || question.Type == "multi" {
-			if err := json.Unmarshal(row.Options, &question.Options); err != nil {
-				writeError(writer, http.StatusServiceUnavailable, "invalid_question", "stored question options are invalid")
-				return
-			}
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			writeError(writer, http.StatusServiceUnavailable, "invalid_question", "stored question options are invalid")
+			return
 		}
 		questions = append(questions, question)
 		if err := queries.AddPracticeSessionQuestion(request.Context(), store.AddPracticeSessionQuestionParams{SessionID: sessionID, BankID: bankID, BankVersionID: bankVersionID, QuestionID: row.QuestionID, QuestionVersionID: row.QuestionVersionID, Position: int32(index + 1)}); err != nil {
@@ -1113,7 +1113,7 @@ func selectChapterPracticeQuestions(ctx context.Context, queries *store.Queries,
 func practiceQuestionsFromList(rows []store.ListPracticeQuestionsRow) ([]practiceQuestion, error) {
 	questions := make([]practiceQuestion, 0, len(rows))
 	for _, row := range rows {
-		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options)
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
 		if err != nil {
 			return nil, err
 		}
@@ -1125,7 +1125,7 @@ func practiceQuestionsFromList(rows []store.ListPracticeQuestionsRow) ([]practic
 func practiceQuestionsFromChapter(rows []store.ListChapterPracticeQuestionsRow) ([]practiceQuestion, error) {
 	questions := make([]practiceQuestion, 0, len(rows))
 	for _, row := range rows {
-		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options)
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
 		if err != nil {
 			return nil, err
 		}
@@ -1134,12 +1134,17 @@ func practiceQuestionsFromChapter(rows []store.ListChapterPracticeQuestionsRow) 
 	return questions, nil
 }
 
-func newPracticeQuestion(questionID, questionVersionID uuid.UUID, questionType, chapterID, chapterName, content string, options []byte) (practiceQuestion, error) {
+func newPracticeQuestion(questionID, questionVersionID uuid.UUID, questionType, chapterID, chapterName, content string, options, rawAnswer []byte) (practiceQuestion, error) {
 	question := practiceQuestion{QuestionID: questionID, QuestionVersionID: questionVersionID, Type: questionType, ChapterID: chapterID, Chapter: chapterName, Content: content}
 	if question.Type == "single" || question.Type == "multi" {
 		if err := json.Unmarshal(options, &question.Options); err != nil {
 			return practiceQuestion{}, err
 		}
+	}
+	if question.Type == "blank" {
+		// Derive only the blank slot count and input mode; never expose rawAnswer.
+		question.BlankCount = inferBlankCountFromRaw(content, rawAnswer)
+		question.BlankInputMode = inferBlankInputMode(content)
 	}
 	return question, nil
 }
@@ -1590,19 +1595,8 @@ func scoreAnswer(kind string, submitted, expected any, options []any) bool {
 		right, rightOK := normalizeJudge(expected)
 		return leftOK && rightOK && left == right
 	case "blank":
-		left := normalizeBlank(submitted)
-		if left == "" {
-			return false
-		}
-		if candidates, ok := expected.([]any); ok {
-			for _, candidate := range candidates {
-				if left == normalizeBlank(candidate) {
-					return true
-				}
-			}
-			return false
-		}
-		return left == normalizeBlank(expected)
+		correct, _ := scoreBlankAnswer("", submitted, expected)
+		return correct
 	case "multi":
 		left, leftOK := submitted.([]any)
 		right, rightOK := expected.([]any)
@@ -1656,7 +1650,7 @@ func normalizeBlank(value any) string {
 	if !ok {
 		return ""
 	}
-	return strings.ToLower(strings.Join(strings.FieldsFunc(text, unicode.IsSpace), " "))
+	return normalizeBlankSegment(text)
 }
 
 func canonicalChoiceValues(values, options []any) ([]string, bool) {
@@ -1846,8 +1840,14 @@ func writeRawJSON(writer http.ResponseWriter, status int, encoded []byte) {
 
 // recordPracticeAnswer runs inside the caller's transaction for both submission paths.
 func recordPracticeAnswer(ctx context.Context, queries *store.Queries, actor practiceActor, sessionID uuid.UUID, input answerSubmissionRequest, question store.GetSessionQuestionRow, expected any, options []any) (answerResult, []byte, error) {
-	correct := scoreAnswer(question.Type, input.Answer, expected, options)
-	result := answerResult{QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Correct: correct, Replayed: false, ExpectedAnswer: expected, Analysis: question.Analysis}
+	var correct bool
+	var blankResults []blankResult
+	if question.Type == "blank" {
+		correct, blankResults = scoreBlankAnswer(question.Content, input.Answer, expected)
+	} else {
+		correct = scoreAnswer(question.Type, input.Answer, expected, options)
+	}
+	result := answerResult{QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Correct: correct, Replayed: false, ExpectedAnswer: expected, Analysis: question.Analysis, BlankResults: blankResults}
 	response := responseEnvelope{RequestID: requestID(), Data: result}
 	encoded, _ := json.Marshal(response)
 	answerJSON, _ := json.Marshal(input.Answer)

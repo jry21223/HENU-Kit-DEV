@@ -30,6 +30,8 @@ type practiceQuestionResponse struct {
 	Chapter           string   `json:"chapter"`
 	Content           string   `json:"content"`
 	Options           []string `json:"options"`
+	BlankCount        int      `json:"blank_count"`
+	BlankInputMode    string   `json:"blank_input_mode"`
 }
 
 type practiceSessionResponse struct {
@@ -42,13 +44,21 @@ type practiceSessionResponse struct {
 	Questions                []practiceQuestionResponse `json:"questions"`
 }
 
+type blankResultResponse struct {
+	Index         int    `json:"index"`
+	UserValue     string `json:"user_value"`
+	Correct       bool   `json:"correct"`
+	ExpectedValue string `json:"expected_value"`
+}
+
 type answerResultResponse struct {
-	QuestionID        string `json:"question_id"`
-	QuestionVersionID string `json:"question_version_id"`
-	Correct           bool   `json:"correct"`
-	Replayed          bool   `json:"replayed"`
-	ExpectedAnswer    any    `json:"expected_answer"`
-	Analysis          string `json:"analysis"`
+	QuestionID        string                `json:"question_id"`
+	QuestionVersionID string                `json:"question_version_id"`
+	Correct           bool                  `json:"correct"`
+	Replayed          bool                  `json:"replayed"`
+	ExpectedAnswer    any                   `json:"expected_answer"`
+	Analysis          string                `json:"analysis"`
+	BlankResults      []blankResultResponse `json:"blank_results"`
 }
 
 type apiEnvelope[T any] struct {
@@ -537,6 +547,163 @@ func practicePool(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+func TestPracticeHTTPMultiBlankMetadataScoringAndBlankResults(t *testing.T) {
+	pool := practicePool(t)
+	bank := map[string]any{
+		"meta": map[string]any{
+			"name":     "多空填空专项测试",
+			"version":  "v1",
+			"chapters": []map[string]string{{"id": "ch01", "name": "第一章"}},
+		},
+		"questions": []map[string]any{
+			{
+				"id":         "b1",
+				"type":       "blank",
+				"chapter_id": "ch01",
+				"chapter":    "第一章",
+				"content":    "以下代码运行结果为：\nfunc2中的a= [填空1]\nfunc1中的a= [填空2]\n[填空3]\n```python\nprint(1)\n```",
+				"answer":     []any{"1000;1000;10", "func2中的a= 1000;func1中的a= 1000;10"},
+				"analysis":   "nonlocal 修改外层变量。",
+			},
+			{
+				"id":         "b2",
+				"type":       "blank",
+				"chapter_id": "ch01",
+				"chapter":    "第一章",
+				"content":    "以下运行结果为：\n[填空1]\n[填空2]\n```python\nprint('局部 x=', 110)\n```",
+				"answer":     "局部x= 110;全局x= 110",
+				"analysis":   "global 修改全局变量。",
+			},
+			{
+				"id":         "b3",
+				"type":       "blank",
+				"chapter_id": "ch01",
+				"chapter":    "第一章",
+				"content":    "电路类型依次为 [填空1]、[填空2]、[填空3]。",
+				"answer":     []any{"组合;时序;组合", "时序;组合;组合"},
+				"analysis":   "顺序变体均可。",
+			},
+			{
+				"id":         "s1",
+				"type":       "single",
+				"chapter_id": "ch01",
+				"chapter":    "第一章",
+				"content":    "1+1=?",
+				"options":    []string{"1", "2"},
+				"answer":     1,
+				"analysis":   "基础加法。",
+			},
+		},
+	}
+	service, err := quizcraft.New(quizcraft.Config{Database: pool, AllowTestBootstrapActivation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := service.ImportJSON(context.Background(), "practice-multi-blank-"+uuid.NewString(), mustJSON(bank))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{Database: pool, AuthHMACSecret: []byte(practiceAuthSecret)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	status, sessionBody := requestJSON(t, http.MethodPost, server.URL+"/api/v1/practice/sessions", map[string]string{"Idempotency-Key": "multi-blank-session-0001"}, map[string]any{
+		"bank_id": report.BankID, "bank_version_id": report.BankVersionID, "mode": "random", "question_count": 4,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create session = %d %s", status, sessionBody)
+	}
+
+	var rawSession map[string]any
+	decodeJSON(t, sessionBody, &rawSession)
+	var session apiEnvelope[practiceSessionResponse]
+	decodeJSON(t, sessionBody, &session)
+
+	sourceByID := map[string]string{}
+	for _, q := range report.Questions {
+		sourceByID[q.QuestionID] = q.SourceQuestionID
+	}
+
+	for _, rawQ := range rawSession["data"].(map[string]any)["questions"].([]any) {
+		qMap := rawQ.(map[string]any)
+		if _, leaked := qMap["answer"]; leaked {
+			t.Fatal("blank question leaked answer before scoring")
+		}
+		if qMap["type"] == "single" {
+			if _, hasCount := qMap["blank_count"]; hasCount {
+				t.Fatalf("single question should omit blank_count: %#v", qMap)
+			}
+		}
+	}
+
+	for _, q := range session.Data.Questions {
+		src := sourceByID[q.QuestionID]
+		switch src {
+		case "b1":
+			if q.BlankCount != 3 || q.BlankInputMode != "code" {
+				t.Fatalf("b1 metadata = count:%d mode:%q", q.BlankCount, q.BlankInputMode)
+			}
+			// Partial wrong answer via per-blank array
+			ansStatus, ansBody := requestJSON(t, http.MethodPost, server.URL+"/api/v1/practice/sessions/"+session.Data.SessionID+"/answers", map[string]string{"Idempotency-Key": "multi-blank-ans-b1-0001"}, map[string]any{
+				"question_id": q.QuestionID, "question_version_id": q.QuestionVersionID, "answer": []string{"1000", "999", "10"},
+			})
+			if ansStatus != http.StatusOK {
+				t.Fatalf("submit b1 = %d %s", ansStatus, ansBody)
+			}
+			var res apiEnvelope[answerResultResponse]
+			decodeJSON(t, ansBody, &res)
+			if res.Data.Correct || len(res.Data.BlankResults) != 3 {
+				t.Fatalf("b1 result = %+v", res.Data)
+			}
+			if !res.Data.BlankResults[0].Correct || res.Data.BlankResults[1].Correct || !res.Data.BlankResults[2].Correct || res.Data.BlankResults[1].ExpectedValue != "1000" {
+				t.Fatalf("b1 blank_results = %+v", res.Data.BlankResults)
+			}
+		case "b2":
+			if q.BlankCount != 2 || q.BlankInputMode != "code" {
+				t.Fatalf("b2 metadata = count:%d mode:%q", q.BlankCount, q.BlankInputMode)
+			}
+			// Legacy fullwidth string with extra spaces around '=' and CJK/ASCII boundary
+			ansStatus, ansBody := requestJSON(t, http.MethodPost, server.URL+"/api/v1/practice/sessions/"+session.Data.SessionID+"/answers", map[string]string{"Idempotency-Key": "multi-blank-ans-b2-0001"}, map[string]any{
+				"question_id": q.QuestionID, "question_version_id": q.QuestionVersionID, "answer": "局部 x＝110；全局 x = 110",
+			})
+			if ansStatus != http.StatusOK {
+				t.Fatalf("submit b2 = %d %s", ansStatus, ansBody)
+			}
+			var res apiEnvelope[answerResultResponse]
+			decodeJSON(t, ansBody, &res)
+			if !res.Data.Correct || len(res.Data.BlankResults) != 2 || !res.Data.BlankResults[0].Correct || !res.Data.BlankResults[1].Correct {
+				t.Fatalf("b2 result = %+v", res.Data)
+			}
+		case "b3":
+			if q.BlankCount != 3 || q.BlankInputMode != "text" {
+				t.Fatalf("b3 metadata = count:%d mode:%q", q.BlankCount, q.BlankInputMode)
+			}
+			// Multiline submission matching second candidate variant
+			ansStatus, ansBody := requestJSON(t, http.MethodPost, server.URL+"/api/v1/practice/sessions/"+session.Data.SessionID+"/answers", map[string]string{"Idempotency-Key": "multi-blank-ans-b3-0001"}, map[string]any{
+				"question_id": q.QuestionID, "question_version_id": q.QuestionVersionID, "answer": "时序\n组合\n组合",
+			})
+			if ansStatus != http.StatusOK {
+				t.Fatalf("submit b3 = %d %s", ansStatus, ansBody)
+			}
+			var res apiEnvelope[answerResultResponse]
+			decodeJSON(t, ansBody, &res)
+			if !res.Data.Correct || len(res.Data.BlankResults) != 3 || res.Data.BlankResults[0].ExpectedValue != "时序" {
+				t.Fatalf("b3 result = %+v", res.Data)
+			}
+		case "s1":
+			ansStatus, ansBody := requestJSON(t, http.MethodPost, server.URL+"/api/v1/practice/sessions/"+session.Data.SessionID+"/answers", map[string]string{"Idempotency-Key": "multi-blank-ans-s1-0001"}, map[string]any{
+				"question_id": q.QuestionID, "question_version_id": q.QuestionVersionID, "answer": 1,
+			})
+			if ansStatus != http.StatusOK || bytes.Contains(ansBody, []byte("blank_results")) {
+				t.Fatalf("single question should omit blank_results: %d %s", ansStatus, ansBody)
+			}
+		}
+	}
 }
 
 func importPracticeBank(t *testing.T, pool *pgxpool.Pool, key string) quizcraft.ImportReport {

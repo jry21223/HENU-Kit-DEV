@@ -528,7 +528,7 @@ func (q *Queries) GetPublishedBankDifficultyAggregate(ctx context.Context, bankI
 }
 
 const getSessionQuestion = `-- name: GetSessionQuestion :one
-SELECT s.bank_id,s.bank_version_id,COALESCE(c.user_id,s.user_id) AS user_id,COALESCE(c.user_actor_key,s.actor_key) AS actor_key,qv.type,qv.answer,COALESCE(qv.options,'null'::jsonb) AS options,qv.analysis,b.bank_key,q.source_question_id
+SELECT s.bank_id,s.bank_version_id,COALESCE(c.user_id,s.user_id) AS user_id,COALESCE(c.user_actor_key,s.actor_key) AS actor_key,qv.type,qv.content,qv.answer,COALESCE(qv.options,'null'::jsonb) AS options,qv.analysis,b.bank_key,q.source_question_id
 FROM quizcraft_practice_sessions s
 JOIN quizcraft_practice_session_questions sq ON sq.session_id=s.id
 JOIN quizcraft_question_versions qv ON qv.id=sq.question_version_id AND qv.question_id=sq.question_id
@@ -550,6 +550,7 @@ type GetSessionQuestionRow struct {
 	UserID           uuid.UUID `json:"user_id"`
 	ActorKey         string    `json:"actor_key"`
 	Type             string    `json:"type"`
+	Content          string    `json:"content"`
 	Answer           []byte    `json:"answer"`
 	Options          []byte    `json:"options"`
 	Analysis         string    `json:"analysis"`
@@ -566,6 +567,7 @@ func (q *Queries) GetSessionQuestion(ctx context.Context, arg GetSessionQuestion
 		&i.UserID,
 		&i.ActorKey,
 		&i.Type,
+		&i.Content,
 		&i.Answer,
 		&i.Options,
 		&i.Analysis,
@@ -817,7 +819,7 @@ func (q *Queries) ListBankRankingWindow(ctx context.Context, arg ListBankRanking
 }
 
 const listChapterPracticeQuestions = `-- name: ListChapterPracticeQuestions :many
-SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
 FROM quizcraft_bank_version_questions m
 JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
 WHERE m.bank_version_id=$1
@@ -862,6 +864,7 @@ type ListChapterPracticeQuestionsRow struct {
 	ChapterName       string    `json:"chapter_name"`
 	Content           string    `json:"content"`
 	Options           []byte    `json:"options"`
+	Answer            []byte    `json:"answer"`
 }
 
 func (q *Queries) ListChapterPracticeQuestions(ctx context.Context, arg ListChapterPracticeQuestionsParams) ([]ListChapterPracticeQuestionsRow, error) {
@@ -889,6 +892,7 @@ func (q *Queries) ListChapterPracticeQuestions(ctx context.Context, arg ListChap
 			&i.ChapterName,
 			&i.Content,
 			&i.Options,
+			&i.Answer,
 		); err != nil {
 			return nil, err
 		}
@@ -946,7 +950,7 @@ func (q *Queries) ListFavoriteFolders(ctx context.Context, userID uuid.UUID) ([]
 }
 
 const listFavoritePracticeQuestions = `-- name: ListFavoritePracticeQuestions :many
-SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
 FROM quizcraft_favorites f
 JOIN quizcraft_bank_version_questions m
   ON m.bank_id=f.bank_id AND m.question_id=f.question_id AND m.bank_version_id=$1
@@ -970,6 +974,7 @@ type ListFavoritePracticeQuestionsRow struct {
 	ChapterName       string    `json:"chapter_name"`
 	Content           string    `json:"content"`
 	Options           []byte    `json:"options"`
+	Answer            []byte    `json:"answer"`
 }
 
 func (q *Queries) ListFavoritePracticeQuestions(ctx context.Context, arg ListFavoritePracticeQuestionsParams) ([]ListFavoritePracticeQuestionsRow, error) {
@@ -989,6 +994,7 @@ func (q *Queries) ListFavoritePracticeQuestions(ctx context.Context, arg ListFav
 			&i.ChapterName,
 			&i.Content,
 			&i.Options,
+			&i.Answer,
 		); err != nil {
 			return nil, err
 		}
@@ -1364,7 +1370,7 @@ func (q *Queries) ListPersonalPracticeDays(ctx context.Context, userID uuid.Null
 }
 
 const listPracticeQuestions = `-- name: ListPracticeQuestions :many
-SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
 FROM quizcraft_bank_version_questions m
 JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
 LEFT JOIN quizcraft_question_stats stats ON stats.question_id=m.question_id
@@ -1391,6 +1397,7 @@ type ListPracticeQuestionsRow struct {
 	ChapterName       string    `json:"chapter_name"`
 	Content           string    `json:"content"`
 	Options           []byte    `json:"options"`
+	Answer            []byte    `json:"answer"`
 }
 
 func (q *Queries) ListPracticeQuestions(ctx context.Context, arg ListPracticeQuestionsParams) ([]ListPracticeQuestionsRow, error) {
@@ -1416,6 +1423,7 @@ func (q *Queries) ListPracticeQuestions(ctx context.Context, arg ListPracticeQue
 			&i.ChapterName,
 			&i.Content,
 			&i.Options,
+			&i.Answer,
 		); err != nil {
 			return nil, err
 		}

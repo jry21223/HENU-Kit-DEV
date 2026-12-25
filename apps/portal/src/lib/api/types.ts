@@ -507,6 +507,8 @@ export interface PortalPracticeQuestion {
   chapter: string;
   content: string;
   options?: string[];
+  blank_count?: number;
+  blank_input_mode?: "code" | "text";
 }
 
 export interface PortalPracticeSessionResponse {
@@ -647,6 +649,13 @@ export interface PracticeReviewQuestionsResponse {
   data: PracticeReviewQuestionsPage;
 }
 
+export interface PortalPracticeBlankResult {
+  index: number;
+  user_value: string;
+  correct: boolean;
+  expected_value: string;
+}
+
 /** Correctness and answer disclosure arrive only after server-side scoring. */
 export interface PortalPracticeAnswerResponse {
   request_id: string;
@@ -657,6 +666,7 @@ export interface PortalPracticeAnswerResponse {
     replayed: boolean;
     expected_answer: unknown;
     analysis: string;
+    blank_results?: PortalPracticeBlankResult[];
   };
 }
 

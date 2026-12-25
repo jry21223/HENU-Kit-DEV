@@ -212,6 +212,24 @@ func (e HealthEnvelopeDataStatus) Valid() bool {
 	}
 }
 
+// Defines values for NonChoicePracticeQuestionBlankInputMode.
+const (
+	Code NonChoicePracticeQuestionBlankInputMode = "code"
+	Text NonChoicePracticeQuestionBlankInputMode = "text"
+)
+
+// Valid indicates whether the value is a known member of the NonChoicePracticeQuestionBlankInputMode enum.
+func (e NonChoicePracticeQuestionBlankInputMode) Valid() bool {
+	switch e {
+	case Code:
+		return true
+	case Text:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NonChoicePracticeQuestionType.
 const (
 	NonChoicePracticeQuestionTypeBlank NonChoicePracticeQuestionType = "blank"
@@ -604,12 +622,15 @@ func (e GetOverallRankingParamsPeriod) Valid() bool {
 
 // AnswerResult defines model for AnswerResult.
 type AnswerResult struct {
-	Analysis          *string            `json:"analysis,omitempty"`
-	Correct           bool               `json:"correct"`
-	ExpectedAnswer    interface{}        `json:"expected_answer,omitempty"`
-	QuestionId        openapi_types.UUID `json:"question_id"`
-	QuestionVersionId openapi_types.UUID `json:"question_version_id"`
-	Replayed          bool               `json:"replayed"`
+	Analysis *string `json:"analysis,omitempty"`
+
+	// BlankResults Per-blank scoring breakdown returned after submitting a blank question.
+	BlankResults      *[]BlankAnswerResult `json:"blank_results,omitempty"`
+	Correct           bool                 `json:"correct"`
+	ExpectedAnswer    interface{}          `json:"expected_answer,omitempty"`
+	QuestionId        openapi_types.UUID   `json:"question_id"`
+	QuestionVersionId openapi_types.UUID   `json:"question_version_id"`
+	Replayed          bool                 `json:"replayed"`
 }
 
 // AnswerResultEnvelope defines model for AnswerResultEnvelope.
@@ -672,6 +693,16 @@ type BankVersion struct {
 	Name                string                      `json:"name"`
 	ObjectiveDifficulty *ObjectiveDifficultySummary `json:"objective_difficulty,omitempty"`
 	QuestionCount       int                         `json:"question_count"`
+}
+
+// BlankAnswerResult defines model for BlankAnswerResult.
+type BlankAnswerResult struct {
+	Correct       bool   `json:"correct"`
+	ExpectedValue string `json:"expected_value"`
+
+	// Index 1-based blank slot index matching [填空1], [填空2], etc.
+	Index     int    `json:"index"`
+	UserValue string `json:"user_value"`
 }
 
 // Chapter defines model for Chapter.
@@ -982,13 +1013,21 @@ type MasterySubject struct {
 
 // NonChoicePracticeQuestion defines model for NonChoicePracticeQuestion.
 type NonChoicePracticeQuestion struct {
-	Chapter           string                        `json:"chapter"`
-	ChapterId         string                        `json:"chapter_id"`
-	Content           string                        `json:"content"`
-	QuestionId        openapi_types.UUID            `json:"question_id"`
-	QuestionVersionId openapi_types.UUID            `json:"question_version_id"`
-	Type              NonChoicePracticeQuestionType `json:"type"`
+	// BlankCount Number of blank input slots (present only for blank questions; 1 for single-blank, N for multi-blank). Never exposes answer text.
+	BlankCount *int `json:"blank_count,omitempty"`
+
+	// BlankInputMode Optional input-mode hint for blank questions (present only for blank questions).
+	BlankInputMode    *NonChoicePracticeQuestionBlankInputMode `json:"blank_input_mode,omitempty"`
+	Chapter           string                                   `json:"chapter"`
+	ChapterId         string                                   `json:"chapter_id"`
+	Content           string                                   `json:"content"`
+	QuestionId        openapi_types.UUID                       `json:"question_id"`
+	QuestionVersionId openapi_types.UUID                       `json:"question_version_id"`
+	Type              NonChoicePracticeQuestionType            `json:"type"`
 }
+
+// NonChoicePracticeQuestionBlankInputMode Optional input-mode hint for blank questions (present only for blank questions).
+type NonChoicePracticeQuestionBlankInputMode string
 
 // NonChoicePracticeQuestionType defines model for NonChoicePracticeQuestion.Type.
 type NonChoicePracticeQuestionType string

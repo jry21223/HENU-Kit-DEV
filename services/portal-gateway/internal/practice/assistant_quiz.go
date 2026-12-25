@@ -59,9 +59,6 @@ func validAssistantValue(kind string, raw json.RawMessage, expected bool) bool {
 		if _, ok := value.(string); ok {
 			return true
 		}
-		if !expected {
-			return false
-		}
 	case "multi":
 	default:
 		return false

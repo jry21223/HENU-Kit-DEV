@@ -306,7 +306,7 @@ func validateSessionEnvelope(raw []byte, validMode func(string) bool) error {
 	}
 	for _, rawQuestion := range questions {
 		question, questionOK := practiceRequiredObject(rawQuestion)
-		if !questionOK || !practiceOnlyKeys(question, "question_id", "question_version_id", "type", "chapter_id", "chapter", "content", "options") {
+		if !questionOK || !practiceOnlyKeys(question, "question_id", "question_version_id", "type", "chapter_id", "chapter", "content", "options", "blank_count", "blank_input_mode") {
 			return errors.New("invalid practice question")
 		}
 		questionID, questionIDOK := practiceRequiredString(question, "question_id")
@@ -320,6 +320,18 @@ func validateSessionEnvelope(raw []byte, validMode func(string) bool) error {
 		}
 		if options, present := question["options"]; present && !practiceStringArray(options) {
 			return errors.New("invalid practice question options")
+		}
+		if _, present := question["blank_count"]; present {
+			count, ok := practiceRequiredInt(question, "blank_count")
+			if !ok || questionType != "blank" || count < 1 {
+				return errors.New("invalid practice question blank_count")
+			}
+		}
+		if _, present := question["blank_input_mode"]; present {
+			mode, ok := practiceRequiredString(question, "blank_input_mode")
+			if !ok || questionType != "blank" || (mode != "code" && mode != "text") {
+				return errors.New("invalid practice question blank_input_mode")
+			}
 		}
 	}
 	return nil
@@ -397,7 +409,7 @@ func validatePracticeAnswerEnvelope(raw []byte) error {
 		return errors.New("invalid practice answer data")
 	}
 	result, valid := practiceRequiredObject(resultRaw)
-	if !valid || !practiceOnlyKeys(result, "question_id", "question_version_id", "correct", "replayed", "expected_answer", "analysis") {
+	if !valid || !practiceOnlyKeys(result, "question_id", "question_version_id", "correct", "replayed", "expected_answer", "analysis", "blank_results") {
 		return errors.New("invalid practice answer data")
 	}
 	questionID, questionIDOK := practiceRequiredString(result, "question_id")
@@ -408,6 +420,25 @@ func validatePracticeAnswerEnvelope(raw []byte) error {
 	_, analysisOK := practiceRequiredString(result, "analysis")
 	if !questionIDOK || !validPracticeCommandUUID(questionID) || !questionVersionIDOK || !validPracticeCommandUUID(questionVersionID) || !correctOK || !replayedOK || !expectedAnswerOK || !analysisOK {
 		return errors.New("invalid practice answer data")
+	}
+	if _, present := result["blank_results"]; present {
+		items, ok := practiceRequiredArray(result, "blank_results")
+		if !ok {
+			return errors.New("invalid practice answer blank_results")
+		}
+		for _, rawItem := range items {
+			item, itemOK := practiceRequiredObject(rawItem)
+			if !itemOK || !practiceOnlyKeys(item, "index", "user_value", "correct", "expected_value") {
+				return errors.New("invalid practice answer blank_results")
+			}
+			index, indexOK := practiceRequiredInt(item, "index")
+			_, userValueOK := practiceRequiredString(item, "user_value")
+			_, slotCorrectOK := practiceRequiredBool(item, "correct")
+			_, expectedValueOK := practiceRequiredString(item, "expected_value")
+			if !indexOK || index < 1 || !userValueOK || !slotCorrectOK || !expectedValueOK {
+				return errors.New("invalid practice answer blank_results")
+			}
+		}
 	}
 	return nil
 }

@@ -992,6 +992,14 @@ components:
         chapter_id: { type: string, minLength: 1, maxLength: 160 }
         chapter: { type: string, minLength: 1, maxLength: 240 }
         content: { type: string, minLength: 1, maxLength: 10000 }
+        blank_count:
+          type: integer
+          minimum: 1
+          description: Number of blank input slots (present only for blank questions; 1 for single-blank, N for multi-blank). Never exposes answer text.
+        blank_input_mode:
+          type: string
+          enum: [code, text]
+          description: Optional input-mode hint for blank questions (present only for blank questions).
     AnswerSubmission:
       type: object
       required: [question_id, question_version_id, answer]
@@ -999,6 +1007,14 @@ components:
         question_id: { type: string, format: uuid }
         question_version_id: { type: string, format: uuid }
         answer: {}
+    BlankAnswerResult:
+      type: object
+      required: [index, user_value, correct, expected_value]
+      properties:
+        index: { type: integer, minimum: 1, description: "1-based blank slot index matching [填空1], [填空2], etc." }
+        user_value: { type: string }
+        correct: { type: boolean }
+        expected_value: { type: string }
     AnswerResult:
       type: object
       required: [question_id, question_version_id, correct, replayed]
@@ -1009,6 +1025,10 @@ components:
         replayed: { type: boolean }
         expected_answer: {}
         analysis: { type: string }
+        blank_results:
+          type: array
+          items: { $ref: '#/components/schemas/BlankAnswerResult' }
+          description: Per-blank scoring breakdown returned after submitting a blank question.
     LearningStateItem:
       type: object
       required: [bank_id, question_id, question_version_id, wrong, attempt_count, correct_count, updated_at]
