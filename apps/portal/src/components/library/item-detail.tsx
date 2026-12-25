@@ -74,6 +74,8 @@ export default function ItemDetail({ id }: { id: string }) {
   const t = MATERIAL_TYPES[material.type];
   const title = readableMaterialTitle(material);
   const free = material.price === 0;
+  const isPdf = isPdfFormat(material.fileFormat);
+  const canOnlinePreview = free && material.downloadAvailable && isPdf;
   const hasRichBody = Boolean(material.intro) || material.toc.length > 0;
   const rawRelated = relatedMaterials(catalog, material);
   const sameSubjectPool = !hasRichBody
@@ -128,7 +130,7 @@ export default function ItemDetail({ id }: { id: string }) {
       </nav>
 
       <div className="gap-8 md:flex md:items-start lg:gap-12">
-        {/* 左侧：真实封面预览 / 学术讲义装帧排版封面 */}
+        {/* 左侧：真实封面预览 / 学术讲义装帧排版封面（PDF 点击直接进入多页在线预览） */}
         <MaterialCover
           title={title}
           typeName={t.name}
@@ -139,7 +141,16 @@ export default function ItemDetail({ id }: { id: string }) {
           pageCount={material.pageCount}
           coverUrl={material.coverUrl}
           toc={material.toc}
-          onOpenPreview={material.coverUrl ? () => setPreviewOpen(true) : undefined}
+          onOpenPreview={
+            canOnlinePreview
+              ? () => setOnlinePreviewMaterial(material)
+              : material.coverUrl
+                ? () => setPreviewOpen(true)
+                : undefined
+          }
+          previewAriaLabel={
+            canOnlinePreview ? `在线预览 ${title}` : `查看 ${title} 封面`
+          }
         />
 
         {/* 右侧：精炼信息层级 + 缺省态补实 + 主次操作区 */}
@@ -273,23 +284,26 @@ export default function ItemDetail({ id }: { id: string }) {
                 className="inline-flex min-h-11 items-center border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60"
               />
             )}
-            {free && material.downloadAvailable && (
+            {canOnlinePreview && (
               <button
                 type="button"
                 onClick={() => setOnlinePreviewMaterial(material)}
                 data-library-detail-preview
-                className="inline-flex min-h-11 items-center border border-ink bg-accent px-6 py-3 font-mono text-sm font-medium text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                className="inline-flex min-h-11 items-center gap-1.5 border border-ink bg-paper-raised px-6 py-3 font-mono text-sm font-medium text-ink transition-colors hover:bg-accent/5 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
               >
-                在线预览
+                <span>在线预览</span>
+                <span aria-hidden className="text-accent-text">
+                  ↗
+                </span>
               </button>
             )}
-            {material.coverUrl && (
+            {!canOnlinePreview && material.coverUrl && (
               <button
                 type="button"
                 onClick={() => setPreviewOpen(true)}
-                className="inline-flex min-h-11 items-center border border-ink bg-paper-raised px-5 py-3 font-mono text-sm text-ink transition-colors hover:border-accent hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                className="inline-flex min-h-11 items-center border border-ink bg-paper-raised px-5 py-3 font-mono text-sm text-ink transition-colors hover:bg-ink/5 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
               >
-                预览封面
+                查看封面
               </button>
             )}
           </div>
@@ -365,7 +379,7 @@ export default function ItemDetail({ id }: { id: string }) {
         </section>
       )}
 
-      {material.coverUrl && (
+      {!canOnlinePreview && material.coverUrl && (
         <MaterialCoverModal
           open={previewOpen}
           onClose={() => setPreviewOpen(false)}
@@ -374,14 +388,6 @@ export default function ItemDetail({ id }: { id: string }) {
           formatLabel={formatDetail}
           sizeLabel={sizeLabel}
           pageCount={material.pageCount}
-          onOpenOnlinePreview={
-            free && material.downloadAvailable
-              ? () => {
-                  setPreviewOpen(false);
-                  setOnlinePreviewMaterial(material);
-                }
-              : undefined
-          }
         />
       )}
 

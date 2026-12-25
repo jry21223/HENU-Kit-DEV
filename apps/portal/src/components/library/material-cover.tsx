@@ -18,6 +18,7 @@ export interface MaterialCoverProps {
   coverUrl?: string;
   toc?: string[];
   onOpenPreview?: () => void;
+  previewAriaLabel?: string;
 }
 
 /**
@@ -37,6 +38,7 @@ export function MaterialCover({
   coverUrl,
   toc = [],
   onOpenPreview,
+  previewAriaLabel,
 }: MaterialCoverProps) {
   const [imgStatus, setImgStatus] = useState<{
     url: string;
@@ -81,7 +83,7 @@ export function MaterialCover({
             type="button"
             onClick={onOpenPreview}
             disabled={!onOpenPreview}
-            aria-label={`放大预览 ${title} 封面`}
+            aria-label={previewAriaLabel ?? `放大预览 ${title} 封面`}
             className="relative flex h-full w-full flex-col cursor-zoom-in overflow-hidden border border-ink/15 bg-paper text-left shadow-[0_8px_22px_rgba(24,24,27,0.14)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-default"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -339,23 +341,23 @@ export function MaterialCoverModal({
         className="relative flex max-h-[90vh] w-full max-w-2xl flex-col border border-ink bg-paper shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper-raised px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-display text-sm font-bold text-ink">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-paper-raised px-3 sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <p className="min-w-0 truncate font-display text-sm font-bold text-ink">
               {title}
             </p>
-            <p className="mt-0.5 font-mono text-xs text-ink/65">
+            <span className="hidden shrink-0 font-mono text-xs text-ink/60 sm:inline">
               {[formatLabel, sizeLabel, pageCount && pageCount > 0 ? `共 ${pageCount} 页` : ""]
                 .filter(Boolean)
                 .join(" · ")}
-            </p>
+            </span>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {onOpenOnlinePreview && (
               <button
                 type="button"
                 onClick={onOpenOnlinePreview}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink bg-accent px-3.5 font-mono text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink bg-ink px-3.5 font-mono text-xs font-medium text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
               >
                 在线预览
               </button>
@@ -364,18 +366,18 @@ export function MaterialCoverModal({
               type="button"
               onClick={onClose}
               aria-label="关闭封面预览"
-              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border border-ink/25 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border border-line bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
             >
               关闭 ×
             </button>
           </div>
         </div>
-        <div className="overflow-auto bg-blueprint p-4 sm:p-6">
+        <div className="overflow-auto bg-[#E8E4DC] p-4 sm:p-6">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={coverUrl}
             alt={`${title} 封面大图`}
-            className="mx-auto max-h-[70vh] w-auto border border-ink/20 bg-paper object-contain shadow-sm"
+            className="mx-auto max-h-[72vh] w-auto border border-ink/25 bg-paper-raised object-contain"
           />
         </div>
       </div>

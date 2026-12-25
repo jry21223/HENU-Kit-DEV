@@ -91,15 +91,40 @@ export default function MaterialCard({
           <button
             type="button"
             onClick={() => onPreview(material)}
-            aria-label={`在线预览 ${title}`}
+            aria-label={pdf ? `在线预览 ${title}` : `查看封面与简介 ${title}`}
             data-library-card-preview={material.id}
-            className="inline-flex min-h-11 min-w-11 w-full flex-col items-center justify-center gap-0.5 px-2.5 font-mono text-xs font-medium text-accent-text transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring md:flex-row md:justify-between md:px-4"
+            className={`inline-flex min-h-11 min-w-14 w-full flex-col items-center justify-center gap-0.5 px-2.5 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring md:min-w-0 md:flex-row md:justify-between md:px-4 ${
+              pdf ? "hover:bg-accent/5" : "hover:bg-ink/5"
+            }`}
           >
-            <span className="whitespace-nowrap">在线预览</span>
-            <span aria-hidden className="hidden md:inline">
-              {pdf ? "多页浏览 ↗" : "封面与说明 ↗"}
+            {/* 桌面端：左沉静元信息 + 右单一干脆 CTA */}
+            <span className="hidden truncate text-ink/65 md:inline">
+              {pdf
+                ? "PDF · 可在线阅读"
+                : `${formatBadge || "文件"} · 封面与说明`}
             </span>
-            <span aria-hidden className="md:hidden">↗</span>
+            <span
+              className={`hidden shrink-0 whitespace-nowrap font-medium md:inline ${
+                pdf ? "text-accent-text" : "text-ink"
+              }`}
+            >
+              {pdf ? "在线预览 ↗" : "封面与简介 ↗"}
+            </span>
+
+            {/* 移动端：右侧竖向极简操作区 */}
+            <span
+              className={`whitespace-nowrap font-medium md:hidden ${
+                pdf ? "text-accent-text" : "text-ink/65"
+              }`}
+            >
+              {pdf ? "预览" : "简介"}
+            </span>
+            <span
+              aria-hidden
+              className={`md:hidden ${pdf ? "text-accent-text" : "text-ink/65"}`}
+            >
+              ↗
+            </span>
           </button>
         </div>
       )}

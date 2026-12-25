@@ -26,8 +26,11 @@ import { MaterialCover } from "@/components/library/material-cover";
 
 const LARGE_PDF_THRESHOLD_BYTES = 15 * 1024 * 1024; // 15 MB bandwidth guard
 const ZOOM_STEPS = [75, 100, 125, 150, 200] as const;
+const MIN_ZOOM = 50;
+const MAX_ZOOM = 250;
 
 type PreviewEngine = "canvas" | "native";
+type FitMode = "page" | "width";
 type PdfLoadState =
   | { status: "loading"; loadedBytes: number; totalBytes: number }
   | { status: "ready"; doc: ParsedPdfDocument }
@@ -48,10 +51,10 @@ export interface MaterialPreviewModalProps {
 }
 
 /**
- * 资料在线多页预览弹层：
- * - PDF 资料：通过同源预览流安全加载（不计入下载次数），支持多页翻页、页码跳转、
- *   缩放、键盘快捷键与手机左右滑动翻页，以及大文件流量确认与失败优雅降级；
- * - 非 PDF 资料（DOCX/PPTX/ZIP/MD 等）：展示高清封面、简介、标签与文件大小，
+ * 资料在线多页预览弹层（DESIGN_SYSTEM v2.1 瑞士印刷 / 博朗工业阅读台）：
+ * - PDF 资料：通过同源预览流安全加载（不计入下载次数），桌面端采用超薄单行 Header + 单行 44px 阅读控制栏，
+ *   手机端采用顶部单行 Header + 底部单行阅读底栏，将视口高度归还正文；
+ * - 非 PDF 资料（DOCX/PPTX/ZIP/MD 等）：沿用同一家族语言，沉静哑光台面展示封面、简介与标签，
  *   明确提示“暂仅支持 PDF 在线多页预览”并提供一键下载。
  */
 export default function MaterialPreviewModal({
@@ -90,12 +93,13 @@ function MaterialPreviewDialog({
   const [engine, setEngine] = useState<PreviewEngine>(() =>
     detectNativePdfViewer() ? "native" : "canvas"
   );
+  const [fitMode, setFitMode] = useState<FitMode>("page");
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
   const [zoom, setZoom] = useState<number>(100);
   const [largeConfirmed, setLargeConfirmed] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [stageWidth, setStageWidth] = useState(760);
+  const [stageSize, setStageSize] = useState({ width: 760, height: 680 });
   const [renderFallbackHint, setRenderFallbackHint] = useState(false);
   const [pdfState, setPdfState] = useState<PdfLoadState>({
     status: "loading",
@@ -129,11 +133,20 @@ function MaterialPreviewDialog({
     };
   }, []);
 
-  // Track stage container width for responsive fit-to-width canvas scaling
+  // Track stage container width & height for fit-page and fit-width scaling
   useEffect(() => {
     const measure = () => {
-      const width = stageRef.current?.clientWidth;
-      if (width && width > 120) setStageWidth(width);
+      const node = stageRef.current;
+      if (!node) return;
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      if (width > 120 && height > 120) {
+        setStageSize((prev) =>
+          prev.width === width && prev.height === height
+            ? prev
+            : { width, height }
+        );
+      }
     };
     measure();
     if (typeof ResizeObserver === "undefined") {
@@ -144,6 +157,23 @@ function MaterialPreviewDialog({
     if (stageRef.current) observer.observe(stageRef.current);
     return () => observer.disconnect();
   }, []);
+
+  // Smooth Ctrl/Meta + wheel zoom on the PDF reading stage (plain wheel scrolls natively)
+  useEffect(() => {
+    if (!isPdf) return;
+    const node = stageRef.current;
+    if (!node) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 10 : -10;
+      setZoom((current) =>
+        Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, current + delta))
+      );
+    };
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => node.removeEventListener("wheel", onWheel);
+  }, [isPdf]);
 
   // Load PDF bytes for Canvas mode, or validate headers for Native mode
   useEffect(() => {
@@ -276,7 +306,7 @@ function MaterialPreviewDialog({
     };
   }, [isPdf, needsLargeConfirm, engine, declaredSize, previewUrl, reloadNonce]);
 
-  // Render active page to canvas whenever page/zoom/stageWidth changes
+  // Render active page to canvas whenever page/zoom/fitMode/stageSize changes
   useEffect(() => {
     if (pdfState.status !== "ready" || engine !== "canvas") return;
     const canvas = canvasRef.current;
@@ -285,9 +315,17 @@ function MaterialPreviewDialog({
     if (!targetPage) return;
 
     let cancelled = false;
-    const usableWidth = Math.max(240, Math.min(stageWidth - 24, 860));
-    const fitScale = usableWidth / targetPage.width;
-    const effectiveScale = Math.max(0.3, fitScale * (zoom / 100));
+    const isDesktop = stageSize.width >= 640;
+    const padX = isDesktop ? 56 : 24;
+    const padY = isDesktop ? 36 : 24;
+    const usableWidth = Math.max(240, Math.min(stageSize.width - padX, 860));
+    const usableHeight = Math.max(240, stageSize.height - padY);
+
+    const widthScale = usableWidth / targetPage.width;
+    const heightScale = usableHeight / targetPage.height;
+    const baseScale =
+      fitMode === "page" ? Math.min(widthScale, heightScale) : widthScale;
+    const effectiveScale = Math.max(0.3, baseScale * (zoom / 100));
 
     void renderPdfPageToCanvas(pdfState.doc, page, canvas, {
       scale: effectiveScale,
@@ -304,7 +342,7 @@ function MaterialPreviewDialog({
     return () => {
       cancelled = true;
     };
-  }, [pdfState, engine, page, zoom, stageWidth]);
+  }, [pdfState, engine, page, zoom, fitMode, stageSize]);
 
   const goToPage = useCallback(
     (next: number) => {
@@ -320,10 +358,12 @@ function MaterialPreviewDialog({
 
   const stepZoom = useCallback((delta: number) => {
     setZoom((current) => {
-      const idx = ZOOM_STEPS.findIndex((z) => z >= current);
-      const base = idx === -1 ? 1 : idx;
-      const nextIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, base + delta));
-      return ZOOM_STEPS[nextIdx];
+      if (delta > 0) {
+        const next = ZOOM_STEPS.find((step) => step > current);
+        return next ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+      }
+      const prev = [...ZOOM_STEPS].reverse().find((step) => step < current);
+      return prev ?? ZOOM_STEPS[0];
     });
   }, []);
 
@@ -375,6 +415,7 @@ function MaterialPreviewDialog({
 
   const canPrev = page > 1;
   const canNext = totalPages === null ? true : page < totalPages;
+  const canDownload = material.price === 0 && material.downloadAvailable;
 
   const commitPageInput = () => {
     const parsed = Number.parseInt(pageInput.trim(), 10);
@@ -419,50 +460,40 @@ function MaterialPreviewDialog({
       aria-modal="true"
       aria-labelledby={titleId}
       data-library-preview-modal={isPdf ? "pdf" : "non-pdf"}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/75 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/75 p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden border border-ink bg-paper shadow-xl"
+        className={`relative flex w-full flex-col overflow-hidden bg-paper sm:max-w-5xl sm:border sm:border-ink ${
+          isPdf
+            ? "h-[100dvh] sm:h-[92dvh]"
+            : "max-h-[100dvh] sm:max-h-[90dvh]"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 顶部标题与主操作栏 */}
-        <div className="flex flex-col gap-2 border-b border-line bg-paper-raised px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3">
-          <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="shrink-0 border border-ink bg-ink px-2 py-0.5 font-mono text-xs font-medium text-paper">
-                <span className="tracking-widest">{formatBadge}</span>
-              </span>
-              <div className="min-w-0">
-                <h2
-                  id={titleId}
-                  className="truncate font-display text-sm font-bold text-ink sm:text-base"
-                >
-                  {title}
-                </h2>
-                <p className="truncate font-mono text-xs text-ink/65">
-                  {[
-                    typeMeta.name,
-                    material.subject,
-                    sizeLabel,
-                    totalPages ? `共 ${totalPages} 页` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="关闭在线预览"
-              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border border-ink/25 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:hidden"
+        {/* 顶部超紧凑单行 Header（桌面端与手机端均为 48px 单行） */}
+        <header
+          data-library-preview-header
+          className="order-1 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-paper-raised px-2.5 sm:px-4"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+            <span className="shrink-0 border border-ink bg-ink px-1.5 py-0.5 font-mono text-xs font-medium text-paper">
+              <span className="tracking-widest">{formatBadge}</span>
+            </span>
+            <h2
+              id={titleId}
+              className="min-w-0 truncate font-display text-sm font-bold text-ink sm:text-base"
             >
-              关闭 ×
-            </button>
+              {title}
+            </h2>
+            {sizeLabel && (
+              <span className="hidden shrink-0 font-mono text-xs tabular-nums text-ink/60 sm:inline">
+                {sizeLabel}
+              </span>
+            )}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             {isPdf && nativeSupported && (
               <button
                 type="button"
@@ -471,53 +502,83 @@ function MaterialPreviewDialog({
                     current === "native" ? "canvas" : "native"
                   )
                 }
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink/25 bg-paper px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                className="hidden min-h-11 min-w-11 items-center justify-center border border-transparent px-2.5 font-mono text-xs text-ink/75 transition-colors hover:border-line hover:bg-paper hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring md:inline-flex"
               >
-                {engine === "native" ? "切换分页模式" : "切换系统视图"}
+                {engine === "native" ? "分页模式" : "系统视图"}
               </button>
             )}
-            {showDetailLink && (
+            {isPdf && showDetailLink && (
               <Link
                 href={`/library/item/${material.id}`}
                 onClick={onClose}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink/25 bg-paper px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                className="hidden min-h-11 min-w-11 items-center justify-center border border-transparent px-2.5 font-mono text-xs text-ink/75 transition-colors hover:border-line hover:bg-paper hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring sm:inline-flex"
               >
-                资料详情
+                详情
               </Link>
             )}
-            {material.price === 0 && material.downloadAvailable && (
+            {isPdf && (
+              <a
+                href={previewUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="hidden min-h-11 min-w-11 items-center justify-center border border-transparent px-2.5 font-mono text-xs text-ink/75 transition-colors hover:border-line hover:bg-paper hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring sm:inline-flex"
+              >
+                新标签页 ↗
+              </a>
+            )}
+            {isPdf && canDownload && (
               <a
                 href={downloadUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink bg-ink px-4 font-mono text-xs font-medium text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                aria-label="下载资料"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-transparent font-mono text-xs font-medium text-ink transition-colors hover:bg-paper hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring sm:border-ink sm:bg-ink sm:px-3.5 sm:text-paper sm:hover:border-accent sm:hover:bg-accent sm:hover:text-ink"
               >
-                下载资料 ↓
+                <span className="hidden sm:inline">下载 ↓</span>
+                <span aria-hidden className="text-sm sm:hidden">
+                  ↓
+                </span>
               </a>
             )}
             <button
               type="button"
               onClick={onClose}
               aria-label="关闭在线预览"
-              className="hidden min-h-11 min-w-11 shrink-0 items-center justify-center border border-ink/25 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring sm:inline-flex"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border border-transparent font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring sm:border-line sm:px-3"
             >
-              关闭 ×
+              <span className="hidden sm:inline">关闭 ×</span>
+              <span aria-hidden className="text-base leading-none sm:hidden">
+                ×
+              </span>
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* PDF 多页控制栏 */}
+        {/* PDF 单行阅读控制栏：桌面端位于顶栏下方（order-2），手机端固定于视口底部（order-3） */}
         {isPdf && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper px-3 py-2 sm:px-5">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div
+            data-library-preview-controls
+            className="order-3 flex shrink-0 items-center justify-between gap-1 border-t border-line bg-paper-raised px-1.5 pb-safe sm:order-2 sm:border-t-0 sm:border-b sm:bg-paper sm:px-4 sm:pb-0"
+          >
+            <span
+              className="sr-only"
+              role="status"
+              data-library-preview-page-badge
+            >
+              {totalPages ? `第 ${page} / ${totalPages} 页` : `第 ${page} 页`}
+            </span>
+
+            {/* 翻页控制组 */}
+            <div className="flex h-11 items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 onClick={() => goToPage(page - 1)}
                 disabled={!canPrev}
                 aria-label="上一页"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink/30 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-mono text-xs text-ink transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5"
               >
-                ← 上一页
+                <span aria-hidden>←</span>
+                <span className="ml-1 hidden sm:inline">上一页</span>
               </button>
 
               <form
@@ -525,9 +586,8 @@ function MaterialPreviewDialog({
                   e.preventDefault();
                   commitPageInput();
                 }}
-                className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-ink"
+                className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-ink"
               >
-                <span>第</span>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -537,9 +597,12 @@ function MaterialPreviewDialog({
                     setPageInput(e.target.value.replace(/[^0-9]/g, ""))
                   }
                   onBlur={commitPageInput}
-                  className="min-h-11 w-14 border border-ink/30 bg-paper-raised px-2 text-center font-mono text-xs text-ink focus:border-focus-ring focus:outline-none"
+                  className="min-h-11 w-11 border-x border-line bg-paper-raised px-1 text-center font-mono text-xs text-ink focus:border-focus-ring focus:outline-none sm:w-12"
                 />
-                <span>{totalPages ? `/ ${totalPages} 页` : "页"}</span>
+                <span className="shrink-0 whitespace-nowrap pr-1 text-ink/65">
+                  {totalPages ? `/ ${totalPages}` : ""}
+                  <span className="hidden sm:inline"> 页</span>
+                </span>
               </form>
 
               <button
@@ -547,19 +610,21 @@ function MaterialPreviewDialog({
                 onClick={() => goToPage(page + 1)}
                 disabled={!canNext}
                 aria-label="下一页"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink/30 bg-paper-raised px-3 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 font-mono text-xs text-ink transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-40 sm:px-2.5"
               >
-                下一页 →
+                <span className="mr-1 hidden sm:inline">下一页</span>
+                <span aria-hidden>→</span>
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* 缩放与适配切换组 */}
+            <div className="flex h-11 items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 onClick={() => stepZoom(-1)}
                 disabled={zoom <= ZOOM_STEPS[0]}
                 aria-label="缩小页面"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink/30 bg-paper-raised px-2.5 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center font-mono text-sm text-ink transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-40"
               >
                 −
               </button>
@@ -567,7 +632,7 @@ function MaterialPreviewDialog({
                 type="button"
                 onClick={() => setZoom(100)}
                 aria-label="重置缩放为 100%"
-                className="inline-flex min-h-11 min-w-14 items-center justify-center border border-ink/20 bg-paper-raised px-2.5 font-mono text-xs tabular-nums text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                className="inline-flex min-h-11 min-w-12 items-center justify-center px-1.5 font-mono text-xs tabular-nums text-ink transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
               >
                 {zoom}%
               </button>
@@ -576,32 +641,67 @@ function MaterialPreviewDialog({
                 onClick={() => stepZoom(1)}
                 disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
                 aria-label="放大页面"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center border border-ink/30 bg-paper-raised px-2.5 font-mono text-xs text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center font-mono text-sm text-ink transition-colors hover:bg-ink/5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-40"
               >
                 +
               </button>
-              <a
-                href={previewUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="hidden min-h-11 min-w-11 items-center justify-center border border-ink/25 bg-paper-raised px-3 font-mono text-xs text-accent-text transition-colors hover:border-ink hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:inline-flex"
+
+              <span
+                aria-hidden
+                className="mx-1 hidden h-4 w-px bg-line sm:inline-block"
+              />
+
+              <div
+                role="group"
+                aria-label="页面适配方式"
+                className="hidden items-center sm:inline-flex"
               >
-                新标签页打开 ↗
-              </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFitMode("width");
+                    setZoom(100);
+                  }}
+                  aria-pressed={fitMode === "width"}
+                  className={`inline-flex min-h-11 min-w-11 items-center justify-center px-2.5 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${
+                    fitMode === "width"
+                      ? "border-x border-ink/20 bg-paper-raised font-medium text-ink shadow-[inset_0_-2px_0_0_var(--color-ink)]"
+                      : "text-ink/65 hover:bg-ink/5 hover:text-ink"
+                  }`}
+                >
+                  适应宽度
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFitMode("page");
+                    setZoom(100);
+                  }}
+                  aria-pressed={fitMode === "page"}
+                  className={`inline-flex min-h-11 min-w-11 items-center justify-center px-2.5 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${
+                    fitMode === "page"
+                      ? "border-x border-ink/20 bg-paper-raised font-medium text-ink shadow-[inset_0_-2px_0_0_var(--color-ink)]"
+                      : "text-ink/65 hover:bg-ink/5 hover:text-ink"
+                  }`}
+                >
+                  适应整页
+                </button>
+              </div>
             </div>
           </div>
         )}
 
-        {/* 主体视区 */}
+        {/* 主体视区：沉静哑光暖纸台面（#E8E4DC），禁止背景网格线 */}
         {isPdf ? (
           <div
             ref={stageRef}
+            data-library-preview-stage
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
-            className="relative flex min-h-[55dvh] flex-1 flex-col items-center overflow-auto bg-blueprint p-3 sm:min-h-[62dvh] sm:p-6"
+            className="order-2 relative flex min-h-0 flex-1 overflow-auto bg-[#E8E4DC] p-3 sm:order-3 sm:px-7 sm:py-4"
           >
             {needsLargeConfirm ? (
-              <div className="my-auto w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6">
+              <div className="m-auto w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6">
                 <p className="font-mono text-xs text-accent-text">
                   大文件流量提醒
                 </p>
@@ -615,7 +715,7 @@ function MaterialPreviewDialog({
                   <button
                     type="button"
                     onClick={() => setLargeConfirmed(true)}
-                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-accent px-5 font-mono text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-ink px-5 font-mono text-xs font-medium text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                   >
                     继续在线预览
                   </button>
@@ -623,7 +723,7 @@ function MaterialPreviewDialog({
                     href={downloadUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-ink px-5 font-mono text-xs text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-paper-raised px-5 font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                   >
                     直接下载原件 ↓
                   </a>
@@ -632,14 +732,14 @@ function MaterialPreviewDialog({
             ) : pdfState.status === "loading" ? (
               <div
                 role="status"
-                className="my-auto w-full max-w-md border border-ink/25 bg-paper-raised p-5"
+                className="m-auto w-full max-w-md border border-ink/25 bg-paper-raised p-5"
               >
                 <p className="font-mono text-xs text-ink">
                   正在加载 PDF 预览…
                 </p>
-                <div className="mt-3 h-2 w-full overflow-hidden border border-ink/20 bg-paper">
+                <div className="mt-3 h-1.5 w-full overflow-hidden border border-ink/20 bg-paper">
                   <div
-                    className="h-full bg-accent transition-all duration-150"
+                    className="h-full bg-ink transition-all duration-150"
                     style={{
                       width:
                         pdfState.totalBytes > 0
@@ -662,13 +762,13 @@ function MaterialPreviewDialog({
                     ? pdfState.totalBytes > 0
                       ? `已加载 ${formatBytes(pdfState.loadedBytes)} / ${formatBytes(pdfState.totalBytes)}`
                       : `已加载 ${formatBytes(pdfState.loadedBytes)}`
-                    : "预览不计入下载次数，请稍候"}
+                    : "在线浏览不计入下载次数，请稍候"}
                 </p>
               </div>
             ) : pdfState.status === "error" ? (
               <div
                 role="alert"
-                className="my-auto w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6"
+                className="m-auto w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6"
               >
                 <p className="font-mono text-xs text-accent-text">
                   预览加载受限
@@ -681,7 +781,7 @@ function MaterialPreviewDialog({
                     <button
                       type="button"
                       onClick={() => setReloadNonce((n) => n + 1)}
-                      className="inline-flex min-h-11 items-center justify-center border border-ink bg-paper px-4 font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                      className="inline-flex min-h-11 items-center justify-center border border-ink bg-paper-raised px-4 font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                     >
                       重试加载
                     </button>
@@ -709,25 +809,15 @@ function MaterialPreviewDialog({
             ) : pdfState.status === "native-ready" && engine === "native" ? (
               <div className="flex w-full flex-1 flex-col">
                 <iframe
-                  key={`${material.id}-${page}-${zoom}`}
+                  key={`${material.id}-${page}-${zoom}-${fitMode}`}
                   title={`${title} 第 ${page} 页在线预览`}
-                  src={`${previewUrl}#page=${page}&zoom=${zoom}&navpanes=0`}
-                  className="min-h-[60dvh] w-full flex-1 border border-ink bg-paper-raised"
+                  src={`${previewUrl}#page=${page}&zoom=${zoom}&view=${fitMode === "page" ? "Fit" : "FitH"}&navpanes=0`}
+                  className="min-h-0 w-full flex-1 border border-ink/25 bg-paper-raised"
                 />
               </div>
             ) : pdfState.status === "ready" && engine === "canvas" ? (
-              <div className="flex flex-col items-center gap-3">
-                <div className="flex w-full items-center justify-between gap-3 font-mono text-xs text-ink/70">
-                  <span data-library-preview-page-badge>
-                    第 {page} / {pdfState.doc.pageCount} 页
-                  </span>
-                  <span className="hidden sm:inline">
-                    方向键 ← / → 翻页 · 缩放 {zoom}%
-                  </span>
-                  <span className="sm:hidden">左右滑动可翻页</span>
-                </div>
-
-                <div className="border border-ink bg-paper-raised p-1 shadow-[4px_4px_0_0_rgba(22,21,19,0.12)] sm:p-2">
+              <div className="m-auto flex flex-col items-center gap-3">
+                <div className="border border-ink/25 bg-paper-raised">
                   <canvas
                     ref={canvasRef}
                     data-library-preview-canvas
@@ -737,16 +827,19 @@ function MaterialPreviewDialog({
                 </div>
 
                 {renderFallbackHint && (
-                  <div className="w-full max-w-xl border border-ink/25 border-l-4 border-l-accent bg-accent-soft px-4 py-3 text-xs leading-5 text-ink">
-                    当前页包含特殊字库或扫描图像，若显示不完整可点击右上角“新标签页打开”或直接下载原件查看完整排版。
+                  <div className="w-full max-w-xl border border-ink/20 border-l-2 border-l-accent-text bg-paper-raised px-4 py-3 text-xs leading-5 text-ink">
+                    当前页包含特殊字库或扫描图像，若显示不完整可点击“新标签页”打开或直接下载原件查看完整排版。
                   </div>
                 )}
               </div>
             ) : null}
           </div>
         ) : (
-          /* 非 PDF 文档优雅降级视图 */
-          <div className="overflow-auto bg-paper p-4 sm:p-6">
+          /* 非 PDF 文档克制降级视图：与 PDF 预览保持统一暖纸台面与家族排版语言 */
+          <div
+            data-library-preview-stage
+            className="order-2 overflow-auto bg-[#E8E4DC] p-4 sm:p-6"
+          >
             <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-[288px_1fr] md:items-start">
               <div className="mx-auto w-full max-w-[288px]">
                 <MaterialCover
@@ -762,15 +855,15 @@ function MaterialPreviewDialog({
                 />
               </div>
 
-              <div className="min-w-0 space-y-4">
+              <div className="min-w-0 space-y-4 border border-ink/20 bg-paper-raised p-4 sm:p-5">
                 <div
                   data-library-preview-unsupported
-                  className="border border-ink/25 border-l-4 border-l-accent bg-accent-soft px-4 py-3.5"
+                  className="border-l-2 border-l-accent-text bg-paper px-3.5 py-3"
                 >
                   <p className="font-display text-base font-bold text-ink">
                     暂仅支持 PDF 在线多页预览
                   </p>
-                  <p className="mt-1.5 text-sm leading-6 text-ink/80">
+                  <p className="mt-1 text-sm leading-6 text-ink/75">
                     当前资料为 {formatDetail}
                     {sizeLabel ? `（${sizeLabel}）` : ""}
                     ，暂不支持在浏览器内直接翻页浏览。可先查看封面、简介与标签，确认需要后下载原件打开。
@@ -790,7 +883,7 @@ function MaterialPreviewDialog({
                     .map((pill) => (
                       <span
                         key={pill}
-                        className="border border-line bg-paper-raised px-2.5 py-1 font-mono text-xs tabular-nums text-ink/75"
+                        className="border border-line bg-paper px-2.5 py-1 font-mono text-xs tabular-nums text-ink/75"
                       >
                         {pill}
                       </span>
@@ -798,14 +891,14 @@ function MaterialPreviewDialog({
                 </div>
 
                 {material.intro ? (
-                  <div className="border border-line bg-paper-raised p-4">
+                  <div className="border-t border-line pt-3.5">
                     <p className="font-mono text-xs text-ink/65">资料简介</p>
                     <p className="mt-1.5 text-sm leading-6 text-ink">
                       {material.intro}
                     </p>
                   </div>
                 ) : (
-                  <div className="border border-line bg-paper-raised p-4">
+                  <div className="border-t border-line pt-3.5">
                     <p className="font-mono text-xs text-ink/65">收录说明</p>
                     <p className="mt-1.5 text-sm leading-6 text-ink/80">
                       本资料归档于「{material.subject} · {typeMeta.name}
@@ -819,7 +912,7 @@ function MaterialPreviewDialog({
                     {material.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="border border-ink/20 bg-paper-raised px-2.5 py-1 font-mono text-xs text-ink/75"
+                        className="border border-ink/20 bg-paper px-2.5 py-1 font-mono text-xs text-ink/75"
                       >
                         {tag}
                       </span>
@@ -827,8 +920,8 @@ function MaterialPreviewDialog({
                   </div>
                 )}
 
-                {material.price === 0 && material.downloadAvailable && (
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                {canDownload && (
+                  <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
                     <a
                       href={downloadUrl}
                       target="_blank"
@@ -841,7 +934,7 @@ function MaterialPreviewDialog({
                       <Link
                         href={`/library/item/${material.id}`}
                         onClick={onClose}
-                        className="inline-flex min-h-11 items-center justify-center border border-ink/30 bg-paper-raised px-5 font-mono text-sm text-ink transition-colors hover:border-ink hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                        className="inline-flex min-h-11 items-center justify-center border border-ink bg-paper-raised px-5 font-mono text-sm text-ink transition-colors hover:bg-paper hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
                       >
                         查看完整详情 →
                       </Link>
@@ -852,12 +945,6 @@ function MaterialPreviewDialog({
             </div>
           </div>
         )}
-
-        {/* 底部状态条 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-paper-raised px-3 py-2 font-mono text-xs text-ink/65 sm:px-5">
-          <span>在线预览仅浏览不计入下载次数</span>
-          <span>学生自主运营 · 非河南大学官方项目</span>
-        </div>
       </div>
     </div>
   );

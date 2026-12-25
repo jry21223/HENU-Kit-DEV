@@ -251,12 +251,23 @@ for (const viewport of [
       return route.abort();
     });
 
-    // 1. Library shelf entry
+    // 1. Library shelf entry: honest CTA copy & single accent on PDF only
     await page.goto("/library", { waitUntil: "domcontentloaded" });
     const pdfPreviewBtn = page.locator('[data-library-card-preview="mat-pdf-01"]');
+    const docxPreviewBtn = page.locator('[data-library-card-preview="mat-docx-01"]');
     await expect(pdfPreviewBtn).toBeVisible();
-    await expect(pdfPreviewBtn).toContainText("在线预览");
-    await expect(page.locator('[data-library-card-preview="mat-docx-01"]')).toBeVisible();
+    await expect(docxPreviewBtn).toBeVisible();
+    if (viewport.name === "desktop") {
+      await expect(pdfPreviewBtn).toContainText("PDF · 可在线阅读");
+      await expect(pdfPreviewBtn).toContainText("在线预览 ↗");
+      await expect(docxPreviewBtn).toContainText("DOCX · 封面与说明");
+      await expect(docxPreviewBtn).toContainText("封面与简介 ↗");
+      await expect(docxPreviewBtn).not.toContainText("在线预览");
+    } else {
+      await expect(pdfPreviewBtn).toContainText("预览");
+      await expect(docxPreviewBtn).toContainText("简介");
+      await expect(docxPreviewBtn).not.toContainText("在线预览");
+    }
 
     // 2. Open PDF multi-page preview directly from card
     await pdfPreviewBtn.click();
@@ -265,6 +276,43 @@ for (const viewport of [
     await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 3 页");
     const canvas = pdfDialog.locator("[data-library-preview-canvas]");
     await expect(canvas).toBeVisible();
+
+    // Verify no duplicate status bar or gridlines inside reading stage
+    const stage = pdfDialog.locator("[data-library-preview-stage]");
+    await expect(stage).not.toHaveClass(/bg-blueprint/);
+    await expect(stage.getByText("左右滑动可翻页")).toHaveCount(0);
+    await expect(stage.getByText(/方向键/)).toHaveCount(0);
+
+    // Verify compact chrome geometry (header + single control bar; mobile top + bottom with >= 80% stage)
+    const headerBox = await pdfDialog.locator("[data-library-preview-header]").boundingBox();
+    const controlsBox = await pdfDialog.locator("[data-library-preview-controls]").boundingBox();
+    const stageBox = await stage.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(controlsBox).not.toBeNull();
+    expect(stageBox).not.toBeNull();
+    expect(headerBox!.height).toBeLessThanOrEqual(49);
+    expect(controlsBox!.height).toBeLessThanOrEqual(52);
+    if (viewport.name === "mobile") {
+      expect(controlsBox!.y).toBeGreaterThanOrEqual(stageBox!.y + stageBox!.height - 2);
+      expect(stageBox!.height / viewport.height).toBeGreaterThanOrEqual(0.8);
+    } else {
+      expect(controlsBox!.y).toBeGreaterThanOrEqual(headerBox!.y + headerBox!.height - 2);
+      // Default fit-page mode keeps Page 1 uncropped inside the stage
+      const page1CanvasBox = await canvas.boundingBox();
+      expect(page1CanvasBox).not.toBeNull();
+      expect(page1CanvasBox!.height).toBeLessThanOrEqual(stageBox!.height + 2);
+
+      // Fit-width expands page width; fit-page restores full page
+      const widthFitPage = page1CanvasBox!.width;
+      await pdfDialog.getByRole("button", { name: "适应宽度" }).click();
+      await expect
+        .poll(async () => canvas.evaluate((el) => el.getBoundingClientRect().width))
+        .toBeGreaterThan(widthFitPage);
+      await pdfDialog.getByRole("button", { name: "适应整页" }).click();
+      await expect
+        .poll(async () => canvas.evaluate((el) => el.getBoundingClientRect().width))
+        .toBeLessThanOrEqual(widthFitPage + 4);
+    }
 
     // Capture page 1 canvas data URL to verify page 2 renders distinct content
     const page1DataUrl = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL());
@@ -328,16 +376,27 @@ for (const viewport of [
     ).toEqual([]);
     await nonPdfDialog.getByRole("button", { name: "关闭在线预览" }).click();
 
-    // 6. Detail page entry + Cover lightbox -> Online preview transition
+    // 6. PDF detail page: only 2 buttons (download + online preview), no redundant cover button;
+    //    clicking the left cover triggers multi-page PDF preview directly
     await page.goto("/library/item/mat-pdf-01", { waitUntil: "domcontentloaded" });
     await expect(page.locator("[data-library-detail-preview]")).toBeVisible();
-    await page.getByRole("button", { name: "预览封面" }).click();
-    const coverDialog = page.getByRole("dialog", { name: /封面大图预览/ });
-    await expect(coverDialog).toBeVisible();
-    await coverDialog.getByRole("button", { name: "在线预览" }).click();
-    await expect(coverDialog).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "预览封面", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "查看封面", exact: true })).toHaveCount(0);
+    await page.locator('[data-library-cover="image"] button').click();
     await expect(page.locator('[data-library-preview-modal="pdf"]')).toBeVisible();
     await expect(page.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 3 页");
+    await page.locator('[data-library-preview-modal="pdf"]').getByRole("button", { name: "关闭在线预览" }).click();
+
+    // 7. Non-PDF detail page keeps download + "查看封面" cover lightbox (no online preview button)
+    await page.goto("/library/item/mat-docx-01", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("[data-library-detail-preview]")).toHaveCount(0);
+    const viewCoverBtn = page.getByRole("button", { name: "查看封面", exact: true });
+    await expect(viewCoverBtn).toBeVisible();
+    await viewCoverBtn.click();
+    const coverDialog = page.getByRole("dialog", { name: /封面大图预览/ });
+    await expect(coverDialog).toBeVisible();
+    await coverDialog.getByRole("button", { name: "关闭封面预览" }).click();
+    await expect(coverDialog).toHaveCount(0);
 
     // Verify no horizontal overflow
     const overflow = await page.evaluate(() => ({
