@@ -41,9 +41,14 @@ import {
 import { QuizFeedbackPanel } from "@/components/practice/quiz-feedback-panel";
 import { BlankAnswerInput } from "@/components/practice/blank-answer-input";
 import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel";
+import { PracticeAskAiWidget } from "@/components/practice/practice-ask-ai";
 import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
 import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
+import {
+  formatUserAnswerForAi,
+  type PracticeAskAiQuestionContext,
+} from "@/lib/practice/ask-ai";
 import {
   formatBlankExpectedSummary,
   hasBlankAnswer,
@@ -215,6 +220,7 @@ export default function QuizPage() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [setup, setSetup] = useState<PracticeSetup | null>(null);
+  const [bankName, setBankName] = useState<string>("");
   const [session, setSession] = useState<PortalPracticeSessionResponse["data"] | null>(null);
   const [restart, setRestart] = useState(0);
   const [idx, setIdx] = useState(0);
@@ -584,6 +590,7 @@ export default function QuizPage() {
       // can later start a fresh session with a new key; failures retain it.
       clearIdempotencyKey(scope, idempotencyKeys);
       resetSessionView();
+      setBankName(selection.bankName ?? "");
       setSession(response.data);
       setLoadState(response.data.questions.length === 0 ? "empty" : "ready");
       return null;
@@ -792,7 +799,7 @@ export default function QuizPage() {
           <div
             ref={active ? cardRef : undefined}
             data-testid={active ? "practice-question-card" : undefined}
-            className="min-w-0 border border-ink bg-paper p-6 md:p-8"
+            className="min-w-0 border border-ink bg-paper p-5 md:p-8"
           >
             <div className="flex flex-wrap items-center gap-3">
               <span className="font-mono text-xs text-accent-text">Q-{String(idx + 1).padStart(2, "0")}</span>
@@ -847,7 +854,7 @@ export default function QuizPage() {
             </div>
             <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-4" : "mt-5")}><QuestionMarkdown content={stemContent} /></div>
 
-            <div className="mt-8 space-y-3">
+            <div className="mt-6 space-y-3 md:mt-8">
               {(question.type === "single" || question.type === "multi") && options.map((option, optionIndex) => {
                 const selectedHere = question.type === "multi" ? optionIndexes.includes(optionIndex) : selected === optionIndex;
                 const feedback = confirmed
@@ -947,7 +954,7 @@ export default function QuizPage() {
             {answerError && (
               <p role="alert" className="mt-5 border border-accent px-4 py-3 text-sm text-accent-text">{answerError}</p>
             )}
-            <div className="mt-8 flex flex-wrap gap-4">
+            <div className="mt-6 flex flex-wrap gap-4 md:mt-8">
               {!confirmed ? (
                 <button
                   type="button"
@@ -1029,9 +1036,29 @@ export default function QuizPage() {
     );
   };
 
+  const activeAskAiContext: PracticeAskAiQuestionContext = {
+    bank_id: session.bank_id,
+    question_id: question.question_id,
+    ...(bankName ? { bank_name: bankName } : {}),
+    chapter: question.chapter,
+    question_type: question.type,
+    stem:
+      question.type === "blank"
+        ? stripLegacyBlankSeparatorHint(question.content, resolveBlankCount(question))
+        : question.content,
+    ...(question.options && question.options.length > 0 ? { options: question.options } : {}),
+    ...(formatUserAnswerForAi(question, selected)
+      ? { user_answer: formatUserAnswerForAi(question, selected) }
+      : {}),
+    submitted: confirmed,
+    ...(confirmed ? { correct: result.correct } : {}),
+    ...(confirmed ? { expected_answer: expectedAnswerText(result.expected_answer, question) } : {}),
+    ...(confirmed && result.analysis ? { analysis: result.analysis } : {}),
+  };
+
   return (
     // 内容框与页头同为 max-w-site，左缘与返回链接对齐；答题区仍限在 max-w-6xl，行宽不随宽屏拉长。
-    <main className="mx-auto max-w-site px-5 py-10 md:px-8">
+    <main className="mx-auto max-w-site px-5 pt-6 pb-24 md:px-8 lg:pt-10 lg:pb-10">
       <div data-block data-enter className="flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-4">
         <p className="font-mono text-sm">第 <span className="text-accent-text">{idx + 1}</span> / {questions.length} 题</p>
         <div className="h-1 min-w-32 flex-1 bg-ink/10">
@@ -1048,7 +1075,7 @@ export default function QuizPage() {
         </p>
       ) : null}
 
-      <div className="mt-8 grid max-w-6xl gap-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
+      <div className="mt-5 grid max-w-6xl gap-8 md:mt-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
         <div data-block className="min-w-0 overflow-x-clip">
           <QuestionPager count={questions.length} index={idx} disabled={submitting} onChange={goToQuestion} renderQuestion={renderQuestion} />
         </div>
@@ -1060,6 +1087,12 @@ export default function QuizPage() {
           onSelect={goToQuestion}
         />
       </div>
+
+      <PracticeAskAiWidget
+        questionKey={currentKey}
+        questionLabel={`Q-${String(idx + 1).padStart(2, "0")}`}
+        context={activeAskAiContext}
+      />
     </main>
   );
 }

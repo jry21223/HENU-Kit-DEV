@@ -34,6 +34,7 @@ import (
 	"henukit.dev/portal-gateway/internal/librarydownload"
 	"henukit.dev/portal-gateway/internal/platformcore"
 	"henukit.dev/portal-gateway/internal/practice"
+	"henukit.dev/portal-gateway/internal/practiceai"
 	"henukit.dev/portal-gateway/internal/session"
 )
 
@@ -51,6 +52,8 @@ type Handler struct {
 	accountPortfolio   *accountportfolio.Client
 	assistantURL       string
 	assistantKey       string
+	practiceAI         *practiceai.Client
+	practiceAILimiter  *practiceai.Limiter
 	mcp                *henubotmcp.Client
 	mcpPublicLinks     mcpPublicLinks
 	foodPosts          *foodposts.Client
@@ -206,6 +209,29 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 	displayNames := practice.NewDisplayNamesResolver(func(ctx context.Context, requestID string, userIDs []string) (map[string]string, error) {
 		return platform.DisplayNames(ctx, userIDs, requestID)
 	})
+	var practiceAIClient *practiceai.Client
+	if cfg.PracticeAI.Enabled {
+		client, err := practiceai.NewClient(practiceai.ClientConfig{
+			BaseURL:   cfg.PracticeAI.BaseURL,
+			APIKey:    cfg.PracticeAI.APIKey,
+			Model:     cfg.PracticeAI.Model,
+			Timeout:   time.Duration(cfg.PracticeAI.TimeoutSeconds) * time.Second,
+			MaxTokens: cfg.PracticeAI.MaxTokens,
+		})
+		if err != nil {
+			log.Printf("practice ask-ai disabled: invalid upstream configuration")
+		} else {
+			practiceAIClient = client
+		}
+	}
+	practiceAILimiter := practiceai.NewLimiter(rdb, practiceai.QuotaConfig{
+		UserRPM:        cfg.PracticeAI.UserRPM,
+		UserDailyLimit: cfg.PracticeAI.UserDailyLimit,
+		AnonRPM:        cfg.PracticeAI.AnonRPM,
+		AnonDailyLimit: cfg.PracticeAI.AnonDailyLimit,
+		IPRPM:          cfg.PracticeAI.IPRPM,
+		IPDailyLimit:   cfg.PracticeAI.IPDailyLimit,
+	})
 	return &Handler{
 		status:             newStatusMonitor(cfg),
 		sessionCodec:       codec,
@@ -228,6 +254,8 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		redis:              rdb,
 		assistantURL:       cfg.AssistantUpstreamURL,
 		assistantKey:       cfg.AssistantGatewayKey,
+		practiceAI:         practiceAIClient,
+		practiceAILimiter:  practiceAILimiter,
 		portalOrigin:       cfg.PortalOrigin,
 		platformCoreURL:    cfg.PlatformCoreURL,
 		publicPlatformURL:  firstNonEmpty(cfg.PlatformCorePublicURL, cfg.PlatformCoreURL),
@@ -289,6 +317,7 @@ func (h *Handler) Router() chi.Router {
 	// has provisioned independent command credentials on both services.
 	r.Post("/api/v1/practice/sessions", h.createPracticeSession)
 	r.Post("/api/v1/practice/sessions/{session_id}/answers", h.submitPracticeAnswer)
+	r.Post("/api/v1/practice/ask-ai", h.practiceAskAI)
 	// Corrections are the one user-created QuizCraft command after sessions and
 	// answers. Like them it is an explicit signed command, never a wildcard
 	// proxy write; unlike them it is signed-in-only. The status read is the

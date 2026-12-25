@@ -49,6 +49,12 @@ export const GATEWAY_USER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   "difficulty_rating_ineligible",
   "invalid_bank_id",
   "invalid_ranking_period",
+  "PRACTICE_AI_UNAVAILABLE",
+  "PRACTICE_AI_PAYLOAD_TOO_LARGE",
+  "PRACTICE_AI_INVALID_REQUEST",
+  "PRACTICE_AI_RATE_LIMITED",
+  "PRACTICE_AI_TIMEOUT",
+  "PRACTICE_AI_UPSTREAM_ERROR",
   // 美食
   "food_post_body_too_large",
   "food_post_invalid",

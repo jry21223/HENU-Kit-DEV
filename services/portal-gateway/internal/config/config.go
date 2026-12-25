@@ -4,8 +4,24 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 )
+
+type PracticeAIConfig struct {
+	Enabled        bool
+	BaseURL        string
+	APIKey         string
+	Model          string
+	TimeoutSeconds int
+	MaxTokens      int
+	UserRPM        int
+	UserDailyLimit int
+	AnonRPM        int
+	AnonDailyLimit int
+	IPRPM          int
+	IPDailyLimit   int
+}
 
 type ServiceAuth struct {
 	ClientID     string
@@ -32,6 +48,7 @@ type Config struct {
 
 	AssistantUpstreamURL    string
 	AssistantGatewayKey     string
+	PracticeAI              PracticeAIConfig
 	HenuBotPortalMCPURL     string
 	HenuBotPortalMCPSecret  string
 	LibraryCompanionEnabled bool
@@ -115,6 +132,7 @@ func FromEnv() (Config, error) {
 
 		AssistantUpstreamURL:    strings.TrimSpace(os.Getenv("ASSISTANT_UPSTREAM_URL")),
 		AssistantGatewayKey:     os.Getenv("ASSISTANT_GATEWAY_KEY"),
+		PracticeAI:              practiceAIFromEnv(os.Getenv),
 		HenuBotPortalMCPURL:     strings.TrimSpace(os.Getenv("HENUBOT_PORTAL_MCP_URL")),
 		HenuBotPortalMCPSecret:  os.Getenv("HENUBOT_PORTAL_MCP_SECRET"),
 		LibraryCompanionEnabled: os.Getenv("PORTAL_LIBRARY_COMPANION_ENABLED") == "1",
@@ -272,4 +290,53 @@ func splitNonEmpty(value string) []string {
 		}
 	}
 	return values
+}
+
+func practiceAIFromEnv(getenv func(string) string) PracticeAIConfig {
+	baseURL := strings.TrimSpace(getenv("PRACTICE_AI_BASE_URL"))
+	apiKey := strings.TrimSpace(getenv("PRACTICE_AI_API_KEY"))
+	model := strings.TrimSpace(getenv("PRACTICE_AI_MODEL"))
+	if model == "" {
+		model = "deepseek-flash"
+	}
+	rawEnabled := strings.ToLower(strings.TrimSpace(getenv("PRACTICE_AI_ENABLED")))
+	enabled := baseURL != "" && apiKey != ""
+	switch rawEnabled {
+	case "0", "false", "off", "no":
+		enabled = false
+	case "1", "true", "on", "yes":
+		enabled = baseURL != "" && apiKey != ""
+	}
+	return PracticeAIConfig{
+		Enabled:        enabled,
+		BaseURL:        baseURL,
+		APIKey:         apiKey,
+		Model:          model,
+		TimeoutSeconds: envIntClamped(getenv, "PRACTICE_AI_TIMEOUT_SECONDS", 28, 5, 60),
+		MaxTokens:      envIntClamped(getenv, "PRACTICE_AI_MAX_TOKENS", 900, 128, 2048),
+		UserRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 10, 1, 120),
+		UserDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 60, 1, 2000),
+		AnonRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 6, 1, 60),
+		AnonDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 24, 1, 500),
+		IPRPM:          envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 20, 1, 240),
+		IPDailyLimit:   envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 150, 1, 5000),
+	}
+}
+
+func envIntClamped(getenv func(string) string, key string, fallback, minVal, maxVal int) int {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	if parsed < minVal {
+		return minVal
+	}
+	if parsed > maxVal {
+		return maxVal
+	}
+	return parsed
 }
