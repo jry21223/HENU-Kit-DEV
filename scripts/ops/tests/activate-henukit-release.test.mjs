@@ -43,6 +43,11 @@ function signedLocalArtifacts(root) {
 function fixture({
   blockerState = "closed",
   branchSha = releaseSha,
+  compareStatus = "diverged",
+  compareBehindBy = null,
+  compareBaseSha = releaseSha,
+  compareMergeBaseSha = null,
+  compareFails = false,
   gatewayDeploymentFails = false,
   metadataDuplicate = false,
   metadataReleaseSha = releaseSha,
@@ -51,13 +56,21 @@ function fixture({
   existingApproval = false,
   existingApprovalBaseline = recoveryBaselineSha,
   existingApprovalSource = "local",
+  runStatus = "completed",
   runConclusion = "success",
   runAttempt = "1",
+  noTargetRun = false,
 } = {}) {
+  const effectiveCompareBehindBy =
+    compareBehindBy ?? (compareStatus === "ahead" || compareStatus === "identical" ? "0" : "1");
+  const effectiveCompareMergeBaseSha =
+    compareMergeBaseSha ?? (compareStatus === "ahead" || compareStatus === "identical" ? releaseSha : "f".repeat(40));
   const root = mkdtempSync(join(tmpdir(), "activate-henukit-release-"));
   const bin = join(root, "bin");
   const state = join(root, "state");
   const log = join(root, "calls.log");
+  const watcherEnvLog = join(root, "watcher-env.log");
+  const branchShaFile = join(root, "branch-sha");
   const watcher = join(bin, "watcher");
   const envFile = join(root, "henukit.env");
   const tokenFile = join(root, "github.token");
@@ -82,6 +95,8 @@ function fixture({
   executable(join(release, "bin", "deploy-epay-gateway-patches.sh"), "#!/usr/bin/env bash\nexit 0\n");
   writeFileSync(join(release, "infra", "epay-gateway", "patches", "0001.patch"), "patch\n");
   writeFileSync(log, "");
+  writeFileSync(watcherEnvLog, "");
+  writeFileSync(branchShaFile, `${branchSha}\n`);
   writeFileSync(
     envFile,
     "ACCOUNT_PORTFOLIO_EASYPAY_ENABLED=0\nQUIZCRAFT_CORE_URL=http://host.docker.internal:10089\n",
@@ -116,9 +131,19 @@ printf 'gh %s\n' "$*" >> "$FAKE_CALL_LOG"
 if [[ "$*" == *"/issues/"* ]]; then
   printf '%s\n' "$FAKE_BLOCKER_STATE"
 elif [[ "$*" == *"/branches/"* ]]; then
-  printf '%s\n' "$FAKE_BRANCH_SHA"
+  cat "$FAKE_BRANCH_SHA_FILE"
+elif [[ "$*" == *"/compare/"* ]]; then
+  if [[ "$FAKE_COMPARE_FAILS" == "1" ]]; then
+    exit 22
+  fi
+  printf '%s\t%s\t%s\t%s\n' \
+    "$FAKE_COMPARE_STATUS" "$FAKE_COMPARE_BEHIND_BY" "$FAKE_COMPARE_BASE_SHA" "$FAKE_COMPARE_MERGE_BASE_SHA"
 elif [[ "$1 $2" == "run list" ]]; then
-  printf '123\t%s\t%s\tcompleted\t%s\n' "$FAKE_RUN_ATTEMPT" "$FAKE_RELEASE_SHA" "$FAKE_RUN_CONCLUSION"
+  if [[ "$FAKE_NO_TARGET_RUN" == "1" ]]; then
+    exit 0
+  fi
+  printf '123\t%s\t%s\t%s\t%s\n' \
+    "$FAKE_RUN_ATTEMPT" "$FAKE_RELEASE_SHA" "$FAKE_RUN_STATUS" "$FAKE_RUN_CONCLUSION"
 else
   exit 70
 fi
@@ -129,6 +154,7 @@ fi
     `#!/usr/bin/env bash
 set -Eeuo pipefail
 printf 'watcher %s\n' "$*" >> "$FAKE_CALL_LOG"
+printf 'target=%s expected=%s\n' "\${HENUKIT_TARGET_RELEASE_SHA:-}" "\${HENUKIT_EXPECTED_ACTIONS_IDENTITY:-}" >> "$FAKE_WATCHER_ENV_LOG"
 if [[ "$FAKE_PREPARATION_FAILS" == "1" ]]; then
   printf 'Account production-boundary manifest did not pass\n' >&2
   exit 1
@@ -142,6 +168,9 @@ if [[ -f "$approval" ]]; then
     ln -s "$HENUKIT_RELEASE_ROOT/cccccccccccccccccccccccccccccccccccccccc" "$HENUKIT_COMPAT_CURRENT_LINK"
   fi
 else
+  if [[ -n "\${FAKE_BRANCH_SHA_AFTER_PREPARE:-}" ]]; then
+    printf '%s\n' "$FAKE_BRANCH_SHA_AFTER_PREPARE" > "$FAKE_BRANCH_SHA_FILE"
+  fi
   backup="$HENUKIT_STATE_ROOT/platform-backup-\${FAKE_RELEASE_SHA:0:12}.dump"
   printf 'verified backup\n' > "$backup"
   if [[ "$FAKE_METADATA_SYMLINK" == "1" ]]; then
@@ -187,12 +216,20 @@ fi
     root,
     state,
     log,
+    watcherEnvLog,
     env: {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
       FAKE_BLOCKER_STATE: blockerState,
       FAKE_BRANCH_SHA: branchSha,
+      FAKE_BRANCH_SHA_FILE: branchShaFile,
+      FAKE_COMPARE_STATUS: compareStatus,
+      FAKE_COMPARE_BEHIND_BY: effectiveCompareBehindBy,
+      FAKE_COMPARE_BASE_SHA: compareBaseSha,
+      FAKE_COMPARE_MERGE_BASE_SHA: effectiveCompareMergeBaseSha,
+      FAKE_COMPARE_FAILS: compareFails ? "1" : "0",
       FAKE_CALL_LOG: log,
+      FAKE_WATCHER_ENV_LOG: watcherEnvLog,
       FAKE_GATEWAY_DEPLOYMENT_FAILS: gatewayDeploymentFails ? "1" : "0",
       FAKE_METADATA_DUPLICATE: metadataDuplicate ? "1" : "0",
       FAKE_METADATA_RELEASE_SHA: metadataReleaseSha,
@@ -200,7 +237,9 @@ fi
       FAKE_PREPARATION_FAILS: preparationFails ? "1" : "0",
       FAKE_RELEASE_SHA: releaseSha,
       FAKE_RUN_ATTEMPT: runAttempt,
+      FAKE_RUN_STATUS: runStatus,
       FAKE_RUN_CONCLUSION: runConclusion,
+      FAKE_NO_TARGET_RUN: noTargetRun ? "1" : "0",
       HENUKIT_STATE_ROOT: state,
       HENUKIT_TRUST_ANCHOR: root,
       HENUKIT_RELEASE_ROOT: releases,
@@ -645,30 +684,107 @@ test("one command never creates approval when the EasyPay gateway patch fails", 
   assert.match(readFileSync(join(setup.root, "henukit.env"), "utf8"), /EASYPAY_ENABLED=0/);
 });
 
-test("one command refuses an old SHA before preparing or modifying MetaView", () => {
-  const setup = fixture({ branchSha: "b".repeat(40) });
+test("one command activates an explicit main ancestor SHA even after main advances", () => {
+  const setup = fixture({ branchSha: "b".repeat(40), compareStatus: "ahead" });
 
-  const result = spawnSync(command, [releaseSha, "--execute"], {
+  const output = execFileSync(command, [releaseSha, "--execute"], {
     encoding: "utf8",
     env: setup.env,
   });
+  const calls = readFileSync(setup.log, "utf8");
+  const watcherEnv = readFileSync(setup.watcherEnvLog, "utf8");
 
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /not the current main head/i);
-  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /^watcher |^ssh /m);
+  assert.match(output, new RegExp(`release ${releaseSha} activated`));
+  assert.equal((calls.match(/gh api .*\/compare\/a{40}\.\.\.main\?per_page=1/g) ?? []).length, 3);
+  assert.equal((calls.match(new RegExp(`gh run list .*--commit ${releaseSha}`, "g")) ?? []).length, 3);
+  assert.equal(
+    watcherEnv,
+    `target=${releaseSha} expected=actions:123:1\ntarget=${releaseSha} expected=actions:123:1\n`,
+  );
 });
 
-test("one command refuses a failed newest workflow before preparing or modifying MetaView", () => {
-  const setup = fixture({ runConclusion: "failure" });
+test("one command completes activation when main advances during Pass 1 preparation", () => {
+  const setup = fixture({ branchSha: releaseSha, compareStatus: "ahead" });
+  setup.env.FAKE_BRANCH_SHA_AFTER_PREPARE = "b".repeat(40);
 
-  const result = spawnSync(command, [releaseSha, "--execute"], {
+  const output = execFileSync(command, [releaseSha, "--execute"], {
     encoding: "utf8",
     env: setup.env,
   });
+  const calls = readFileSync(setup.log, "utf8");
+
+  assert.match(output, new RegExp(`release ${releaseSha} activated`));
+  assert.equal((calls.match(/gh api .*\/compare\/a{40}\.\.\.main\?per_page=1/g) ?? []).length, 2);
+});
+
+test("one command accepts a signed local ancestor SHA when main has advanced", () => {
+  const setup = fixture({ branchSha: "b".repeat(40), compareStatus: "ahead" });
+  const artifacts = signedLocalArtifacts(setup.root);
+
+  const output = execFileSync(
+    command,
+    [releaseSha, "--local-artifacts", artifacts, "--execute"],
+    { encoding: "utf8", env: setup.env },
+  );
+  const calls = readFileSync(setup.log, "utf8");
+  const watcherEnv = readFileSync(setup.watcherEnvLog, "utf8");
+
+  assert.match(output, new RegExp(`release ${releaseSha} activated`));
+  assert.equal((calls.match(/gh api .*\/compare\/a{40}\.\.\.main\?per_page=1/g) ?? []).length, 3);
+  assert.equal((calls.match(/^gh run list/gm) ?? []).length, 0);
+  assert.equal(watcherEnv, `target=${releaseSha} expected=\ntarget=${releaseSha} expected=\n`);
+});
+
+test("one command refuses a non-ancestor, diverged, behind, or unknown SHA before preparing or modifying MetaView", () => {
+  for (const options of [
+    { branchSha: "b".repeat(40), compareStatus: "diverged" },
+    { branchSha: "b".repeat(40), compareStatus: "behind" },
+    { branchSha: "b".repeat(40), compareStatus: "ahead", compareBehindBy: "1" },
+    { branchSha: "b".repeat(40), compareStatus: "ahead", compareMergeBaseSha: "d".repeat(40) },
+    { branchSha: "b".repeat(40), compareFails: true },
+  ]) {
+    const setup = fixture(options);
+
+    const result = spawnSync(command, [releaseSha, "--execute"], {
+      encoding: "utf8",
+      env: setup.env,
+    });
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /not an ancestor of main|could not be verified as an ancestor of main/i);
+    assert.doesNotMatch(readFileSync(setup.log, "utf8"), /^watcher |^ssh /m);
+  }
+});
+
+test("one command refuses a SHA without a completed successful workflow run before preparing or modifying MetaView", () => {
+  for (const options of [
+    { runConclusion: "failure" },
+    { runStatus: "in_progress", runConclusion: "null" },
+    { noTargetRun: true },
+  ]) {
+    const setup = fixture(options);
+
+    const result = spawnSync(command, [releaseSha, "--execute"], {
+      encoding: "utf8",
+      env: setup.env,
+    });
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /has no completed successful deploy-henukit\.yml run on main/i);
+    assert.doesNotMatch(readFileSync(setup.log, "utf8"), /^watcher |^ssh /m);
+  }
+});
+
+test("one command refuses a conflicting HENUKIT_TARGET_RELEASE_SHA before calling GitHub or MetaView", () => {
+  const setup = fixture();
+  const result = spawnSync(command, [releaseSha, "--execute"], {
+    encoding: "utf8",
+    env: { ...setup.env, HENUKIT_TARGET_RELEASE_SHA: "b".repeat(40) },
+  });
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /not the newest completed successful/i);
-  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /^watcher |^ssh /m);
+  assert.match(result.stderr, /HENUKIT_TARGET_RELEASE_SHA conflicts/i);
+  assert.equal(readFileSync(setup.log, "utf8"), "");
 });
 
 test("full approval entry refuses an active scoped release before external or environment writes", () => {

@@ -142,6 +142,16 @@ function fixture({
   badAccountBoundary = false,
   badChecksum = false,
   branchSha = releaseSha,
+  compareStatus = "diverged",
+  compareBehindBy = null,
+  compareBaseSha = releaseSha,
+  compareMergeBaseSha = null,
+  compareFails = false,
+  targetRunReleaseSha = null,
+  targetRunStatus = null,
+  targetRunConclusion = null,
+  targetRunAttempt = null,
+  targetNoSuccess = false,
   canonicalQuizRedirect = false,
   failTargetAccountPortfolioHealth = false,
   failTargetFoodHealth = false,
@@ -203,6 +213,10 @@ function fixture({
   // macOS exposes its temporary directory through /var, which is a symlink.
   // The production trust-root check deliberately rejects symlinked parents, so
   // create the fixture below tmpdir's canonical path instead.
+  const effectiveCompareBehindBy =
+    compareBehindBy ?? (compareStatus === "ahead" || compareStatus === "identical" ? "0" : "1");
+  const effectiveCompareMergeBaseSha =
+    compareMergeBaseSha ?? (compareStatus === "ahead" || compareStatus === "identical" ? releaseSha : "f".repeat(40));
   const root = mkdtempSync(join(realpathSync(tmpdir()), "henukit-actions-watch-"));
   const writeTree = (base, files) => {
     for (const [relative, contents] of Object.entries(files)) {
@@ -400,6 +414,21 @@ printf 'deploy %s\\n' "$*" >> "$FAKE_CALL_LOG"
 set -Eeuo pipefail
 if [[ "$FAKE_GH_MUST_NOT_RUN" == "1" ]]; then exit 99; fi
 if [[ "$1 $2" == "run list" ]]; then
+  has_commit_filter=0
+  for arg in "$@"; do
+    if [[ "$arg" == "--commit" ]]; then
+      has_commit_filter=1
+      break
+    fi
+  done
+  if [[ "$has_commit_filter" == "1" ]]; then
+    if [[ "$FAKE_TARGET_NO_SUCCESS" == "1" ]]; then
+      exit 0
+    fi
+    printf '123\\t%s\\t%s\\t%s\\t%s\\thttps://github.example/actions/runs/123\\n' \
+      "$FAKE_TARGET_RUN_ATTEMPT" "$FAKE_TARGET_RUN_RELEASE_SHA" "$FAKE_TARGET_RUN_STATUS" "$FAKE_TARGET_RUN_CONCLUSION"
+    exit 0
+  fi
   if [[ "$FAKE_NO_SUCCESS" == "1" ]]; then
     exit 0
   fi
@@ -408,6 +437,25 @@ if [[ "$1 $2" == "run list" ]]; then
   exit 0
 fi
 if [[ "$1" == "api" ]]; then
+  if [[ "$*" == *"/compare/"* ]]; then
+    if [[ "$FAKE_COMPARE_FAILS" == "1" ]]; then
+      exit 22
+    fi
+    compare_status="$FAKE_COMPARE_STATUS"
+    compare_behind="$FAKE_COMPARE_BEHIND_BY"
+    compare_merge_base="$FAKE_COMPARE_MERGE_BASE_SHA"
+    if [[ -n "\${FAKE_COMPARE_CALLS_FILE:-}" ]]; then
+      if [[ -f "$FAKE_COMPARE_CALLS_FILE" && -n "\${FAKE_COMPARE_SECOND_STATUS:-}" ]]; then
+        compare_status="$FAKE_COMPARE_SECOND_STATUS"
+        compare_behind="1"
+        compare_merge_base="ffffffffffffffffffffffffffffffffffffffff"
+      fi
+      printf 'compare\\n' >> "$FAKE_COMPARE_CALLS_FILE"
+    fi
+    printf '%s\\t%s\\t%s\\t%s\\n' \
+      "$compare_status" "$compare_behind" "$FAKE_COMPARE_BASE_SHA" "$compare_merge_base"
+    exit 0
+  fi
   printf '%s\\n' "$FAKE_BRANCH_SHA"
   exit 0
 fi
@@ -902,6 +950,11 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
       FAKE_DEPLOY_WEBHOOK_RESTARTED: deployWebhookRestarted,
       FAKE_FAIL_DEPLOY_WEBHOOK_AFTER_RESTART: failDeployWebhookAfterRestart ? "1" : "0",
       FAKE_BRANCH_SHA: branchSha,
+      FAKE_COMPARE_STATUS: compareStatus,
+      FAKE_COMPARE_BEHIND_BY: effectiveCompareBehindBy,
+      FAKE_COMPARE_BASE_SHA: compareBaseSha,
+      FAKE_COMPARE_MERGE_BASE_SHA: effectiveCompareMergeBaseSha,
+      FAKE_COMPARE_FAILS: compareFails ? "1" : "0",
       FAKE_CANONICAL_QUIZ_REDIRECT: canonicalQuizRedirect ? "1" : "0",
       FAKE_CALL_LOG: log,
       FAKE_CURRENT_LINK: currentLink,
@@ -942,11 +995,16 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
       FAKE_ROLLBACK_ENV_FILE: rollbackEnvFile,
       FAKE_TARGET_LIBRARY_STARTING_ATTEMPTS: String(targetLibraryStartingAttempts),
       FAKE_NO_SUCCESS: "0",
+      FAKE_TARGET_NO_SUCCESS: targetNoSuccess ? "1" : "0",
       FAKE_GH_MUST_NOT_RUN: "0",
       FAKE_RUN_CONCLUSION: runConclusion,
       FAKE_RUN_ATTEMPT: String(runAttempt),
       FAKE_RUN_RELEASE_SHA: releaseSha,
       FAKE_RUN_STATUS: runStatus,
+      FAKE_TARGET_RUN_CONCLUSION: targetRunConclusion ?? runConclusion,
+      FAKE_TARGET_RUN_ATTEMPT: String(targetRunAttempt ?? runAttempt),
+      FAKE_TARGET_RUN_RELEASE_SHA: targetRunReleaseSha ?? releaseSha,
+      FAKE_TARGET_RUN_STATUS: targetRunStatus ?? runStatus,
       FAKE_STATE_ROOT: state,
       FAKE_MATERIALS_ROOT: materialsRoot,
       FAKE_MATERIALS_RUNTIME_TARGETS: materialsRuntimeTargets.join("\n"),
@@ -3790,4 +3848,226 @@ test("OSS mirror fails closed on invalid endpoint scheme or invalid download con
   assert.notEqual(badJobs.status, 0);
   assert.match(badJobs.stderr, /HENUKIT_ARTIFACT_DOWNLOAD_JOBS must be an integer between 1 and 16/i);
   assert.equal(readFileSync(setup.log, "utf8"), "");
+});
+
+test("explicit target ancestor SHA prepares and activates across Pass 1 and Pass 2 while main advances and latest run is in_progress or failure, reusing verified staging cache", () => {
+  const newerMainSha = "d".repeat(40);
+  const evenNewerMainSha = "e".repeat(40);
+  for (const invocation of ["cli", "env"]) {
+    const setup = fixture({
+      approved: false,
+      branchSha: newerMainSha,
+      compareStatus: "ahead",
+      runStatus: "in_progress",
+      runConclusion: "null",
+      targetRunReleaseSha: releaseSha,
+      targetRunStatus: "completed",
+      targetRunConclusion: "success",
+      releaseIncludesGetworkMcp: false,
+    });
+    setup.env.FAKE_RUN_RELEASE_SHA = newerMainSha;
+    const args = invocation === "cli" ? ["--once", "--sha", releaseSha] : ["--once"];
+    const env = {
+      ...setup.env,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      ...(invocation === "env" ? { HENUKIT_TARGET_RELEASE_SHA: releaseSha } : {}),
+    };
+
+    const prepared = spawnSync(script, args, { encoding: "utf8", env });
+    assert.equal(prepared.status, 0, prepared.stderr);
+    assert.match(prepared.stdout, /awaits exact-SHA approval/);
+    assert.equal(existsSync(join(setup.staging, releaseSha, "ARTIFACT_INVENTORY")), true);
+
+    const pass1Calls = readFileSync(setup.log, "utf8");
+    const pass1Downloads = (pass1Calls.match(/^gh run download /gm) ?? []).length;
+    assert.ok(pass1Downloads > 0, "Pass 1 must download release artifacts");
+
+    // Advance main again and make the newest main workflow run fail before Pass 2.
+    env.FAKE_BRANCH_SHA = evenNewerMainSha;
+    env.FAKE_RUN_RELEASE_SHA = evenNewerMainSha;
+    env.FAKE_RUN_STATUS = "completed";
+    env.FAKE_RUN_CONCLUSION = "failure";
+    writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+
+    const activated = spawnSync(script, args, { encoding: "utf8", env });
+    assert.equal(activated.status, 0, activated.stderr);
+    assert.match(activated.stdout, /reusing verified staging artifact set/);
+    assert.match(activated.stdout, /activated and deterministic smoke checks passed/);
+    assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+    assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), false);
+
+    const calls = readFileSync(setup.log, "utf8");
+    assert.equal(
+      (calls.match(/^gh run download /gm) ?? []).length,
+      pass1Downloads,
+      "Pass 2 must reuse the verified staging directory without downloading again",
+    );
+    assert.equal((calls.match(/docker load/g) ?? []).length, 14);
+  }
+});
+
+test("signed local artifacts allow an explicit main ancestor SHA after main advances", () => {
+  const setup = fixture({
+    approved: true,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+  });
+  const artifacts = writeLocalArtifacts(setup.root);
+  const result = spawnSync(
+    script,
+    ["--local-artifacts", artifacts, "--sha", releaseSha],
+    { encoding: "utf8", env: setup.env },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /activated and deterministic smoke checks passed/);
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+});
+
+test("explicit target SHA fails closed when the SHA is not a main ancestor (diverged, behind, bad merge base, or unknown)", () => {
+  for (const options of [
+    { branchSha: "d".repeat(40), compareStatus: "diverged" },
+    { branchSha: "d".repeat(40), compareStatus: "behind" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", compareBehindBy: "1" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", compareMergeBaseSha: "f".repeat(40) },
+    { branchSha: "d".repeat(40), compareFails: true },
+  ]) {
+    const setup = fixture(options);
+    const result = spawnSync(script, ["--once", "--sha", releaseSha], {
+      encoding: "utf8",
+      env: setup.env,
+    });
+    const calls = readFileSync(setup.log, "utf8");
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /not an ancestor of main|could not be verified as an ancestor of main/i);
+    assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+    assert.doesNotMatch(calls, /gh run download|pg_dump|docker load|^deploy /m);
+  }
+});
+
+test("explicit target SHA fails closed when that commit has no completed successful release workflow run", () => {
+  for (const options of [
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetNoSuccess: true },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetRunStatus: "in_progress", targetRunConclusion: "null" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetRunStatus: "completed", targetRunConclusion: "failure" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetRunReleaseSha: "d".repeat(40) },
+  ]) {
+    const setup = fixture(options);
+    const result = spawnSync(script, ["--once", "--sha", releaseSha], {
+      encoding: "utf8",
+      env: setup.env,
+    });
+    const calls = readFileSync(setup.log, "utf8");
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /has no completed successful deploy-henukit\.yml run on main/i);
+    assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+    assert.doesNotMatch(calls, /gh run download|pg_dump|docker load|^deploy /m);
+  }
+});
+
+test("default latest-chasing mode without explicit target SHA still refuses non-HEAD main even when ancestor and approval exist", () => {
+  const setup = fixture({
+    approved: true,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+  });
+
+  const output = execFileSync(script, ["--once"], {
+    encoding: "utf8",
+    env: setup.env,
+  });
+  const calls = readFileSync(setup.log, "utf8");
+
+  assert.match(output, /successful run SHA is no longer current main; refusing stale artifacts/);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(calls, /gh run download|pg_dump|docker load|^deploy /m);
+});
+
+test("explicit target SHA configuration rejects --watch mode, invalid SHA syntax, and conflicting inputs", () => {
+  const watchSetup = fixture();
+  const watchResult = spawnSync(script, ["--watch"], {
+    encoding: "utf8",
+    env: { ...watchSetup.env, HENUKIT_TARGET_RELEASE_SHA: releaseSha },
+  });
+  assert.notEqual(watchResult.status, 0);
+  assert.match(watchResult.stderr, /cannot be used with --watch/i);
+
+  const invalidSetup = fixture();
+  const invalidResult = spawnSync(script, ["--once", "--sha", "not-a-sha"], {
+    encoding: "utf8",
+    env: invalidSetup.env,
+  });
+  assert.notEqual(invalidResult.status, 0);
+  assert.match(invalidResult.stderr, /--sha must be a full lowercase Git SHA/i);
+
+  const conflictSetup = fixture();
+  const conflictResult = spawnSync(script, ["--once", "--sha", releaseSha], {
+    encoding: "utf8",
+    env: { ...conflictSetup.env, HENUKIT_TARGET_RELEASE_SHA: "d".repeat(40) },
+  });
+  assert.notEqual(conflictResult.status, 0);
+  assert.match(conflictResult.stderr, /conflicts with HENUKIT_TARGET_RELEASE_SHA/i);
+});
+
+test("explicit target ancestor SHA fails closed on tampered staging archive or tampered ARTIFACT_INVENTORY during Pass 2 cache reuse", () => {
+  const setup = fixture({
+    approved: false,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+    releaseIncludesGetworkMcp: false,
+  });
+  const env = {
+    ...setup.env,
+    HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+  };
+  const prep = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  assert.equal(prep.status, 0, prep.stderr);
+
+  writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+  const inventoryPath = join(setup.staging, releaseSha, "ARTIFACT_INVENTORY");
+  const originalInventory = readFileSync(inventoryPath, "utf8");
+
+  // 1. Tamper ARTIFACT_INVENTORY before Pass 2 activation.
+  chmodSync(inventoryPath, 0o600);
+  writeFileSync(inventoryPath, originalInventory.replace("not enabled on target host", "tampered"));
+  const badInventory = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  assert.notEqual(badInventory.status, 0);
+  assert.match(badInventory.stderr, /ARTIFACT_INVENTORY does not match/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /docker load|^deploy /m);
+
+  // Restore ARTIFACT_INVENTORY, then tamper an archive in staging.
+  writeFileSync(inventoryPath, originalInventory);
+  chmodSync(inventoryPath, 0o400);
+  const archivePath = join(setup.staging, releaseSha, `henukit-portal-${releaseSha}.docker.tar.gz`);
+  chmodSync(archivePath, 0o600);
+  writeFileSync(archivePath, "tampered-archive-bytes\n");
+  const badArchive = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  assert.notEqual(badArchive.status, 0);
+  assert.match(badArchive.stderr, /checksum|FAILED/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /docker load|^deploy /m);
+});
+
+test("explicit target ancestor SHA fails closed before approval consumption if main drops ancestry during backup refresh", () => {
+  const setup = fixture({
+    approved: true,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+  });
+  const compareCallsFile = join(setup.root, "compare-calls.log");
+  const env = {
+    ...setup.env,
+    FAKE_COMPARE_CALLS_FILE: compareCallsFile,
+    FAKE_COMPARE_SECOND_STATUS: "diverged",
+  };
+  const result = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  const calls = readFileSync(setup.log, "utf8");
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /not an ancestor of main \(compare status: diverged\)/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(calls, /docker load|^deploy /m);
 });

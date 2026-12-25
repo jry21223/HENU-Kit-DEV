@@ -309,8 +309,10 @@ sudo HENUKIT_ENV_FILE=/opt/henukit/.env.henukit \
   --execute
 ```
 
-This is not watch mode: the activation entry rechecks the branch head and
-newest successful workflow before preparation and again before activation. The
+This is not watch mode: the activation entry verifies that the requested SHA is
+identical to or a strict ancestor of `main` and has a `completed/success`
+workflow run for that exact commit before preparation and again before
+activation. The
 signed local-builder fallback instead carries the same exact baseline through
 the WSL transport; both preflight and execute name it:
 
@@ -457,7 +459,8 @@ window, backup reviewer, rollback owner, and signing-key authorization explicit
 before the approval command.
 
 The existing activation entry then prepares and restores backups before it
-creates its single-use approval. It rechecks the current GitHub `main` head,
+creates its single-use approval. It verifies via GitHub API that the requested
+SHA is identical to or a strict ancestor of `main`,
 verifies the signed bundle with the trusted `allowed-signers` file, applies the
 same Account/EPay gates, and uses the existing smoke checks and rollback:
 
@@ -471,11 +474,12 @@ sudo GH_TOKEN_FILE=/etc/henukit/github-actions-read.token \
     --execute
 ```
 
-Do not run this command until the target SHA is confirmed as the current
-`origin/main` equivalent, the signature trust root is installed, the prepared
-backup/restore evidence is reviewed, and an operator is available to own the
-rollback. The production host still needs its read-only GitHub token to verify
-that exact branch head; local artifacts never relax the main-only check.
+Do not run this command until the target SHA is confirmed on `origin/main`
+(current `main` head or a strict ancestor commit), the signature trust root is
+installed, the prepared backup/restore evidence is reviewed, and an operator is
+available to own the rollback. The production host still needs its read-only
+GitHub token to verify `main` ancestry; local artifacts never relax the
+main-only check.
 
 ## Server-side GitHub Actions watcher
 
@@ -488,8 +492,43 @@ The production host can poll GitHub Actions and download successful `main`
 artifacts directly. The watcher never checks out the repository and never runs
 `docker build`, package managers, or language compilers.
 
-It deploys only the newest completed, successful `push` run of
-`deploy-henukit.yml` on `main`. Before activation it:
+In its default unattended latest-chasing mode (`watch-henukit-actions --once`
+without an explicit target SHA, or `--watch`), it deploys only the newest
+completed, successful `push` run of `deploy-henukit.yml` on `main` whose commit
+still equals the current `main` branch head.
+
+For an explicit operator-targeted or approved exact-SHA release
+(`activate-henukit-release <full-main-sha> --execute`,
+`watch-henukit-actions --once --sha <full-main-sha>`, or
+`HENUKIT_TARGET_RELEASE_SHA=<full-main-sha> watch-henukit-actions --once`),
+advancing `main` or starting a newer `main` workflow run while artifacts are
+downloading or awaiting approval no longer invalidates the target release.
+Instead, both the activator and watcher enforce three hard safety invariants
+fail-closed:
+
+1. **Main-branch ancestry**: `<full-main-sha>` must be a 40-character lowercase
+   Git commit SHA verified via the GitHub API (`branches/main` fast path, or
+   `compare/<sha>...main?per_page=1` requiring `status` in `identical`/`ahead`,
+   `behind_by == 0`, and `base_commit.sha == merge_base_commit.sha == <sha>`).
+   Unmerged branches, diverged/behind commits, and unknown SHAs are refused.
+2. **Exact-commit successful release build**: for GitHub Actions releases,
+   `<full-main-sha>` itself must have a `completed/success` `push` run of
+   `deploy-henukit.yml` on `main` (queried by `--commit <full-main-sha>` /
+   `head_sha=<full-main-sha>`) whose `actions:<run_id>:<run_attempt>` identity
+   remains consistent across Pass 1 and Pass 2 (and matches
+   `HENUKIT_EXPECTED_ACTIONS_IDENTITY` when set). When Pass 1 has already
+   populated `/opt/henukit-staging/<full-main-sha>`, Pass 2 re-verifies every
+   file, SHA-256 checksum, and `ARTIFACT_INVENTORY` byte-for-byte and reuses
+   that staging directory without re-downloading.
+3. **Full production gate parity**: root exclusive locks, `ARTIFACT_INVENTORY`
+   and SHA-256 verification, `HENUKIT_SKIP_OPTIONAL_IMAGES` allowlist and
+   host-usage guards, QuizCraft blocker #166, EasyPay gateway patches, DB
+   backups and isolated restore tests, activation disk headroom, single-use
+   exact-SHA approval consumption, deterministic smoke checks, and automatic
+   rollback remain mandatory and unchanged. `HENUKIT_TARGET_RELEASE_SHA` is
+   refused in `--watch` and `--notice-url` modes.
+
+Before activation it:
 
 1. downloads the exact full-SHA artifact set with `gh` (all inventory images by
    default, or the selected non-skipped subset plus `henukit-runtime-<sha>` and

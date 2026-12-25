@@ -16,7 +16,14 @@ authority and never select a command or approve a SHA.
 
 The scheduler explicitly fixes the repository/workflow/branch environment for
 the activator and carries the selected `actions:<run>:<attempt>` identity through
-both the activation entry and watcher. A same-SHA rerun that changes this API
+both the activation entry and watcher. Automatic scheduling itself still selects
+only the newest `completed/success` `push` run matching the current `main` head
+before recording `<sha>.attempted.json`; once authorized (or when an operator
+invokes `activate-henukit-release <full-sha> --execute` directly), the activator
+and watcher validate that the targeted SHA remains identical to or a strict
+ancestor of `main` with its own `completed/success` workflow run, so a new PR
+merging to `main` during a multi-hour download does not discard verified staging
+artifacts. A same-SHA rerun that changes this API
 identity stops activation. These records describe the selected scheduling
 intent, not the provenance of individual archives. The existing artifact
 contract still verifies authenticated downloads, source SHA and checksums; its
