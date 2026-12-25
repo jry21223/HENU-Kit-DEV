@@ -218,6 +218,7 @@ func New(config Config) (http.Handler, error) {
 		download.Get(contract.PublicMaterialCatalogRoute, h.publicMaterialCatalog)
 		download.Get(contract.PublicMaterialTypeCountsRoute, h.publicMaterialTypeCounts)
 		download.Get(publicMaterialCoverGrantRoute, h.publicMaterialCoverGrant)
+		download.Get(publicMaterialPreviewGrantRoute, h.publicMaterialPreviewGrant)
 		download.Post(contract.DownloadStartRoute, h.startPublicDownload)
 		download.Get(contract.GlobalDownloadAggregateRoute, h.globalDownloadAggregate)
 		download.Get(contract.MaterialDownloadAggregateRoute, h.materialDownloadAggregate)

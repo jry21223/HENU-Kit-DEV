@@ -34,6 +34,13 @@ const MATERIAL_WITH_COVER = {
   downloadAvailable: true,
 };
 
+const NON_PDF_WITH_COVER = {
+  ...MATERIAL_WITH_COVER,
+  id: "mat-cover-docx",
+  title: "5·比较文学课程提纲",
+  fileFormat: "docx",
+};
+
 const MATERIAL_NO_COVER = {
   id: "mat-fallback-01",
   type: "exam",
@@ -99,9 +106,22 @@ for (const viewport of [
     await expect(page.getByText("PDF 文档")).toBeVisible();
     await expect(page.getByText("54.5 KB").first()).toBeVisible();
 
-    const previewButton = page.getByRole("button", { name: "预览封面" });
-    await expect(previewButton).toBeVisible();
-    await previewButton.click();
+    // PDF detail page removes redundant "预览封面" button; cover click opens multi-page preview
+    await expect(page.getByRole("button", { name: "预览封面", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "查看封面", exact: true })).toHaveCount(0);
+    await expect(page.locator("[data-library-detail-preview]")).toBeVisible();
+
+    // Non-PDF material with cover keeps "查看封面" button and cover lightbox
+    await page.route("**/api/v1/library/materials/mat-cover-docx", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ material: NON_PDF_WITH_COVER, request_id: "req_detail_docx" }),
+      })
+    );
+    await page.goto("/library/item/mat-cover-docx", { waitUntil: "domcontentloaded" });
+    const viewCoverButton = page.getByRole("button", { name: "查看封面", exact: true });
+    await expect(viewCoverButton).toBeVisible();
+    await viewCoverButton.click();
 
     const dialog = page.getByRole("dialog", { name: /封面大图预览/ });
     await expect(dialog).toBeVisible();
@@ -136,7 +156,8 @@ for (const viewport of [
     await expect(cover).toBeVisible();
     await expect(cover).toContainText("DOCX");
     await expect(cover).toContainText("比较文学真题集");
-    await expect(page.getByRole("button", { name: "预览封面" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "查看封面", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "预览封面", exact: true })).toHaveCount(0);
 
     const overflow = await page.evaluate(() => ({
       client: document.documentElement.clientWidth,

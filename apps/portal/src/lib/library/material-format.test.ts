@@ -6,6 +6,7 @@ import {
   formatFileDetail,
   getCoverTheme,
   isImageFormat,
+  isPdfFormat,
   normalizeFileFormat,
 } from "./material-format";
 
@@ -19,6 +20,9 @@ describe("material-format", () => {
     expect(formatFileDetail(undefined)).toBe("公开原件");
     expect(isImageFormat("PNG")).toBe(true);
     expect(isImageFormat("pdf")).toBe(false);
+    expect(isPdfFormat(" .PDF ")).toBe(true);
+    expect(isPdfFormat("docx")).toBe(false);
+    expect(isPdfFormat(undefined)).toBe(false);
   });
 
   it("formats byte sizes and collection source", () => {

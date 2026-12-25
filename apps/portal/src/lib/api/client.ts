@@ -570,6 +570,12 @@ export function libraryMaterialDownloadURL(id: string): string {
   return `${gatewayUrlRaw()}/api/v1/library/materials/${encodeURIComponent(id)}/download`;
 }
 
+/** Returns only the same-origin PDF preview stream; signed OSS URLs never enter state. */
+export function libraryMaterialPreviewURL(id: string): string {
+  assertGatewayConfigured();
+  return `${gatewayUrlRaw()}/api/v1/library/materials/${encodeURIComponent(id)}/preview`;
+}
+
 /** Public all-time contributor leaderboard and acknowledgements; forwards session cookie when present. */
 export async function fetchLibraryLeaderboard(): Promise<PublicLibraryLeaderboardResponse> {
   return apiFetchRequired<PublicLibraryLeaderboardResponse>("/api/v1/library/leaderboard", {

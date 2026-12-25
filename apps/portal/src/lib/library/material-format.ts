@@ -35,6 +35,10 @@ export function isImageFormat(fileFormat?: string): boolean {
   return IMAGE_FORMATS.has(normalizeFileFormat(fileFormat));
 }
 
+export function isPdfFormat(fileFormat?: string): boolean {
+  return normalizeFileFormat(fileFormat) === "pdf";
+}
+
 export function formatBytes(bytes?: number): string {
   if (bytes === undefined || bytes === null || bytes < 0) return "";
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;

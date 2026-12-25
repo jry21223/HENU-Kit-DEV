@@ -308,6 +308,8 @@ func (h *Handler) Router() chi.Router {
 	// Browser callers select only a material ID, never a storage key or URL.
 	r.Get(contract.LibraryDownloadRoute, h.libraryDownload)
 	r.Get("/api/v1/library/materials/{material_id}/cover", h.libraryMaterialCover)
+	r.Get("/api/v1/library/materials/{material_id}/preview", h.libraryMaterialPreview)
+	r.Head("/api/v1/library/materials/{material_id}/preview", h.libraryMaterialPreview)
 	// The complete owner snapshot shadows Portal API's legacy mock catalog. It
 	// carries no browser filters so the global facts remain filter-independent.
 	r.Get("/api/v1/library/materials", h.libraryCatalog)

@@ -280,6 +280,127 @@ paths:
         "503":
           description: Cover proxy is temporarily unavailable
 
+  /api/v1/library/materials/{material_id}/preview:
+    get:
+      operationId: getPublicMaterialPreview
+      summary: Stream an active public PDF material inline with HTTP Range support
+      description: >
+        Proxies a verified public-free PDF material from private OSS via Library's
+        preview-grant endpoint without recording a Download Start or exposing
+        signed OSS URLs. Enforces application/pdf, %PDF- magic header verification,
+        nosniff, frame-ancestors 'self', ETag/304, and single-range 206 streaming.
+        Rejects non-PDF materials with 415.
+      security: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+        - name: Range
+          in: header
+          required: false
+          description: Optional single byte range (e.g. bytes=0-65535)
+          schema: { type: string }
+      responses:
+        "200":
+          description: Full verified PDF stream
+          headers:
+            Accept-Ranges:
+              required: true
+              schema: { type: string, const: bytes }
+            Cache-Control:
+              required: true
+              schema: { type: string }
+            Content-Disposition:
+              required: true
+              schema: { type: string }
+            Content-Security-Policy:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            Referrer-Policy:
+              required: true
+              schema: { type: string, const: no-referrer }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "206":
+          description: Partial verified PDF byte range
+          headers:
+            Accept-Ranges:
+              required: true
+              schema: { type: string, const: bytes }
+            Content-Range:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "304":
+          description: Cached PDF matches If-None-Match ETag
+        "400":
+          description: Invalid preview query parameters
+        "404": { $ref: "#/components/responses/MaterialNotAvailable" }
+        "415":
+          description: Non-PDF material or invalid PDF magic header
+        "416":
+          description: Requested byte range is not satisfiable
+        "503":
+          description: Preview proxy is temporarily unavailable
+    head:
+      operationId: headPublicMaterialPreview
+      summary: Probe headers and byte size for an active public PDF material preview
+      security: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+      responses:
+        "200":
+          description: Verified PDF preview metadata headers
+          headers:
+            Accept-Ranges:
+              required: true
+              schema: { type: string, const: bytes }
+            Content-Length:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+        "304":
+          description: Cached PDF matches If-None-Match ETag
+        "400":
+          description: Invalid preview query parameters
+        "404": { $ref: "#/components/responses/MaterialNotAvailable" }
+        "415":
+          description: Non-PDF material does not support online preview
+        "503":
+          description: Preview proxy is temporarily unavailable
+
   /api/v1/library/leaderboard:
     get:
       operationId: getPublicLibraryLeaderboard

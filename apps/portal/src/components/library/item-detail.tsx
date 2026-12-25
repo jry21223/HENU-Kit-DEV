@@ -10,11 +10,13 @@ import {
   formatCollectionSource,
   formatFileBadge,
   formatFileDetail,
+  isPdfFormat,
 } from "@/lib/library/material-format";
 import { relatedMaterials } from "@/lib/library/related-materials";
 import { getMaterials, loadLibraryMaterials } from "@/lib/library/gateway";
 import MaterialCard from "@/components/library/material-card";
 import { MaterialCover, MaterialCoverModal } from "@/components/library/material-cover";
+import MaterialPreviewModal from "@/components/library/material-preview-modal";
 import Collapse from "@/components/ui/collapse";
 import { useReveal } from "@/components/account/use-reveal";
 import { LibraryLoading, LibraryNotFound, LibraryUnavailable } from "@/components/library/material-states";
@@ -28,8 +30,24 @@ export default function ItemDetail({ id }: { id: string }) {
   useReveal();
   const [tocOpen, setTocOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [onlinePreviewMaterial, setOnlinePreviewMaterial] = useState<Material | null>(null);
   const [catalog, setCatalog] = useState<Material[]>(getMaterials);
   useDocumentTitle(state.loadState === "ready" ? readableMaterialTitle(state.material) : null, "library");
+
+  useEffect(() => {
+    if (state.loadState !== "ready") return;
+    const params = new URLSearchParams(window.location.search);
+    if (
+      params.get("preview") === "1" &&
+      state.material.price === 0 &&
+      state.material.downloadAvailable
+    ) {
+      const timer = window.setTimeout(() => {
+        setOnlinePreviewMaterial(state.material);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [state]);
 
   useEffect(() => {
     let active = true;
@@ -56,6 +74,8 @@ export default function ItemDetail({ id }: { id: string }) {
   const t = MATERIAL_TYPES[material.type];
   const title = readableMaterialTitle(material);
   const free = material.price === 0;
+  const isPdf = isPdfFormat(material.fileFormat);
+  const canOnlinePreview = free && material.downloadAvailable && isPdf;
   const hasRichBody = Boolean(material.intro) || material.toc.length > 0;
   const rawRelated = relatedMaterials(catalog, material);
   const sameSubjectPool = !hasRichBody
@@ -110,7 +130,7 @@ export default function ItemDetail({ id }: { id: string }) {
       </nav>
 
       <div className="gap-8 md:flex md:items-start lg:gap-12">
-        {/* 左侧：真实封面预览 / 学术讲义装帧排版封面 */}
+        {/* 左侧：真实封面预览 / 学术讲义装帧排版封面（PDF 点击直接进入多页在线预览） */}
         <MaterialCover
           title={title}
           typeName={t.name}
@@ -121,7 +141,16 @@ export default function ItemDetail({ id }: { id: string }) {
           pageCount={material.pageCount}
           coverUrl={material.coverUrl}
           toc={material.toc}
-          onOpenPreview={material.coverUrl ? () => setPreviewOpen(true) : undefined}
+          onOpenPreview={
+            canOnlinePreview
+              ? () => setOnlinePreviewMaterial(material)
+              : material.coverUrl
+                ? () => setPreviewOpen(true)
+                : undefined
+          }
+          previewAriaLabel={
+            canOnlinePreview ? `在线预览 ${title}` : `查看 ${title} 封面`
+          }
         />
 
         {/* 右侧：精炼信息层级 + 缺省态补实 + 主次操作区 */}
@@ -252,16 +281,29 @@ export default function ItemDetail({ id }: { id: string }) {
               <MaterialDownloadButton
                 materialId={material.id}
                 label={`下载资料 ↓${sizeLabel ? `（${sizeLabel}）` : ""}`}
-                className="border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink disabled:cursor-wait disabled:opacity-60"
+                className="inline-flex min-h-11 items-center border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60"
               />
             )}
-            {material.coverUrl && (
+            {canOnlinePreview && (
+              <button
+                type="button"
+                onClick={() => setOnlinePreviewMaterial(material)}
+                data-library-detail-preview
+                className="inline-flex min-h-11 items-center gap-1.5 border border-ink bg-paper-raised px-6 py-3 font-mono text-sm font-medium text-ink transition-colors hover:bg-accent/5 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                <span>在线预览</span>
+                <span aria-hidden className="text-accent-text">
+                  ↗
+                </span>
+              </button>
+            )}
+            {!canOnlinePreview && material.coverUrl && (
               <button
                 type="button"
                 onClick={() => setPreviewOpen(true)}
-                className="border border-ink bg-paper px-5 py-3 font-mono text-sm text-ink transition-colors hover:border-accent hover:text-accent-text"
+                className="inline-flex min-h-11 items-center border border-ink bg-paper-raised px-5 py-3 font-mono text-sm text-ink transition-colors hover:bg-ink/5 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
               >
-                预览封面
+                查看封面
               </button>
             )}
           </div>
@@ -309,7 +351,9 @@ export default function ItemDetail({ id }: { id: string }) {
 
               <div className="border-l-2 border-ink/20 pl-3.5 font-mono text-xs leading-6 text-ink/65">
                 <p>
-                  文件说明：当前提供已校验的 {formatDetail} 原件下载{sizeLabel ? `（${sizeLabel}）` : ""}，下载后可使用系统或常用阅读器打开。
+                  {isPdfFormat(material.fileFormat)
+                    ? `文件说明：支持在线多页预览（不计入下载次数），确认需要后再下载 ${formatDetail} 原件${sizeLabel ? `（${sizeLabel}）` : ""}。`
+                    : `文件说明：当前为 ${formatDetail}${sizeLabel ? `（${sizeLabel}）` : ""}，暂仅支持 PDF 在线多页预览；可先查看封面与简介，再下载原件打开。`}
                 </p>
               </div>
             </div>
@@ -325,13 +369,17 @@ export default function ItemDetail({ id }: { id: string }) {
           </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {related.map((m: Material) => (
-              <MaterialCard key={m.id} material={m} />
+              <MaterialCard
+                key={m.id}
+                material={m}
+                onPreview={(target) => setOnlinePreviewMaterial(target)}
+              />
             ))}
           </div>
         </section>
       )}
 
-      {material.coverUrl && (
+      {!canOnlinePreview && material.coverUrl && (
         <MaterialCoverModal
           open={previewOpen}
           onClose={() => setPreviewOpen(false)}
@@ -342,6 +390,12 @@ export default function ItemDetail({ id }: { id: string }) {
           pageCount={material.pageCount}
         />
       )}
+
+      <MaterialPreviewModal
+        material={onlinePreviewMaterial}
+        onClose={() => setOnlinePreviewMaterial(null)}
+        showDetailLink={Boolean(onlinePreviewMaterial && onlinePreviewMaterial.id !== material.id)}
+      />
     </main>
   );
 }

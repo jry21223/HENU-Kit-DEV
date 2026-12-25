@@ -30,8 +30,14 @@ type CoverImage struct {
 // SetTransportForTest overrides the underlying HTTP transport in unit tests so
 // signed OSS URLs targeting PublicOSSHost can be intercepted without DNS.
 func (c *Client) SetTransportForTest(rt http.RoundTripper) {
-	if c != nil && c.httpClient != nil && rt != nil {
+	if c == nil || rt == nil {
+		return
+	}
+	if c.httpClient != nil {
 		c.httpClient.Transport = rt
+	}
+	if c.streamClient != nil {
+		c.streamClient.Transport = rt
 	}
 }
 

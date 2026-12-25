@@ -117,8 +117,13 @@ the same active public-free rows as the catalog in one repeatable snapshot
 without listing them. It always names every canonical material type, answers an
 explicit all-zero success when no release is active, and fails closed on a type
 the contract does not know.
-ADR-0031 keeps every activated material download-only: activation rejects any
-derived preview asset, and Library snapshots contain no online-preview field.
+ADR-0031 keeps activation conversion-free: activation rejects any derived
+preview asset and writes `materials.slides = NULL`. ADR-0064 amends ADR-0031
+only to add `GET /api/v1/public-materials/{material_id}/preview-grant` for
+active `published` + `public_free` `.pdf` materials (strictly rejecting non-PDF
+files with `415`, verifying exact OSS object metadata and private-bucket
+isolation, signing a 55-second `inline` GET capability, and never recording a
+Download Start event).
 
 Library activation is an **independent fail-closed publication boundary**, not
 merely a consumer of the upstream source-repository validator. The activation
