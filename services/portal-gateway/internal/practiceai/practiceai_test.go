@@ -197,3 +197,22 @@ func TestLimiterRedisAndMemoryFallback(t *testing.T) {
 		t.Fatalf("memory limiter concurrent allowed = %d, want 3", allowed)
 	}
 }
+
+func TestLimiterDisabledByDefaultAllowsConsecutiveRequests(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	ctx := context.Background()
+	for _, client := range []*redis.Client{rdb, nil} {
+		unlimited := NewLimiter(client, QuotaConfig{})
+		for i := range 25 {
+			if ok, retry := unlimited.Allow(ctx, "user-1", "10.0.0.1"); !ok || retry != 0 {
+				t.Fatalf("signed-in request %d rejected under default unlimited config: ok=%v retry=%d", i, ok, retry)
+			}
+			if ok, retry := unlimited.Allow(ctx, "", "203.0.113.9"); !ok || retry != 0 {
+				t.Fatalf("anonymous request %d rejected under default unlimited config: ok=%v retry=%d", i, ok, retry)
+			}
+		}
+	}
+}

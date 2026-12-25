@@ -314,12 +314,12 @@ func practiceAIFromEnv(getenv func(string) string) PracticeAIConfig {
 		Model:          model,
 		TimeoutSeconds: envIntClamped(getenv, "PRACTICE_AI_TIMEOUT_SECONDS", 28, 5, 60),
 		MaxTokens:      envIntClamped(getenv, "PRACTICE_AI_MAX_TOKENS", 900, 128, 2048),
-		UserRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 10, 1, 120),
-		UserDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 60, 1, 2000),
-		AnonRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 6, 1, 60),
-		AnonDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 24, 1, 500),
-		IPRPM:          envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 20, 1, 240),
-		IPDailyLimit:   envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 150, 1, 5000),
+		UserRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 0, 0, 120),
+		UserDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 0, 0, 2000),
+		AnonRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 0, 0, 60),
+		AnonDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 0, 0, 500),
+		IPRPM:          envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 0, 0, 240),
+		IPDailyLimit:   envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 0, 0, 5000),
 	}
 }
 

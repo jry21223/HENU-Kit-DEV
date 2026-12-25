@@ -12,8 +12,9 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// QuotaConfig defines per-minute and per-day limits for signed-in users,
-// anonymous visitors, and overall client IP ceilings.
+// QuotaConfig defines optional per-minute and per-day limits for signed-in
+// users, anonymous visitors, and overall client IP ceilings. A zero or
+// negative value disables that bucket (unlimited by default).
 type QuotaConfig struct {
 	UserRPM        int
 	UserDailyLimit int
@@ -23,36 +24,15 @@ type QuotaConfig struct {
 	IPDailyLimit   int
 }
 
-func (q QuotaConfig) withDefaults() QuotaConfig {
-	if q.UserRPM <= 0 {
-		q.UserRPM = 10
-	}
-	if q.UserDailyLimit <= 0 {
-		q.UserDailyLimit = 60
-	}
-	if q.AnonRPM <= 0 {
-		q.AnonRPM = 6
-	}
-	if q.AnonDailyLimit <= 0 {
-		q.AnonDailyLimit = 24
-	}
-	if q.IPRPM <= 0 {
-		q.IPRPM = 20
-	}
-	if q.IPDailyLimit <= 0 {
-		q.IPDailyLimit = 150
-	}
-	return q
-}
-
 type bucketSpec struct {
 	key    string
 	window time.Duration
 	limit  int
 }
 
-// Limiter enforces sliding-window rate limits backed by Redis when available,
-// falling back automatically to a race-safe in-memory sliding window store.
+// Limiter enforces optional sliding-window rate limits backed by Redis when
+// available, falling back automatically to a race-safe in-memory sliding
+// window store. Buckets with limit <= 0 are disabled.
 type Limiter struct {
 	rdb    *redis.Client
 	quotas QuotaConfig
@@ -65,31 +45,36 @@ type Limiter struct {
 func NewLimiter(rdb *redis.Client, quotas QuotaConfig) *Limiter {
 	return &Limiter{
 		rdb:     rdb,
-		quotas:  quotas.withDefaults(),
+		quotas:  quotas,
 		now:     time.Now,
 		buckets: make(map[string][]time.Time),
 	}
 }
 
-// Allow checks all applicable rate-limit buckets for the caller (user ID if
-// signed in, plus client IP). When rejected, retryAfterSec is >= 1.
+// Allow checks all enabled rate-limit buckets (limit > 0) for the caller.
+// When all applicable quotas are <= 0, it allows immediately with zero
+// overhead. When rejected, retryAfterSec is >= 1.
 func (l *Limiter) Allow(ctx context.Context, actorUserID, clientIP string) (bool, int) {
 	if clientIP == "" {
 		clientIP = "unknown"
 	}
 	var specs []bucketSpec
+	addBucket := func(key string, window time.Duration, limit int) {
+		if limit > 0 {
+			specs = append(specs, bucketSpec{key: key, window: window, limit: limit})
+		}
+	}
 	if actorUserID != "" {
-		specs = []bucketSpec{
-			{key: "practice_ai:rl:u1m:" + actorUserID, window: time.Minute, limit: l.quotas.UserRPM},
-			{key: "practice_ai:rl:u1d:" + actorUserID, window: 24 * time.Hour, limit: l.quotas.UserDailyLimit},
-			{key: "practice_ai:rl:ip1m:" + clientIP, window: time.Minute, limit: l.quotas.IPRPM},
-			{key: "practice_ai:rl:ip1d:" + clientIP, window: 24 * time.Hour, limit: l.quotas.IPDailyLimit},
-		}
+		addBucket("practice_ai:rl:u1m:"+actorUserID, time.Minute, l.quotas.UserRPM)
+		addBucket("practice_ai:rl:u1d:"+actorUserID, 24*time.Hour, l.quotas.UserDailyLimit)
+		addBucket("practice_ai:rl:ip1m:"+clientIP, time.Minute, l.quotas.IPRPM)
+		addBucket("practice_ai:rl:ip1d:"+clientIP, 24*time.Hour, l.quotas.IPDailyLimit)
 	} else {
-		specs = []bucketSpec{
-			{key: "practice_ai:rl:a1m:" + clientIP, window: time.Minute, limit: l.quotas.AnonRPM},
-			{key: "practice_ai:rl:a1d:" + clientIP, window: 24 * time.Hour, limit: l.quotas.AnonDailyLimit},
-		}
+		addBucket("practice_ai:rl:a1m:"+clientIP, time.Minute, l.quotas.AnonRPM)
+		addBucket("practice_ai:rl:a1d:"+clientIP, 24*time.Hour, l.quotas.AnonDailyLimit)
+	}
+	if len(specs) == 0 {
+		return true, 0
 	}
 
 	if l.rdb != nil {

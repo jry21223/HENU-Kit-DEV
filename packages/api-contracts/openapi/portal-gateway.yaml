@@ -1283,9 +1283,10 @@ paths:
         Accepts the current question context (stem, options, user answer, and
         post-submission expected answer/analysis only after submission) and
         bounded follow-up turns. Enforces same-origin JSON, payload bounds,
-        anti-spoiler prompt construction before submission, and sliding-window
-        per-user/per-IP rate limits. Upstream OpenAI-compatible credentials are
-        read strictly from server environment variables.
+        anti-spoiler prompt construction before submission, and optional
+        sliding-window per-user/per-IP rate limits (disabled by default when
+        quotas are 0). Upstream OpenAI-compatible credentials are read strictly
+        from server environment variables.
       security: []
       requestBody:
         required: true

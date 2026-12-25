@@ -205,3 +205,37 @@ func TestPracticeAskAIUpstreamTimeoutReturns504WithoutLeakingSecrets(t *testing.
 		t.Fatalf("timeout error leaked secret or upstream url: %s", w.Body.String())
 	}
 }
+
+func TestPracticeAskAIDefaultUnlimitedAllowsConsecutiveRequests(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"连续追问正常响应。"},"finish_reason":"stop"}]}`)
+	}))
+	defer upstream.Close()
+
+	client, err := practiceai.NewClient(practiceai.ClientConfig{
+		BaseURL: upstream.URL + "/v1",
+		APIKey:  "sk-unlimited-test-key",
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testMCPHandler(t, "")
+	h.practiceAI = client
+	// Zero-value QuotaConfig matches production default (rate limit disabled).
+	h.practiceAILimiter = practiceai.NewLimiter(nil, practiceai.QuotaConfig{})
+
+	body := `{"question":{"question_type":"single","stem":"测试连续提问","submitted":false},"messages":[{"role":"user","content":"继续讲"}],"stream":false}`
+	for range 12 {
+		serveMCP(t, h, practiceAskAIRequest(t, h, body, mcpTestActor), http.StatusOK)
+	}
+	for range 12 {
+		serveMCP(t, h, practiceAskAIRequest(t, h, body, ""), http.StatusOK)
+	}
+	if calls.Load() != 24 {
+		t.Fatalf("expected all 24 consecutive requests to reach upstream without 429, got %d", calls.Load())
+	}
+}
