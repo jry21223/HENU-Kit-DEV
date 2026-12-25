@@ -32,6 +32,7 @@ for (const path of [
   "/account/login",
   "/account/recover",
   "/bind/qq",
+  "/exam-scope",
   "/changelog",
   "/privacy",
   "/terms",
@@ -153,7 +154,7 @@ test("the privacy policy covers the HENU Bot QQ binding the site offers", async 
 
 test("legal documents and the footer fit a 360px screen", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const path of ["/changelog", "/privacy", "/terms", "/library"]) {
+  for (const path of ["/exam-scope", "/changelog", "/privacy", "/terms", "/library"]) {
     await page.goto(path, { waitUntil: "domcontentloaded" });
     await expectLegalFooter(page);
     const width = await page.evaluate(() => ({

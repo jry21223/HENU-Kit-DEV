@@ -1,0 +1,157 @@
+import { expect, test } from "@playwright/test";
+import { EXAM_SCOPE_COURSES } from "../src/data/exam-scope";
+import { contrastViolations, revealTextBackgrounds } from "./support/color-contrast";
+import { mockGatewayWithContent, VIEWPORTS, waitForHydration } from "./support/readability-routes";
+import { expectTouchTargets } from "./support/touch-targets";
+import { typographyViolations } from "./support/typography";
+
+test.use({ contextOptions: { reducedMotion: "reduce" } });
+
+test.beforeEach(async ({ page }) => {
+  await mockGatewayWithContent(page);
+});
+
+test.describe("期末范围墙页面与交互", () => {
+  test("首页与子站页脚均可直达 /exam-scope，支持筛选、详情展开与返回首页", async ({
+    page,
+  }) => {
+    // 1. 首页快捷入口
+    await page.goto("/");
+    await waitForHydration(page);
+    const quickLink = page
+      .getByRole("navigation", { name: "常用功能" })
+      .getByRole("link", { name: "期末范围", exact: true });
+    await expect(quickLink).toBeVisible();
+    await expect(quickLink).toHaveAttribute("href", "/exam-scope");
+    await quickLink.click();
+
+    await expect(page).toHaveURL(/\/exam-scope$/);
+    await expect(page).toHaveTitle("期末范围墙 | HENU Kit");
+    await expect(page.getByRole("heading", { level: 1, name: "期末范围墙" })).toBeVisible();
+    await expect(page.locator("main")).toContainText(
+      `当前显示 ${EXAM_SCOPE_COURSES.length} / ${EXAM_SCOPE_COURSES.length} 门课程`
+    );
+
+    // 2. 按学院筛选（公共基础课 2 门，其他学院空态）
+    await page.getByRole("group", { name: "按学院筛选" }).getByRole("button", { name: "公共基础课" }).click();
+    await expect(page.locator("main")).toContainText("当前显示 2 / 6 门课程");
+    await expect(page.getByTestId("exam-scope-card-marxism-principles")).toBeVisible();
+    await expect(page.getByTestId("exam-scope-card-data-structures")).toHaveCount(0);
+
+    await page
+      .getByRole("group", { name: "按学院筛选" })
+      .getByRole("button", { name: "其他学院（待补充）" })
+      .click();
+    await expect(page.getByText("暂未收录符合条件的课程范围")).toBeVisible();
+
+    // 3. 清除筛选并用关键词检索（命中不考项关键词 Floyd）
+    await page.getByRole("button", { name: "清除筛选" }).first().click();
+    await expect(page.locator("main")).toContainText("当前显示 6 / 6 门课程");
+
+    await page.getByLabel("关键词检索（课程 / 章节 / 考点 / 不考项）").fill("Floyd");
+    await expect(page.locator("main")).toContainText("当前显示 1 / 6 门课程");
+    const dsCard = page.getByTestId("exam-scope-card-data-structures");
+    await expect(dsCard).toBeVisible();
+    await expect(dsCard.getByTestId("exam-scope-detail-data-structures")).toBeVisible();
+    await expect(dsCard.getByRole("link", { name: "查资料 →" })).toHaveAttribute(
+      "href",
+      `/library?q=${encodeURIComponent("数据结构")}`
+    );
+
+    // 收起并重新展开详情
+    await dsCard.getByRole("button", { name: "收起详情" }).click();
+    await expect(dsCard.getByTestId("exam-scope-detail-data-structures")).toHaveCount(0);
+    await dsCard.getByRole("button", { name: "展开完整范围" }).click();
+    await expect(dsCard.getByTestId("exam-scope-detail-data-structures")).toBeVisible();
+
+    // 4. 子站页脚入口（/library -> /exam-scope）
+    await page.goto("/library");
+    await waitForHydration(page);
+    const subFooter = page.getByRole("contentinfo").last();
+    await subFooter.getByRole("link", { name: "期末范围墙" }).click();
+    await expect(page).toHaveURL(/\/exam-scope$/);
+
+    // 5. 返回上一级回到首页
+    await page.locator("header [data-back-link]").first().click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("投稿抽屉校验必填项、拦截手机号隐私并生成诚实待核实草稿", async ({ page }) => {
+    await page.goto("/exam-scope");
+    await waitForHydration(page);
+
+    await page.locator("header").getByRole("button", { name: "投稿范围" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "投稿 / 补充考试范围" })).toBeVisible();
+
+    // 空提交触发校验
+    await dialog.getByRole("button", { name: "生成投稿草稿" }).click();
+    await expect(dialog.getByText("请填写 2–40 字的课程名称。")).toBeVisible();
+    await expect(dialog.getByText("请至少填写 10 字复习范围、重点章节或不考提示。")).toBeVisible();
+
+    // 含手机号触发隐私拦截
+    await dialog.getByLabel(/课程名称/).fill("操作系统");
+    await dialog
+      .getByLabel(/复习范围、重点章节或不考提示/)
+      .fill("重点复习进程调度与死锁章节，有问题联系 13812345678 确认。");
+    await dialog.getByRole("button", { name: "生成投稿草稿" }).click();
+    await expect(dialog.getByText(/包含疑似手机号/)).toBeVisible();
+
+    // 移除隐私后成功生成待核实草稿
+    await dialog
+      .getByLabel(/题型与分值说明/)
+      .fill("单选 20 分，简答 30 分，综合应用 50 分");
+    await dialog
+      .getByLabel(/复习范围、重点章节或不考提示/)
+      .fill("重点复习进程调度、死锁处理、虚拟内存分页置换与文件系统章节。");
+    await dialog.getByRole("button", { name: "生成投稿草稿" }).click();
+
+    const draftResult = dialog.getByTestId("exam-scope-draft-result");
+    await expect(draftResult).toBeVisible();
+    await expect(draftResult).toContainText("草稿已生成 · 待人工核实");
+    await expect(draftResult).toContainText("未直接写入公开列表");
+    await expect(draftResult).toContainText("课程：操作系统");
+    await expect(draftResult).toContainText("公开署名：匿名同学");
+  });
+
+  for (const viewport of VIEWPORTS) {
+    test(`/exam-scope 在 ${viewport.label}px 下无横向溢出、触控热区达标、排版合规且 Axe 对比度 0 违规`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto("/exam-scope");
+      await waitForHydration(page);
+      await expect(page.getByRole("heading", { level: 1, name: "期末范围墙" })).toBeVisible();
+
+      const overflow = await page.evaluate(() => ({
+        clientWidth: document.documentElement.clientWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      }));
+      expect(overflow.scrollWidth, `overflow at ${viewport.label}px`).toBeLessThanOrEqual(
+        overflow.clientWidth + 1
+      );
+
+      await expectTouchTargets(page, `/exam-scope (${viewport.label}px)`);
+      expect(await typographyViolations(page), `/exam-scope (${viewport.label}px) 排版违规`).toEqual([]);
+
+      await revealTextBackgrounds(page);
+      expect(await contrastViolations(page), `/exam-scope (${viewport.label}px) 对比度违规`).toEqual([]);
+
+      // 打开投稿抽屉同样验证无溢出、触控热区、排版与对比度
+      await page.locator("header").getByRole("button", { name: "投稿范围" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expectTouchTargets(page, `/exam-scope 投稿抽屉 (${viewport.label}px)`, {
+        within: "[role='dialog']",
+      });
+      expect(
+        await typographyViolations(page),
+        `/exam-scope 投稿抽屉 (${viewport.label}px) 排版违规`
+      ).toEqual([]);
+      expect(
+        await contrastViolations(page, "[role='dialog']"),
+        `/exam-scope 投稿抽屉 (${viewport.label}px) 对比度违规`
+      ).toEqual([]);
+    });
+  }
+});

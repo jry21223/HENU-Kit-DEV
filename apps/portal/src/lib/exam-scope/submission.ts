@@ -1,0 +1,163 @@
+export type SubmissionSourceType =
+  | "teacher_lecture"
+  | "class_announcement"
+  | "syllabus_slides"
+  | "peer_cross_check";
+
+export type ExamScopeSubmissionForm = {
+  termLabel: string;
+  collegeName: string;
+  courseName: string;
+  questionPattern: string;
+  scopeDetail: string;
+  sourceType: SubmissionSourceType;
+  contributorHandle: string;
+};
+
+export type SubmissionFieldKey = keyof ExamScopeSubmissionForm;
+
+export type SubmissionValidationResult = {
+  valid: boolean;
+  errors: Partial<Record<SubmissionFieldKey, string>>;
+};
+
+export const SUBMISSION_SOURCE_OPTIONS: ReadonlyArray<{
+  readonly value: SubmissionSourceType;
+  readonly label: string;
+}> = [
+  { value: "teacher_lecture", label: "任课教师课堂说明" },
+  { value: "class_announcement", label: "课程通知或课件整理" },
+  { value: "syllabus_slides", label: "教学大纲与复习提纲" },
+  { value: "peer_cross_check", label: "同课同学交叉核对" },
+] as const;
+
+export const SUBMISSION_TERM_SUGGESTIONS = ["2026 冬", "2027 春"] as const;
+
+export const SUBMISSION_COLLEGE_SUGGESTIONS = [
+  "软件学院",
+  "公共基础课",
+  "计算机与信息工程学院",
+  "人工智能学院",
+  "数学与统计学院",
+  "其他学院",
+] as const;
+
+const PHONE_PATTERN = /(?<!\d)1[3-9]\d{9}(?!\d)/;
+const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+const QQ_GROUP_PATTERN = /(?:QQ\s*群|扣扣群|群号)\s*[:：#]?\s*\d{6,12}/i;
+
+export function createInitialSubmissionForm(
+  preset?: Partial<Pick<ExamScopeSubmissionForm, "termLabel" | "collegeName" | "courseName">>
+): ExamScopeSubmissionForm {
+  return {
+    termLabel: preset?.termLabel || "2026 冬",
+    collegeName: preset?.collegeName || "软件学院",
+    courseName: preset?.courseName || "",
+    questionPattern: "",
+    scopeDetail: "",
+    sourceType: "teacher_lecture",
+    contributorHandle: "",
+  };
+}
+
+/**
+ * 识别常见隐私与敏感联系方式，防止学生误将老师手机、邮箱或私人 QQ 群号带入公开草稿。
+ */
+export function detectSensitiveInfo(text: string): string[] {
+  const hits: string[] = [];
+  if (PHONE_PATTERN.test(text)) hits.push("手机号");
+  if (EMAIL_PATTERN.test(text)) hits.push("邮箱");
+  if (QQ_GROUP_PATTERN.test(text)) hits.push("QQ 群号");
+  return hits;
+}
+
+function sensitiveErrorMessage(fieldLabel: string, hits: string[]): string {
+  return `${fieldLabel}包含疑似${hits.join("、")}，请移除个人隐私或群号后再生成草稿。`;
+}
+
+export function validateSubmissionForm(
+  form: ExamScopeSubmissionForm
+): SubmissionValidationResult {
+  const errors: Partial<Record<SubmissionFieldKey, string>> = {};
+
+  const term = form.termLabel.trim();
+  const college = form.collegeName.trim();
+  const course = form.courseName.trim();
+  const pattern = form.questionPattern.trim();
+  const detail = form.scopeDetail.trim();
+  const handle = form.contributorHandle.trim();
+
+  if (!term) {
+    errors.termLabel = "请选择或填写学期。";
+  }
+
+  if (!college) {
+    errors.collegeName = "请选择或填写学院或课程归属。";
+  } else {
+    const hits = detectSensitiveInfo(college);
+    if (hits.length > 0) errors.collegeName = sensitiveErrorMessage("学院名称", hits);
+  }
+
+  if (course.length < 2 || course.length > 40) {
+    errors.courseName = "请填写 2–40 字的课程名称。";
+  } else {
+    const hits = detectSensitiveInfo(course);
+    if (hits.length > 0) errors.courseName = sensitiveErrorMessage("课程名称", hits);
+  }
+
+  if (pattern.length > 0) {
+    if (pattern.length > 300) {
+      errors.questionPattern = "题型与分值说明请控制在 300 字以内。";
+    } else {
+      const hits = detectSensitiveInfo(pattern);
+      if (hits.length > 0) {
+        errors.questionPattern = sensitiveErrorMessage("题型与分值说明", hits);
+      }
+    }
+  }
+
+  if (detail.length < 10) {
+    errors.scopeDetail = "请至少填写 10 字复习范围、重点章节或不考提示。";
+  } else if (detail.length > 1200) {
+    errors.scopeDetail = "复习范围正文请控制在 1200 字以内。";
+  } else {
+    const hits = detectSensitiveInfo(detail);
+    if (hits.length > 0) errors.scopeDetail = sensitiveErrorMessage("复习范围正文", hits);
+  }
+
+  if (handle.length > 24) {
+    errors.contributorHandle = "公开署名请控制在 24 字以内。";
+  } else if (handle.length > 0) {
+    const hits = detectSensitiveInfo(handle);
+    if (hits.length > 0) errors.contributorHandle = sensitiveErrorMessage("公开署名", hits);
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function getSourceTypeLabel(sourceType: SubmissionSourceType): string {
+  return (
+    SUBMISSION_SOURCE_OPTIONS.find((item) => item.value === sourceType)?.label ??
+    "课堂说明整理"
+  );
+}
+
+export function formatSubmissionDraft(form: ExamScopeSubmissionForm): string {
+  const attribution = form.contributorHandle.trim() || "匿名同学";
+  const patternLine = form.questionPattern.trim() || "暂未补充";
+
+  return [
+    "【期末范围投稿草稿】",
+    `学期：${form.termLabel.trim()}`,
+    `学院：${form.collegeName.trim()}`,
+    `课程：${form.courseName.trim()}`,
+    `来源类型：${getSourceTypeLabel(form.sourceType)}`,
+    `题型与分值：${patternLine}`,
+    `复习范围与提示：\n${form.scopeDetail.trim()}`,
+    `公开署名：${attribution}`,
+    "审核状态：待人工核实（核实后上墙公示）",
+  ].join("\n");
+}

@@ -184,6 +184,12 @@ export const changelogMetadata: Metadata = pageMetadata(
   "HENU Kit 更新日志：记录资料库、智能刷题、美食榜等校园工具的功能新增、体验优化与问题修复。学生自主运营，非河南大学官方项目。"
 );
 
+export const examScopeMetadata: Metadata = pageMetadata(
+  "/exam-scope",
+  "期末范围墙",
+  "HENU Kit 期末范围墙汇总同学核实后的各科题型分值、核心章节、减负不考提示与备考建议，支持按学期、学院与课程筛选。学生自主运营，非河南大学官方项目，信息以各任课教师及学院官方通知为准。"
+);
+
 export function websiteStructuredData() {
   const origin = siteOrigin();
 
