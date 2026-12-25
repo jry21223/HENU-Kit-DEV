@@ -798,3 +798,35 @@ test("full approval entry refuses an active scoped release before external or en
   assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), false);
   assert.doesNotMatch(readFileSync(setup.log, "utf8"), /watcher|ssh|gateway/);
 });
+
+test("acr-digest delivery mode fails closed on missing ACR config or world-readable auth file before touching MetaView", () => {
+  const setup = fixture();
+  const badRegistry = spawnSync(command, [releaseSha, "--execute"], {
+    encoding: "utf8",
+    env: {
+      ...setup.env,
+      HENUKIT_ARTIFACT_DELIVERY_MODE: "acr-digest",
+      HENUKIT_ACR_REGISTRY: "https://registry.cn-shanghai.aliyuncs.com",
+      HENUKIT_ACR_NAMESPACE: "henukit",
+    },
+  });
+  assert.notEqual(badRegistry.status, 0);
+  assert.match(badRegistry.stderr, /HENUKIT_ACR_REGISTRY must be a valid registry hostname/);
+  assert.equal(readFileSync(setup.log, "utf8"), "");
+
+  const badAuth = join(setup.root, "acr-pull.env");
+  writeFileSync(badAuth, "ACR_USERNAME=u\nACR_PASSWORD=p\n", { mode: 0o644 });
+  const badPerms = spawnSync(command, [releaseSha, "--execute"], {
+    encoding: "utf8",
+    env: {
+      ...setup.env,
+      HENUKIT_ARTIFACT_DELIVERY_MODE: "acr-digest",
+      HENUKIT_ACR_REGISTRY: "registry.cn-shanghai.aliyuncs.com",
+      HENUKIT_ACR_NAMESPACE: "henukit",
+      HENUKIT_ACR_AUTH_FILE: badAuth,
+    },
+  });
+  assert.notEqual(badPerms.status, 0);
+  assert.match(badPerms.stderr, /HENUKIT_ACR_AUTH_FILE mode must be 0400 or 0600/);
+  assert.equal(readFileSync(setup.log, "utf8"), "");
+});
