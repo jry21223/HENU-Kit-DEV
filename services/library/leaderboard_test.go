@@ -244,3 +244,128 @@ func TestGitHubWorkflowDispatcherPayloadAndFailureSanitization(t *testing.T) {
 		t.Fatalf("expected sanitized error without token, got %v", err)
 	}
 }
+
+func TestBuildUnifiedContributorsDeduplicatesByMaterialAndPreservesPrivacy(t *testing.T) {
+	base := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	const salt = "unit-test-salt-at-least-32-bytes-01"
+
+	shaChen1 := strings.Repeat("1", 64)
+	shaChen2 := strings.Repeat("2", 64)
+	shaOfflineLi1 := strings.Repeat("3", 64)
+	shaOfflineLi2 := strings.Repeat("4", 64)
+	shaOfflineLi3 := strings.Repeat("5", 64)
+	shaHybridOff := strings.Repeat("6", 64)
+	shaHybridOn := strings.Repeat("7", 64)
+	shaDualRole := strings.Repeat("8", 64)
+	shaAnon1 := strings.Repeat("9", 64)
+	shaAnon2 := strings.Repeat("a", 64)
+	shaRenamedOld := strings.Repeat("b", 64)
+	shaRenamedNew := strings.Repeat("c", 64)
+
+	submissions := []contributionSubmissionSummary{
+		// chen: 2 named online submissions, BOTH also present in manifest snapshots -> MUST count as 2 (NOT 4!)
+		{UserID: "u-chen", SubmissionID: "sub-c1", SHA256: shaChen1, AttributionMode: "named", AttributionRole: "collector", PublicDisplayName: "chen", NetDelta: 1, LastPlusOneAt: base.Add(1 * time.Minute)},
+		{UserID: "u-chen", SubmissionID: "sub-c2", SHA256: shaChen2, AttributionMode: "named", AttributionRole: "collector", PublicDisplayName: "chen", NetDelta: 1, LastPlusOneAt: base.Add(2 * time.Minute)},
+		// hybrid: 1 named online submission (also in manifest) + 1 separate offline manifest material -> MUST count as 2 with merged roles [author, collector]
+		{UserID: "u-hybrid", SubmissionID: "sub-h1", SHA256: shaHybridOn, AttributionMode: "named", AttributionRole: "collector", PublicDisplayName: "陈同学", NetDelta: 1, LastPlusOneAt: base.Add(3 * time.Minute)},
+		// mixed named+anonymous user -> MUST appear as anonymous handle with count=2, never merged into named bucket
+		{UserID: "u-mix", SubmissionID: "sub-m1", SHA256: shaAnon1, AttributionMode: "named", AttributionRole: "author", PublicDisplayName: "老张", NetDelta: 1, LastPlusOneAt: base.Add(4 * time.Minute)},
+		{UserID: "u-mix", SubmissionID: "sub-m2", SHA256: shaAnon2, AttributionMode: "anonymous", AttributionRole: "collector", PublicDisplayName: "", NetDelta: 1, LastPlusOneAt: base.Add(5 * time.Minute)},
+		// renamed user: submitted sub-r1 as "旧昵称" and later sub-r2 as "新昵称" -> manifest attribution "旧昵称" on shaRenamedOld resolves to "新昵称" (count=2, no phantom "旧昵称" row)
+		{UserID: "u-rename", SubmissionID: "sub-r1", SHA256: shaRenamedOld, AttributionMode: "named", AttributionRole: "collector", PublicDisplayName: "旧昵称", NetDelta: 1, LastPlusOneAt: base.Add(6 * time.Minute)},
+		{UserID: "u-rename", SubmissionID: "sub-r2", SHA256: shaRenamedNew, AttributionMode: "named", AttributionRole: "author", PublicDisplayName: "新昵称", NetDelta: 1, LastPlusOneAt: base.Add(7 * time.Minute)},
+		// reversed submission (net=0) -> MUST be ignored
+		{UserID: "u-rev", SubmissionID: "sub-rev", SHA256: strings.Repeat("d", 64), AttributionMode: "named", AttributionRole: "collector", PublicDisplayName: "已回滚", NetDelta: 0, LastPlusOneAt: base.Add(8 * time.Minute)},
+	}
+
+	snapshots := []snapshotAttributionRow{
+		{MaterialID: "m-li-1", SHA256: shaOfflineLi1, Attribution: MaterialAttribution{Collectors: []string{"李浩宇"}}},
+		{MaterialID: "m-li-2", SHA256: shaOfflineLi2, Attribution: MaterialAttribution{Collectors: []string{"李浩宇"}}},
+		{MaterialID: "m-li-3", SHA256: shaOfflineLi3, Attribution: MaterialAttribution{Collectors: []string{"李浩宇"}}},
+		{MaterialID: "m-c1", SHA256: shaChen1, Attribution: MaterialAttribution{Collectors: []string{"chen"}}},
+		{MaterialID: "m-c2", SHA256: shaChen2, Attribution: MaterialAttribution{Collectors: []string{"chen"}}},
+		{MaterialID: "m-h-off", SHA256: shaHybridOff, Attribution: MaterialAttribution{Authors: []string{"陈同学"}}},
+		{MaterialID: "m-h-on", SHA256: shaHybridOn, Attribution: MaterialAttribution{Collectors: []string{"陈同学"}}},
+		// Same person listed as both author and collector on the exact same material -> MUST count as 1 with roles [author, collector]
+		{MaterialID: "m-dual", SHA256: shaDualRole, Attribution: MaterialAttribution{Authors: []string{"双身份"}, Collectors: []string{"双身份"}}},
+		// Earlier submission of renamed user still carries "旧昵称" in manifest.json
+		{MaterialID: "m-r1", SHA256: shaRenamedOld, Attribution: MaterialAttribution{Collectors: []string{"旧昵称"}}},
+		{MaterialID: "m-r2", SHA256: shaRenamedNew, Attribution: MaterialAttribution{Authors: []string{"新昵称"}}},
+	}
+
+	got, err := buildUnifiedContributors(submissions, snapshots, salt)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	byName := make(map[string]UnifiedContributorEntry, len(got))
+	for _, entry := range got {
+		byName[entry.DisplayName] = entry
+	}
+
+	// Rank 1: 李浩宇 (3 offline materials)
+	if got[0].Rank != 1 || got[0].DisplayName != "李浩宇" || got[0].Count != 3 || len(got[0].Roles) != 1 || got[0].Roles[0] != "collector" {
+		t.Fatalf("rank 1 mismatch: %+v", got[0])
+	}
+
+	// chen: exact deduplicated count=2 (NOT 4!), role=[collector]
+	chen, ok := byName["chen"]
+	if !ok || chen.Count != 2 || chen.IsAnonymous || len(chen.Roles) != 1 || chen.Roles[0] != "collector" {
+		t.Fatalf("chen deduplication mismatch: %+v", chen)
+	}
+
+	// 陈同学: 1 offline author + 1 online collector (deduplicated) = 2, roles=[author, collector]
+	hybrid, ok := byName["陈同学"]
+	if !ok || hybrid.Count != 2 || len(hybrid.Roles) != 2 || hybrid.Roles[0] != "author" || hybrid.Roles[1] != "collector" {
+		t.Fatalf("hybrid contributor mismatch: %+v", hybrid)
+	}
+
+	// 双身份: listed in both authors & collectors on 1 material -> count=1, roles=[author, collector]
+	dual, ok := byName["双身份"]
+	if !ok || dual.Count != 1 || len(dual.Roles) != 2 || dual.Roles[0] != "author" || dual.Roles[1] != "collector" {
+		t.Fatalf("dual-role same material mismatch: %+v", dual)
+	}
+
+	// 新昵称: count=2, roles=[author, collector], and NO phantom "旧昵称" row
+	renamed, ok := byName["新昵称"]
+	if !ok || renamed.Count != 2 || len(renamed.Roles) != 2 {
+		t.Fatalf("renamed contributor mismatch: %+v", renamed)
+	}
+	if _, phantom := byName["旧昵称"]; phantom {
+		t.Fatalf("expected renamed contributor not to leave phantom old name row, got: %+v", got)
+	}
+
+	// Reversed contributor must not appear
+	if _, exists := byName["已回滚"]; exists {
+		t.Fatalf("expected reversed submission to be excluded, got: %+v", got)
+	}
+
+	// Mixed named+anonymous user appears under deterministic anonymous handle with count=2 and empty roles
+	wantAnonHandle, err := anonymousContributorHandle(salt, "u-mix")
+	if err != nil {
+		t.Fatalf("unexpected handle error: %v", err)
+	}
+	anon, ok := byName[wantAnonHandle]
+	if !ok || !anon.IsAnonymous || anon.Count != 2 || len(anon.Roles) != 0 {
+		t.Fatalf("anonymous contributor mismatch: %+v", anon)
+	}
+
+	// Tie-break verification among count=2 entries with LastCreditedAt:
+	// chen (base+2m) < 陈同学 (base+3m) < anon (base+5m) < 新昵称 (base+7m)
+	if got[1].DisplayName != "chen" || got[2].DisplayName != "陈同学" || got[3].DisplayName != wantAnonHandle || got[4].DisplayName != "新昵称" {
+		t.Fatalf("unexpected tie-break order: %+v", got)
+	}
+}
+
+func TestBuildUnifiedContributorsEmptyAndSaltValidation(t *testing.T) {
+	if _, err := buildUnifiedContributors(nil, nil, "short"); err == nil {
+		t.Fatal("expected short salt to fail closed")
+	}
+	got, err := buildUnifiedContributors(nil, nil, strings.Repeat("x", 32))
+	if err != nil {
+		t.Fatalf("unexpected error on empty input: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("expected empty contributors, got %+v", got)
+	}
+}

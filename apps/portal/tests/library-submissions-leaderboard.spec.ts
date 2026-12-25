@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { PortalLibrarySubmission } from "../src/lib/api/types";
+import { contrastViolations } from "./support/color-contrast";
 
 const SESSION = {
   user_id: "11111111-1111-4111-8111-111111111111",
@@ -94,7 +95,7 @@ async function mockCatalog(page: Page) {
   );
 }
 
-test("compact contributor strip & leaderboard drawer render cleanly on desktop and 390px mobile", async ({ page }) => {
+test("compact contributor strip & unified leaderboard drawer deduplicate contributors cleanly on desktop and 390px mobile", async ({ page }) => {
   await mockCatalog(page);
   await page.route("**/api/v1/session", (route) =>
     route.fulfill({ contentType: "application/json", body: JSON.stringify(SESSION) })
@@ -105,10 +106,11 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
 
   await page.goto("/library");
   const strip = page.locator("[data-library-contributor-strip]");
-  await expect(strip).toContainText("历史贡献总榜");
-  await expect(strip).toContainText("12份");
+  await expect(strip).toContainText("资料库贡献榜");
   await expect(strip).toContainText("#1");
   await expect(strip).toContainText("陈同学");
+  await expect(strip).toContainText("12份");
+  await expect(strip).toContainText("河大高数学习小组");
   await expect(strip).toContainText("匿名同学 #a1b2");
 
   await strip.getByRole("button", { name: "查看完整榜单" }).click();
@@ -116,10 +118,14 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("tab")).toHaveCount(0);
   await expect(dialog).not.toContainText(/赛季|共创赛|领奖|本期排名|学习礼盒/);
-  await expect(dialog).toContainText("历史贡献总榜");
-  await expect(dialog).toContainText("贡献者致谢");
+  await expect(dialog).not.toContainText("历史贡献总榜");
+  await expect(dialog).not.toContainText("贡献者致谢");
+  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 4 位同学 · 27 份资料");
+  // 陈同学 appears ONCE with deduplicated count 12 (never 17 and never duplicated)
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "陈同学" })).toHaveCount(1);
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "陈同学" })).toContainText("12");
   await expect(dialog).toContainText("河大高数学习小组");
-  await expect(dialog).toContainText("12 份");
+  await expect(dialog).toContainText("投稿");
   await dialog.getByRole("button", { name: "关闭窗口" }).click();
 
   // 390px mobile: zero horizontal overflow and search/filter controls stay visible
@@ -134,7 +140,7 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
   expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
 });
 
-test("historical acknowledgements render a summary without tabs, and keep submit button unclipped across viewports", async ({
+test("merged leaderboard deduplicates overlapping online & manifest contributors, passes axe contrast, and stays unclipped across viewports", async ({
   page,
 }) => {
   await mockCatalog(page);
@@ -149,29 +155,37 @@ test("historical acknowledgements render a summary without tabs, and keep submit
           season: null,
           season_rankings: [],
           my_rank: null,
-          all_time_rankings: [],
+          all_time_rankings: [
+            { rank: 1, display_name: "chen", is_anonymous: false, count: 11, last_credited_at: "2026-12-20T08:00:00Z" },
+            { rank: 2, display_name: "流沙", is_anonymous: false, count: 3, last_credited_at: "2026-12-21T08:00:00Z" },
+            { rank: 3, display_name: "失联奇男子", is_anonymous: false, count: 1, last_credited_at: "2026-12-22T08:00:00Z" },
+          ],
           historical_acknowledgements: [
             { name: "李浩宇", role: "collector", count: 177 },
             { name: "Les Mains négatives", role: "collector", count: 83 },
             { name: "程芷嘉", role: "collector", count: 23 },
             { name: "郭麟阁（Floatend）", role: "author", count: 14 },
+            { name: "chen", role: "collector", count: 11 },
             { name: "陈梓俊（Coder-Taylor）", role: "collector", count: 9 },
             { name: "于子倬", role: "collector", count: 5 },
             { name: "🌟", role: "collector", count: 4 },
+            { name: "流沙", role: "collector", count: 3 },
             { name: "沙仁如麻薯", role: "collector", count: 3 },
             { name: "折木柯南", role: "author", count: 1 },
           ],
-          as_of: "2026-12-14T00:00:00Z",
+          as_of: "2026-12-25T00:00:00Z",
         },
-        request_id: "req_lb_hist",
+        request_id: "req_lb_merged",
       }),
     })
   );
 
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/library");
   const strip = page.locator("[data-library-contributor-strip]");
-  await expect(strip).toContainText("已署名贡献 · 319 份资料");
+  await expect(strip).toContainText("资料库贡献榜");
   await expect(strip).toContainText("李浩宇");
+  await expect(strip).toContainText("177份");
   await expect(strip).toContainText("Les Mains négatives");
   await expect(strip).toContainText("程芷嘉");
   await expect(strip).not.toContainText("虚位以待");
@@ -180,11 +194,23 @@ test("historical acknowledgements render a summary without tabs, and keep submit
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("tab")).toHaveCount(0);
-  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 9 位同学 · 319 份资料");
+  await expect(dialog).not.toContainText("历史贡献总榜");
+  await expect(dialog).not.toContainText("贡献者致谢");
+  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 12 位同学 · 334 份资料");
+  // chen and 流沙 appear ONCE each with deduplicated counts (11 and 3, never 22 or 6)
+  const chenRows = dialog.locator("[data-leaderboard-entry]").filter({ hasText: "chen" });
+  await expect(chenRows).toHaveCount(1);
+  await expect(chenRows).toContainText("11 份");
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "流沙" })).toHaveCount(1);
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "失联奇男子" })).toHaveCount(1);
   await expect(dialog).toContainText("郭麟阁（Floatend）");
   await expect(dialog).toContainText("折木柯南");
 
+  // Axe color-contrast audit on desktop 1440x900 with merged leaderboard dialog open
+  expect(await contrastViolations(page, '[role="dialog"]')).toEqual([]);
+
   for (const viewport of [
+    { width: 1440, height: 900 },
     { width: 1280, height: 800 },
     { width: 1180, height: 720 },
     { width: 1024, height: 768 },
@@ -212,6 +238,9 @@ test("historical acknowledgements render a summary without tabs, and keep submit
     }));
     expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);
   }
+
+  // Axe color-contrast audit on 390x844 mobile with merged leaderboard dialog open
+  expect(await contrastViolations(page, '[role="dialog"]')).toEqual([]);
 });
 
 test("375x812 mobile first screen keeps 2nd material card heading above the fold and top-3 entries unclipped across all states", async ({
@@ -321,10 +350,11 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
     route.fulfill({ contentType: "application/json", body: JSON.stringify(LEADERBOARD_RESPONSE) })
   );
   await page.goto("/library");
-  await assertTop3VisibleWithoutClipping(
-    "历史贡献总榜",
-    LEADERBOARD_RESPONSE.data.all_time_rankings
-  );
+  await assertTop3VisibleWithoutClipping("资料库贡献榜", [
+    { rank: 1, display_name: "陈同学", count: 12 },
+    { rank: 2, display_name: "河大高数学习小组", count: 8 },
+    { rank: 3, display_name: "匿名同学 #a1b2", count: 4 },
+  ]);
   const readyHeight = await assertFirstScreenInvariants(3);
 
   // 2) Ready state — long contributor display names at 375px and 360px
@@ -349,7 +379,7 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
   );
   await page.goto("/library");
   await assertTop3VisibleWithoutClipping(
-    "历史贡献总榜",
+    "资料库贡献榜",
     longNameResponse.data.all_time_rankings
   );
   const longReadyHeight = await assertFirstScreenInvariants(3);
@@ -359,7 +389,7 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/library");
   await assertTop3VisibleWithoutClipping(
-    "历史贡献总榜",
+    "资料库贡献榜",
     longNameResponse.data.all_time_rankings
   );
   const overflow360 = await page.evaluate(() => ({

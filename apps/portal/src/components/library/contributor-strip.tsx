@@ -1,6 +1,8 @@
 "use client";
 
+import { useMemo } from "react";
 import type { PublicLibraryLeaderboardData } from "@/lib/api/types";
+import { buildUnifiedLibraryLeaderboard } from "@/lib/library/leaderboard";
 
 export interface ContributorStripProps {
   leaderboard: PublicLibraryLeaderboardData | null;
@@ -19,33 +21,12 @@ export default function ContributorStrip({
   onOpenSubmit,
   onOpenMySubmissions,
 }: ContributorStripProps) {
-  const allTimeRankings = leaderboard?.all_time_rankings ?? [];
-  const historicalAcks = leaderboard?.historical_acknowledgements ?? [];
-
-  const hasHistoricalFallback =
-    allTimeRankings.length === 0 &&
-    historicalAcks.length > 0;
-
-  const topEntries = allTimeRankings.length > 0
-    ? allTimeRankings.slice(0, 3)
-    : [...historicalAcks]
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 3)
-        .map((ack, index) => ({
-          rank: index + 1,
-          display_name: ack.name,
-          is_anonymous: false,
-          count: ack.count,
-          last_credited_at: "",
-        }));
-
-  const historicalTotal = historicalAcks.reduce(
-    (sum, ack) => sum + ack.count,
-    0
+  const unified = useMemo(
+    () => buildUnifiedLibraryLeaderboard(leaderboard),
+    [leaderboard]
   );
-  const heading = hasHistoricalFallback
-    ? `已署名贡献 · ${historicalTotal} 份资料`
-    : "历史贡献总榜";
+  const topEntries = unified.topThree;
+  const heading = "资料库贡献榜";
 
   return (
     <section
@@ -65,34 +46,34 @@ export default function ContributorStrip({
             {leaderboardState === "ready" && topEntries.length > 0 ? (
               <ol
                 aria-label="贡献前三名"
-                className="grid min-w-0 grid-flow-col auto-cols-fr gap-x-1.5 font-mono text-xs text-ink/75 md:flex md:flex-wrap md:items-center md:gap-x-2.5 md:gap-y-0.5"
+                className="grid min-w-0 grid-flow-col auto-cols-fr gap-x-1.5 font-mono text-xs text-ink/80 md:flex md:flex-wrap md:items-center md:gap-x-2.5 md:gap-y-0.5"
               >
                 {topEntries.map((entry) => (
                   <li
-                    key={`${entry.rank}-${entry.display_name}`}
+                    key={entry.key}
                     className="flex min-w-0 items-center gap-0.5 md:inline-flex md:gap-1"
                   >
-                    <span className="shrink-0 text-ink/60">#{entry.rank}</span>
+                    <span className="shrink-0 text-ink/65">#{entry.rank}</span>
                     <span
-                      title={entry.display_name}
+                      title={entry.name}
                       className="min-w-0 truncate md:max-w-36"
                     >
-                      {entry.display_name}
+                      {entry.name}
                     </span>
-                    <span className="shrink-0 text-ink/60">{entry.count}份</span>
+                    <span className="shrink-0 text-ink/65">{entry.count}份</span>
                   </li>
                 ))}
               </ol>
             ) : leaderboardState === "ready" ? (
-              <span className="block truncate font-mono text-xs text-ink/60 md:inline md:whitespace-normal">
+              <span className="block truncate font-mono text-xs text-ink/65 md:inline md:whitespace-normal">
                 虚位以待，欢迎投递第一份公开学习资料
               </span>
             ) : leaderboardState === "unavailable" ? (
-              <span className="block truncate font-mono text-xs text-ink/60 md:inline md:whitespace-normal">
+              <span className="block truncate font-mono text-xs text-ink/65 md:inline md:whitespace-normal">
                 榜单暂未加载，不影响浏览与投稿
               </span>
             ) : (
-              <span className="block truncate font-mono text-xs text-ink/60 md:inline md:whitespace-normal">
+              <span className="block truncate font-mono text-xs text-ink/65 md:inline md:whitespace-normal">
                 贡献榜加载中…
               </span>
             )}

@@ -30,13 +30,35 @@ type HistoricalAcknowledgement struct {
 	Count int    `json:"count"`
 }
 
+// UnifiedContributorEntry represents a single deduplicated row on the merged
+// public library contributor leaderboard. Distinct materials are deduplicated
+// per contributor by SHA-256 (falling back to material_id/submission_id) across
+// both active snapshot attributions and net-credited online submissions so a
+// named online submission present in manifest.json is never double-counted.
+type UnifiedContributorEntry struct {
+	Rank           int        `json:"rank"`
+	DisplayName    string     `json:"display_name"`
+	IsAnonymous    bool       `json:"is_anonymous"`
+	Roles          []string   `json:"roles"`
+	Count          int        `json:"count"`
+	LastCreditedAt *time.Time `json:"last_credited_at,omitempty"`
+}
+
 type contributionSubmissionSummary struct {
 	UserID            string
 	SubmissionID      string
+	SHA256            string
 	AttributionMode   string
+	AttributionRole   string
 	PublicDisplayName string
 	NetDelta          int
 	LastPlusOneAt     time.Time
+}
+
+type snapshotAttributionRow struct {
+	MaterialID  string
+	SHA256      string
+	Attribution MaterialAttribution
 }
 
 const minLeaderboardSaltLen = 32
@@ -148,23 +170,23 @@ func queryContributionSummariesTx(ctx context.Context, tx pgx.Tx, seasonID *stri
 	)
 	if seasonID != nil {
 		rows, err = tx.Query(ctx, `
-			SELECT e.user_id::text, e.submission_id::text, s.attribution_mode, s.public_display_name,
+			SELECT e.user_id::text, e.submission_id::text, s.sha256, s.attribution_mode, s.attribution_role, s.public_display_name,
 			       SUM(e.delta)::int AS net_delta,
 			       MAX(e.created_at) FILTER (WHERE e.delta = 1) AS last_plus_one_at
 			FROM library_contribution_events e
 			JOIN library_submissions s ON s.id = e.submission_id
 			WHERE e.season_id = $1::uuid
-			GROUP BY e.user_id, e.submission_id, s.attribution_mode, s.public_display_name
+			GROUP BY e.user_id, e.submission_id, s.sha256, s.attribution_mode, s.attribution_role, s.public_display_name
 			HAVING SUM(e.delta) > 0
 		`, *seasonID)
 	} else {
 		rows, err = tx.Query(ctx, `
-			SELECT e.user_id::text, e.submission_id::text, s.attribution_mode, s.public_display_name,
+			SELECT e.user_id::text, e.submission_id::text, s.sha256, s.attribution_mode, s.attribution_role, s.public_display_name,
 			       SUM(e.delta)::int AS net_delta,
 			       MAX(e.created_at) FILTER (WHERE e.delta = 1) AS last_plus_one_at
 			FROM library_contribution_events e
 			JOIN library_submissions s ON s.id = e.submission_id
-			GROUP BY e.user_id, e.submission_id, s.attribution_mode, s.public_display_name
+			GROUP BY e.user_id, e.submission_id, s.sha256, s.attribution_mode, s.attribution_role, s.public_display_name
 			HAVING SUM(e.delta) > 0
 		`)
 	}
@@ -176,7 +198,7 @@ func queryContributionSummariesTx(ctx context.Context, tx pgx.Tx, seasonID *stri
 	for rows.Next() {
 		var item contributionSubmissionSummary
 		var lastPlus *time.Time
-		if err := rows.Scan(&item.UserID, &item.SubmissionID, &item.AttributionMode, &item.PublicDisplayName, &item.NetDelta, &lastPlus); err != nil {
+		if err := rows.Scan(&item.UserID, &item.SubmissionID, &item.SHA256, &item.AttributionMode, &item.AttributionRole, &item.PublicDisplayName, &item.NetDelta, &lastPlus); err != nil {
 			return nil, err
 		}
 		if lastPlus != nil {
@@ -187,17 +209,17 @@ func queryContributionSummariesTx(ctx context.Context, tx pgx.Tx, seasonID *stri
 	return out, rows.Err()
 }
 
-func queryHistoricalAcknowledgementsTx(ctx context.Context, tx pgx.Tx) ([]HistoricalAcknowledgement, error) {
+func queryActiveSnapshotAttributionsTx(ctx context.Context, tx pgx.Tx) ([]snapshotAttributionRow, error) {
 	var activeRelease string
 	err := tx.QueryRow(ctx, `SELECT release_id FROM library_public_releases WHERE state='active' AND activation_digest IS NOT NULL`).Scan(&activeRelease)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return []HistoricalAcknowledgement{}, nil
+		return []snapshotAttributionRow{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT m.attribution
+		SELECT m.material_id::text, m.sha256, m.attribution
 		FROM library_public_material_snapshots m
 		WHERE `+publicCatalogRows, activeRelease)
 	if err != nil {
@@ -205,14 +227,11 @@ func queryHistoricalAcknowledgementsTx(ctx context.Context, tx pgx.Tx) ([]Histor
 	}
 	defer rows.Close()
 
-	type ackKey struct {
-		name string
-		role string
-	}
-	counts := make(map[ackKey]int)
+	out := make([]snapshotAttributionRow, 0)
 	for rows.Next() {
+		var materialID, digest string
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&materialID, &digest, &raw); err != nil {
 			return nil, err
 		}
 		if len(raw) == 0 {
@@ -222,8 +241,27 @@ func queryHistoricalAcknowledgementsTx(ctx context.Context, tx pgx.Tx) ([]Histor
 		if err := json.Unmarshal(raw, &attr); err != nil {
 			continue
 		}
+		out = append(out, snapshotAttributionRow{
+			MaterialID:  materialID,
+			SHA256:      digest,
+			Attribution: attr,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func buildHistoricalAcknowledgements(snapshots []snapshotAttributionRow) []HistoricalAcknowledgement {
+	type ackKey struct {
+		name string
+		role string
+	}
+	counts := make(map[ackKey]int)
+	for _, snap := range snapshots {
 		seenInMaterial := make(map[ackKey]bool)
-		for _, a := range attr.Authors {
+		for _, a := range snap.Attribution.Authors {
 			name := strings.TrimSpace(a)
 			if name == "" {
 				continue
@@ -234,7 +272,7 @@ func queryHistoricalAcknowledgementsTx(ctx context.Context, tx pgx.Tx) ([]Histor
 				counts[k]++
 			}
 		}
-		for _, c := range attr.Collectors {
+		for _, c := range snap.Attribution.Collectors {
 			name := strings.TrimSpace(c)
 			if name == "" {
 				continue
@@ -245,9 +283,6 @@ func queryHistoricalAcknowledgementsTx(ctx context.Context, tx pgx.Tx) ([]Histor
 				counts[k]++
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 
 	result := make([]HistoricalAcknowledgement, 0, len(counts))
@@ -265,6 +300,229 @@ func queryHistoricalAcknowledgementsTx(ctx context.Context, tx pgx.Tx) ([]Histor
 	})
 	if len(result) > 200 {
 		result = result[:200]
+	}
+	return result
+}
+
+func normalizeContributionMaterialKey(sha256Hex, fallbackPrefix, fallbackID string) string {
+	digest := strings.ToLower(strings.TrimSpace(sha256Hex))
+	if digest != "" {
+		return "sha256:" + digest
+	}
+	return fallbackPrefix + ":" + strings.TrimSpace(fallbackID)
+}
+
+// buildUnifiedContributors merges net-credited online submissions and active
+// catalog snapshot attributions into a single deduplicated leaderboard:
+//   - Online submissions enforce ADR-0061 §4 privacy rules per user_id: if any
+//     net-credited submission of a user is anonymous, that user renders as a
+//     standalone anonymous handle (匿名同学 #xxxx) and is never merged with any
+//     named contributor bucket.
+//   - Named online submissions and manifest.json snapshot attributions share a
+//     per-contributor distinct material set keyed by SHA-256 (falling back to
+//     material_id/submission_id), so a named online submission written into
+//     manifest.json is counted exactly once.
+//   - If a purely named online contributor changed public_display_name across
+//     submissions, earlier manifest attributions on those exact SHA-256 items
+//     resolve to their latest canonical display_name instead of creating a
+//     duplicate entry.
+//   - A contributor listed as both author and collector on the same material is
+//     counted once while retaining both roles.
+func buildUnifiedContributors(
+	submissions []contributionSubmissionSummary,
+	snapshots []snapshotAttributionRow,
+	salt string,
+) ([]UnifiedContributorEntry, error) {
+	if len(salt) < minLeaderboardSaltLen {
+		return nil, errors.New("leaderboard salt is not configured")
+	}
+
+	type onlineUserAgg struct {
+		userID          string
+		hasAnonymous    bool
+		latestNamedAt   time.Time
+		latestNamedSub  string
+		latestNamedName string
+		lastCreditedAt  time.Time
+		subs            []contributionSubmissionSummary
+	}
+
+	byUser := make(map[string]*onlineUserAgg)
+	for _, r := range submissions {
+		if r.NetDelta <= 0 {
+			continue
+		}
+		agg := byUser[r.UserID]
+		if agg == nil {
+			agg = &onlineUserAgg{userID: r.UserID}
+			byUser[r.UserID] = agg
+		}
+		agg.subs = append(agg.subs, r)
+		if r.LastPlusOneAt.After(agg.lastCreditedAt) {
+			agg.lastCreditedAt = r.LastPlusOneAt
+		}
+		if r.AttributionMode == "anonymous" {
+			agg.hasAnonymous = true
+		} else {
+			trimmed := strings.TrimSpace(r.PublicDisplayName)
+			if agg.latestNamedName == "" || r.LastPlusOneAt.After(agg.latestNamedAt) ||
+				(r.LastPlusOneAt.Equal(agg.latestNamedAt) && r.SubmissionID > agg.latestNamedSub) {
+				agg.latestNamedAt = r.LastPlusOneAt
+				agg.latestNamedSub = r.SubmissionID
+				agg.latestNamedName = trimmed
+			}
+		}
+	}
+
+	type contributorBucket struct {
+		key            string
+		displayName    string
+		isAnonymous    bool
+		hasAuthor      bool
+		hasCollector   bool
+		materials      map[string]struct{}
+		lastCreditedAt *time.Time
+	}
+
+	buckets := make(map[string]*contributorBucket)
+	getOrCreateBucket := func(key, displayName string, isAnonymous bool) *contributorBucket {
+		b := buckets[key]
+		if b == nil {
+			b = &contributorBucket{
+				key:         key,
+				displayName: displayName,
+				isAnonymous: isAnonymous,
+				materials:   make(map[string]struct{}),
+			}
+			buckets[key] = b
+		}
+		return b
+	}
+
+	// Map materialKey -> previous submission display name -> canonical display name
+	// for purely named online users who later updated their public_display_name.
+	namedAliasByMaterial := make(map[string]map[string]string)
+
+	for _, agg := range byUser {
+		isAnon := agg.hasAnonymous || strings.TrimSpace(agg.latestNamedName) == ""
+		var bucket *contributorBucket
+		if isAnon {
+			handle, err := anonymousContributorHandle(salt, agg.userID)
+			if err != nil {
+				return nil, err
+			}
+			bucket = getOrCreateBucket("anon:"+agg.userID, handle, true)
+		} else {
+			canonicalName := strings.TrimSpace(agg.latestNamedName)
+			bucket = getOrCreateBucket("named:"+canonicalName, canonicalName, false)
+		}
+
+		for _, sub := range agg.subs {
+			matKey := normalizeContributionMaterialKey(sub.SHA256, "sub", sub.SubmissionID)
+			bucket.materials[matKey] = struct{}{}
+			if !isAnon {
+				switch sub.AttributionRole {
+				case "author":
+					bucket.hasAuthor = true
+				case "collector":
+					bucket.hasCollector = true
+				}
+				prevName := strings.TrimSpace(sub.PublicDisplayName)
+				if prevName != "" && prevName != bucket.displayName {
+					if namedAliasByMaterial[matKey] == nil {
+						namedAliasByMaterial[matKey] = make(map[string]string)
+					}
+					namedAliasByMaterial[matKey][prevName] = bucket.displayName
+				}
+			}
+		}
+
+		if !agg.lastCreditedAt.IsZero() {
+			t := agg.lastCreditedAt.UTC()
+			if bucket.lastCreditedAt == nil || t.After(*bucket.lastCreditedAt) {
+				bucket.lastCreditedAt = &t
+			}
+		}
+	}
+
+	for _, snap := range snapshots {
+		matKey := normalizeContributionMaterialKey(snap.SHA256, "mat", snap.MaterialID)
+		aliases := namedAliasByMaterial[matKey]
+
+		for _, a := range snap.Attribution.Authors {
+			name := strings.TrimSpace(a)
+			if name == "" {
+				continue
+			}
+			if canonical, ok := aliases[name]; ok {
+				name = canonical
+			}
+			bucket := getOrCreateBucket("named:"+name, name, false)
+			bucket.materials[matKey] = struct{}{}
+			bucket.hasAuthor = true
+		}
+
+		for _, c := range snap.Attribution.Collectors {
+			name := strings.TrimSpace(c)
+			if name == "" {
+				continue
+			}
+			if canonical, ok := aliases[name]; ok {
+				name = canonical
+			}
+			bucket := getOrCreateBucket("named:"+name, name, false)
+			bucket.materials[matKey] = struct{}{}
+			bucket.hasCollector = true
+		}
+	}
+
+	list := make([]*contributorBucket, 0, len(buckets))
+	for _, b := range buckets {
+		if len(b.materials) > 0 {
+			list = append(list, b)
+		}
+	}
+
+	sort.Slice(list, func(i, j int) bool {
+		ci, cj := len(list[i].materials), len(list[j].materials)
+		if ci != cj {
+			return ci > cj
+		}
+		if list[i].lastCreditedAt != nil && list[j].lastCreditedAt != nil && !list[i].lastCreditedAt.Equal(*list[j].lastCreditedAt) {
+			return list[i].lastCreditedAt.Before(*list[j].lastCreditedAt)
+		}
+		if list[i].displayName != list[j].displayName {
+			return list[i].displayName < list[j].displayName
+		}
+		if list[i].isAnonymous != list[j].isAnonymous {
+			return !list[i].isAnonymous
+		}
+		return list[i].key < list[j].key
+	})
+
+	if len(list) > 200 {
+		list = list[:200]
+	}
+
+	result := make([]UnifiedContributorEntry, 0, len(list))
+	for idx, b := range list {
+		roles := make([]string, 0, 2)
+		if !b.isAnonymous {
+			if b.hasAuthor {
+				roles = append(roles, "author")
+			}
+			if b.hasCollector {
+				roles = append(roles, "collector")
+			}
+		}
+		result = append(result, UnifiedContributorEntry{
+			Rank:           idx + 1,
+			DisplayName:    b.displayName,
+			IsAnonymous:    b.isAnonymous,
+			Roles:          roles,
+			Count:          len(b.materials),
+			LastCreditedAt: b.lastCreditedAt,
+		})
 	}
 	return result, nil
 }
@@ -344,9 +602,16 @@ func (h *service) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
 		allTimeRankings = allTimeRankings[:100]
 	}
 
-	historicalAcks, err := queryHistoricalAcknowledgementsTx(r.Context(), tx)
+	snapshotAttributions, err := queryActiveSnapshotAttributionsTx(r.Context(), tx)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "leaderboard is temporarily unavailable")
+		return
+	}
+	historicalAcks := buildHistoricalAcknowledgements(snapshotAttributions)
+
+	unifiedContributors, err := buildUnifiedContributors(allTimeSummaries, snapshotAttributions, h.leaderboardSalt)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "leaderboard is not configured")
 		return
 	}
 
@@ -361,6 +626,7 @@ func (h *service) publicLeaderboard(w http.ResponseWriter, r *http.Request) {
 		"my_rank":                     myRank,
 		"all_time_rankings":           allTimeRankings,
 		"historical_acknowledgements": historicalAcks,
+		"contributors":                unifiedContributors,
 		"as_of":                       h.now().UTC().Format(time.RFC3339),
 	})
 }
