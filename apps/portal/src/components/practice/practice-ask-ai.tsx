@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import QuestionMarkdown from "@/components/practice/question-markdown";
 import { formatPortalError, PortalHttpError } from "@/lib/api/client";
 import { cn } from "@/lib/cn";
+import { compactStemPreview, normalizeAiMarkdown } from "@/lib/practice/ask-ai-markdown";
 import {
   buildAssistantHandoffUrl,
   MAX_ASK_AI_HISTORY_MESSAGES,
@@ -30,16 +31,11 @@ const EMPTY_THREAD: ThreadState = {
   lastFailedPrompt: null,
 };
 
-function compactStemPreview(stem: string): string {
-  const plain = stem
-    .replace(/!\[[^\]]*]\([^)]*\)/g, "[图]")
-    .replace(/\$\$([\s\S]*?)\$\$/g, "$1")
-    .replace(/\$([^$]+)\$/g, "$1")
-    .replace(/\\(log|ln|sin|cos|tan|lim|sum|prod|sqrt|frac|times|cdot|le|ge|ne|approx|infty)\b/g, "$1")
-    .replace(/[`*_#>{}\\]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return plain.length > 48 ? `${plain.slice(0, 47)}…` : plain;
+function contextStatusLabel(context: PracticeAskAiQuestionContext): string {
+  if (!context.submitted) return "未提交 · 启发引导";
+  if (context.correct === false) return "已提交 · 错题精讲";
+  if (context.correct === true) return "已提交 · 巩固拓展";
+  return "已含答案与解析";
 }
 
 export interface PracticeAskAiWidgetProps {
@@ -398,17 +394,27 @@ export function PracticeAskAiWidget({
                 <span
                   className={cn(
                     "border px-2 py-0.5 text-xs",
-                    context.submitted
-                      ? "border-ink/30 bg-paper-raised text-ink"
-                      : "border-accent/50 bg-accent-soft text-accent-text"
+                    !context.submitted || context.correct === false
+                      ? "border-accent/50 bg-accent-soft text-accent-text"
+                      : "border-ink/30 bg-paper-raised text-ink"
                   )}
                 >
-                  {context.submitted ? "已含答案与解析" : "未提交 · 启发引导"}
+                  {contextStatusLabel(context)}
                 </span>
               </div>
               <p className="mt-1 truncate text-xs text-ink/65">
                 {compactStemPreview(context.stem)}
               </p>
+              {context.submitted && (context.user_answer || context.expected_answer) && (
+                <p
+                  data-testid="practice-ask-ai-answer-summary"
+                  className="mt-1 truncate font-mono text-xs text-ink/70"
+                >
+                  {context.user_answer ? `你的作答：${context.user_answer}` : ""}
+                  {context.user_answer && context.expected_answer ? " · " : ""}
+                  {context.expected_answer ? `参考答案：${context.expected_answer}` : ""}
+                </p>
+              )}
               {switchNotice && (
                 <p
                   role="status"
@@ -468,8 +474,8 @@ export function PracticeAskAiWidget({
                       }
                       className={cn(
                         message.role === "user"
-                          ? "ml-6 border border-ink/20 bg-paper px-3.5 py-2.5 text-sm leading-6 text-ink"
-                          : "border-l-2 border-accent bg-paper-raised py-0.5 pl-3.5 text-sm leading-7 text-ink"
+                          ? "ml-6 min-w-0 border border-ink/20 bg-paper px-3.5 py-2.5 text-sm leading-6 text-ink"
+                          : "min-w-0 max-w-full border-l-2 border-accent bg-paper-raised py-0.5 pl-3.5 text-sm leading-7 text-ink"
                       )}
                     >
                       <p className="mb-1 text-xs font-medium text-ink/65">
@@ -479,8 +485,8 @@ export function PracticeAskAiWidget({
                         <p className="whitespace-pre-wrap">{message.content}</p>
                       ) : (
                         <QuestionMarkdown
-                          content={message.content}
-                          className="text-sm leading-7 text-ink"
+                          content={normalizeAiMarkdown(message.content)}
+                          className="ask-ai-markdown text-sm leading-7 text-ink"
                         />
                       )}
                     </div>
@@ -489,7 +495,7 @@ export function PracticeAskAiWidget({
                   {isStreamingHere && (
                     <div
                       data-testid="practice-ask-ai-streaming"
-                      className="border-l-2 border-accent bg-paper-raised py-0.5 pl-3.5 text-sm leading-7 text-ink"
+                      className="min-w-0 max-w-full border-l-2 border-accent bg-paper-raised py-0.5 pl-3.5 text-sm leading-7 text-ink"
                     >
                       <div className="mb-1 flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-accent-text">
@@ -505,8 +511,8 @@ export function PracticeAskAiWidget({
                       </div>
                       {streamingDraft ? (
                         <QuestionMarkdown
-                          content={streamingDraft}
-                          className="text-sm leading-7 text-ink"
+                          content={normalizeAiMarkdown(streamingDraft, { streaming: true })}
+                          className="ask-ai-markdown text-sm leading-7 text-ink"
                         />
                       ) : (
                         <p role="status" className="text-xs text-ink/60">

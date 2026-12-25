@@ -210,7 +210,9 @@ test("Desktop 1440x900: Ask AI floating popover injects context, streams math, s
   await page.getByRole("button", { name: /快速排序/ }).click();
   await page.getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.getByText("回答错误")).toBeVisible();
-  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("已含答案与解析");
+  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("已提交 · 错题精讲");
+  await expect(page.getByTestId("practice-ask-ai-answer-summary")).toContainText("快速排序");
+  await expect(page.getByTestId("practice-ask-ai-answer-summary")).toContainText("归并排序");
 
   await page.getByTestId("practice-ask-ai-clear").click();
   await page.getByTestId("practice-ask-ai-quick-explain-why-wrong").click();
@@ -348,4 +350,70 @@ test("Wrong questions review card opens Ask AI drawer with question context", as
   await page.getByTestId("practice-wrong-ask-ai-0").click();
   await expect(page.getByTestId("practice-ask-ai-panel")).toBeVisible();
   await expect(page.getByTestId("practice-ask-ai-context")).toContainText("归并排序的空间复杂度");
+});
+
+test("Rich LaTeX (\\(...\\), \\[...\\], cases, matrix), wide table, and code blocks render with zero overflow and zero contrast violations at 390px", async ({ page }) => {
+  await setupQuizRoutes(page);
+  const richLatexReply = [
+    String.raw`已知 \(X \sim \chi^2(6)\)、\(Y \sim \chi^2(9)\) 相互独立，则统计量 \(F = \frac{X/6}{Y/9} \sim F(6, 9)\)。`,
+    "",
+    String.raw`\[`,
+    String.raw`f(x) = \begin{cases} \frac{1}{2^3 \Gamma(3)} x^2 e^{-x/2}, & x > 0 \\ 0, & x \le 0 \end{cases}, \quad \Sigma = \begin{pmatrix} \sigma_1^2 & \rho\sigma_1\sigma_2 & 0 \\ \rho\sigma_1\sigma_2 & \sigma_2^2 & 0 \\ 0 & 0 & \sigma_3^2 \end{pmatrix}`,
+    String.raw`\]`,
+    "",
+    "| 分布类型 | 统计量构造公式 | 自由度参数 | 典型检验场景 |",
+    "| --- | --- | --- | --- |",
+    String.raw`| 卡方分布 | \(\chi^2 = \sum_{i=1}^n Z_i^2\) | \(n\) | 方差区间估计与拟合优度 |`,
+    String.raw`| F 分布 | \(F = \frac{U/m}{V/n}\) | \((m, n)\) | 两总体方差齐性检验 |`,
+    "",
+    "```python",
+    "def check_f_ratio(chi2_x: float, chi2_y: float, df1: int = 6, df2: int = 9) -> float:",
+    '    """Verify F-statistic ratio without touching \\(raw\\) strings."""',
+    "    return (chi2_x / df1) / (chi2_y / df2)",
+    "```",
+  ].join("\n");
+
+  await page.route("**/api/v1/practice/ask-ai", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream; charset=utf-8",
+      body: [
+        `event: meta\ndata: {"mode":"hint","request_id":"req_rich_latex"}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ content: richLatexReply })}\n\n`,
+        `event: done\ndata: {"finish_reason":"stop"}\n\n`,
+      ].join(""),
+    });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openQuiz(page);
+  await page.getByTestId("practice-ask-ai-fab").click();
+  await page.getByTestId("practice-ask-ai-quick-hint-approach").click();
+
+  const assistantMsg = page.getByTestId("practice-ask-ai-msg-assistant").first();
+  await expect(assistantMsg).toBeVisible();
+  await expect(assistantMsg.locator(".katex-error")).toHaveCount(0);
+  await expect(assistantMsg.locator(".katex-display")).toHaveCount(1);
+  expect(await assistantMsg.locator(".katex").count()).toBeGreaterThanOrEqual(7);
+  await expect(assistantMsg.locator("table")).toHaveCount(1);
+  await expect(assistantMsg.locator("pre.question-code")).toHaveCount(1);
+  // Raw code string inside Python block must stay intact
+  await expect(assistantMsg.locator("pre.question-code")).toContainText("\\(raw\\)");
+
+  // Zero page or drawer horizontal overflow at 390px
+  const layout = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="practice-ask-ai-panel"]');
+    const panelRect = panel?.getBoundingClientRect();
+    return {
+      docClient: document.documentElement.clientWidth,
+      docScroll: document.documentElement.scrollWidth,
+      panelWidth: panelRect?.width ?? 0,
+      panelScroll: panel?.scrollWidth ?? 0,
+    };
+  });
+  expect(layout.docScroll).toBeLessThanOrEqual(layout.docClient + 1);
+  expect(layout.panelScroll).toBeLessThanOrEqual(layout.panelWidth + 1);
+
+  await revealTextBackgrounds(page);
+  expect(await contrastViolations(page, '[data-testid="practice-ask-ai-panel"]')).toEqual([]);
 });

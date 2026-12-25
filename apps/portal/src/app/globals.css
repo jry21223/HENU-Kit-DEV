@@ -229,6 +229,46 @@ body {
 .question-markdown .katex-display { width: max-content; min-width: 100%; margin: 0.5em 0; }
 .question-markdown .katex { font-size: 1.08em; white-space: normal; }
 
+/* 问 AI 浮窗/抽屉内的复杂排版：宽公式、宽对比表、代码块严格内部横滑，绝不撑破 390px/436px 容器 */
+.ask-ai-markdown {
+  min-width: 0;
+  max-width: 100%;
+}
+.ask-ai-markdown .question-display {
+  padding: 0.25rem 0;
+}
+.ask-ai-markdown .katex {
+  font-size: 1.02em;
+}
+.ask-ai-markdown .question-code {
+  padding: 0.75rem 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  border-color: var(--color-ink);
+}
+.ask-ai-markdown table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.ask-ai-markdown thead th {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: 1px solid var(--color-ink);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  padding: 0.45rem 0.65rem;
+}
+.ask-ai-markdown tbody td {
+  border: 1px solid var(--color-line);
+  padding: 0.45rem 0.65rem;
+  vertical-align: top;
+}
+
 /* 错题本与收藏题导出：A4 印刷级打印视图，彻底隐藏站点导航/页脚/弹窗噪点。 */
 .practice-print-root {
   display: none;
