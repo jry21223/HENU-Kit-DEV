@@ -167,6 +167,12 @@ release_build_args=(
   ""
   ""
 )
+# Optional images that a target host may explicitly skip when the host does not
+# run that service locally (for example, production delegates getwork-mcp to the
+# remote WSL node under ADR-0043). Every entry must remain a conditional image.
+release_skippable_images=(
+  henukit-getwork-mcp
+)
 
 usage() {
   cat >&2 <<'EOF'
@@ -179,6 +185,8 @@ Commands:
   --load-images                   Print every image the runtime must load.
   --baseline-images               Print images always expected to run.
   --conditional-services          Print service/image pairs expected when present.
+  --skippable-images              Print optional images a non-target host may skip.
+  --skippable-services            Print service/image pairs eligible for skipping.
   --github-matrix                 Emit a GitHub Actions matrix JSON document.
   --field <name> <field>          Print image, context, dockerfile, or build_args.
 EOF
@@ -265,6 +273,26 @@ validate_inventory() {
       [[ "$service" != "${release_services[$other]}" ]] || die "duplicate Compose service: $service"
     done
   done
+
+  local skip_index matched found_role
+  for ((skip_index = 0; skip_index < ${#release_skippable_images[@]}; skip_index++)); do
+    image="${release_skippable_images[$skip_index]}"
+    [[ "$image" =~ ^henukit-[a-z0-9][a-z0-9-]*$ ]] || die "invalid skippable image: $image"
+    for ((other = 0; other < skip_index; other++)); do
+      [[ "$image" != "${release_skippable_images[$other]}" ]] || die "duplicate skippable image: $image"
+    done
+    matched=0
+    found_role=""
+    for ((index = 0; index < expected_count; index++)); do
+      if [[ "${release_images[$index]}" == "$image" ]]; then
+        matched=1
+        found_role="${release_roles[$index]}"
+        break
+      fi
+    done
+    [[ "$matched" -eq 1 ]] || die "skippable image is not in the canonical inventory: $image"
+    [[ "$found_role" == "conditional" ]] || die "skippable image must have conditional role: $image"
+  done
 }
 
 emit_records() {
@@ -294,6 +322,26 @@ emit_conditional_services() {
     if [[ "${release_roles[$index]}" == "conditional" ]]; then
       printf '%s\t%s\n' "${release_services[$index]}" "${release_images[$index]}"
     fi
+  done
+}
+
+emit_skippable_images() {
+  local index
+  for ((index = 0; index < ${#release_skippable_images[@]}; index++)); do
+    printf '%s\n' "${release_skippable_images[$index]}"
+  done
+}
+
+emit_skippable_services() {
+  local skip_image index
+  for skip_image in "${release_skippable_images[@]-}"; do
+    [[ -n "$skip_image" ]] || continue
+    for ((index = 0; index < ${#release_names[@]}; index++)); do
+      if [[ "${release_images[$index]}" == "$skip_image" ]]; then
+        printf '%s\t%s\n' "${release_services[$index]}" "${release_images[$index]}"
+        break
+      fi
+    done
   done
 }
 
@@ -338,6 +386,14 @@ case "${1:-}" in
   --conditional-services)
     [[ $# -eq 1 ]] || { usage; exit 64; }
     emit_conditional_services
+    ;;
+  --skippable-images)
+    [[ $# -eq 1 ]] || { usage; exit 64; }
+    emit_skippable_images
+    ;;
+  --skippable-services)
+    [[ $# -eq 1 ]] || { usage; exit 64; }
+    emit_skippable_services
     ;;
   --github-matrix)
     [[ $# -eq 1 ]] || { usage; exit 64; }

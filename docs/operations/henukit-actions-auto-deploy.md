@@ -71,6 +71,32 @@ because the existing activation entry requires the approved MetaView SSH trust
 and key; no key is copied into the artifact. A usable root SSH channel and the
 approved gateway directory remain prerequisites, as in the original runbook.
 
+### On-demand skipping of optional non-host images
+
+When `HENUKIT_SKIP_OPTIONAL_IMAGES` is unset or empty (the default), the watcher
+downloads and verifies every image in the canonical inventory. On a production
+host that does not run the browser-bearing `getwork-mcp` container locally
+(including when `CAREER_GETWORK_ENABLED=1` forwards through the remote WSL
+relay), set `HENUKIT_SKIP_OPTIONAL_IMAGES=henukit-getwork-mcp` in
+`/etc/henukit/actions-watch.env` after installing the updated
+`watch-henukit-actions` and `henukit-release-images.sh` trust roots:
+
+- Skipping is never inferred from `CAREER_GETWORK_ENABLED=0`; it is controlled
+  solely by this explicit allowlisted list and cross-checked against the
+  extracted release Compose contract and live containers on the target host.
+- Only images declared by `henukit-release-images.sh --skippable-images`
+  (currently `henukit-getwork-mcp`) may be skipped. Attempting to skip any
+  baseline, required conditional, unknown, duplicate, or malformed image name
+  fails closed before downloading or touching backups.
+- The watcher downloads only the selected exact-SHA image artifacts,
+  `henukit-runtime-<sha>`, and `henukit-oauth-continuation-gate-<sha>`, verifies
+  all downloaded SHA-256 checksums, and records both included digests and each
+  skipped image (`skipped (not enabled on target host)`) in
+  `<staging>/<sha>/ARTIFACT_INVENTORY` and watcher logs.
+- GitHub Actions continues to build `henukit-getwork-mcp` and publish its
+  Sigstore-attested WSL handoff unchanged; WSL nodes and hosts running local
+  `getwork-mcp` continue to pull and verify it normally.
+
 Create `/etc/henukit/auto-deploy-policy.json` as a regular root-owned file at
 0600 or 0400, under root-owned non-writable ancestor directories:
 

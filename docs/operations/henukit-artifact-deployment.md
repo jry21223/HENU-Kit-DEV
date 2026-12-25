@@ -491,11 +491,21 @@ artifacts directly. The watcher never checks out the repository and never runs
 It deploys only the newest completed, successful `push` run of
 `deploy-henukit.yml` on `main`. Before activation it:
 
-1. downloads the exact full-SHA artifact set with `gh`;
-2. rejects missing, duplicate, unexpected, or checksum-invalid files;
-   the exact-SHA getWork WSL manifest and attestation bundle are the one
-   documented exception: the production-only cache discards that pair because
-   WSL verifies it independently;
+1. downloads the exact full-SHA artifact set with `gh` (all inventory images by
+   default, or the selected non-skipped subset plus `henukit-runtime-<sha>` and
+   `henukit-oauth-continuation-gate-<sha>` when
+   `HENUKIT_SKIP_OPTIONAL_IMAGES` explicitly lists an inventory-approved
+   optional image such as `henukit-getwork-mcp` that is not enabled on the
+   target host);
+2. rejects missing, duplicate, unexpected, or checksum-invalid files, and
+   verifies `<staging>/<sha>/ARTIFACT_INVENTORY` (recording every included
+   archive's SHA-256 and any skipped optional image as
+   `skipped (not enabled on target host)`). On a full download, the exact-SHA
+   getWork WSL manifest and attestation bundle are the one documented
+   exception: the production-only cache discards that pair because WSL verifies
+   it independently. Any attempt to skip a non-optional or unknown image, or an
+   image required by the extracted release Compose contract or running locally
+   on the host, fails closed;
 3. verifies the runtime `RELEASE_SHA` and its exact-SHA Account production
    boundary manifest. The manifest follows Account's local import graph,
    rejects user-reachable Portal/Gateway fixtures and fake-success sources,

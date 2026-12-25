@@ -42,6 +42,10 @@ Optional configuration:
   HENUKIT_PLATFORM_MIGRATIONS Additional comma-separated reviewed Platform Core migrations
   HENUKIT_PLATFORM_CORE_CONTAINER Platform Core container name
   HENUKIT_IMAGE_INVENTORY Trusted canonical image inventory beside this script
+  HENUKIT_SKIP_OPTIONAL_IMAGES Optional comma-separated list of inventory-approved
+                         skippable images (for example, henukit-getwork-mcp) to
+                         omit when not enabled on this host (default: empty,
+                         downloading every image in the inventory)
   HENUKIT_LOCAL_ARTIFACT_VERIFIER Trusted signed-artifact verifier beside this script
   HENUKIT_RELEASE_SIGNERS_FILE Root-managed allowed-signers file for local artifacts
   HENUKIT_CURRENT_LINK    Fixed outer alias (default: /opt/henukit-current)
@@ -158,11 +162,17 @@ notice_url_helper="${HENUKIT_NOTICE_URL_HELPER:-$script_dir/henukit-notice-url-t
 [[ -z "$notice_url_plan" || -z "$recovery_baseline_sha" ]] ||
   die "Notice URL change cannot be combined with degraded-baseline recovery"
 
+skip_optional_images_raw="${HENUKIT_SKIP_OPTIONAL_IMAGES:-}"
 images=()
 load_images=()
 base_images=()
 conditional_services=()
 conditional_images=()
+skippable_services=()
+skippable_images=()
+skipped_images=()
+skipped_services=()
+selected_images=()
 
 [[ -n "$env_file" && -r "$env_file" ]] || die "HENUKIT_ENV_FILE must point to a readable production environment file"
 [[ -n "$rollback_env_file" && -r "$rollback_env_file" && ! -L "$rollback_env_file" ]] ||
@@ -280,6 +290,60 @@ while IFS=$'\t' read -r service image; do
 done < <("$image_inventory" --conditional-services)
 [[ "${#images[@]}" -gt 0 && "${#load_images[@]}" -gt 0 && "${#base_images[@]}" -gt 0 ]] ||
   die "image inventory is incomplete"
+
+image_is_skipped() {
+  local needle="$1"
+  local item
+  if ((${#skipped_images[@]} == 0)); then
+    return 1
+  fi
+  for item in "${skipped_images[@]}"; do
+    if [[ "$item" == "$needle" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ -n "$skip_optional_images_raw" ]]; then
+  [[ "$skip_optional_images_raw" =~ ^henukit-[a-z0-9][a-z0-9-]*(,henukit-[a-z0-9][a-z0-9-]*)*$ ]] ||
+    die "HENUKIT_SKIP_OPTIONAL_IMAGES must be a comma-separated list of valid henukit-* image names"
+  skippable_output="$("$image_inventory" --skippable-services)" ||
+    die "trusted image inventory does not support --skippable-services"
+  while IFS=$'\t' read -r service image; do
+    [[ -n "${service:-}" || -n "${image:-}" ]] || continue
+    [[ "$service" =~ ^[a-z0-9][a-z0-9-]*$ && "$image" =~ ^henukit-[a-z0-9][a-z0-9-]*$ ]] ||
+      die "image inventory emitted an invalid skippable service record"
+    skippable_services+=("$service")
+    skippable_images+=("$image")
+  done <<<"$skippable_output"
+  [[ "${#skippable_images[@]}" -gt 0 ]] ||
+    die "image inventory declares no skippable optional images"
+  IFS=',' read -r -a requested_skips <<<"$skip_optional_images_raw"
+  for candidate in "${requested_skips[@]}"; do
+    if image_is_skipped "$candidate"; then
+      die "HENUKIT_SKIP_OPTIONAL_IMAGES contains duplicate image: $candidate"
+    fi
+    matched_service=""
+    for ((index = 0; index < ${#skippable_images[@]}; index++)); do
+      if [[ "${skippable_images[$index]}" == "$candidate" ]]; then
+        matched_service="${skippable_services[$index]}"
+        break
+      fi
+    done
+    [[ -n "$matched_service" ]] ||
+      die "cannot skip non-optional or unknown image: $candidate"
+    skipped_images+=("$candidate")
+    skipped_services+=("$matched_service")
+  done
+fi
+for image in "${images[@]}"; do
+  if ! image_is_skipped "$image"; then
+    selected_images+=("$image")
+  fi
+done
+[[ "${#selected_images[@]}" -gt 0 ]] ||
+  die "at least one release image must remain selected"
 if [[ -n "$recovery_baseline_sha" ]]; then
   [[ "$recovery_baseline_sha" =~ ^[0-9a-f]{40}$ ]] ||
     die "--recover-degraded-baseline must be a full lowercase Git SHA"
@@ -461,7 +525,13 @@ expected_name() {
   local release_sha="$2"
   local signature_policy="${3:-unsigned}"
   local image
-  for image in "${images[@]}"; do
+  local -a expected_images=()
+  if [[ "$signature_policy" == "signed" ]]; then
+    expected_images=("${images[@]}")
+  else
+    expected_images=("${selected_images[@]}")
+  fi
+  for image in "${expected_images[@]}"; do
     if [[ "$candidate" == "${image}-${release_sha}.docker.tar.gz" ||
           "$candidate" == "${image}-${release_sha}.docker.tar.gz.sha256" ]]; then
       return 0
@@ -487,14 +557,74 @@ is_getwork_provenance_file() {
      "$candidate" == "henukit-getwork-actions-${release_sha}.attestation.json" ]]
 }
 
-verify_artifact_dir() {
+checksum_file_digest() {
+  local artifact_dir="$1"
+  local archive="$2"
+  local checksum_file="$artifact_dir/${archive}.sha256"
+  local recorded_digest recorded_name extra
+  [[ -f "$checksum_file" && -r "$checksum_file" && ! -L "$checksum_file" ]] || return 1
+  [[ "$(wc -l < "$checksum_file" | tr -d '[:space:]')" == "1" ]] || return 1
+  read -r recorded_digest recorded_name extra < "$checksum_file"
+  recorded_name="${recorded_name#\*}"
+  [[ -z "${extra:-}" && "$recorded_digest" =~ ^[0-9a-f]{64}$ && "$recorded_name" == "$archive" ]] || return 1
+  printf '%s' "$recorded_digest"
+}
+
+render_artifact_inventory() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local image archive digest
+  printf 'format=henukit-artifact-inventory-v1\n'
+  printf 'release_sha=%s\n' "$release_sha"
+  for image in "${images[@]}"; do
+    if image_is_skipped "$image"; then
+      printf 'image\t%s\tskipped (not enabled on target host)\t-\t-\n' "$image"
+    else
+      archive="${image}-${release_sha}.docker.tar.gz"
+      digest="$(checksum_file_digest "$artifact_dir" "$archive")" || return 1
+      printf 'image\t%s\tincluded\t%s\t%s\n' "$image" "$archive" "$digest"
+    fi
+  done
+  archive="henukit-runtime-${release_sha}.tar.gz"
+  digest="$(checksum_file_digest "$artifact_dir" "$archive")" || return 1
+  printf 'runtime\thenukit-runtime\tincluded\t%s\t%s\n' "$archive" "$digest"
+}
+
+verify_artifact_inventory() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local signature_policy="${3:-unsigned}"
+  local inventory_file="$artifact_dir/ARTIFACT_INVENTORY"
+  local expected
+  [[ "$signature_policy" == "unsigned" ]] || return 0
+  if [[ ! -e "$inventory_file" && ! -L "$inventory_file" ]]; then
+    if ((${#skipped_images[@]} == 0)); then
+      return 0
+    fi
+    die "artifact set is missing ARTIFACT_INVENTORY for skipped optional images"
+  fi
+  [[ -f "$inventory_file" && -r "$inventory_file" && ! -L "$inventory_file" ]] ||
+    die "ARTIFACT_INVENTORY must be a readable regular non-symlink file"
+  expected="$(render_artifact_inventory "$artifact_dir" "$release_sha")" ||
+    die "could not compute expected artifact inventory"
+  printf '%s\n' "$expected" | cmp -s - "$inventory_file" ||
+    die "ARTIFACT_INVENTORY does not match the verified artifact set"
+}
+
+verify_artifact_dir_contents() {
   local artifact_dir="$1"
   local release_sha="$2"
   local signature_policy="${3:-unsigned}"
   local image name file base directory manifest
+  local -a verify_images=()
 
   [[ "$signature_policy" == "unsigned" || "$signature_policy" == "signed" ]] ||
     die "unknown artifact signature policy"
+  if [[ "$signature_policy" == "signed" ]]; then
+    verify_images=("${images[@]}")
+  else
+    verify_images=("${selected_images[@]}")
+  fi
 
   [[ -s "$artifact_dir/RELEASE_SHA" ]] || die "artifact set has no RELEASE_SHA marker"
   while IFS= read -r -d '' file; do
@@ -508,12 +638,15 @@ verify_artifact_dir() {
     if [[ "$base" == "RELEASE_SHA" ]]; then
       [[ "$(tr -d '[:space:]' < "$file")" == "$release_sha" ]] ||
         die "artifact cache RELEASE_SHA does not match"
+    elif [[ "$signature_policy" == "unsigned" && "$base" == "ARTIFACT_INVENTORY" ]]; then
+      [[ -f "$file" && -r "$file" && ! -L "$file" ]] ||
+        die "ARTIFACT_INVENTORY must be a readable regular non-symlink file"
     else
       expected_name "$base" "$release_sha" "$signature_policy" || die "unexpected artifact file $base"
     fi
   done < <(find "$artifact_dir" -type f -print0)
 
-  for image in "${images[@]}"; do
+  for image in "${verify_images[@]}"; do
     name="${image}-${release_sha}.docker.tar.gz"
     [[ -s "$artifact_dir/$name" ]] || die "artifact set is missing $name"
     [[ -s "$artifact_dir/$name.sha256" ]] || die "artifact set is missing $name.sha256"
@@ -529,11 +662,47 @@ verify_artifact_dir() {
 
   (
     cd "$artifact_dir"
-    for image in "${images[@]}"; do
+    for image in "${verify_images[@]}"; do
       sha256sum -c "${image}-${release_sha}.docker.tar.gz.sha256" || exit 1
     done
     sha256sum -c "henukit-runtime-${release_sha}.tar.gz.sha256" || exit 1
   ) >&2 || die "artifact checksum verification failed"
+}
+
+verify_artifact_dir() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local signature_policy="${3:-unsigned}"
+  verify_artifact_dir_contents "$artifact_dir" "$release_sha" "$signature_policy"
+  verify_artifact_inventory "$artifact_dir" "$release_sha" "$signature_policy"
+}
+
+verify_skipped_images_not_enabled_on_target_host() {
+  local release_sha="$1"
+  local index image service state running
+  if ((${#skipped_images[@]} == 0)); then
+    return 0
+  fi
+  running="$(docker ps --format '{{.Image}}')" ||
+    die "could not inspect running containers while verifying skipped optional images"
+  for ((index = 0; index < ${#skipped_images[@]}; index++)); do
+    image="${skipped_images[$index]}"
+    service="${skipped_services[$index]}"
+    if release_has_service "$release_sha" "$service"; then
+      state=0
+    else
+      state=$?
+    fi
+    case "$state" in
+      0) die "cannot skip optional image $image: release $release_sha Compose contract requires service $service" ;;
+      1) ;;
+      *) die "cannot verify whether release $release_sha Compose contract requires service $service" ;;
+    esac
+    if grep -Eq "^${image}:" <<<"$running"; then
+      die "cannot skip optional image $image: target host is running a local $image container"
+    fi
+    log "verified optional image $image: skipped (not enabled on target host)"
+  done
 }
 
 verify_workflow_continuation_gate_receipt() {
@@ -558,25 +727,45 @@ download_artifacts() {
   local run_id="$1"
   local release_sha="$2"
   local final_dir="$staging_root/$release_sha"
-  local incoming file base target
+  local incoming file base target image
+  local -a download_args=()
 
   if [[ -d "$final_dir" ]]; then
     verify_artifact_dir "$final_dir" "$release_sha"
+    if ((${#skipped_images[@]} > 0)); then
+      for image in "${skipped_images[@]}"; do
+        log "artifact ${image}-${release_sha}.docker.tar.gz: skipped (not enabled on target host)"
+      done
+    fi
     downloaded_artifact_dir="$final_dir"
     return
   fi
 
   incoming="$(mktemp -d "$staging_root/.${release_sha}.incoming.XXXXXX")"
   scratch_dirs+=("$incoming")
-  gh run download "$run_id" --repo "$repo" --dir "$incoming" >&2
+  if ((${#skipped_images[@]} > 0)); then
+    for image in "${skipped_images[@]}"; do
+      log "artifact ${image}-${release_sha}.docker.tar.gz: skipped (not enabled on target host)"
+    done
+    download_args=(--repo "$repo" --dir "$incoming")
+    for image in "${selected_images[@]}"; do
+      download_args+=(--name "${image}-${release_sha}")
+    done
+    download_args+=(
+      --name "henukit-runtime-${release_sha}"
+      --name "henukit-oauth-continuation-gate-${release_sha}"
+    )
+    gh run download "$run_id" "${download_args[@]}" >&2
+  else
+    gh run download "$run_id" --repo "$repo" --dir "$incoming" >&2
+  fi
 
   while IFS= read -r -d '' file; do
     base="$(basename "$file")"
-    # The WSL handoff has its own attested artifact pair. The production
-    # watcher downloads the complete run for the fixed-SHA Compose release,
-    # but does not consume that pair; remove only these two exact, known names
-    # before the ordinary production artifact contract is checked.
-    if is_getwork_provenance_file "$base" "$release_sha"; then
+    # The WSL handoff has its own attested artifact pair. When downloading the
+    # full run for the fixed-SHA Compose release, remove only those two exact,
+    # known names before the ordinary production artifact contract is checked.
+    if ((${#skipped_images[@]} == 0)) && is_getwork_provenance_file "$base" "$release_sha"; then
       rm -f -- "$file"
       continue
     fi
@@ -590,7 +779,11 @@ download_artifacts() {
   find "$incoming" -mindepth 1 -type d -empty -delete 2>/dev/null || true
 
   printf '%s\n' "$release_sha" > "$incoming/RELEASE_SHA"
-  verify_artifact_dir "$incoming" "$release_sha"
+  verify_artifact_dir_contents "$incoming" "$release_sha" unsigned
+  render_artifact_inventory "$incoming" "$release_sha" > "$incoming/ARTIFACT_INVENTORY" ||
+    die "could not write ARTIFACT_INVENTORY"
+  chmod 0400 "$incoming/ARTIFACT_INVENTORY"
+  verify_artifact_inventory "$incoming" "$release_sha" unsigned
   mv "$incoming" "$final_dir"
   downloaded_artifact_dir="$final_dir"
 }
@@ -2370,6 +2563,7 @@ deploy_release() {
     verify_workflow_continuation_gate_receipt "$artifact_dir" "$release_dir" "$release_sha"
   fi
   verify_account_boundary_manifest "$release_dir" "$release_sha"
+  verify_skipped_images_not_enabled_on_target_host "$release_sha"
 
   if ! release_is_approved "$release_sha"; then
     prepared_backup_file=""
@@ -2430,6 +2624,10 @@ deploy_release() {
     die "candidate relay ingress could not be restricted to the HENUKit network"
   consume_approval "$release_sha"
   for image in "${load_images[@]}"; do
+    if image_is_skipped "$image"; then
+      log "loading ${image}:${release_sha}: skipped (not enabled on target host)"
+      continue
+    fi
     log "loading ${image}:${release_sha}"
     gzip -dc "$artifact_dir/${image}-${release_sha}.docker.tar.gz" | docker load >/dev/null
   done
