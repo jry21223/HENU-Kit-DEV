@@ -8,10 +8,9 @@ mode=""
 
 usage() {
   cat >&2 <<'EOF'
-usage: watch-henukit-actions.sh --once|--watch
+usage: watch-henukit-actions.sh --once [--sha <full-main-sha>] [--recover-degraded-baseline <full-current-sha>]
+       watch-henukit-actions.sh --watch
        watch-henukit-actions.sh --notice-url <apply|reconcile|restore|accept> --sha <active-sha> --plan <private-plan> [--evidence <private-evidence>]
-       watch-henukit-actions.sh --once \
-         --recover-degraded-baseline <full-current-sha>
        watch-henukit-actions.sh --local-artifacts <artifact-dir> --sha <full-main-sha>
        watch-henukit-actions.sh --local-artifacts <artifact-dir> --sha <full-main-sha> \
          --recover-degraded-baseline <full-current-sha>
@@ -24,6 +23,12 @@ Optional configuration:
   HENUKIT_REPO           GitHub repository (default: jry21223/HENU-Kit-DEV)
   HENUKIT_WORKFLOW       Workflow file (default: deploy-henukit.yml)
   HENUKIT_BRANCH         Watched branch (default: main)
+  HENUKIT_TARGET_RELEASE_SHA Optional explicit 40-character lowercase Git SHA
+                         to prepare or activate in --once mode even after
+                         HENUKIT_BRANCH has moved ahead; must be identical to
+                         or a strict ancestor of HENUKIT_BRANCH with a
+                         completed successful workflow run. Refused in --watch
+                         and --notice-url modes.
   HENUKIT_STAGING_ROOT   Verified artifact cache (default: /opt/henukit-staging)
   HENUKIT_RELEASE_ROOT   Extracted releases (default: /opt/henukit-releases)
   HENUKIT_BACKUP_ROOT    Platform and Account Portfolio backups (default: /opt/henukit-backups)
@@ -89,6 +94,9 @@ die() {
 
 local_artifact_dir=""
 local_release_sha=""
+cli_target_release_sha=""
+env_target_release_sha="${HENUKIT_TARGET_RELEASE_SHA:-}"
+target_release_sha=""
 recovery_baseline_sha=""
 notice_url_action=""
 notice_url_sha=""
@@ -108,10 +116,23 @@ elif [[ ( $# -eq 6 || $# -eq 8 ) && "$1" == "--notice-url" && "$3" == "--sha" &&
   else
     [[ "$notice_url_action" != "accept" ]] || { usage; exit 64; }
   fi
+elif [[ $# -eq 3 && "$1" == "--once" && "$2" == "--sha" ]]; then
+  mode="--once"
+  cli_target_release_sha="$3"
 elif [[ $# -eq 3 && "$1" == "--once" &&
         "$2" == "--recover-degraded-baseline" ]]; then
   mode="--once"
   recovery_baseline_sha="$3"
+elif [[ $# -eq 5 && "$1" == "--once" && "$2" == "--sha" &&
+        "$4" == "--recover-degraded-baseline" ]]; then
+  mode="--once"
+  cli_target_release_sha="$3"
+  recovery_baseline_sha="$5"
+elif [[ $# -eq 5 && "$1" == "--once" && "$2" == "--recover-degraded-baseline" &&
+        "$4" == "--sha" ]]; then
+  mode="--once"
+  recovery_baseline_sha="$3"
+  cli_target_release_sha="$5"
 elif [[ $# -eq 4 && "$1" == "--local-artifacts" && "$3" == "--sha" ]]; then
   mode="--local-artifacts"
   local_artifact_dir="$2"
@@ -404,13 +425,40 @@ for image in "${images[@]}"; do
 done
 [[ "${#selected_images[@]}" -gt 0 ]] ||
   die "at least one release image must remain selected"
+if [[ -n "$env_target_release_sha" ]]; then
+  [[ "$env_target_release_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    die "HENUKIT_TARGET_RELEASE_SHA must be a full lowercase Git SHA"
+  if [[ "$mode" == "--watch" ]]; then
+    die "HENUKIT_TARGET_RELEASE_SHA cannot be used with --watch"
+  fi
+  if [[ "$mode" == "--notice-url" ]]; then
+    die "HENUKIT_TARGET_RELEASE_SHA cannot be used with --notice-url"
+  fi
+fi
+if [[ -n "$cli_target_release_sha" ]]; then
+  [[ "$cli_target_release_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    die "--sha must be a full lowercase Git SHA"
+  if [[ -n "$env_target_release_sha" && "$env_target_release_sha" != "$cli_target_release_sha" ]]; then
+    die "--sha conflicts with HENUKIT_TARGET_RELEASE_SHA"
+  fi
+  target_release_sha="$cli_target_release_sha"
+elif [[ "$mode" == "--once" && -n "$env_target_release_sha" ]]; then
+  target_release_sha="$env_target_release_sha"
+fi
 if [[ -n "$recovery_baseline_sha" ]]; then
   [[ "$recovery_baseline_sha" =~ ^[0-9a-f]{40}$ ]] ||
     die "--recover-degraded-baseline must be a full lowercase Git SHA"
   [[ "$branch" == "main" ]] || die "degraded-baseline recovery may only activate main"
+  if [[ -n "$target_release_sha" ]]; then
+    [[ "$recovery_baseline_sha" != "$target_release_sha" ]] ||
+      die "recovery baseline and candidate SHA must differ"
+  fi
 fi
 if [[ "$mode" == "--local-artifacts" ]]; then
   [[ "$local_release_sha" =~ ^[0-9a-f]{40}$ ]] || die "--sha must be a full lowercase Git SHA"
+  if [[ -n "$env_target_release_sha" && "$env_target_release_sha" != "$local_release_sha" ]]; then
+    die "HENUKIT_TARGET_RELEASE_SHA conflicts with --sha"
+  fi
   if [[ -n "$recovery_baseline_sha" ]]; then
     [[ "$recovery_baseline_sha" != "$local_release_sha" ]] ||
       die "recovery baseline and candidate SHA must differ"
@@ -1246,6 +1294,7 @@ download_artifacts() {
     die "artifact staging directory must not be a symlink: $final_dir"
   if [[ -d "$final_dir" ]]; then
     verify_artifact_dir "$final_dir" "$release_sha"
+    log "reusing verified staging artifact set at $final_dir"
     if ((${#skipped_images[@]} > 0)); then
       for image in "${skipped_images[@]}"; do
         log "artifact ${image}-${release_sha}.docker.tar.gz: skipped (not enabled on target host)"
@@ -2431,6 +2480,32 @@ github_branch_head() {
   gh api "repos/$repo/branches/$branch" --jq '.commit.sha'
 }
 
+verify_release_is_branch_ancestor() {
+  local candidate_sha="$1"
+  local branch_head compare_row compare_status behind_by base_sha merge_base_sha
+  [[ "$candidate_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    die "target release SHA must be a full lowercase Git SHA"
+  branch_head="$(github_branch_head)" ||
+    die "could not determine current $branch head SHA from GitHub"
+  [[ "$branch_head" =~ ^[0-9a-f]{40}$ ]] ||
+    die "GitHub returned an invalid $branch head SHA"
+  if [[ "$branch_head" == "$candidate_sha" ]]; then
+    return 0
+  fi
+  compare_row="$(
+    gh api "repos/$repo/compare/${candidate_sha}...${branch}?per_page=1" \
+      --jq '[(.status // ""), ((.behind_by // -1) | tostring), (.base_commit.sha // ""), (.merge_base_commit.sha // "")] | @tsv'
+  )" || die "requested release $candidate_sha could not be verified as an ancestor of $branch"
+  IFS=$'\t' read -r compare_status behind_by base_sha merge_base_sha <<< "$compare_row"
+  if [[ ( "$compare_status" == "identical" || "$compare_status" == "ahead" ) &&
+        "$behind_by" == "0" &&
+        "$base_sha" == "$candidate_sha" &&
+        "$merge_base_sha" == "$candidate_sha" ]]; then
+    return 0
+  fi
+  die "requested release $candidate_sha is not an ancestor of $branch (compare status: ${compare_status:-unknown})"
+}
+
 rollback_contract_previous_sha=""
 rollback_contract_candidate_sha=""
 rollback_contract_compose_sha=""
@@ -3229,8 +3304,12 @@ deploy_release() {
     prepare_backup "$release_sha" yes
   fi
   log "release $release_sha has a fresh verified pre-activation backup $prepared_backup_file"
-  [[ "$(github_branch_head)" == "$release_sha" ]] ||
-    die "GitHub branch head changed during preparation; refusing stale activation"
+  if [[ -n "$target_release_sha" || "$mode" == "--local-artifacts" ]]; then
+    verify_release_is_branch_ancestor "$release_sha"
+  else
+    [[ "$(github_branch_head)" == "$release_sha" ]] ||
+      die "GitHub branch head changed during preparation; refusing stale activation"
+  fi
   if [[ -n "$recovery_baseline_sha" ]]; then
     ensure_degraded_recovery_audit \
       "$release_sha" "$previous_sha" authorized authorized "$prepared_backup_file"
@@ -3386,6 +3465,33 @@ check_once() {
   fi
   reconcile_pending_rollback_contract
   [[ "$rollback_reconciliation_handled" == "0" ]] || return 0
+  if [[ -n "$target_release_sha" ]]; then
+    verify_release_is_branch_ancestor "$target_release_sha"
+    run_row="$(
+      gh run list \
+        --repo "$repo" \
+        --workflow "$workflow" \
+        --branch "$branch" \
+        --event push \
+        --commit "$target_release_sha" \
+        --limit 20 \
+        --json databaseId,attempt,headSha,status,conclusion,url \
+        --jq 'first(.[] | select(.status == "completed" and .conclusion == "success")) | [(.databaseId|tostring),(.attempt|tostring),.headSha,.status,.conclusion,.url] | @tsv'
+    )" || die "GitHub workflow lookup failed for target release $target_release_sha"
+    [[ -n "$run_row" ]] ||
+      die "target release $target_release_sha has no completed successful $workflow run on $branch"
+    IFS=$'\t' read -r run_id run_attempt release_sha run_status run_conclusion run_url <<<"$run_row"
+    [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || die "GitHub returned an invalid workflow run id"
+    [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]] || die "GitHub returned an invalid workflow run attempt"
+    [[ "$release_sha" == "$target_release_sha" && "$run_status" == "completed" && "$run_conclusion" == "success" ]] ||
+      die "target release $target_release_sha has no completed successful $workflow run on $branch"
+    if [[ -n "${HENUKIT_EXPECTED_ACTIONS_IDENTITY:-}" &&
+          "$HENUKIT_EXPECTED_ACTIONS_IDENTITY" != "actions:${run_id}:${run_attempt}" ]]; then
+      die "release Actions identity differs from the automatic authorization"
+    fi
+    deploy_release "$run_id" "$release_sha" "$run_url" "" "$run_attempt"
+    return
+  fi
   run_row="$(
     gh run list \
       --repo "$repo" \
@@ -3421,15 +3527,11 @@ check_once() {
 }
 
 check_local_artifacts() {
-  local branch_head
   [[ ! -e "$state_root/scoped-food-release" && ! -L "$state_root/scoped-food-release" ]] ||
     die "scoped Food release must be rolled back before full activation"
   reconcile_pending_rollback_contract
   [[ "$rollback_reconciliation_handled" == "0" ]] || return 0
-  branch_head="$(github_branch_head)"
-  [[ "$branch_head" =~ ^[0-9a-f]{40}$ ]] || die "GitHub returned an invalid $branch head SHA"
-  [[ "$branch_head" == "$local_release_sha" ]] ||
-    die "local artifact SHA is no longer the current $branch head"
+  verify_release_is_branch_ancestor "$local_release_sha"
   stage_local_artifacts "$local_artifact_dir" "$local_release_sha"
   deploy_release \
     "local-${local_release_sha}" \
