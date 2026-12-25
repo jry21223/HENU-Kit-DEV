@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -253,6 +255,53 @@ func queryActiveSnapshotAttributionsTx(ctx context.Context, tx pgx.Tx) ([]snapsh
 	return out, nil
 }
 
+var parentheticalNicknamePattern = regexp.MustCompile(`^(.+?)\s*[（(]([^（）()]+)[）)]$`)
+
+var contributorIdentityAliases = map[string]string{
+	"陈梓俊":         "程芷嘉",
+	"codertaylor": "程芷嘉",
+}
+
+func normalizeContributorAliasKey(value string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(value)) {
+		if unicode.IsSpace(r) || r == '-' || r == '_' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// canonicalContributorDisplayName normalizes public contributor display names:
+//   - Explicit identity aliases merge into a single canonical display name
+//     (e.g. 陈梓俊 / Coder-Taylor variants -> 程芷嘉).
+//   - Parenthetical "真实姓名（昵称）" / "真实姓名 (昵称)" entries display only
+//     the parenthetical nickname (e.g. 郭麟阁（Floatend） -> Floatend).
+func canonicalContributorDisplayName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if canonical, ok := contributorIdentityAliases[normalizeContributorAliasKey(trimmed)]; ok {
+		return canonical
+	}
+	if matches := parentheticalNicknamePattern.FindStringSubmatch(trimmed); len(matches) == 3 {
+		prefix := strings.TrimSpace(matches[1])
+		nickname := strings.TrimSpace(matches[2])
+		if prefix != "" && nickname != "" {
+			if canonical, ok := contributorIdentityAliases[normalizeContributorAliasKey(prefix)]; ok {
+				return canonical
+			}
+			if canonical, ok := contributorIdentityAliases[normalizeContributorAliasKey(nickname)]; ok {
+				return canonical
+			}
+			return nickname
+		}
+	}
+	return trimmed
+}
+
 func buildHistoricalAcknowledgements(snapshots []snapshotAttributionRow) []HistoricalAcknowledgement {
 	type ackKey struct {
 		name string
@@ -262,7 +311,7 @@ func buildHistoricalAcknowledgements(snapshots []snapshotAttributionRow) []Histo
 	for _, snap := range snapshots {
 		seenInMaterial := make(map[ackKey]bool)
 		for _, a := range snap.Attribution.Authors {
-			name := strings.TrimSpace(a)
+			name := canonicalContributorDisplayName(a)
 			if name == "" {
 				continue
 			}
@@ -273,7 +322,7 @@ func buildHistoricalAcknowledgements(snapshots []snapshotAttributionRow) []Histo
 			}
 		}
 		for _, c := range snap.Attribution.Collectors {
-			name := strings.TrimSpace(c)
+			name := canonicalContributorDisplayName(c)
 			if name == "" {
 				continue
 			}
@@ -404,7 +453,8 @@ func buildUnifiedContributors(
 	namedAliasByMaterial := make(map[string]map[string]string)
 
 	for _, agg := range byUser {
-		isAnon := agg.hasAnonymous || strings.TrimSpace(agg.latestNamedName) == ""
+		canonicalName := canonicalContributorDisplayName(agg.latestNamedName)
+		isAnon := agg.hasAnonymous || canonicalName == ""
 		var bucket *contributorBucket
 		if isAnon {
 			handle, err := anonymousContributorHandle(salt, agg.userID)
@@ -413,7 +463,6 @@ func buildUnifiedContributors(
 			}
 			bucket = getOrCreateBucket("anon:"+agg.userID, handle, true)
 		} else {
-			canonicalName := strings.TrimSpace(agg.latestNamedName)
 			bucket = getOrCreateBucket("named:"+canonicalName, canonicalName, false)
 		}
 
@@ -427,7 +476,7 @@ func buildUnifiedContributors(
 				case "collector":
 					bucket.hasCollector = true
 				}
-				prevName := strings.TrimSpace(sub.PublicDisplayName)
+				prevName := canonicalContributorDisplayName(sub.PublicDisplayName)
 				if prevName != "" && prevName != bucket.displayName {
 					if namedAliasByMaterial[matKey] == nil {
 						namedAliasByMaterial[matKey] = make(map[string]string)
@@ -450,7 +499,7 @@ func buildUnifiedContributors(
 		aliases := namedAliasByMaterial[matKey]
 
 		for _, a := range snap.Attribution.Authors {
-			name := strings.TrimSpace(a)
+			name := canonicalContributorDisplayName(a)
 			if name == "" {
 				continue
 			}
@@ -463,7 +512,7 @@ func buildUnifiedContributors(
 		}
 
 		for _, c := range snap.Attribution.Collectors {
-			name := strings.TrimSpace(c)
+			name := canonicalContributorDisplayName(c)
 			if name == "" {
 				continue
 			}

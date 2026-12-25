@@ -369,3 +369,84 @@ func TestBuildUnifiedContributorsEmptyAndSaltValidation(t *testing.T) {
 		t.Fatalf("expected empty contributors, got %+v", got)
 	}
 }
+
+func TestCanonicalContributorDisplayNameAndIdentityMerge(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"程芷嘉", "程芷嘉"},
+		{"陈梓俊", "程芷嘉"},
+		{"陈梓俊（Coder-Taylor）", "程芷嘉"},
+		{"陈梓俊 (Coder-Taylor)", "程芷嘉"},
+		{"Coder-Taylor", "程芷嘉"},
+		{"coder_taylor", "程芷嘉"},
+		{"Coder Taylor", "程芷嘉"},
+		{"陈梓俊（其他昵称）", "程芷嘉"},
+		{"郭麟阁（Floatend）", "Floatend"},
+		{"郭麟阁 (Floatend)", "Floatend"},
+		{"郭麟阁(Floatend)", "Floatend"},
+		{"Floatend", "Floatend"},
+		{"张三（ 小明 ）", "小明"},
+		{"李浩宇", "李浩宇"},
+		{"Les Mains négatives", "Les Mains négatives"},
+		{"chen", "chen"},
+		{"🌟", "🌟"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := canonicalContributorDisplayName(tc.in); got != tc.want {
+			t.Fatalf("canonicalContributorDisplayName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	const salt = "unit-test-salt-at-least-32-bytes-01"
+	base := time.Date(2026, 12, 26, 1, 0, 0, 0, time.UTC)
+
+	shaCheng1 := strings.Repeat("1", 64)
+	shaCheng2 := strings.Repeat("2", 64)
+	shaChengShared := strings.Repeat("3", 64)
+	shaChengOnline := strings.Repeat("4", 64)
+	shaFloat1 := strings.Repeat("5", 64)
+	shaFloat2 := strings.Repeat("6", 64)
+	shaFloatShared := strings.Repeat("7", 64)
+
+	submissions := []contributionSubmissionSummary{
+		// Online submission under Coder-Taylor variant -> merges into 程芷嘉 and dedupes against manifest
+		{UserID: "u-ct", SubmissionID: "sub-ct", SHA256: shaChengOnline, AttributionMode: "named", AttributionRole: "collector", PublicDisplayName: "Coder-Taylor", NetDelta: 1, LastPlusOneAt: base},
+		// Online submission under 郭麟阁 (Floatend) sharing shaFloatShared with standalone Floatend snapshot -> merges into Floatend
+		{UserID: "u-fl", SubmissionID: "sub-fl", SHA256: shaFloatShared, AttributionMode: "named", AttributionRole: "collector", PublicDisplayName: "郭麟阁 (Floatend)", NetDelta: 1, LastPlusOneAt: base.Add(time.Minute)},
+	}
+	snapshots := []snapshotAttributionRow{
+		{MaterialID: "m1", SHA256: shaCheng1, Attribution: MaterialAttribution{Collectors: []string{"程芷嘉"}}},
+		{MaterialID: "m2", SHA256: shaCheng2, Attribution: MaterialAttribution{Collectors: []string{"陈梓俊（Coder-Taylor）"}}},
+		// Shared SHA attributed to both 程芷嘉 and 陈梓俊 -> MUST be counted ONCE!
+		{MaterialID: "m3", SHA256: shaChengShared, Attribution: MaterialAttribution{Collectors: []string{"程芷嘉", "陈梓俊"}}},
+		{MaterialID: "m4", SHA256: shaChengOnline, Attribution: MaterialAttribution{Collectors: []string{"陈梓俊"}}},
+		{MaterialID: "m5", SHA256: shaFloat1, Attribution: MaterialAttribution{Authors: []string{"郭麟阁（Floatend）"}}},
+		{MaterialID: "m6", SHA256: shaFloat2, Attribution: MaterialAttribution{Authors: []string{"Floatend"}}},
+		{MaterialID: "m7", SHA256: shaFloatShared, Attribution: MaterialAttribution{Collectors: []string{"Floatend"}}},
+	}
+
+	got, err := buildUnifiedContributors(submissions, snapshots, salt)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected exactly 2 merged contributors (程芷嘉 and Floatend), got %d: %+v", len(got), got)
+	}
+	if got[0].Rank != 1 || got[0].DisplayName != "程芷嘉" || got[0].Count != 4 || len(got[0].Roles) != 1 || got[0].Roles[0] != "collector" {
+		t.Fatalf("expected 程芷嘉 rank 1 with SHA-deduped count=4, got %+v", got[0])
+	}
+	if got[1].Rank != 2 || got[1].DisplayName != "Floatend" || got[1].Count != 3 || len(got[1].Roles) != 2 || got[1].Roles[0] != "author" || got[1].Roles[1] != "collector" {
+		t.Fatalf("expected Floatend rank 2 with SHA-deduped count=3 and [author, collector], got %+v", got[1])
+	}
+
+	// Historical acknowledgements also apply the same canonicalization.
+	acks := buildHistoricalAcknowledgements(snapshots)
+	for _, ack := range acks {
+		if strings.Contains(ack.Name, "陈梓俊") || strings.Contains(ack.Name, "Coder-Taylor") || strings.Contains(ack.Name, "郭麟阁") {
+			t.Fatalf("unexpected non-canonical historical acknowledgement name: %+v", ack)
+		}
+	}
+}

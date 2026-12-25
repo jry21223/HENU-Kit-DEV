@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { PublicLibraryLeaderboardData } from "@/lib/api/types";
-import { buildUnifiedLibraryLeaderboard } from "./leaderboard";
+import {
+  buildUnifiedLibraryLeaderboard,
+  canonicalContributorDisplayName,
+} from "./leaderboard";
 
 function makeLeaderboard(
   overrides: Partial<PublicLibraryLeaderboardData> = {}
@@ -16,8 +19,28 @@ function makeLeaderboard(
   };
 }
 
+describe("canonicalContributorDisplayName", () => {
+  it("merges 陈梓俊 / Coder-Taylor variants into 程芷嘉 and prefers parenthetical nicknames", () => {
+    expect(canonicalContributorDisplayName("程芷嘉")).toBe("程芷嘉");
+    expect(canonicalContributorDisplayName("陈梓俊")).toBe("程芷嘉");
+    expect(canonicalContributorDisplayName("陈梓俊（Coder-Taylor）")).toBe("程芷嘉");
+    expect(canonicalContributorDisplayName("陈梓俊 (Coder-Taylor)")).toBe("程芷嘉");
+    expect(canonicalContributorDisplayName("Coder-Taylor")).toBe("程芷嘉");
+    expect(canonicalContributorDisplayName("coder_taylor")).toBe("程芷嘉");
+    expect(canonicalContributorDisplayName("Coder Taylor")).toBe("程芷嘉");
+    expect(canonicalContributorDisplayName("郭麟阁（Floatend）")).toBe("Floatend");
+    expect(canonicalContributorDisplayName("郭麟阁 (Floatend)")).toBe("Floatend");
+    expect(canonicalContributorDisplayName("郭麟阁(Floatend)")).toBe("Floatend");
+    expect(canonicalContributorDisplayName("Floatend")).toBe("Floatend");
+    expect(canonicalContributorDisplayName("张三（ 小明 ）")).toBe("小明");
+    expect(canonicalContributorDisplayName("李浩宇")).toBe("李浩宇");
+    expect(canonicalContributorDisplayName("Les Mains négatives")).toBe("Les Mains négatives");
+    expect(canonicalContributorDisplayName("chen")).toBe("chen");
+  });
+});
+
 describe("buildUnifiedLibraryLeaderboard", () => {
-  it("deduplicates overlapping named online submissions and manifest acknowledgements without double-counting", () => {
+  it("deduplicates overlapping named online submissions and merges 程芷嘉+陈梓俊 and parenthetical nicknames", () => {
     const data = makeLeaderboard({
       all_time_rankings: [
         {
@@ -43,16 +66,39 @@ describe("buildUnifiedLibraryLeaderboard", () => {
         },
       ],
       historical_acknowledgements: [
-        { name: "李浩宇", role: "collector", count: 177 },
+        { name: "李浩宇", role: "collector", count: 185 },
         { name: "Les Mains négatives", role: "collector", count: 83 },
         { name: "程芷嘉", role: "collector", count: 23 },
         { name: "郭麟阁（Floatend）", role: "author", count: 14 },
+        { name: "Floatend", role: "collector", count: 2 },
         { name: "chen", role: "collector", count: 11 },
-        { name: "流沙", role: "collector", count: 3 },
+        { name: "陈梓俊（Coder-Taylor）", role: "collector", count: 9 },
+        { name: "陈梓俊", role: "collector", count: 2 },
+        { name: "流沙", role: "author", count: 3 },
       ],
     });
 
     const unified = buildUnifiedLibraryLeaderboard(data);
+
+    // 程芷嘉 + 陈梓俊（Coder-Taylor） + 陈梓俊 merge into ONE row "程芷嘉" (23 + 9 + 2 = 34)
+    expect(unified.items.filter((item) => item.name === "程芷嘉")).toHaveLength(1);
+    expect(unified.items.find((item) => item.name === "程芷嘉")).toMatchObject({
+      rank: 3,
+      name: "程芷嘉",
+      count: 34,
+      badge: { label: "整理", tone: "collector" },
+    });
+    expect(unified.items.some((item) => /陈梓俊|Coder-Taylor/i.test(item.name))).toBe(false);
+
+    // 郭麟阁（Floatend） + standalone Floatend merge into ONE row "Floatend" (14 + 2 = 16, 原创·整理)
+    expect(unified.items.filter((item) => item.name === "Floatend")).toHaveLength(1);
+    expect(unified.items.find((item) => item.name === "Floatend")).toMatchObject({
+      rank: 4,
+      name: "Floatend",
+      count: 16,
+      badge: { label: "原创·整理", tone: "both" },
+    });
+    expect(unified.items.some((item) => item.name.includes("郭麟阁"))).toBe(false);
 
     // chen must appear ONCE with count=11 (NOT 22 and NOT twice)
     const chenEntries = unified.items.filter((item) => item.name === "chen");
@@ -72,15 +118,15 @@ describe("buildUnifiedLibraryLeaderboard", () => {
       badge: { label: "投稿", tone: "submission" },
     });
 
-    // Top 3 banner matches overall unified top 3 (not the 11-doc online subset)
+    // Top 3 banner matches overall unified top 3
     expect(unified.topThree.map((entry) => [entry.rank, entry.name, entry.count])).toEqual([
-      [1, "李浩宇", 177],
+      [1, "李浩宇", 185],
       [2, "Les Mains négatives", 83],
-      [3, "程芷嘉", 23],
+      [3, "程芷嘉", 34],
     ]);
 
     expect(unified.contributorCount).toBe(7);
-    expect(unified.totalMaterials).toBe(177 + 83 + 23 + 14 + 11 + 3 + 1);
+    expect(unified.totalMaterials).toBe(185 + 83 + 34 + 16 + 11 + 3 + 1);
   });
 
   it("merges author and collector rows for the same contributor name into one row with combined role badge", () => {
@@ -133,7 +179,7 @@ describe("buildUnifiedLibraryLeaderboard", () => {
     });
   });
 
-  it("prefers backend-authoritative material-deduplicated contributors when provided", () => {
+  it("prefers backend-authoritative material-deduplicated contributors and still enforces canonical names", () => {
     const data = makeLeaderboard({
       all_time_rankings: [
         {
@@ -151,10 +197,24 @@ describe("buildUnifiedLibraryLeaderboard", () => {
           display_name: "李浩宇",
           is_anonymous: false,
           roles: ["collector"],
-          count: 177,
+          count: 185,
         },
         {
           rank: 2,
+          display_name: "程芷嘉",
+          is_anonymous: false,
+          roles: ["collector"],
+          count: 34,
+        },
+        {
+          rank: 3,
+          display_name: "郭麟阁（Floatend）",
+          is_anonymous: false,
+          roles: ["author"],
+          count: 14,
+        },
+        {
+          rank: 4,
           display_name: "chen",
           is_anonymous: false,
           roles: ["collector"],
@@ -162,7 +222,7 @@ describe("buildUnifiedLibraryLeaderboard", () => {
           last_credited_at: "2026-12-20T10:00:00Z",
         },
         {
-          rank: 3,
+          rank: 5,
           display_name: "匿名同学 #f00d",
           is_anonymous: true,
           roles: [],
@@ -170,7 +230,7 @@ describe("buildUnifiedLibraryLeaderboard", () => {
           last_credited_at: "2026-12-21T10:00:00Z",
         },
         {
-          rank: 4,
+          rank: 6,
           display_name: "新同学",
           is_anonymous: false,
           roles: [],
@@ -182,13 +242,15 @@ describe("buildUnifiedLibraryLeaderboard", () => {
 
     const unified = buildUnifiedLibraryLeaderboard(data);
     expect(unified.items.map((item) => [item.rank, item.name, item.count, item.badge?.label])).toEqual([
-      [1, "李浩宇", 177, "整理"],
-      [2, "chen", 11, "整理"],
-      [3, "匿名同学 #f00d", 2, "匿名保护"],
-      [4, "新同学", 1, "投稿"],
+      [1, "李浩宇", 185, "整理"],
+      [2, "程芷嘉", 34, "整理"],
+      [3, "Floatend", 14, "原创"],
+      [4, "chen", 11, "整理"],
+      [5, "匿名同学 #f00d", 2, "匿名保护"],
+      [6, "新同学", 1, "投稿"],
     ]);
-    expect(unified.contributorCount).toBe(4);
-    expect(unified.totalMaterials).toBe(191);
+    expect(unified.contributorCount).toBe(6);
+    expect(unified.totalMaterials).toBe(247);
   });
 
   it("breaks ties by earlier last_credited_at when both contributors have timestamps", () => {

@@ -161,7 +161,7 @@ test("merged leaderboard deduplicates overlapping online & manifest contributors
             { rank: 3, display_name: "失联奇男子", is_anonymous: false, count: 1, last_credited_at: "2026-12-22T08:00:00Z" },
           ],
           historical_acknowledgements: [
-            { name: "李浩宇", role: "collector", count: 177 },
+            { name: "李浩宇", role: "collector", count: 185 },
             { name: "Les Mains négatives", role: "collector", count: 83 },
             { name: "程芷嘉", role: "collector", count: 23 },
             { name: "郭麟阁（Floatend）", role: "author", count: 14 },
@@ -169,11 +169,12 @@ test("merged leaderboard deduplicates overlapping online & manifest contributors
             { name: "陈梓俊（Coder-Taylor）", role: "collector", count: 9 },
             { name: "于子倬", role: "collector", count: 5 },
             { name: "🌟", role: "collector", count: 4 },
-            { name: "流沙", role: "collector", count: 3 },
+            { name: "流沙", role: "author", count: 3 },
             { name: "沙仁如麻薯", role: "collector", count: 3 },
+            { name: "陈梓俊", role: "collector", count: 2 },
             { name: "折木柯南", role: "author", count: 1 },
           ],
-          as_of: "2026-12-25T00:00:00Z",
+          as_of: "2026-12-26T00:00:00Z",
         },
         request_id: "req_lb_merged",
       }),
@@ -185,9 +186,10 @@ test("merged leaderboard deduplicates overlapping online & manifest contributors
   const strip = page.locator("[data-library-contributor-strip]");
   await expect(strip).toContainText("资料库贡献榜");
   await expect(strip).toContainText("李浩宇");
-  await expect(strip).toContainText("177份");
+  await expect(strip).toContainText("185份");
   await expect(strip).toContainText("Les Mains négatives");
   await expect(strip).toContainText("程芷嘉");
+  await expect(strip).toContainText("34份");
   await expect(strip).not.toContainText("虚位以待");
 
   await strip.getByRole("button", { name: "查看完整榜单" }).click();
@@ -196,14 +198,23 @@ test("merged leaderboard deduplicates overlapping online & manifest contributors
   await expect(dialog.getByRole("tab")).toHaveCount(0);
   await expect(dialog).not.toContainText("历史贡献总榜");
   await expect(dialog).not.toContainText("贡献者致谢");
-  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 12 位同学 · 334 份资料");
+  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 11 位同学 · 344 份资料");
+  // 程芷嘉 merges 陈梓俊（Coder-Taylor）(9) + 陈梓俊(2) -> 34 份; 陈梓俊/Coder-Taylor never appear separately
+  const chengRows = dialog.locator("[data-leaderboard-entry]").filter({ hasText: "程芷嘉" });
+  await expect(chengRows).toHaveCount(1);
+  await expect(chengRows).toContainText("34");
+  await expect(dialog).not.toContainText(/陈梓俊|Coder-Taylor/i);
+  // 郭麟阁（Floatend） displays nickname-only "Floatend" without real-name prefix
+  const floatendRows = dialog.locator("[data-leaderboard-entry]").filter({ hasText: "Floatend" });
+  await expect(floatendRows).toHaveCount(1);
+  await expect(floatendRows).toContainText("14 份");
+  await expect(dialog).not.toContainText("郭麟阁");
   // chen and 流沙 appear ONCE each with deduplicated counts (11 and 3, never 22 or 6)
   const chenRows = dialog.locator("[data-leaderboard-entry]").filter({ hasText: "chen" });
   await expect(chenRows).toHaveCount(1);
   await expect(chenRows).toContainText("11 份");
   await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "流沙" })).toHaveCount(1);
   await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "失联奇男子" })).toHaveCount(1);
-  await expect(dialog).toContainText("郭麟阁（Floatend）");
   await expect(dialog).toContainText("折木柯南");
 
   // Axe color-contrast audit on desktop 1440x900 with merged leaderboard dialog open
