@@ -1063,3 +1063,26 @@ test("production Compose fails closed without release identity and secrets", () 
     /Command failed/,
   );
 });
+
+test("release workflow publishes a GitHub-trusted checksum manifest and optional masked OSS mirror upload", () => {
+  const job = workflowJob("publish-release-checksums-and-mirror");
+  assert.match(job, /\n    needs: \[build-image, package-runtime\]\n/);
+  assert.match(job, /scripts\/ops\/henukit-release-images\.sh --artifact-images/);
+  assert.match(job, /name: henukit-release-checksums-\$\{\{ github\.sha \}\}/);
+  assert.match(
+    job,
+    /uses: actions\/upload-artifact@[0-9a-f]{40} # v4[\s\S]*henukit-release-checksums-\$\{\{ github\.sha \}\}\.sha256/,
+  );
+  assert.match(
+    job,
+    /if: github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'/,
+  );
+  assert.match(job, /OSS release mirror is not configured; skipping mirror upload/);
+  assert.match(job, /::add-mask::%s\\n' "\$HENUKIT_RELEASE_OSS_ACCESS_KEY_ID"/);
+  assert.match(job, /::add-mask::%s\\n' "\$HENUKIT_RELEASE_OSS_ACCESS_KEY_SECRET"/);
+  assert.match(job, /scripts\/ops\/upload-henukit-artifacts-oss\.py/);
+  assert.match(workflow, /scripts\/ops\/tests\/upload-henukit-artifacts-oss\.test\.mjs/);
+  assert.match(actionsWatcher, /HENUKIT_ARTIFACT_MIRROR_TYPE/);
+  assert.match(actionsWatcher, /HENUKIT_ARTIFACT_DOWNLOAD_JOBS/);
+  assert.match(actionsWatcher, /HENUKIT_ARTIFACT_CACHE_DIR/);
+});
