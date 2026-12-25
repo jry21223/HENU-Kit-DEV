@@ -36,7 +36,7 @@ export default function MaterialCard({
   const pdf = isPdfFormat(material.fileFormat);
 
   return (
-    <article className="group flex min-w-0 flex-col overflow-hidden border border-ink/20 bg-paper-raised transition-colors hover:border-ink">
+    <article className="group flex min-w-0 flex-row overflow-hidden border border-ink/20 bg-paper-raised transition-colors hover:border-ink md:flex-col">
       <Link
         href={`/library/item/${material.id}`}
         className="flex min-w-0 flex-1 flex-row focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring md:flex-col"
@@ -46,10 +46,10 @@ export default function MaterialCard({
           materialType={material.type}
           fileFormat={material.fileFormat}
           coverUrl={material.coverUrl}
-          className="w-20 shrink-0 border-r border-line md:h-36 md:w-full md:border-b md:border-r-0"
+          className="w-16 shrink-0 border-r border-line sm:w-20 md:h-36 md:w-full md:border-b md:border-r-0"
         />
 
-        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-3 md:gap-2.5 md:p-4">
+        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-2.5 sm:p-3 md:gap-2.5 md:p-4">
           <div className="min-w-0">
             <p className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-ink/60">
               <span className="shrink-0">{t.name}</span>
@@ -87,16 +87,19 @@ export default function MaterialCard({
       </Link>
 
       {canPreview && onPreview && (
-        <div className="border-t border-line bg-paper">
+        <div className="flex shrink-0 border-l border-line bg-paper md:border-l-0 md:border-t">
           <button
             type="button"
             onClick={() => onPreview(material)}
             aria-label={`在线预览 ${title}`}
             data-library-card-preview={material.id}
-            className="inline-flex min-h-11 w-full items-center justify-between px-3 font-mono text-xs font-medium text-accent-text transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring md:px-4"
+            className="inline-flex min-h-11 min-w-11 w-full flex-col items-center justify-center gap-0.5 px-2.5 font-mono text-xs font-medium text-accent-text transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring md:flex-row md:justify-between md:px-4"
           >
-            <span>在线预览</span>
-            <span aria-hidden>{pdf ? "多页浏览 ↗" : "封面与说明 ↗"}</span>
+            <span className="whitespace-nowrap">在线预览</span>
+            <span aria-hidden className="hidden md:inline">
+              {pdf ? "多页浏览 ↗" : "封面与说明 ↗"}
+            </span>
+            <span aria-hidden className="md:hidden">↗</span>
           </button>
         </div>
       )}
