@@ -133,7 +133,8 @@ jobs:
             scripts/ops/tests/convert-henukit-slides.test.mjs \
             scripts/ops/tests/deploy-epay-gateway-patches.test.mjs \
             scripts/ops/tests/getwork-relay-watcher-contract.test.mjs \
-            scripts/ops/tests/henukit-ingress.test.mjs
+            scripts/ops/tests/henukit-ingress.test.mjs \
+            scripts/ops/tests/upload-henukit-artifacts-oss.test.mjs
       - name: Verify root-owned release adoption and signer rotation
         run: |
           sudo "$(command -v node)" --test --test-concurrency=1 \
@@ -531,3 +532,67 @@ jobs:
             release/henukit-getwork-actions-${{ github.sha }}.attestation.json
           if-no-files-found: error
           retention-days: 14
+
+  publish-release-checksums-and-mirror:
+    name: release-checksums-and-mirror
+    needs: [build-image, package-runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download release image and runtime artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: henukit-*-${{ github.sha }}
+          path: release
+          merge-multiple: true
+
+      - name: Build and verify trusted release checksum manifest
+        run: |
+          set -euo pipefail
+          manifest="release/henukit-release-checksums-${GITHUB_SHA}.sha256"
+          : > "$manifest"
+          while IFS= read -r image; do
+            archive="${image}-${GITHUB_SHA}.docker.tar.gz"
+            (cd release && sha256sum -c "${archive}.sha256")
+            cat "release/${archive}.sha256" >> "$manifest"
+          done < <(scripts/ops/henukit-release-images.sh --artifact-images)
+          runtime_archive="henukit-runtime-${GITHUB_SHA}.tar.gz"
+          (cd release && sha256sum -c "${runtime_archive}.sha256")
+          cat "release/${runtime_archive}.sha256" >> "$manifest"
+          LC_ALL=C sort -k2,2 "$manifest" -o "$manifest"
+          (cd release && sha256sum -c "henukit-release-checksums-${GITHUB_SHA}.sha256")
+
+      - name: Upload trusted release checksum manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henukit-release-checksums-${{ github.sha }}
+          path: release/henukit-release-checksums-${{ github.sha }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Mirror fixed-SHA artifacts to Aliyun OSS (optional)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          HENUKIT_RELEASE_OSS_BUCKET: ${{ vars.HENUKIT_RELEASE_OSS_BUCKET || secrets.HENUKIT_RELEASE_OSS_BUCKET }}
+          HENUKIT_RELEASE_OSS_ENDPOINT: ${{ vars.HENUKIT_RELEASE_OSS_ENDPOINT || secrets.HENUKIT_RELEASE_OSS_ENDPOINT }}
+          HENUKIT_RELEASE_OSS_PREFIX: ${{ vars.HENUKIT_RELEASE_OSS_PREFIX || secrets.HENUKIT_RELEASE_OSS_PREFIX }}
+          HENUKIT_RELEASE_OSS_ACCESS_KEY_ID: ${{ secrets.HENUKIT_RELEASE_OSS_ACCESS_KEY_ID }}
+          HENUKIT_RELEASE_OSS_ACCESS_KEY_SECRET: ${{ secrets.HENUKIT_RELEASE_OSS_ACCESS_KEY_SECRET }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${HENUKIT_RELEASE_OSS_BUCKET:-}" || -z "${HENUKIT_RELEASE_OSS_ENDPOINT:-}" || -z "${HENUKIT_RELEASE_OSS_ACCESS_KEY_ID:-}" || -z "${HENUKIT_RELEASE_OSS_ACCESS_KEY_SECRET:-}" ]]; then
+            printf 'OSS release mirror is not configured; skipping mirror upload for %s.\n' "$GITHUB_SHA"
+            exit 0
+          fi
+          printf '::add-mask::%s\n' "$HENUKIT_RELEASE_OSS_ACCESS_KEY_ID"
+          printf '::add-mask::%s\n' "$HENUKIT_RELEASE_OSS_ACCESS_KEY_SECRET"
+          python3 -I scripts/ops/upload-henukit-artifacts-oss.py \
+            --artifact-dir release \
+            --sha "$GITHUB_SHA" \
+            --checksum-manifest "release/henukit-release-checksums-${GITHUB_SHA}.sha256" \
+            --jobs 6

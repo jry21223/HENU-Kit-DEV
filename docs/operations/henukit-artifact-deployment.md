@@ -828,3 +828,128 @@ comma-separated Platform Core migration filenames with
 `HENUKIT_PLATFORM_MIGRATIONS` for that deployment and remove the setting
 afterward. The singular `HENUKIT_PLATFORM_MIGRATION` remains a compatibility
 alias for older one-migration releases.
+
+### Accelerated artifact downloads (OSS mirror, concurrent GitHub pulls, and verified cache)
+
+Direct single-stream downloads from GitHub Actions (overseas Azure Blob) to a
+mainland China production host can stall at tens of KB/s. The release pipeline
+accelerates downloads in two layers without relaxing any cryptographic or
+governance gate:
+
+#### Trust model
+
+- **GitHub Actions remains the sole cryptographic trust anchor.** Every build
+  publishes a tiny (~2 KB) `henukit-release-checksums-<sha>` artifact beside
+  `henukit-runtime-<sha>` and `henukit-oauth-continuation-gate-<sha>`.
+- **Aliyun OSS is strictly an untrusted high-speed transport mirror.** The
+  watcher always downloads `henukit-runtime-<sha>`,
+  `henukit-oauth-continuation-gate-<sha>`, and `henukit-release-checksums-<sha>`
+  directly from GitHub Actions first, verifies the runtime tarball against its
+  GitHub `.sha256`, and verifies that the checksum manifest agrees byte-for-byte
+  with the verified runtime digest and covers every selected image.
+- **Every mirrored or cached `.docker.tar.gz` is checked byte-for-byte against
+  the GitHub-trusted SHA-256.** Checksum `.sha256` files stored on OSS are never
+  trusted by the watcher.
+- **Fail-closed fallback:** If an OSS object is missing, fails to download, or
+  fails SHA-256 verification (tampered/corrupted), the watcher immediately
+  deletes the bad/partial file and logs an explicit security warning. With the
+  default `HENUKIT_ARTIFACT_MIRROR_FALLBACK=github`, it falls back to
+  downloading that exact artifact from GitHub Actions and cross-verifies it
+  against the GitHub checksum manifest (failing closed if GitHub also fails or
+  mismatches). Set `HENUKIT_ARTIFACT_MIRROR_FALLBACK=never` to abort
+  immediately without fallback.
+- **Zero-config acceleration:** Even when no OSS mirror is configured, the
+  watcher downloads artifacts concurrently per artifact name
+  (`HENUKIT_ARTIFACT_DOWNLOAD_JOBS=4`, retries via
+  `HENUKIT_ARTIFACT_DOWNLOAD_RETRIES=3`) instead of a single serial stream, and
+  can safely reuse any local `.docker.tar.gz` matching the exact filename and
+  GitHub-trusted SHA-256 (verified twice before and after link/copy) from
+  `HENUKIT_ARTIFACT_CACHE_DIR` or `HENUKIT_STAGING_ROOT`.
+
+#### Minimum Aliyun RAM permissions
+
+Use two separate least-privilege RAM sub-users scoped strictly to the release
+prefix `acs:oss:*:*:<bucket>/<prefix>/*` (for example,
+`acs:oss:*:*:henukit-release-mirror/henukit-releases/*`). Never attach
+bucket-wide admin or `oss:DeleteObject` permissions to either user:
+
+1. **CI publisher RAM user (GitHub Actions only — write-only):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["oss:PutObject"],
+         "Resource": ["acs:oss:*:*:<bucket>/<prefix>/*"]
+       }
+     ]
+   }
+   ```
+
+2. **Production host puller RAM user (production host only — read-only):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["oss:GetObject"],
+         "Resource": ["acs:oss:*:*:<bucket>/<prefix>/*"]
+       }
+     ]
+   }
+   ```
+
+#### GitHub Actions configuration (optional)
+
+Configure these repository Variables / Secrets in GitHub (`Settings -> Secrets
+and variables -> Actions`). When any of the four required values is unset,
+`deploy-henukit.yml` smoothly skips the OSS mirror step while still publishing
+`henukit-release-checksums-<sha>` to GitHub Actions:
+
+- Repository Variable (or Secret) `HENUKIT_RELEASE_OSS_BUCKET`: private bucket name
+- Repository Variable (or Secret) `HENUKIT_RELEASE_OSS_ENDPOINT`: e.g. `https://oss-cn-beijing.aliyuncs.com` (HTTPS required)
+- Repository Variable (or Secret) `HENUKIT_RELEASE_OSS_PREFIX` (optional, default `henukit-releases`)
+- Repository Secret `HENUKIT_RELEASE_OSS_ACCESS_KEY_ID`: CI publisher RAM AccessKey ID
+- Repository Secret `HENUKIT_RELEASE_OSS_ACCESS_KEY_SECRET`: CI publisher RAM AccessKey Secret
+
+Only non-PR runs on `refs/heads/main` mirror objects to OSS. Pull requests
+never receive or upload to production OSS credentials.
+
+#### Production host configuration (`/etc/henukit/`)
+
+1. Store the read-only puller RAM credentials in a root-only `0400` file (never
+   commit it or place it in world-readable paths):
+
+   ```bash
+   sudo install -d -o root -g root -m 0700 /etc/henukit
+   sudo sh -c 'umask 077; cat > /etc/henukit/artifact-mirror-oss.env' <<'EOF'
+   OSS_ACCESS_KEY_ID=<read-only-ram-access-key-id>
+   OSS_ACCESS_KEY_SECRET=<read-only-ram-access-key-secret>
+   EOF
+   sudo chown root:root /etc/henukit/artifact-mirror-oss.env
+   sudo chmod 0400 /etc/henukit/artifact-mirror-oss.env
+   ```
+
+2. Enable the OSS mirror and download tuning in `/etc/henukit/actions-watch.env`:
+
+   ```bash
+   HENUKIT_ARTIFACT_MIRROR_TYPE=oss
+   HENUKIT_ARTIFACT_MIRROR_ENDPOINT=https://oss-cn-beijing.aliyuncs.com
+   HENUKIT_ARTIFACT_MIRROR_BUCKET=<bucket>
+   HENUKIT_ARTIFACT_MIRROR_PREFIX=henukit-releases
+   HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE=/etc/henukit/artifact-mirror-oss.env
+   HENUKIT_ARTIFACT_MIRROR_FALLBACK=github
+   HENUKIT_ARTIFACT_DOWNLOAD_JOBS=6
+   # Optional read-only local verified archive cache directory:
+   # HENUKIT_ARTIFACT_CACHE_DIR=/opt/henukit-artifact-cache
+   ```
+
+The watcher refuses non-root ownership, symlinks, or permissions broader than
+`0400`/`0600` on `HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE`, refuses plaintext
+non-loopback endpoints, and continues honoring `HENUKIT_SKIP_OPTIONAL_IMAGES`
+so skipped optional images (such as `henukit-getwork-mcp`) are neither fetched
+from OSS nor downloaded from GitHub Actions.
