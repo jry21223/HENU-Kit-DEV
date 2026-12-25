@@ -11,7 +11,7 @@ export type PracticeSession = {
     mode: PracticeSessionMode;
     excluded_unavailable_count: number;
     /**
-     * Shown only for a chapter group that cannot be filled with questions this student has not answered yet.
+     * Shown only for a chapter or random group that cannot be filled with questions this student has not answered yet.
      */
     repeat_notice?: string;
     questions: Array<PracticeQuestion>;

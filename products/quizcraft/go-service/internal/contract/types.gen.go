@@ -1098,7 +1098,7 @@ type PracticeSession struct {
 	Mode                     PracticeSessionMode `json:"mode"`
 	Questions                []PracticeQuestion  `json:"questions"`
 
-	// RepeatNotice Shown only for a chapter group that cannot be filled with questions this student has not answered yet.
+	// RepeatNotice Shown only for a chapter or random group that cannot be filled with questions this student has not answered yet.
 	RepeatNotice *string            `json:"repeat_notice,omitempty"`
 	SessionId    openapi_types.UUID `json:"session_id"`
 }

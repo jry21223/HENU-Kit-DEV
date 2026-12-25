@@ -966,7 +966,7 @@ components:
         repeat_notice:
           type: string
           minLength: 1
-          description: Shown only for a chapter group that cannot be filled with questions this student has not answered yet.
+          description: Shown only for a chapter or random group that cannot be filled with questions this student has not answered yet.
         questions: { type: array, items: { $ref: '#/components/schemas/PracticeQuestion' } }
     PracticeQuestion:
       oneOf:
