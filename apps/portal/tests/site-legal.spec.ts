@@ -13,6 +13,7 @@ const ICP_FILING = "苏ICP备2025220034号-3";
 async function expectLegalFooter(page: Page) {
   const footer = page.getByRole("contentinfo").last();
   await expect(footer).toContainText(DISCLAIMER);
+  await expect(footer.getByRole("link", { name: /更新日志/ })).toHaveAttribute("href", "/changelog");
   await expect(footer.getByRole("link", { name: "隐私政策" })).toHaveAttribute("href", "/privacy");
   await expect(footer.getByRole("link", { name: "用户协议" })).toHaveAttribute("href", "/terms");
   const icp = footer.getByRole("link", { name: ICP_FILING, exact: true });
@@ -31,6 +32,7 @@ for (const path of [
   "/account/login",
   "/account/recover",
   "/bind/qq",
+  "/changelog",
   "/privacy",
   "/terms",
 ]) {
@@ -151,7 +153,7 @@ test("the privacy policy covers the HENU Bot QQ binding the site offers", async 
 
 test("legal documents and the footer fit a 360px screen", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const path of ["/privacy", "/terms", "/library"]) {
+  for (const path of ["/changelog", "/privacy", "/terms", "/library"]) {
     await page.goto(path, { waitUntil: "domcontentloaded" });
     await expectLegalFooter(page);
     const width = await page.evaluate(() => ({

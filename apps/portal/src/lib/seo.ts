@@ -178,6 +178,12 @@ export const termsMetadata: Metadata = pageMetadata(
   "HENU Kit 用户协议：账户、使用规范、用户发布的内容、终身会员与支付等约定。学生自主运营，非河南大学官方项目。"
 );
 
+export const changelogMetadata: Metadata = pageMetadata(
+  "/changelog",
+  "更新日志",
+  "HENU Kit 更新日志：记录资料库、智能刷题、美食榜等校园工具的功能新增、体验优化与问题修复。学生自主运营，非河南大学官方项目。"
+);
+
 export function websiteStructuredData() {
   const origin = siteOrigin();
 
