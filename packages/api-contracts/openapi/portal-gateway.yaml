@@ -423,6 +423,89 @@ paths:
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
+  /api/v1/exam-scopes:
+    get:
+      operationId: listExamScopes
+      summary: List published exam scope entries with optional filtering
+      description: Public read proxied to Library /api/v1/exam-scopes.
+      security: []
+      parameters:
+        - name: term
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+        - name: college
+          in: query
+          required: false
+          schema: { type: string, maxLength: 120 }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [verified, needs_review, updating] }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 120 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Published exam scopes list and summary stats
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExamScopeListResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/exam-scopes/submissions:
+    post:
+      operationId: createExamScopeSubmission
+      summary: Submit an exam scope contribution into the pending moderation queue
+      description: >
+        Public write proxied to Library /api/v1/exam-scopes/submissions with
+        source_channel forced to web, server-side PII blocking, and IP rate limiting.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExamScopeSubmissionRequest" }
+      responses:
+        "201":
+          description: Submission queued as pending for manual review
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExamScopeSubmissionResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/exam-scopes/{slug}:
+    get:
+      operationId: getExamScope
+      summary: Get full exam scope details for one course slug
+      description: Public read proxied to Library /api/v1/exam-scopes/{slug}.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+      responses:
+        "200":
+          description: Single exam scope entry
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExamScopeDetailResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
   /api/v1/library/submissions/companion:
     get:
       operationId: librarySubmissionCompanion
@@ -3114,6 +3197,149 @@ components:
             mode:
               type: string
               enum: [hint, direct_answer, explain]
+
+    ExamScopeQuestionType:
+      type: object
+      additionalProperties: false
+      required: [type, detail, points]
+      properties:
+        type: { type: string }
+        detail: { type: string }
+        points: { type: integer }
+        approximate: { type: boolean }
+        note: { type: string }
+
+    ExamScope:
+      type: object
+      additionalProperties: false
+      required: [slug, course_name, term, college, status, summary, question_types, key_chapters, high_freq_points, excluded_topics, study_tips, discrepancy_notes, linked_library_subject, linked_practice_bank, updated_at, url, submit_url]
+      properties:
+        slug: { type: string }
+        code: { type: string }
+        course_name: { type: string }
+        term: { type: string }
+        term_label: { type: string }
+        college: { type: string }
+        college_id: { type: string }
+        status: { type: string, enum: [verified, needs_review, updating] }
+        summary: { type: string }
+        score_note: { type: string }
+        question_types:
+          type: array
+          items: { $ref: "#/components/schemas/ExamScopeQuestionType" }
+        key_chapters:
+          type: array
+          items: { type: string }
+        high_freq_points:
+          type: array
+          items: { type: string }
+        excluded_topics:
+          type: array
+          items: { type: string }
+        study_tips:
+          type: array
+          items: { type: string }
+        discrepancy_notes:
+          type: array
+          items: { type: string }
+        keywords:
+          type: array
+          items: { type: string }
+        linked_library_subject: { type: string }
+        linked_practice_bank: { type: string }
+        updated_at: { type: string, format: date-time }
+        url: { type: string, format: uri }
+        submit_url: { type: string, format: uri }
+
+    ExamScopeListData:
+      type: object
+      additionalProperties: false
+      required: [total, updated_at, wall_url, summary, items]
+      properties:
+        total: { type: integer, minimum: 0 }
+        updated_at: { type: string }
+        wall_url: { type: string, format: uri }
+        summary:
+          type: object
+          additionalProperties: false
+          required: [total, verified, needs_review, updating]
+          properties:
+            total: { type: integer, minimum: 0 }
+            verified: { type: integer, minimum: 0 }
+            needs_review: { type: integer, minimum: 0 }
+            updating: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ExamScope" }
+
+    ExamScopeListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data: { $ref: "#/components/schemas/ExamScopeListData" }
+        request_id: { type: string }
+
+    ExamScopeDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data: { $ref: "#/components/schemas/ExamScope" }
+        request_id: { type: string }
+
+    ExamScopeSubmissionRequest:
+      type: object
+      additionalProperties: false
+      required: [course_name, term]
+      properties:
+        target_slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+        course_name: { type: string, minLength: 2, maxLength: 40 }
+        term: { type: string, minLength: 1, maxLength: 64 }
+        college: { type: string, maxLength: 64 }
+        summary: { type: string, maxLength: 2000 }
+        question_types_note: { type: string, maxLength: 1000 }
+        key_chapters:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        excluded_topics:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        high_freq_points:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        study_tips:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        discrepancy_notes:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        source_type: { type: string, maxLength: 64 }
+        source_note: { type: string, maxLength: 1000 }
+        contributor_label: { type: string, maxLength: 40 }
+        source_channel: { type: string, enum: [web, mcp] }
+
+    ExamScopeSubmissionResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [submission_id, status, submitted_at, wall_url, message]
+          properties:
+            submission_id: { type: string, format: uuid }
+            status: { type: string, enum: [pending] }
+            submitted_at: { type: string, format: date-time }
+            wall_url: { type: string, format: uri }
+            message: { type: string }
+        request_id: { type: string }
 
   responses:
     MaterialNotAvailable:

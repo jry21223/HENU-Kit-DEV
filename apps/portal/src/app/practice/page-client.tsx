@@ -167,12 +167,18 @@ export default function PracticeBankPage() {
       />
 
       <div data-block className="border-t border-line">
-        <div className="mx-auto flex max-w-site items-center justify-between px-5 py-3 md:px-8">
+        <div className="mx-auto flex max-w-site flex-wrap items-center justify-between gap-3 px-5 py-2 md:px-8">
           <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
             <span className="text-accent-text">02</span>
             <span className="mx-2">/</span>
             BROWSE
           </p>
+          <Link
+            href="/exam-scope"
+            className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+          >
+            期末范围墙 · 查范围 / 投稿 →
+          </Link>
         </div>
       </div>
 

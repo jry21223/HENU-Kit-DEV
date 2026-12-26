@@ -141,7 +141,8 @@ func NewHandler(options Options) (*Handler, error) {
 		Instructions: "河南大学公开课程资料库（仅提供只读检索与下载链接，不提供在线全文预览）。" +
 			"检索时可直接传 subject（支持常见课程简称如高数/大物/计网，以及全半角括号）或 query；不确定精确科目名时可先调用 list_library_subjects。" +
 			"备考推荐优先关注 handout（复习讲义/题型）和 exam（往年真题），slides（课件）与 textbook（电子版教材）通常体积较大，仅作查漏补缺参考。" +
-			"向用户展示链接时，请提供 download_page_url（网页详情页）或 download_api_url（直接下载），并提醒含「回忆版」「待复核」「外部索引」的资料注意核实来源。",
+			"向用户展示链接时，请提供 download_page_url（网页详情页）或 download_api_url（直接下载），并提醒含「回忆版」「待复核」「外部索引」的资料注意核实来源。" +
+			"同时提供期末范围墙工具：exam_scope_list（查询课程范围列表）、exam_scope_get（获取单科完整范围）和 exam_scope_submit（受控投稿至待人工审核队列，自动拦截隐私信息）。",
 	})
 	handler.mcpServer = server
 	if err := handler.registerTools(server); err != nil {
@@ -156,6 +157,10 @@ func NewHandler(options Options) (*Handler, error) {
 // Handler returns an HTTP handler exposing unauthenticated GET /healthz and
 // Streamable HTTP /mcp (Bearer-authenticated by default, or rate-limited
 // anonymous read-only when PublicReadOnly is enabled).
+type mcpContextKey string
+
+const callerKeyContextKey mcpContextKey = "mcp-caller-key"
+
 func (h *Handler) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -168,8 +173,10 @@ func (h *Handler) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
 	})
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callerKey := clientRateLimitKey(r)
+		r = r.WithContext(context.WithValue(r.Context(), callerKeyContextKey, callerKey))
 		if h.publicReadOnly {
-			if ok, retryAfter := h.limiter.allow(clientRateLimitKey(r), time.Now()); !ok {
+			if ok, retryAfter := h.limiter.allow(callerKey, time.Now()); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 				return
@@ -294,6 +301,10 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 		Annotations: readOnlyAnnotations("查询资料贡献榜"),
 		InputSchema: leaderboardSchema,
 	}, h.getLeaderboard)
+
+	if err := h.registerExamScopeTools(server); err != nil {
+		return err
+	}
 
 	return nil
 }

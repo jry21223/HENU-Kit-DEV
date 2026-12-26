@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { gsap, useGSAP, FINE_MOTION, ScrollTrigger } from "@/lib/gsap";
 import SectionHeading from "@/components/ui/section-heading";
 import MagneticButton from "@/components/ui/magnetic-button";
@@ -208,9 +209,17 @@ export default function SectionLibrary() {
                 </li>
               ))}
             </ul>
-            <MagneticButton href="/library" className="mt-6">
-              进入模块
-            </MagneticButton>
+            <div className="mt-6 flex flex-wrap items-center gap-4">
+              <MagneticButton href="/library">
+                进入模块
+              </MagneticButton>
+              <Link
+                href="/exam-scope"
+                className="inline-flex min-h-11 items-center border-b border-ink/40 font-mono text-xs font-medium text-accent-text transition-colors hover:border-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                期末范围墙 · 查范围 / 投稿 →
+              </Link>
+            </div>
           </div>
         </div>
 
