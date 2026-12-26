@@ -700,7 +700,7 @@ elif [[ "$1" == "ps" && "\${2:-}" == "-q" ]]; then
   if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
     printf 'fake-active-images\n'
   fi
-elif [[ "$1" == "inspect" && "\${2:-}" == "--format" && "\${3:-}" == "{{.Config.Image}}" ]]; then
+elif [[ "$1" == "inspect" && "\${2:-}" == "--format" && "\${3:-}" == "{{.Config.Image}}" && "\${4:-}" == "fake-active-images" ]]; then
   if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
     "$0" ps
   fi
