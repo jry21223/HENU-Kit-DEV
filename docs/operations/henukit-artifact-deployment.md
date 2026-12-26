@@ -1014,7 +1014,14 @@ GitHub-trusted `henukit-release-digest-manifest-<sha>.json`.
 - **ACR Personal Edition**: low-cost starting point (namespace limit applies).
   The account owner must sign in to the Aliyun Container Registry console once
   to enable the instance, set a fixed **Registry Login Password**, and create
-  the namespace (e.g. `henukit`). Personal Edition shares one fixed login
+  the namespace (e.g. `henukit`). Note: starting 2024-09-09, newly created
+  Personal Edition instances are assigned dedicated per-instance endpoints
+  (`<instance-id>.<region>.personal.cr.aliyuncs.com` for public access and
+  `<instance-id>-vpc.<region>.personal.cr.aliyuncs.com` for VPC access; the
+  legacy shared `registry.<region>.aliyuncs.com` host returns `403 Forbidden`
+  for these instances). Always copy the exact login domain shown on the
+  instance **Overview** / **Access Credentials** page into
+  `HENUKIT_ACR_REGISTRY`. Personal Edition shares one fixed login
   password across repositories, so treat it carefully and migrate to ACR
   Enterprise Edition with RAM-scoped credentials when stronger credential
   isolation is required.
