@@ -696,6 +696,14 @@ if [[ "$1 \${2:-}" == "ps -a" ]]; then
         "$(cat "$FAKE_ACTIVE_FILE")" == "$FAKE_RELEASE_SHA" ]]; then
     printf 'henukit-study-api-1\\n'
   fi
+elif [[ "$1" == "ps" && "\${2:-}" == "-q" ]]; then
+  if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
+    printf 'fake-active-images\n'
+  fi
+elif [[ "$1" == "inspect" && "\${2:-}" == "--format" && "\${3:-}" == "{{.Config.Image}}" && "\${4:-}" == "fake-active-images" ]]; then
+  if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
+    "$0" ps
+  fi
 elif [[ "$1" == "ps" ]]; then
   if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
     sha="$(cat "$FAKE_ACTIVE_FILE")"

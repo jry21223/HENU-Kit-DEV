@@ -1208,13 +1208,25 @@ verify_artifact_dir() {
   verify_artifact_inventory "$artifact_dir" "$release_sha" "$signature_policy"
 }
 
+# Return the configured image reference (tag or full repo@sha256:digest) for
+# every running container. Real Docker truncates untagged @sha256: references
+# to a 12-hex-char image ID in ps .Image output, whereas inspecting
+# .Config.Image preserves the exact reference.
+list_running_images() {
+  local ids
+  ids="$(docker ps -q)" || return 1
+  [[ -n "$ids" ]] || return 0
+  # shellcheck disable=SC2086
+  docker inspect --format '{{.Config.Image}}' $ids
+}
+
 verify_skipped_images_not_enabled_on_target_host() {
   local release_sha="$1"
   local index image service state running
   if ((${#skipped_images[@]} == 0)); then
     return 0
   fi
-  running="$(docker ps --format '{{.Image}}')" ||
+  running="$(list_running_images)" ||
     die "could not inspect running containers while verifying skipped optional images"
   for ((index = 0; index < ${#skipped_images[@]}; index++)); do
     image="${skipped_images[$index]}"
@@ -1229,7 +1241,7 @@ verify_skipped_images_not_enabled_on_target_host() {
       1) ;;
       *) die "cannot verify whether release $release_sha Compose contract requires service $service" ;;
     esac
-    if grep -Eq "^${image}:" <<<"$running"; then
+    if grep -Eq "(^|/)${image}(:|@sha256:)" <<<"$running"; then
       die "cannot skip optional image $image: target host is running a local $image container"
     fi
     log "verified optional image $image: skipped (not enabled on target host)"
@@ -1972,7 +1984,7 @@ active_release_matches() {
   local release_sha="$1"
   local running image index service tagged_image expected_ref manifest_file
   local -a allowed_refs=()
-  running="$(docker ps --format '{{.Image}}')"
+  running="$(list_running_images)" || return 1
   manifest_file="$release_root/$release_sha/release-digest-manifest.json"
   for image in "${base_images[@]}"; do
     if [[ "$image" == "henukit-portal-summary" ]]; then
@@ -2286,7 +2298,7 @@ current_release_sha() {
       fi
     fi
   fi
-  running="$(docker ps --format '{{.Image}}')" || return 1
+  running="$(list_running_images)" || return 1
   found_sha=""
   # The first Account Portfolio release must be able to roll back to the
   # preceding eight-image runtime, and a Notice/Food release must be able to

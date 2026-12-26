@@ -501,8 +501,18 @@ elif [[ "$1 \${2:-}" == "image inspect" ]]; then
   fi
 elif [[ "$1 \${2:-}" == "ps -a" ]]; then
   exit 0
+elif [[ "$1" == "ps" && "\${2:-}" == "-q" ]]; then
+  awk -F= '{print "ctr-" $1}' "$FAKE_RUNNING_IMAGES_FILE"
+  exit 0
 elif [[ "$1" == "ps" ]]; then
-  awk -F= '{print $2}' "$FAKE_RUNNING_IMAGES_FILE"
+  # Match real Docker daemon behavior: untagged @sha256: refs print as 12-char IDs.
+  awk -F= '{ref=$2; if (ref ~ /@sha256:/) { sub(/.*@sha256:/, "", ref); print substr(ref, 1, 12) } else { print ref }}' "$FAKE_RUNNING_IMAGES_FILE"
+  exit 0
+elif [[ "$1" == "inspect" && "\${2:-}" == "--format" && "\${3:-}" == "{{.Config.Image}}" ]]; then
+  for cid in "\${@:4}"; do
+    svc="\${cid#ctr-}"
+    awk -F= -v s="$svc" '$1 == s {print $2}' "$FAKE_RUNNING_IMAGES_FILE"
+  done
   exit 0
 elif [[ "$1" == "compose" ]]; then
   if [[ "$*" == *" up -d --remove-orphans"* ]]; then
