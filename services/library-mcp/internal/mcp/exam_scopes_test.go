@@ -164,7 +164,9 @@ func TestExamScopeMCPTools(t *testing.T) {
 		t.Fatalf("unexpected list query: %q", lastListQuery)
 	}
 	listJSON, _ := json.Marshal(listRes.StructuredContent)
-	if !strings.Contains(string(listJSON), `"wall_url":"https://henukit.cn/exam-scope"`) {
+	if !strings.Contains(string(listJSON), `"wall_url":"https://henukit.cn/exam-scope"`) ||
+		!strings.Contains(string(listJSON), `"practice_url":"/practice?bank=data_structures"`) ||
+		!strings.Contains(string(listJSON), `"library_url":"/library?q=`) {
 		t.Fatalf("unexpected list output: %s", listJSON)
 	}
 
@@ -177,7 +179,9 @@ func TestExamScopeMCPTools(t *testing.T) {
 		t.Fatalf("exam_scope_get slug failed: err=%v res=%+v", err, getBySlug)
 	}
 	getSlugJSON, _ := json.Marshal(getBySlug.StructuredContent)
-	if !strings.Contains(string(getSlugJSON), `"submit_url":"https://henukit.cn/exam-scope?submit=data-structures"`) {
+	if !strings.Contains(string(getSlugJSON), `"submit_url":"https://henukit.cn/exam-scope?submit=data-structures"`) ||
+		!strings.Contains(string(getSlugJSON), `"practice_url":"/practice?bank=data_structures"`) ||
+		!strings.Contains(string(getSlugJSON), `"library_url":"/library?q=`) {
 		t.Fatalf("unexpected get slug output: %s", getSlugJSON)
 	}
 

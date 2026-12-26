@@ -57,6 +57,10 @@ test.describe("期末范围墙页面与交互", () => {
       "href",
       `/library?q=${encodeURIComponent("数据结构")}`
     );
+    await expect(dsCard.getByRole("link", { name: "去刷题 →" })).toHaveAttribute(
+      "href",
+      "/practice?bank=data_structures"
+    );
 
     // 收起并重新展开详情
     await dsCard.getByRole("button", { name: "收起详情" }).click();

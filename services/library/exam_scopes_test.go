@@ -71,6 +71,24 @@ func TestExamScopeSeedDataHasNoPII(t *testing.T) {
 	}
 }
 
+func TestBuildExamScopeLinks(t *testing.T) {
+	libURL, pracURL := buildExamScopeLinks("data-structures", "数据结构", "数据结构")
+	if libURL != "/library?q=%E6%95%B0%E6%8D%AE%E7%BB%93%E6%9E%84" {
+		t.Fatalf("library_url = %q", libURL)
+	}
+	if pracURL != "/practice?bank=data_structures" {
+		t.Fatalf("practice_url = %q", pracURL)
+	}
+	_, mayuanURL := buildExamScopeLinks("marxism-principles", "马原", "马克思主义基本原理")
+	if mayuanURL != "/practice?bank=mayuan" {
+		t.Fatalf("mayuan practice_url = %q", mayuanURL)
+	}
+	_, customURL := buildExamScopeLinks("operating-systems", "操作系统", "操作系统")
+	if customURL != "/practice?bank=%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F" {
+		t.Fatalf("custom practice_url = %q", customURL)
+	}
+}
+
 func TestExamScopeEndToEnd(t *testing.T) {
 	dbURL := strings.TrimSpace(os.Getenv("LIBRARY_TEST_DATABASE_URL"))
 	if dbURL == "" {

@@ -49,6 +49,8 @@ type examScopeListItem struct {
 	QuestionTypes        []libraryclient.ExamScopeQuestionType `json:"question_types"`
 	LinkedLibrarySubject string                                `json:"linked_library_subject"`
 	LinkedPracticeBank   string                                `json:"linked_practice_bank"`
+	LibraryURL           string                                `json:"library_url"`
+	PracticeURL          string                                `json:"practice_url"`
 	UpdatedAt            string                                `json:"updated_at"`
 	URL                  string                                `json:"url"`
 }
@@ -81,6 +83,8 @@ type examScopeGetOutput struct {
 	DiscrepancyNotes     []string                              `json:"discrepancy_notes"`
 	LinkedLibrarySubject string                                `json:"linked_library_subject"`
 	LinkedPracticeBank   string                                `json:"linked_practice_bank"`
+	LibraryURL           string                                `json:"library_url"`
+	PracticeURL          string                                `json:"practice_url"`
 	UpdatedAt            string                                `json:"updated_at"`
 	URL                  string                                `json:"url"`
 	SubmitURL            string                                `json:"submit_url"`
@@ -134,7 +138,7 @@ func (h *Handler) registerExamScopeTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "exam_scope_list",
-		Description: "查询河南大学学生共建「期末范围墙」课程列表，支持按关键词、学期、学院与核实状态筛选。",
+		Description: "查询河南大学学生共建「期末范围墙」课程列表，支持按关键词、学期、学院与核实状态筛选。每条结果均包含 linked_library_subject、linked_practice_bank、library_url 与 practice_url，便于按「查范围 → 找真题课件 → 刷题」链路衔接。",
 		Annotations: readOnlyAnnotations("查询期末范围列表"),
 		InputSchema: listSchema,
 	}, h.examScopeList)
@@ -145,7 +149,7 @@ func (h *Handler) registerExamScopeTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "exam_scope_get",
-		Description: "获取单门课程的完整期末考试范围（含题型分值、重点章节、不考项、高频考点、备考建议、差异提醒与站内链接）。支持按 slug 或课程简称精确/模糊匹配。",
+		Description: "复习某门课的首选入口：获取单门课程的完整期末考试范围（含题型分值、key_chapters 重点章节、excluded_topics 已确认不考项、高频考点、备考建议、差异提醒，以及 linked_library_subject / linked_practice_bank / library_url / practice_url）。调用后建议用 linked_library_subject 调 search_library_materials 找对应真题讲义（避开不考项），再引导通过 practice_url 直达刷题。支持按 slug 或课程简称精确/模糊匹配。",
 		Annotations: readOnlyAnnotations("获取课程期末范围详情"),
 		InputSchema: getSchema,
 	}, h.examScopeGet)
@@ -338,11 +342,45 @@ func (h *Handler) examScopeSubmit(ctx context.Context, _ *mcpsdk.CallToolRequest
 	return textResult(text), out, nil
 }
 
+var slugToPracticeBankKey = map[string]string{
+	"data-structures":          "data_structures",
+	"digital-logic":            "digital_logic",
+	"computer-networks":        "computer_networks",
+	"probability-statistics-a": "probability_statistics_a",
+	"marxism-principles":       "mayuan",
+	"python-development":       "python_development",
+}
+
+func safeRelativePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "//") || strings.ContainsAny(trimmed, "\r\n\\") {
+		return ""
+	}
+	return trimmed
+}
+
+func resolveExamScopeLinks(raw libraryclient.ExamScope) (libraryURL, practiceURL string) {
+	libraryURL = safeRelativePath(raw.LibraryURL)
+	if libraryURL == "" && strings.TrimSpace(raw.LinkedLibrarySubject) != "" {
+		libraryURL = "/library?q=" + url.QueryEscape(strings.TrimSpace(raw.LinkedLibrarySubject))
+	}
+	practiceURL = safeRelativePath(raw.PracticeURL)
+	if practiceURL == "" {
+		if key := slugToPracticeBankKey[raw.Slug]; key != "" {
+			practiceURL = "/practice?bank=" + url.QueryEscape(key)
+		} else if bank := strings.TrimSpace(raw.LinkedPracticeBank); bank != "" {
+			practiceURL = "/practice?bank=" + url.QueryEscape(bank)
+		}
+	}
+	return libraryURL, practiceURL
+}
+
 func toExamScopeListItem(raw libraryclient.ExamScope, wallURL string) examScopeListItem {
 	itemURL := raw.URL
 	if itemURL == "" {
 		itemURL = wallURL + "?course=" + url.QueryEscape(raw.Slug)
 	}
+	libraryURL, practiceURL := resolveExamScopeLinks(raw)
 	return examScopeListItem{
 		Slug:                 raw.Slug,
 		CourseName:           raw.CourseName,
@@ -355,6 +393,8 @@ func toExamScopeListItem(raw libraryclient.ExamScope, wallURL string) examScopeL
 		QuestionTypes:        nonNilQTSlice(raw.QuestionTypes),
 		LinkedLibrarySubject: raw.LinkedLibrarySubject,
 		LinkedPracticeBank:   raw.LinkedPracticeBank,
+		LibraryURL:           libraryURL,
+		PracticeURL:          practiceURL,
 		UpdatedAt:            raw.UpdatedAt,
 		URL:                  itemURL,
 	}
@@ -369,6 +409,7 @@ func toExamScopeGetOutput(raw libraryclient.ExamScope, wallURL string) examScope
 	if submitURL == "" {
 		submitURL = wallURL + "?submit=" + url.QueryEscape(raw.Slug)
 	}
+	libraryURL, practiceURL := resolveExamScopeLinks(raw)
 	return examScopeGetOutput{
 		Slug:                 raw.Slug,
 		CourseName:           raw.CourseName,
@@ -385,6 +426,8 @@ func toExamScopeGetOutput(raw libraryclient.ExamScope, wallURL string) examScope
 		DiscrepancyNotes:     nonNilSlice(raw.DiscrepancyNotes),
 		LinkedLibrarySubject: raw.LinkedLibrarySubject,
 		LinkedPracticeBank:   raw.LinkedPracticeBank,
+		LibraryURL:           libraryURL,
+		PracticeURL:          practiceURL,
 		UpdatedAt:            raw.UpdatedAt,
 		URL:                  itemURL,
 		SubmitURL:            submitURL,

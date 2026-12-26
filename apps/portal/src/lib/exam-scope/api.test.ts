@@ -43,6 +43,43 @@ describe("exam scope API mapping", () => {
     expect(mapped.verificationStatus).toBe("pending_review");
     expect(mapped.updatedAt).toBe("2026-12-26");
     expect(mapped.libraryQuery).toBe("操作系统");
+    expect(mapped.practiceBankKey).toBe("操作系统");
+
+    const trusted = mapApiExamScopeToCourse(
+      {
+        slug: "data-structures",
+        course_name: "数据结构",
+        term: "2026-winter",
+        college: "软件学院",
+        status: "verified",
+        summary: "百分制",
+        linked_library_subject: "数据结构",
+        linked_practice_bank: "数据结构",
+        library_url: "/library?q=%E6%95%B0%E6%8D%AE%E7%BB%93%E6%9E%84",
+        practice_url: "/practice?bank=data_structures",
+        updated_at: "2026-12-26T08:00:00Z",
+      },
+      0
+    );
+    expect(trusted.libraryUrl).toBe("/library?q=%E6%95%B0%E6%8D%AE%E7%BB%93%E6%9E%84");
+    expect(trusted.practiceUrl).toBe("/practice?bank=data_structures");
+
+    const unsafe = mapApiExamScopeToCourse(
+      {
+        slug: "custom",
+        course_name: "测试课",
+        term: "2026-winter",
+        college: "软件学院",
+        status: "updating",
+        summary: "测试",
+        library_url: "https://evil.example/phish",
+        practice_url: "//evil.example/redirect",
+        updated_at: "2026-12-26T08:00:00Z",
+      },
+      1
+    );
+    expect(unsafe.libraryUrl).toBeUndefined();
+    expect(unsafe.practiceUrl).toBeUndefined();
 
     const terms = buildFilterTerms([mapped]);
     expect(terms.some((t) => t.id === "2027-spring")).toBe(true);

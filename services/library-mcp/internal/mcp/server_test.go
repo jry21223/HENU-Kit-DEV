@@ -890,8 +890,8 @@ func TestSearchNormalizationPriorityAndInstructions(t *testing.T) {
 	session := connectMCPClient(t, srv.URL)
 
 	initRes := session.InitializeResult()
-	if initRes == nil || !strings.Contains(initRes.Instructions, "仅提供只读检索与下载链接") {
-		t.Fatalf("expected MCP server instructions, got %+v", initRes)
+	if initRes == nil || !strings.Contains(initRes.Instructions, "不提供在线全文预览") || !strings.Contains(initRes.Instructions, "exam_scope_get") || !strings.Contains(initRes.Instructions, "practice_url") {
+		t.Fatalf("expected MCP server instructions with review closed-loop guidance, got %+v", initRes)
 	}
 
 	// Half-width parens + Arabic numeral + alias + limit=2 should still return handout & exam ahead of high-download textbook, plus matched_type_counts.

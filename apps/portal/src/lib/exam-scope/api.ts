@@ -32,6 +32,8 @@ export type ApiExamScopeItem = {
   keywords?: string[];
   linked_library_subject?: string;
   linked_practice_bank?: string;
+  library_url?: string;
+  practice_url?: string;
   updated_at: string;
   url?: string;
   submit_url?: string;
@@ -107,12 +109,29 @@ function inferTermLabel(term: string, explicitLabel?: string): string {
   return term;
 }
 
+const SLUG_TO_PRACTICE_BANK_KEY: Readonly<Record<string, string>> = {
+  "data-structures": "data_structures",
+  "digital-logic": "digital_logic",
+  "computer-networks": "computer_networks",
+  "probability-statistics-a": "probability_statistics_a",
+  "marxism-principles": "mayuan",
+  "python-development": "python_development",
+};
+
 function inferCollegeId(college: string, explicitId?: string): string {
   if (explicitId?.trim()) return explicitId.trim();
   if (college === "软件学院") return "software-college";
   if (college === "公共基础课") return "public-general";
   if (college === "其他学院" || college === "其他学院（待补充）") return "other-colleges";
   return `college:${college}`;
+}
+
+function safeRelativePath(raw?: string): string | undefined {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\r\n\\]/.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
 }
 
 export function mapApiExamScopeToCourse(
@@ -124,6 +143,13 @@ export function mapApiExamScopeToCourse(
   const collegeName = item.college || "其他学院";
   const collegeId = inferCollegeId(collegeName, item.college_id);
   const code = item.code?.trim() || String(index + 1).padStart(2, "0");
+  const libraryQuery = item.linked_library_subject?.trim() || item.course_name;
+  const practiceBankKey =
+    SLUG_TO_PRACTICE_BANK_KEY[item.slug] ||
+    item.linked_practice_bank?.trim() ||
+    undefined;
+  const libraryUrl = safeRelativePath(item.library_url);
+  const practiceUrl = safeRelativePath(item.practice_url);
 
   return {
     id: item.slug,
@@ -144,8 +170,11 @@ export function mapApiExamScopeToCourse(
     pendingNotes: Array.isArray(item.discrepancy_notes) ? item.discrepancy_notes : [],
     studyTips: Array.isArray(item.study_tips) ? item.study_tips : [],
     keywords: Array.isArray(item.keywords) ? item.keywords : [],
-    libraryQuery: item.linked_library_subject?.trim() || item.course_name,
-    hasPracticeEntry: Boolean(item.linked_practice_bank?.trim() || item.slug),
+    libraryQuery,
+    libraryUrl,
+    hasPracticeEntry: Boolean(practiceUrl || practiceBankKey),
+    practiceBankKey,
+    practiceUrl,
   };
 }
 

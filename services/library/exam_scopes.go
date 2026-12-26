@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -97,6 +98,8 @@ type ExamScope struct {
 	Keywords             []string                `json:"keywords"`
 	LinkedLibrarySubject string                  `json:"linked_library_subject"`
 	LinkedPracticeBank   string                  `json:"linked_practice_bank"`
+	LibraryURL           string                  `json:"library_url"`
+	PracticeURL          string                  `json:"practice_url"`
 	UpdatedAt            time.Time               `json:"updated_at"`
 	URL                  string                  `json:"url"`
 	SubmitURL            string                  `json:"submit_url"`
@@ -509,6 +512,27 @@ func checkExamScopeTextField(value, field string, maxRunes int) (string, error) 
 	return trimmed, nil
 }
 
+var examScopeSlugToPracticeKey = map[string]string{
+	"data-structures":          "data_structures",
+	"digital-logic":            "digital_logic",
+	"computer-networks":        "computer_networks",
+	"probability-statistics-a": "probability_statistics_a",
+	"marxism-principles":       "mayuan",
+	"python-development":       "python_development",
+}
+
+func buildExamScopeLinks(slug, linkedLibrarySubject, linkedPracticeBank string) (libraryURL, practiceURL string) {
+	if q := strings.TrimSpace(linkedLibrarySubject); q != "" {
+		libraryURL = "/library?q=" + url.QueryEscape(q)
+	}
+	if key := examScopeSlugToPracticeKey[slug]; key != "" {
+		practiceURL = "/practice?bank=" + url.QueryEscape(key)
+	} else if bank := strings.TrimSpace(linkedPracticeBank); bank != "" {
+		practiceURL = "/practice?bank=" + url.QueryEscape(bank)
+	}
+	return libraryURL, practiceURL
+}
+
 func scanExamScope(row pgx.Row) (ExamScope, error) {
 	var (
 		item ExamScope
@@ -558,6 +582,7 @@ func scanExamScope(row pgx.Row) (ExamScope, error) {
 		item.Keywords = []string{}
 	}
 	item.UpdatedAt = item.UpdatedAt.UTC()
+	item.LibraryURL, item.PracticeURL = buildExamScopeLinks(item.Slug, item.LinkedLibrarySubject, item.LinkedPracticeBank)
 	item.URL = examScopeWallURL + "?course=" + item.Slug
 	item.SubmitURL = examScopeWallURL + "?submit=" + item.Slug
 	return item, nil

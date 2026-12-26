@@ -2435,6 +2435,8 @@ components:
         keywords: { type: array, items: { type: string } }
         linked_library_subject: { type: string }
         linked_practice_bank: { type: string }
+        library_url: { type: string }
+        practice_url: { type: string }
         updated_at: { type: string, format: date-time }
         url: { type: string, format: uri }
         submit_url: { type: string, format: uri }

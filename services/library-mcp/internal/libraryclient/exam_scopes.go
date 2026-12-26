@@ -48,6 +48,8 @@ type ExamScope struct {
 	Keywords             []string                `json:"keywords"`
 	LinkedLibrarySubject string                  `json:"linked_library_subject"`
 	LinkedPracticeBank   string                  `json:"linked_practice_bank"`
+	LibraryURL           string                  `json:"library_url,omitempty"`
+	PracticeURL          string                  `json:"practice_url,omitempty"`
 	UpdatedAt            string                  `json:"updated_at"`
 	URL                  string                  `json:"url"`
 	SubmitURL            string                  `json:"submit_url"`

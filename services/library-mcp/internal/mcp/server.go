@@ -138,11 +138,14 @@ func NewHandler(options Options) (*Handler, error) {
 		handler.limiter = newIPRateLimiter(options.RateLimitRPM)
 	}
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "henukit-library", Version: "1.0.0"}, &mcpsdk.ServerOptions{
-		Instructions: "河南大学公开课程资料库（仅提供只读检索与下载链接，不提供在线全文预览）。" +
+		Instructions: "河南大学公开课程资料库与期末范围墙 MCP（资料库提供只读检索与下载链接，不提供在线全文预览）。" +
+			"推荐复习闭环：当用户说「带我复习某门课」时，1) 先调用 exam_scope_get（不确定 slug/课程名时先调 exam_scope_list）获取考纲题型、key_chapters（重点章节）与 excluded_topics（已确认不考减负项）；" +
+			"2) 用返回的 linked_library_subject 调用 search_library_materials 检索对应往年真题（exam）、复习讲义（handout）、课件（slides）与笔记，并主动避开 excluded_topics；" +
+			"3) 结合真题与讲义为用户梳理复习重点，并附上完整链接（https://henukit.cn + practice_url 直达对应科目刷题，https://henukit.cn + library_url 查阅筛选资料）引导进入刷题或讲错题。" +
 			"检索时可直接传 subject（支持常见课程简称如高数/大物/计网，以及全半角括号）或 query；不确定精确科目名时可先调用 list_library_subjects。" +
 			"备考推荐优先关注 handout（复习讲义/题型）和 exam（往年真题），slides（课件）与 textbook（电子版教材）通常体积较大，仅作查漏补缺参考。" +
 			"向用户展示链接时，请提供 download_page_url（网页详情页）或 download_api_url（直接下载），并提醒含「回忆版」「待复核」「外部索引」的资料注意核实来源。" +
-			"同时提供期末范围墙工具：exam_scope_list（查询课程范围列表）、exam_scope_get（获取单科完整范围）和 exam_scope_submit（受控投稿至待人工审核队列，自动拦截隐私信息）。",
+			"同时提供受控投稿工具 exam_scope_submit（仅写入待人工审核队列，自动拦截隐私信息）。",
 	})
 	handler.mcpServer = server
 	if err := handler.registerTools(server); err != nil {
@@ -250,7 +253,7 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "search_library_materials",
-		Description: "按关键词、科目或资料类型检索当前公开资料库（仅限只读元数据与下载链接，不提供在线全文预览）。支持全半角与常见课程简称（如高数/大物/计网）匹配；默认按相关性与备考优先级排序，也支持 downloads/title 排序，最多返回 50 条。",
+		Description: "按关键词、科目或资料类型检索当前公开资料库（仅限只读元数据与下载链接，不提供在线全文预览）。复习某门课时建议先调 exam_scope_get 获取考纲范围与已确认不考项，再用其返回的 linked_library_subject 传给 subject 检索真题（exam）与讲义（handout），并避开 excluded_topics。支持全半角与常见课程简称（如高数/大物/计网）匹配；默认按相关性与备考优先级排序，也支持 downloads/title 排序，最多返回 50 条。",
 		Annotations: readOnlyAnnotations("检索公开资料"),
 		InputSchema: searchSchema,
 	}, h.searchMaterials)
