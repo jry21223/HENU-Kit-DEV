@@ -42,7 +42,7 @@ describe("CourseScopeCard rendering", () => {
     expect(html).toContain("Floyd");
     expect(html).toContain("收起详情");
     expect(html).toContain(`/library?q=${encodeURIComponent(dataStructures.libraryQuery)}`);
-    expect(html).toContain('href="/practice"');
+    expect(html).toContain('href="/practice?bank=data_structures"');
   });
 
   it("renders collecting state honestly when score breakdown is not yet available", () => {

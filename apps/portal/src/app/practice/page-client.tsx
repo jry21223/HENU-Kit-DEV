@@ -8,7 +8,13 @@ import {
 import { cn } from "@/lib/cn";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  buildPracticeQuizHref,
+  fallbackLabelForBankParam,
+  findMatchingPracticeBank,
+} from "@/lib/practice/bank-lookup";
 import {
   fetchQuizCraftCatalog,
   PortalNetworkError,
@@ -30,7 +36,7 @@ function QuizCraftCatalogCard({
   bank: QuizCraftCatalogBank;
   index: number;
 }) {
-  const href = `/practice/quiz?bank_id=${encodeURIComponent(bank.bank_id)}&bank_version_id=${encodeURIComponent(bank.bank_version_id)}`;
+  const href = buildPracticeQuizHref(bank);
   const objectiveBadge = formatObjectiveDifficultyBadge(bank.objective_difficulty);
   const communitySummary = formatCommunityDifficultySummary(bank.community_difficulty);
   return (
@@ -99,14 +105,17 @@ type LoadState = "loading" | "ready" | "error";
 
 export default function PracticeBankPage() {
   usePageEnter(null);
+  const router = useRouter();
   const { state: masteryState } = usePersonalPracticeStats();
 
   const [quizCraftBanks, setQuizCraftBanks] = useState<QuizCraftCatalogBank[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [redirectingBank, setRedirectingBank] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLDivElement>(null);
+  const handledBankParamRef = useRef(false);
 
   const load = useCallback(async () => {
     setLoadState("loading");
@@ -121,6 +130,20 @@ export default function PracticeBankPage() {
     }
     try {
       const response = await fetchQuizCraftCatalog();
+      const targetBankParam =
+        !handledBankParamRef.current && typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("bank")?.trim() ?? ""
+          : "";
+      if (targetBankParam) {
+        handledBankParamRef.current = true;
+        const matched = findMatchingPracticeBank(response.banks, targetBankParam);
+        if (matched && matched.available) {
+          setRedirectingBank(matched.name);
+          router.replace(buildPracticeQuizHref(matched));
+          return;
+        }
+        setQuery(fallbackLabelForBankParam(targetBankParam));
+      }
       setQuizCraftBanks(response.banks);
       setLoadState("ready");
     } catch (loadError) {
@@ -137,7 +160,7 @@ export default function PracticeBankPage() {
       });
       setLoadState("error");
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -167,12 +190,18 @@ export default function PracticeBankPage() {
       />
 
       <div data-block className="border-t border-line">
-        <div className="mx-auto flex max-w-site items-center justify-between px-5 py-3 md:px-8">
+        <div className="mx-auto flex max-w-site flex-wrap items-center justify-between gap-3 px-5 py-2 md:px-8">
           <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
             <span className="text-accent-text">02</span>
             <span className="mx-2">/</span>
             BROWSE
           </p>
+          <Link
+            href="/exam-scope"
+            className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+          >
+            期末范围墙 · 查范围 / 投稿 →
+          </Link>
         </div>
       </div>
 
@@ -182,9 +211,9 @@ export default function PracticeBankPage() {
         </div>
       )}
 
-      {loadState === "loading" ? (
+      {loadState === "loading" || redirectingBank ? (
         <div className="mx-auto max-w-site px-5 py-6 md:px-8 lg:py-10">
-          <LoadingBlock label="加载题库" />
+          <LoadingBlock label={redirectingBank ? `正在进入「${redirectingBank}」题库` : "加载题库"} />
         </div>
       ) : loadState === "error" ? null : (
         <div className="mx-auto max-w-site lg:flex">

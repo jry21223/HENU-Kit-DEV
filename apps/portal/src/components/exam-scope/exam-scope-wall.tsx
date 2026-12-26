@@ -1,13 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import BackLink from "@/components/back-link";
 import SiteShell from "@/components/site-shell";
 import {
-  EXAM_SCOPE_COLLEGES,
   EXAM_SCOPE_COURSES,
   EXAM_SCOPE_STATUS_META,
-  EXAM_SCOPE_TERMS,
   filterExamScopeCourses,
   formatExamScopeDate,
   getExamScopeSummary,
@@ -15,6 +13,11 @@ import {
   type ExamScopeFilterState,
   type ExamScopeVerificationStatus,
 } from "@/data/exam-scope";
+import {
+  buildFilterColleges,
+  buildFilterTerms,
+  fetchExamScopes,
+} from "@/lib/exam-scope/api";
 import { cn } from "@/lib/cn";
 import { CourseScopeCard } from "./course-scope-card";
 import {
@@ -58,19 +61,38 @@ const AUDIT_FLOW_STEPS = [
   },
 ] as const;
 
-export default function ExamScopeWall() {
+export default function ExamScopeWall({
+  initialCourses,
+}: {
+  initialCourses?: readonly ExamScopeCourse[];
+} = {}) {
+  const [courses, setCourses] = useState<readonly ExamScopeCourse[]>(
+    () => (initialCourses && initialCourses.length > 0 ? initialCourses : EXAM_SCOPE_COURSES)
+  );
   const [filters, setFilters] = useState<ExamScopeFilterState>(DEFAULT_FILTERS);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
-    () => new Set([EXAM_SCOPE_COURSES[0].id])
+    () => new Set([(initialCourses?.[0] ?? EXAM_SCOPE_COURSES[0]).id])
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerPreset, setDrawerPreset] = useState<SubmissionPreset | null>(null);
   const filterSectionRef = useRef<HTMLDivElement>(null);
 
-  const summary = useMemo(() => getExamScopeSummary(EXAM_SCOPE_COURSES), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchExamScopes(controller.signal).then(({ courses: liveCourses, source }) => {
+      if (source === "live" && liveCourses.length > 0) {
+        setCourses(liveCourses);
+      }
+    });
+    return () => controller.abort();
+  }, []);
+
+  const termOptions = useMemo(() => buildFilterTerms(courses), [courses]);
+  const collegeOptions = useMemo(() => buildFilterColleges(courses), [courses]);
+  const summary = useMemo(() => getExamScopeSummary(courses), [courses]);
   const filteredCourses = useMemo(
-    () => filterExamScopeCourses(EXAM_SCOPE_COURSES, filters),
-    [filters]
+    () => filterExamScopeCourses(courses, filters),
+    [courses, filters]
   );
 
   const hasActiveFilter =
@@ -101,6 +123,7 @@ export default function ExamScopeWall() {
 
   const handleSubmitForCourse = (course: ExamScopeCourse) => {
     openSubmitDrawer({
+      targetSlug: course.id,
       termLabel: course.termLabel,
       collegeName: course.collegeName,
       courseName: course.courseName,
@@ -227,8 +250,8 @@ export default function ExamScopeWall() {
                 }
                 className="min-h-11 w-full border border-ink/30 bg-paper px-3 font-mono text-sm text-ink outline-none focus:border-focus-ring"
               >
-                <option value="all">全部课程（{EXAM_SCOPE_COURSES.length}）</option>
-                {EXAM_SCOPE_COURSES.map((course) => (
+                <option value="all">全部课程（{courses.length}）</option>
+                {courses.map((course) => (
                   <option key={course.id} value={course.id}>
                     {course.code} {course.courseName}
                   </option>
@@ -255,7 +278,7 @@ export default function ExamScopeWall() {
                 >
                   全部学期
                 </button>
-                {EXAM_SCOPE_TERMS.map((term) => (
+                {termOptions.map((term) => (
                   <button
                     key={term.id}
                     type="button"
@@ -295,7 +318,7 @@ export default function ExamScopeWall() {
                 >
                   全部学院
                 </button>
-                {EXAM_SCOPE_COLLEGES.map((college) => (
+                {collegeOptions.map((college) => (
                   <button
                     key={college.id}
                     type="button"
@@ -353,7 +376,7 @@ export default function ExamScopeWall() {
             role="status"
             className="font-mono text-xs tabular-nums text-ink/70"
           >
-            当前显示 {filteredCourses.length} / {EXAM_SCOPE_COURSES.length} 门课程
+            当前显示 {filteredCourses.length} / {courses.length} 门课程
           </p>
 
           {hasActiveFilter ? (

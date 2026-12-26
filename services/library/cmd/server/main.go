@@ -117,6 +117,11 @@ func main() {
 	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	seedCtx, seedCancel := context.WithTimeout(ctx, 10*time.Second)
+	if err := library.SeedExamScopes(seedCtx, pool); err != nil {
+		log.Printf("exam scope seed skipped: %v", err)
+	}
+	seedCancel()
 	notifyCfg := library.InternalNotifyConfig{
 		URL:      os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_URL"),
 		ClientID: os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID"),

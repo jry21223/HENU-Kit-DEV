@@ -44,7 +44,10 @@ export const SUBMISSION_COLLEGE_SUGGESTIONS = [
 
 const PHONE_PATTERN = /(?<!\d)1[3-9]\d{9}(?!\d)/;
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-const QQ_GROUP_PATTERN = /(?:QQ\s*群|扣扣群|群号)\s*[:：#]?\s*\d{6,12}/i;
+const QQ_GROUP_PATTERN = /(?:QQ\s*群?|扣扣\s*群?|群号)\s*[:：#]?\s*\d{5,12}/i;
+const WECHAT_PATTERN = /(?:微信|wxid|wechat|v信|vx|wx)\s*(?:号|id)?\s*[:：#_ -]?\s*[a-zA-Z0-9][a-zA-Z0-9_-]{5,19}/i;
+const ID_CARD_PATTERN = /(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?![\dXx])/;
+const STUDENT_ID_PATTERN = /(?<!\d)\d{10}(?!\d)/;
 
 export function createInitialSubmissionForm(
   preset?: Partial<Pick<ExamScopeSubmissionForm, "termLabel" | "collegeName" | "courseName">>
@@ -68,11 +71,14 @@ export function detectSensitiveInfo(text: string): string[] {
   if (PHONE_PATTERN.test(text)) hits.push("手机号");
   if (EMAIL_PATTERN.test(text)) hits.push("邮箱");
   if (QQ_GROUP_PATTERN.test(text)) hits.push("QQ 群号");
+  if (WECHAT_PATTERN.test(text)) hits.push("微信号");
+  if (ID_CARD_PATTERN.test(text)) hits.push("身份证号");
+  if (STUDENT_ID_PATTERN.test(text)) hits.push("10 位学号");
   return hits;
 }
 
 function sensitiveErrorMessage(fieldLabel: string, hits: string[]): string {
-  return `${fieldLabel}包含疑似${hits.join("、")}，请移除个人隐私或群号后再生成草稿。`;
+  return `${fieldLabel}包含疑似${hits.join("、")}，请移除个人隐私、联系方式或学号后再提交。`;
 }
 
 export function validateSubmissionForm(
@@ -143,6 +149,13 @@ export function getSourceTypeLabel(sourceType: SubmissionSourceType): string {
     SUBMISSION_SOURCE_OPTIONS.find((item) => item.value === sourceType)?.label ??
     "课堂说明整理"
   );
+}
+
+export function termLabelToId(termLabel: string): string {
+  const trimmed = termLabel.trim();
+  if (trimmed === "2026 冬") return "2026-winter";
+  if (trimmed === "2027 春") return "2027-spring";
+  return trimmed;
 }
 
 export function formatSubmissionDraft(form: ExamScopeSubmissionForm): string {

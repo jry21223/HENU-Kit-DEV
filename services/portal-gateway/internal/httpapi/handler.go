@@ -345,6 +345,9 @@ func (h *Handler) Router() chi.Router {
 	r.Get("/api/v1/library/material-counts", h.libraryMaterialCounts)
 	r.Get("/api/v1/library/materials/{material_id}", h.libraryMaterial)
 	r.Get("/api/v1/library/leaderboard", h.libraryLeaderboard)
+	r.Get("/api/v1/exam-scopes", h.listExamScopes)
+	r.Post("/api/v1/exam-scopes/submissions", h.createExamScopeSubmission)
+	r.Get("/api/v1/exam-scopes/{slug}", h.getExamScope)
 	r.Route("/api/v1/library/submissions", func(sub chi.Router) {
 		sub.Get("/companion", h.libraryCompanionPage)
 		sub.Post("/upload-intents", h.createLibrarySubmissionUploadIntent)

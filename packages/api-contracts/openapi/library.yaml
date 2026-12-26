@@ -17,6 +17,8 @@ tags:
     description: Authenticated student material submissions via direct OSS staging and Console review (ADR-0061).
   - name: Library Leaderboard
     description: Public all-time contributor leaderboard and historical acknowledgements (ADR-0061).
+  - name: Exam Scopes
+    description: Public course exam scope wall records, controlled pending submissions, and Console moderation.
   - name: Library Internal Ingest
     description: Isolated HMAC-authenticated GitHub Actions ingestion and PR callback endpoints (ADR-0061); excluded from Portal and Console authentication.
 paths:
@@ -357,6 +359,244 @@ paths:
                     properties: { data: { $ref: "#/components/schemas/PublicLeaderboard" } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/exam-scopes:
+    get:
+      tags: [Exam Scopes]
+      operationId: listExamScopes
+      summary: List published exam scope entries with optional filters
+      security:
+        - downloadServiceBasic: []
+          downloadServiceSignature: []
+      parameters:
+        - $ref: "#/components/parameters/DownloadServiceID"
+        - $ref: "#/components/parameters/DownloadKeyID"
+        - $ref: "#/components/parameters/ServiceTimestamp"
+        - $ref: "#/components/parameters/ServiceNonce"
+        - name: term
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+        - name: college
+          in: query
+          required: false
+          schema: { type: string, maxLength: 120 }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [verified, needs_review, updating] }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 120 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Filtered exam scope list and status summary
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ExamScopeList" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/exam-scopes/{slug}:
+    get:
+      tags: [Exam Scopes]
+      operationId: getExamScope
+      summary: Fetch one published exam scope entry by slug
+      security:
+        - downloadServiceBasic: []
+          downloadServiceSignature: []
+      parameters:
+        - $ref: "#/components/parameters/DownloadServiceID"
+        - $ref: "#/components/parameters/DownloadKeyID"
+        - $ref: "#/components/parameters/ServiceTimestamp"
+        - $ref: "#/components/parameters/ServiceNonce"
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+      responses:
+        "200":
+          description: Single exam scope entry
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ExamScope" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/exam-scopes/submissions:
+    post:
+      tags: [Exam Scopes]
+      operationId: createExamScopeSubmission
+      summary: Submit an exam scope contribution into the pending review queue
+      security:
+        - downloadServiceBasic: []
+          downloadServiceSignature: []
+      parameters:
+        - $ref: "#/components/parameters/DownloadServiceID"
+        - $ref: "#/components/parameters/DownloadKeyID"
+        - $ref: "#/components/parameters/ServiceTimestamp"
+        - $ref: "#/components/parameters/ServiceNonce"
+        - name: X-Submit-Client-Key
+          in: header
+          required: false
+          schema: { type: string, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExamScopeSubmissionRequest" }
+      responses:
+        "201":
+          description: Submission queued for manual review
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ExamScopeSubmissionReceipt" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/exam-scopes/submissions:
+    get:
+      tags: [Exam Scopes]
+      operationId: listConsoleExamScopeSubmissions
+      summary: List exam scope submissions for Console moderation
+      parameters:
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, approved, rejected] }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: Exam scope submission moderation queue
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { type: object, required: [submissions], properties: { submissions: { type: array, items: { $ref: "#/components/schemas/ExamScopeSubmissionRecord" } } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/exam-scopes/submissions/{submission_id}/approve:
+    post:
+      tags: [Exam Scopes]
+      operationId: approveConsoleExamScopeSubmission
+      summary: Atomically approve a pending exam scope submission and publish/update its course record
+      parameters:
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryConsoleReviewPermission"
+        - $ref: "#/components/parameters/ProductScope"
+        - name: submission_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+                status: { type: string, enum: [verified, needs_review, updating] }
+                review_note: { type: string, maxLength: 1000 }
+                summary: { type: string, maxLength: 2000 }
+                score_note: { type: string, maxLength: 1000 }
+                linked_library_subject: { type: string, maxLength: 120 }
+                linked_practice_bank: { type: string, maxLength: 120 }
+      responses:
+        "200":
+          description: Submission approved and exam scope published
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [submission, exam_scope]
+                        properties:
+                          submission: { $ref: "#/components/schemas/ExamScopeSubmissionRecord" }
+                          exam_scope: { $ref: "#/components/schemas/ExamScope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/exam-scopes/submissions/{submission_id}/reject:
+    post:
+      tags: [Exam Scopes]
+      operationId: rejectConsoleExamScopeSubmission
+      summary: Reject a pending exam scope submission with a review note
+      parameters:
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryConsoleReviewPermission"
+        - $ref: "#/components/parameters/ProductScope"
+        - name: submission_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [review_note]
+              properties:
+                review_note: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        "200":
+          description: Submission rejected
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [submission]
+                        properties:
+                          submission: { $ref: "#/components/schemas/ExamScopeSubmissionRecord" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/submissions/upload-intents:
@@ -2161,6 +2401,112 @@ components:
         task_status: { type: string, enum: [queued] }
         operational_status: { type: string, enum: [undispatched] }
         recorded_at: { type: string, format: date-time }
+    ExamScopeQuestionType:
+      type: object
+      additionalProperties: false
+      required: [type, detail, points]
+      properties:
+        type: { type: string }
+        detail: { type: string }
+        points: { type: integer }
+        approximate: { type: boolean }
+        note: { type: string }
+    ExamScope:
+      type: object
+      additionalProperties: false
+      required: [slug, course_name, term, college, status, summary, question_types, key_chapters, high_freq_points, excluded_topics, study_tips, discrepancy_notes, linked_library_subject, linked_practice_bank, updated_at, url, submit_url]
+      properties:
+        slug: { type: string }
+        code: { type: string }
+        course_name: { type: string }
+        term: { type: string }
+        term_label: { type: string }
+        college: { type: string }
+        college_id: { type: string }
+        status: { type: string, enum: [verified, needs_review, updating] }
+        summary: { type: string }
+        score_note: { type: string }
+        question_types: { type: array, items: { $ref: "#/components/schemas/ExamScopeQuestionType" } }
+        key_chapters: { type: array, items: { type: string } }
+        high_freq_points: { type: array, items: { type: string } }
+        excluded_topics: { type: array, items: { type: string } }
+        study_tips: { type: array, items: { type: string } }
+        discrepancy_notes: { type: array, items: { type: string } }
+        keywords: { type: array, items: { type: string } }
+        linked_library_subject: { type: string }
+        linked_practice_bank: { type: string }
+        library_url: { type: string }
+        practice_url: { type: string }
+        updated_at: { type: string, format: date-time }
+        url: { type: string, format: uri }
+        submit_url: { type: string, format: uri }
+    ExamScopeList:
+      type: object
+      additionalProperties: false
+      required: [total, updated_at, wall_url, summary, items]
+      properties:
+        total: { type: integer, minimum: 0 }
+        updated_at: { type: string }
+        wall_url: { type: string, format: uri }
+        summary:
+          type: object
+          additionalProperties: false
+          required: [total, verified, needs_review, updating]
+          properties:
+            total: { type: integer, minimum: 0 }
+            verified: { type: integer, minimum: 0 }
+            needs_review: { type: integer, minimum: 0 }
+            updating: { type: integer, minimum: 0 }
+        items: { type: array, items: { $ref: "#/components/schemas/ExamScope" } }
+    ExamScopeSubmissionRequest:
+      type: object
+      additionalProperties: false
+      required: [course_name, term]
+      properties:
+        target_slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+        course_name: { type: string, minLength: 2, maxLength: 40 }
+        term: { type: string, minLength: 1, maxLength: 64 }
+        college: { type: string, maxLength: 64 }
+        summary: { type: string, maxLength: 2000 }
+        question_types_note: { type: string, maxLength: 1000 }
+        key_chapters: { type: array, maxItems: 30, items: { type: string, maxLength: 300 } }
+        excluded_topics: { type: array, maxItems: 30, items: { type: string, maxLength: 300 } }
+        high_freq_points: { type: array, maxItems: 30, items: { type: string, maxLength: 300 } }
+        study_tips: { type: array, maxItems: 30, items: { type: string, maxLength: 300 } }
+        discrepancy_notes: { type: array, maxItems: 30, items: { type: string, maxLength: 300 } }
+        source_type: { type: string, maxLength: 64 }
+        source_note: { type: string, maxLength: 1000 }
+        contributor_label: { type: string, maxLength: 40 }
+        source_channel: { type: string, enum: [web, mcp] }
+    ExamScopeSubmissionReceipt:
+      type: object
+      additionalProperties: false
+      required: [submission_id, status, submitted_at, wall_url, message]
+      properties:
+        submission_id: { type: string, format: uuid }
+        status: { type: string, enum: [pending] }
+        submitted_at: { type: string, format: date-time }
+        wall_url: { type: string, format: uri }
+        message: { type: string }
+    ExamScopeSubmissionRecord:
+      type: object
+      additionalProperties: false
+      required: [submission_id, course_name, term, college, payload, contributor_label, source_channel, status, created_at, updated_at]
+      properties:
+        submission_id: { type: string, format: uuid }
+        target_slug: { type: ["string", "null"] }
+        course_name: { type: string }
+        term: { type: string }
+        college: { type: string }
+        payload: { type: object }
+        contributor_label: { type: string }
+        source_channel: { type: string, enum: [web, mcp] }
+        status: { type: string, enum: [pending, approved, rejected] }
+        review_note: { type: ["string", "null"] }
+        reviewer_user_id: { type: ["string", "null"] }
+        reviewed_at: { type: ["string", "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
   responses:
     BadRequest: { description: Invalid or out-of-bound Library request, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
     Unauthorized: { description: Invalid service or actor identity, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
