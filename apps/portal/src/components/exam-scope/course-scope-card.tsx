@@ -42,7 +42,13 @@ export function CourseScopeCard({
   const statusMeta = EXAM_SCOPE_STATUS_META[course.verificationStatus];
   const badgeStyle = STATUS_BADGE_STYLE[course.verificationStatus];
   const detailId = `exam-scope-detail-${course.id}`;
-  const libraryHref = `/library?q=${encodeURIComponent(course.libraryQuery)}`;
+  const libraryHref =
+    course.libraryUrl || `/library?q=${encodeURIComponent(course.libraryQuery)}`;
+  const practiceHref =
+    course.practiceUrl ||
+    (course.practiceBankKey
+      ? `/practice?bank=${encodeURIComponent(course.practiceBankKey)}`
+      : "/practice");
 
   return (
     <article
@@ -237,7 +243,7 @@ export function CourseScopeCard({
           </Link>
           {course.hasPracticeEntry ? (
             <Link
-              href="/practice"
+              href={practiceHref}
               className="inline-flex min-h-11 items-center border border-line bg-paper-raised px-3 font-mono text-xs text-ink/80 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
             >
               去刷题 →

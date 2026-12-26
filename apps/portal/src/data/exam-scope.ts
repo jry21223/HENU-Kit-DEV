@@ -46,7 +46,10 @@ export type ExamScopeCourse = {
   readonly studyTips: readonly string[];
   readonly keywords: readonly string[];
   readonly libraryQuery: string;
+  readonly libraryUrl?: string;
   readonly hasPracticeEntry: boolean;
+  readonly practiceBankKey?: string;
+  readonly practiceUrl?: string;
 };
 
 export type ExamScopeFilterState = {
@@ -176,6 +179,7 @@ export const EXAM_SCOPE_COURSES: readonly ExamScopeCourse[] = [
     ],
     libraryQuery: "数据结构",
     hasPracticeEntry: true,
+    practiceBankKey: "data_structures",
   },
   {
     id: "digital-logic",
@@ -236,6 +240,7 @@ export const EXAM_SCOPE_COURSES: readonly ExamScopeCourse[] = [
     ],
     libraryQuery: "数字逻辑",
     hasPracticeEntry: true,
+    practiceBankKey: "digital_logic",
   },
   {
     id: "computer-networks",
@@ -288,6 +293,7 @@ export const EXAM_SCOPE_COURSES: readonly ExamScopeCourse[] = [
     ],
     libraryQuery: "计算机网络",
     hasPracticeEntry: true,
+    practiceBankKey: "computer_networks",
   },
   {
     id: "probability-statistics-a",
@@ -339,6 +345,7 @@ export const EXAM_SCOPE_COURSES: readonly ExamScopeCourse[] = [
     ],
     libraryQuery: "概率论",
     hasPracticeEntry: true,
+    practiceBankKey: "probability_statistics_a",
   },
   {
     id: "marxism-principles",
@@ -405,6 +412,7 @@ export const EXAM_SCOPE_COURSES: readonly ExamScopeCourse[] = [
     ],
     libraryQuery: "马原",
     hasPracticeEntry: true,
+    practiceBankKey: "mayuan",
   },
   {
     id: "python-development",
@@ -446,6 +454,7 @@ export const EXAM_SCOPE_COURSES: readonly ExamScopeCourse[] = [
     ],
     libraryQuery: "Python",
     hasPracticeEntry: true,
+    practiceBankKey: "python_development",
   },
 ] as const;
 

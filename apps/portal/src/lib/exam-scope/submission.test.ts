@@ -8,10 +8,13 @@ import {
 } from "./submission";
 
 describe("detectSensitiveInfo", () => {
-  it("flags mainland mobile phone numbers, emails, and QQ group numbers", () => {
+  it("flags mainland mobile phone numbers, emails, QQ numbers, WeChat IDs, ID cards, and 10-digit student IDs", () => {
     expect(detectSensitiveInfo("老师电话 13812345678 联系")).toContain("手机号");
     expect(detectSensitiveInfo("发邮件到 teacher@henu.edu.cn")).toContain("邮箱");
     expect(detectSensitiveInfo("详细见 QQ群 987654321")).toContain("QQ 群号");
+    expect(detectSensitiveInfo("微信号: henu_helper12")).toContain("微信号");
+    expect(detectSensitiveInfo("身份证 41020219990101123X")).toContain("身份证号");
+    expect(detectSensitiveInfo("学号 2024123456 整理")).toContain("10 位学号");
     expect(detectSensitiveInfo("第 1-4 章为主，大题 15 分，约 300-400 字")).toEqual([]);
   });
 });

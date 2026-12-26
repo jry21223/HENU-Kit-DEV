@@ -331,8 +331,8 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools failed: %v", err)
 	}
-	if len(toolsResp.Tools) != 4 {
-		t.Fatalf("expected exactly 4 tools, got %d", len(toolsResp.Tools))
+	if len(toolsResp.Tools) != 7 {
+		t.Fatalf("expected exactly 7 tools, got %d", len(toolsResp.Tools))
 	}
 	names := make(map[string]bool)
 	for _, tool := range toolsResp.Tools {
@@ -352,11 +352,23 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 				t.Errorf("%s must declare cover_url as an optional string: %s", tool.Name, raw)
 			}
 		}
-		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+		if tool.Name == "exam_scope_submit" {
+			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint {
+				t.Fatalf("tool %q must declare ReadOnlyHint=false", tool.Name)
+			}
+		} else if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 			t.Fatalf("tool %q must declare ReadOnlyHint=true", tool.Name)
 		}
 	}
-	for _, want := range []string{"search_library_materials", "get_library_material", "list_library_subjects", "get_library_leaderboard"} {
+	for _, want := range []string{
+		"search_library_materials",
+		"get_library_material",
+		"list_library_subjects",
+		"get_library_leaderboard",
+		"exam_scope_list",
+		"exam_scope_get",
+		"exam_scope_submit",
+	} {
 		if !names[want] {
 			t.Fatalf("missing expected tool %q in %+v", want, names)
 		}
@@ -847,8 +859,8 @@ func TestBothHTTPModesRejectSubmissionTool(t *testing.T) {
 			session = connectMCPClient(t, srv.URL)
 		}
 		tools, err := session.ListTools(t.Context(), nil)
-		if err != nil || len(tools.Tools) != 4 {
-			t.Fatal("unexpected HTTP tools")
+		if err != nil || len(tools.Tools) != 7 {
+			t.Fatalf("unexpected HTTP tools: err=%v count=%d", err, len(tools.Tools))
 		}
 		res, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: "submit_library_material", Arguments: map[string]any{"batch": strings.Repeat("a", 64), "index": 1}})
 		if err == nil && !res.IsError || len(upstream.requests) != 0 {
@@ -878,8 +890,8 @@ func TestSearchNormalizationPriorityAndInstructions(t *testing.T) {
 	session := connectMCPClient(t, srv.URL)
 
 	initRes := session.InitializeResult()
-	if initRes == nil || !strings.Contains(initRes.Instructions, "仅提供只读检索与下载链接") {
-		t.Fatalf("expected MCP server instructions, got %+v", initRes)
+	if initRes == nil || !strings.Contains(initRes.Instructions, "不提供在线全文预览") || !strings.Contains(initRes.Instructions, "exam_scope_get") || !strings.Contains(initRes.Instructions, "practice_url") {
+		t.Fatalf("expected MCP server instructions with review closed-loop guidance, got %+v", initRes)
 	}
 
 	// Half-width parens + Arabic numeral + alias + limit=2 should still return handout & exam ahead of high-download textbook, plus matched_type_counts.

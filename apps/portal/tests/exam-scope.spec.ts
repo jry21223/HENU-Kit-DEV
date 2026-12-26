@@ -57,6 +57,10 @@ test.describe("期末范围墙页面与交互", () => {
       "href",
       `/library?q=${encodeURIComponent("数据结构")}`
     );
+    await expect(dsCard.getByRole("link", { name: "去刷题 →" })).toHaveAttribute(
+      "href",
+      "/practice?bank=data_structures"
+    );
 
     // 收起并重新展开详情
     await dsCard.getByRole("button", { name: "收起详情" }).click();
@@ -76,7 +80,30 @@ test.describe("期末范围墙页面与交互", () => {
     await expect(page).toHaveURL(/\/$/);
   });
 
-  test("投稿抽屉校验必填项、拦截手机号隐私并生成诚实待核实草稿", async ({ page }) => {
+  test("投稿抽屉校验必填项、拦截手机号隐私并真实提交入待审核队列", async ({ page }) => {
+    let postedBody: Record<string, unknown> | null = null;
+    await page.route("**/api/v1/exam-scopes/submissions", async (route) => {
+      if (route.request().method() === "POST") {
+        postedBody = route.request().postDataJSON() as Record<string, unknown>;
+        await route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify({
+            data: {
+              submission_id: "33333333-3333-4333-8333-333333333333",
+              status: "pending",
+              submitted_at: "2026-12-26T06:30:00Z",
+              wall_url: "https://henukit.cn/exam-scope",
+              message: "已收到你的考试范围投稿，当前处于待人工核实状态。",
+            },
+            request_id: "req_pw_es_sub",
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
     await page.goto("/exam-scope");
     await waitForHydration(page);
 
@@ -86,7 +113,7 @@ test.describe("期末范围墙页面与交互", () => {
     await expect(dialog.getByRole("heading", { name: "投稿 / 补充考试范围" })).toBeVisible();
 
     // 空提交触发校验
-    await dialog.getByRole("button", { name: "生成投稿草稿" }).click();
+    await dialog.getByRole("button", { name: "提交待审核" }).click();
     await expect(dialog.getByText("请填写 2–40 字的课程名称。")).toBeVisible();
     await expect(dialog.getByText("请至少填写 10 字复习范围、重点章节或不考提示。")).toBeVisible();
 
@@ -95,24 +122,29 @@ test.describe("期末范围墙页面与交互", () => {
     await dialog
       .getByLabel(/复习范围、重点章节或不考提示/)
       .fill("重点复习进程调度与死锁章节，有问题联系 13812345678 确认。");
-    await dialog.getByRole("button", { name: "生成投稿草稿" }).click();
+    await dialog.getByRole("button", { name: "提交待审核" }).click();
     await expect(dialog.getByText(/包含疑似手机号/)).toBeVisible();
+    expect(postedBody).toBeNull();
 
-    // 移除隐私后成功生成待核实草稿
+    // 移除隐私后真实提交入待审核队列
     await dialog
       .getByLabel(/题型与分值说明/)
       .fill("单选 20 分，简答 30 分，综合应用 50 分");
     await dialog
       .getByLabel(/复习范围、重点章节或不考提示/)
       .fill("重点复习进程调度、死锁处理、虚拟内存分页置换与文件系统章节。");
-    await dialog.getByRole("button", { name: "生成投稿草稿" }).click();
+    await dialog.getByRole("button", { name: "提交待审核" }).click();
 
-    const draftResult = dialog.getByTestId("exam-scope-draft-result");
-    await expect(draftResult).toBeVisible();
-    await expect(draftResult).toContainText("草稿已生成 · 待人工核实");
-    await expect(draftResult).toContainText("未直接写入公开列表");
-    await expect(draftResult).toContainText("课程：操作系统");
-    await expect(draftResult).toContainText("公开署名：匿名同学");
+    const successResult = dialog.getByTestId("exam-scope-submit-success");
+    await expect(successResult).toBeVisible();
+    await expect(successResult).toContainText("已提交 · 待人工审核");
+    await expect(successResult).toContainText("33333333-3333-4333-8333-333333333333");
+    await expect(successResult).toContainText("课程：操作系统");
+    await expect(successResult).toContainText("公开署名：匿名同学");
+    expect(postedBody).toMatchObject({
+      course_name: "操作系统",
+      term: "2026-winter",
+    });
   });
 
   for (const viewport of VIEWPORTS) {
