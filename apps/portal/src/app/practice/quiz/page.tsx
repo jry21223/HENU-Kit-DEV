@@ -799,20 +799,20 @@ export default function QuizPage() {
           <div
             ref={active ? cardRef : undefined}
             data-testid={active ? "practice-question-card" : undefined}
-            className="min-w-0 border border-ink bg-paper p-5 md:p-8"
+            className="min-w-0 border border-ink bg-paper px-4 pt-3.5 pb-5 md:p-8"
           >
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono text-xs text-accent-text">Q-{String(idx + 1).padStart(2, "0")}</span>
-              <span className="border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{question.chapter}</span>
-              <span className="border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{questionTypeLabel(question.type)}</span>
-              <span className="ml-auto">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <span className="shrink-0 font-mono text-xs text-accent-text">Q-{String(idx + 1).padStart(2, "0")}</span>
+              <span className="min-w-0 truncate border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{question.chapter}</span>
+              <span className="shrink-0 border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{questionTypeLabel(question.type)}</span>
+              <span className="ml-auto shrink-0">
                 <button
                   type="button"
                   onClick={toggleFavorite}
                   disabled={favoriteBusy || !authReady || !favoriteSeedReady}
                   aria-pressed={user ? isFavorited : undefined}
                   className={cn(
-                    "min-h-11 border px-3 py-1.5 font-mono text-xs transition-colors",
+                    "min-h-11 whitespace-nowrap border px-2.5 py-1.5 font-mono text-xs transition-colors sm:px-3",
                     favoriteBusy || !authReady || !favoriteSeedReady
                       ? "cursor-not-allowed border-line text-ink/30"
                       : !user
@@ -832,19 +832,19 @@ export default function QuizPage() {
               </p>
             )}
             {/* The live region stays mounted so the verdict is announced when it arrives. */}
-            <div role="status" data-testid="practice-verdict" className={result || answerError ? "mt-5" : undefined}>
+            <div role="status" data-testid="practice-verdict" className={result || answerError ? "mt-3 md:mt-5" : undefined}>
               {result ? (
-                <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <p
                     className={cn(
-                      "inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-sm",
+                      "inline-flex items-center gap-2 border px-3 py-1 font-mono text-sm",
                       result.correct ? OPTION_FEEDBACK_CLASS.correct : OPTION_FEEDBACK_CLASS.wrong
                     )}
                   >
                     <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
                     {result.correct ? "回答正确" : "回答错误"}
                   </p>
-                  <p className="font-mono text-xs text-ink/60">本题已确认，成绩已记录。</p>
+                  <span className="font-mono text-xs text-ink/60">已记录</span>
                 </div>
               ) : answerError ? (
                 <p className="border border-accent px-4 py-3 font-mono text-xs text-accent-text">
@@ -852,9 +852,9 @@ export default function QuizPage() {
                 </p>
               ) : null}
             </div>
-            <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-4" : "mt-5")}><QuestionMarkdown content={stemContent} /></div>
+            <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-3 md:mt-4" : "mt-4 md:mt-5")}><QuestionMarkdown content={stemContent} /></div>
 
-            <div className="mt-6 space-y-3 md:mt-8">
+            <div className="mt-4 space-y-2.5 md:mt-8 md:space-y-3">
               {(question.type === "single" || question.type === "multi") && options.map((option, optionIndex) => {
                 const selectedHere = question.type === "multi" ? optionIndexes.includes(optionIndex) : selected === optionIndex;
                 const feedback = confirmed
@@ -1058,8 +1058,8 @@ export default function QuizPage() {
 
   return (
     // 内容框与页头同为 max-w-site，左缘与返回链接对齐；答题区仍限在 max-w-6xl，行宽不随宽屏拉长。
-    <main className="mx-auto max-w-site px-5 pt-6 pb-24 md:px-8 lg:pt-10 lg:pb-10">
-      <div data-block data-enter className="flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-4">
+    <main className="mx-auto max-w-site px-5 pt-3 pb-24 md:px-8 md:pt-6 lg:pt-10 lg:pb-10">
+      <div data-block data-enter className="flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-2 border-b border-line pb-2.5 md:gap-y-3 md:pb-4">
         <p className="font-mono text-sm">第 <span className="text-accent-text">{idx + 1}</span> / {questions.length} 题</p>
         <div className="h-1 min-w-32 flex-1 bg-ink/10">
           <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${((idx + (confirmed ? 1 : 0)) / questions.length) * 100}%` }} />
@@ -1075,7 +1075,7 @@ export default function QuizPage() {
         </p>
       ) : null}
 
-      <div className="mt-5 grid max-w-6xl gap-8 md:mt-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
+      <div className="mt-3 grid max-w-6xl gap-8 md:mt-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
         <div data-block className="min-w-0 overflow-x-clip">
           <QuestionPager count={questions.length} index={idx} disabled={submitting} onChange={goToQuestion} renderQuestion={renderQuestion} />
         </div>
