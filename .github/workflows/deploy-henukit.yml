@@ -11,6 +11,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      full_rebuild:
+        description: Force full rebuild of all 20 release images (bypass incremental digest reuse)
+        type: boolean
+        default: false
+      run_full_e2e:
+        description: Run full Chromium E2E suites on main (portal-responsive, portal-practice-and-binding, oauth-continuation)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -134,7 +143,10 @@ jobs:
             scripts/ops/tests/deploy-epay-gateway-patches.test.mjs \
             scripts/ops/tests/getwork-relay-watcher-contract.test.mjs \
             scripts/ops/tests/henukit-ingress.test.mjs \
-            scripts/ops/tests/upload-henukit-artifacts-oss.test.mjs
+            scripts/ops/tests/upload-henukit-artifacts-oss.test.mjs \
+            scripts/ops/tests/detect-changed-services.test.mjs \
+            scripts/ops/tests/build-release-digest-manifest.test.mjs \
+            scripts/ops/tests/watch-henukit-acr-digest.test.mjs
       - name: Verify root-owned release adoption and signer rotation
         run: |
           sudo "$(command -v node)" --test --test-concurrency=1 \
@@ -151,6 +163,7 @@ jobs:
 
   portal-responsive:
     name: portal-responsive
+    if: github.event_name == 'pull_request' || inputs.run_full_e2e == true
     needs: validate-release-contract
     runs-on: ubuntu-24.04
     # Leave room for slow Chromium installation before the complete suite.
@@ -228,6 +241,7 @@ jobs:
   # portal-responsive, keeping the test groups independently bounded (#553).
   portal-practice-and-binding:
     name: portal-practice-and-binding
+    if: github.event_name == 'pull_request' || inputs.run_full_e2e == true
     needs: validate-release-contract
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -253,6 +267,7 @@ jobs:
 
   oauth-continuation:
     name: oauth-continuation
+    if: github.event_name == 'pull_request' || inputs.run_full_e2e == true
     needs: validate-release-contract
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -290,22 +305,398 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # On protected main push (without run_full_e2e), the merged PR has already
+  # passed the full Chromium oauth-continuation gate. Emit a clean-checkout
+  # SHA- and source-tree-bound receipt in seconds instead of reinstalling
+  # Chromium and repeating the 25-minute E2E suite.
+  oauth-continuation-main-receipt:
+    name: oauth-continuation-main-receipt
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.run_full_e2e != true
+    needs: validate-release-contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Issue SHA-bound main fast-lane OAuth gate receipt
+        run: |
+          set -euo pipefail
+          mkdir -p release-gates
+          scripts/ops/oauth-continuation-release-gate.sh issue-main-receipt \
+            --sha "$GITHUB_SHA" \
+            --output "release-gates/oauth-continuation-${GITHUB_SHA}.env"
+      - name: Upload SHA-bound OAuth continuation gate receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henukit-oauth-continuation-gate-${{ github.sha }}
+          path: release-gates/oauth-continuation-${{ github.sha }}.env
+          if-no-files-found: error
+          retention-days: 14
+
   release-image-matrix:
     name: release-image-matrix
     needs: validate-release-contract
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       matrix: ${{ steps.inventory.outputs.matrix }}
+      delivery_mode: ${{ steps.plan.outputs.delivery_mode }}
+      acr_registry: ${{ steps.plan.outputs.acr_registry }}
+      acr_namespace: ${{ steps.plan.outputs.acr_namespace }}
+      acr_matrix: ${{ steps.plan.outputs.changed_matrix }}
+      has_acr_builds: ${{ steps.plan.outputs.has_changes }}
+      build_runner: ${{ steps.plan.outputs.build_runner }}
+      changed_services: ${{ steps.plan.outputs.changed_services }}
+      reused_services: ${{ steps.plan.outputs.reused_services }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
       - id: inventory
         name: Read canonical image inventory
         run: echo "matrix=$(scripts/ops/henukit-release-images.sh --github-matrix)" >> "$GITHUB_OUTPUT"
+      - id: plan
+        name: Select delivery mode, incremental build plan, and build runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HENUKIT_ACR_REGISTRY: ${{ vars.HENUKIT_ACR_REGISTRY }}
+          HENUKIT_ACR_NAMESPACE: ${{ vars.HENUKIT_ACR_NAMESPACE }}
+          HENUKIT_ACR_USERNAME: ${{ secrets.HENUKIT_ACR_USERNAME }}
+          HENUKIT_ACR_PASSWORD: ${{ secrets.HENUKIT_ACR_PASSWORD }}
+          HENUKIT_BUILD_RUNNER_JSON: ${{ vars.HENUKIT_BUILD_RUNNER_JSON }}
+          HENUKIT_USE_SELF_HOSTED_BUILDER: ${{ vars.HENUKIT_USE_SELF_HOSTED_BUILDER }}
+          FULL_REBUILD: ${{ inputs.full_rebuild == true }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-plan
+
+          # Pull requests and non-main branches never receive ACR push credentials
+          # or run on self-hosted builders; keep standard ubuntu-24.04 verification.
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" || "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            {
+              echo "delivery_mode=tar"
+              echo "acr_registry="
+              echo "acr_namespace="
+              echo 'changed_matrix={"include":[]}'
+              echo "has_changes=false"
+              echo "changed_services="
+              echo "reused_services="
+              echo 'build_runner="ubuntu-24.04"'
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Optional self-hosted builder switch (e.g., jerry-wsl Buildx runner).
+          # Default remains GitHub-hosted ubuntu-24.04 with zero breaking change.
+          build_runner='"ubuntu-24.04"'
+          if [[ -n "${HENUKIT_BUILD_RUNNER_JSON:-}" ]]; then
+            build_runner="$(node -e '
+              const raw = process.env.HENUKIT_BUILD_RUNNER_JSON;
+              const parsed = JSON.parse(raw);
+              const validLabel = (v) => typeof v === "string" && /^[A-Za-z0-9._-]+$/.test(v);
+              if (validLabel(parsed)) {
+                process.stdout.write(JSON.stringify(parsed));
+              } else if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(validLabel)) {
+                process.stdout.write(JSON.stringify(parsed));
+              } else {
+                process.stderr.write("HENUKIT_BUILD_RUNNER_JSON must be a runner label string or non-empty array of labels\n");
+                process.exit(1);
+              }
+            ')"
+          elif [[ "${HENUKIT_USE_SELF_HOSTED_BUILDER:-}" == "true" ]]; then
+            build_runner='["self-hosted","linux","x64","henukit-builder"]'
+          fi
+
+          if [[ -z "${HENUKIT_ACR_REGISTRY:-}" && -z "${HENUKIT_ACR_NAMESPACE:-}" ]]; then
+            printf 'ACR delivery is not configured; using legacy tar/OSS release path for %s.\n' "$GITHUB_SHA"
+            {
+              echo "delivery_mode=tar"
+              echo "acr_registry="
+              echo "acr_namespace="
+              echo 'changed_matrix={"include":[]}'
+              echo "has_changes=false"
+              echo "changed_services="
+              echo "reused_services="
+              echo "build_runner=${build_runner}"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Fail closed when ACR mode is partially configured.
+          [[ "${HENUKIT_ACR_REGISTRY:-}" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$ ]] || {
+            echo "HENUKIT_ACR_REGISTRY is invalid or missing" >&2
+            exit 1
+          }
+          [[ "${HENUKIT_ACR_NAMESPACE:-}" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || {
+            echo "HENUKIT_ACR_NAMESPACE is invalid or missing" >&2
+            exit 1
+          }
+          [[ -n "${HENUKIT_ACR_USERNAME:-}" && -n "${HENUKIT_ACR_PASSWORD:-}" ]] || {
+            echo "HENUKIT_ACR_USERNAME and HENUKIT_ACR_PASSWORD secrets are required when ACR delivery is enabled" >&2
+            exit 1
+          }
+          printf '::add-mask::%s\n' "$HENUKIT_ACR_USERNAME"
+          printf '::add-mask::%s\n' "$HENUKIT_ACR_PASSWORD"
+
+          # Locate the latest completed successful main Release Digest Manifest as baseline.
+          baseline_manifest=""
+          if [[ "${FULL_REBUILD}" != "true" ]]; then
+            while IFS=$'\t' read -r prev_run_id prev_sha; do
+              [[ -n "${prev_run_id:-}" && "${prev_sha:-}" =~ ^[0-9a-f]{40}$ ]] || continue
+              [[ "$prev_sha" != "$GITHUB_SHA" ]] || continue
+              artifact_name="henukit-release-digest-manifest-${prev_sha}"
+              mkdir -p release-plan/baseline
+              if gh run download "$prev_run_id" --repo "$GITHUB_REPOSITORY" \
+                   --name "$artifact_name" --dir release-plan/baseline >/dev/null 2>&1; then
+                candidate="release-plan/baseline/henukit-release-digest-manifest-${prev_sha}.json"
+                if [[ -f "$candidate" ]]; then
+                  baseline_manifest="$candidate"
+                  printf 'Using verified baseline digest manifest from main commit %s (run %s).\n' "$prev_sha" "$prev_run_id"
+                  break
+                fi
+              fi
+              rm -rf release-plan/baseline
+            done < <(
+              gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-henukit.yml/runs?branch=main&status=completed&per_page=20" \
+                --jq '.workflow_runs[] | select(.conclusion == "success") | [(.id|tostring), .head_sha] | @tsv' \
+                || true
+            )
+          fi
+
+          detect_args=(
+            --target-sha "$GITHUB_SHA"
+            --registry "$HENUKIT_ACR_REGISTRY"
+            --namespace "$HENUKIT_ACR_NAMESPACE"
+            --full-rebuild "$FULL_REBUILD"
+            --output "release-plan/incremental-plan-${GITHUB_SHA}.json"
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [[ -n "$baseline_manifest" ]]; then
+            detect_args+=(--baseline-manifest "$baseline_manifest")
+          fi
+          node scripts/ops/detect-changed-services.mjs "${detect_args[@]}"
+          {
+            echo "delivery_mode=acr"
+            echo "acr_registry=${HENUKIT_ACR_REGISTRY}"
+            echo "acr_namespace=${HENUKIT_ACR_NAMESPACE}"
+            echo "build_runner=${build_runner}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Upload incremental release build plan
+        if: steps.plan.outputs.delivery_mode == 'acr'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henukit-incremental-plan-${{ github.sha }}
+          path: release-plan/incremental-plan-${{ github.sha }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  build-image-acr:
+    name: acr-image-${{ matrix.name }}
+    needs: [validate-release-contract, oauth-continuation, oauth-continuation-main-receipt, release-image-matrix]
+    if: >-
+      ${{
+        always() &&
+        needs.validate-release-contract.result == 'success' &&
+        needs.release-image-matrix.result == 'success' &&
+        needs.release-image-matrix.outputs.delivery_mode == 'acr' &&
+        needs.release-image-matrix.outputs.has_acr_builds == 'true' &&
+        (
+          ((github.event_name == 'pull_request' || inputs.run_full_e2e == true) && needs.oauth-continuation.result == 'success') ||
+          (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.run_full_e2e != true && needs.oauth-continuation-main-receipt.result == 'success')
+        )
+      }}
+    runs-on: ${{ fromJSON(needs.release-image-matrix.outputs.build_runner) }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.release-image-matrix.outputs.acr_matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download SHA-bound OAuth continuation gate receipt
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: henukit-oauth-continuation-gate-${{ github.sha }}
+          path: release-gates
+
+      - name: Verify OAuth continuation gate receipt
+        run: |
+          scripts/ops/oauth-continuation-release-gate.sh verify \
+            --sha "$GITHUB_SHA" \
+            --receipt "release-gates/oauth-continuation-${GITHUB_SHA}.env"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to Aliyun ACR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ needs.release-image-matrix.outputs.acr_registry }}
+          username: ${{ secrets.HENUKIT_ACR_USERNAME }}
+          password: ${{ secrets.HENUKIT_ACR_PASSWORD }}
+
+      - name: Build and push immutable ACR image
+        env:
+          SERVICE_NAME: ${{ matrix.name }}
+          IMAGE: ${{ matrix.image }}
+          CONTEXT: ${{ matrix.context }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          BUILD_ARGS: ${{ matrix.build_args }}
+          SOURCE_HASH: ${{ matrix.source_hash }}
+          ACR_REGISTRY: ${{ needs.release-image-matrix.outputs.acr_registry }}
+          ACR_NAMESPACE: ${{ needs.release-image-matrix.outputs.acr_namespace }}
+          ENABLE_REGISTRY_CACHE: ${{ vars.HENUKIT_ACR_ENABLE_REGISTRY_CACHE }}
+          GETWORK_MCP_SMOKE_TOKEN: github-actions-getwork-release-smoke-0000000000000000
+        run: |
+          set -euo pipefail
+          repo_root="$PWD"
+          acr_repo="${ACR_REGISTRY}/${ACR_NAMESPACE}/${IMAGE}"
+          build_root="$(mktemp -d)"
+          source_root="$build_root/source"
+          build_log="$build_root/build.log"
+          meta_file="$build_root/metadata.json"
+          trap 'rm -rf -- "$build_root"' EXIT
+          mkdir -p "$source_root" "$repo_root/release-digests"
+          git -c tar.umask=0022 archive --format=tar "$GITHUB_SHA" |
+            tar -xf - -C "$source_root"
+          cd "$source_root"
+
+          args=()
+          while IFS= read -r arg; do
+            if [[ -n "$arg" ]]; then
+              args+=(--build-arg "$arg")
+            fi
+          done <<< "$BUILD_ARGS"
+
+          cache_args=()
+          if [[ "${RUNNER_ENVIRONMENT:-}" == "github-hosted" ]]; then
+            cache_args+=(--cache-from "type=gha,scope=henukit-${SERVICE_NAME}" --cache-to "type=gha,scope=henukit-${SERVICE_NAME},mode=max")
+          fi
+          if [[ "${ENABLE_REGISTRY_CACHE:-}" == "true" ]]; then
+            cache_args+=(--cache-from "type=registry,ref=${acr_repo}:buildcache" --cache-to "type=registry,ref=${acr_repo}:buildcache,mode=max")
+          fi
+
+          metadata_timeout='^#[0-9]+ ERROR: failed to do request: Head "https://[^"]+/v2/[^"]+": .*TLS handshake timeout'
+          run_buildx() {
+            for attempt in 1 2 3; do
+              if docker buildx build "$@" 2>&1 | tee "$build_log"; then
+                return 0
+              else
+                build_status=$?
+              fi
+              if [[ "$attempt" -eq 3 ]] || ! grep -Eq "$metadata_timeout" "$build_log"; then
+                return "$build_status"
+              fi
+              printf 'Retrying base-image metadata request (%s/3)\n' "$((attempt + 1))" >&2
+              sleep "$((attempt * 5))"
+            done
+          }
+
+          # Keep the pinned read-only getWork MCP smoke gate before pushing to ACR.
+          if [[ "$SERVICE_NAME" == "getwork-mcp" ]]; then
+            run_buildx \
+              --platform linux/amd64 \
+              --load \
+              "${args[@]}" \
+              "${cache_args[@]}" \
+              --file "$DOCKERFILE" \
+              --tag "${IMAGE}:${GITHUB_SHA}" \
+              "$CONTEXT"
+            test "$(docker image inspect "${IMAGE}:${GITHUB_SHA}" --format '{{.Os}}/{{.Architecture}}')" = "linux/amd64"
+            docker run -d --rm --name getwork-mcp-release-smoke -p 127.0.0.1:18100:8100 \
+              -e GETWORK_MCP_ACCESS_TOKEN="$GETWORK_MCP_SMOKE_TOKEN" \
+              "${IMAGE}:${GITHUB_SHA}"
+            smoke_cleanup() {
+              docker logs getwork-mcp-release-smoke || true
+              docker rm -f getwork-mcp-release-smoke >/dev/null 2>&1 || true
+            }
+            trap 'smoke_cleanup; rm -rf -- "$build_root"' EXIT
+            for attempt in $(seq 1 60); do
+              curl --fail --silent --show-error http://127.0.0.1:18100/healthz >/dev/null && break
+              if [ "$attempt" -eq 60 ]; then exit 1; fi
+              sleep 1
+            done
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              -H 'Accept: application/json, text/event-stream' -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"unauthorized-release-smoke","version":"1"}}}' \
+              http://127.0.0.1:18100/mcp)" = 401
+            mcp_call() {
+              curl --fail --silent --show-error \
+                -H "Authorization: Bearer $GETWORK_MCP_SMOKE_TOKEN" \
+                -H 'Accept: application/json, text/event-stream' \
+                -H 'Content-Type: application/json' \
+                --data "$1" http://127.0.0.1:18100/mcp
+            }
+            mcp_call '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+              | jq -e '.result.tools | map(.name) | sort == ["crawl_jobs","list_sources"]'
+            mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_sources","arguments":{}}}' \
+              | jq -e '.result.content[] | select(.type=="text") | .text | fromjson | .sources | any(.key=="meituan")'
+            for attempt in 1 2 3; do
+              if mcp_call '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"crawl_jobs","arguments":{"source":"meituan","since_days":7}}}' \
+                | jq -e '.result.content[] | select(.type=="text") | .text | fromjson | .status == "ok"'; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then exit 1; fi
+              sleep 5
+            done
+            smoke_cleanup
+            trap 'rm -rf -- "$build_root"' EXIT
+          fi
+
+          run_buildx \
+            --platform linux/amd64 \
+            --push \
+            --provenance=false \
+            --metadata-file "$meta_file" \
+            "${args[@]}" \
+            "${cache_args[@]}" \
+            --file "$DOCKERFILE" \
+            --tag "${acr_repo}:${GITHUB_SHA}" \
+            "$CONTEXT"
+
+          digest="$(jq -r '.["containerimage.digest"] // empty' "$meta_file")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            printf 'Buildx did not emit a valid immutable digest for %s (got: %s)\n' "$IMAGE" "$digest" >&2
+            exit 1
+          }
+          image_ref="${acr_repo}@${digest}"
+          jq -n \
+            --arg name "$SERVICE_NAME" \
+            --arg image "$IMAGE" \
+            --arg repository "$acr_repo" \
+            --arg tag "$GITHUB_SHA" \
+            --arg digest "$digest" \
+            --arg image_ref "$image_ref" \
+            --arg source_hash "$SOURCE_HASH" \
+            --arg built_sha "$GITHUB_SHA" \
+            '{name:$name,image:$image,repository:$repository,tag:$tag,digest:$digest,image_ref:$image_ref,source_hash:$source_hash,built_sha:$built_sha}' \
+            > "$repo_root/release-digests/${SERVICE_NAME}.digest.json"
+          printf 'Pushed immutable image %s\n' "$image_ref"
+
+      - name: Upload immutable ACR digest record
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henukit-acr-digest-${{ matrix.name }}-${{ github.sha }}
+          path: release-digests/${{ matrix.name }}.digest.json
+          if-no-files-found: error
+          retention-days: 14
 
   build-image:
     name: image-${{ matrix.name }}
-    needs: [validate-release-contract, oauth-continuation, release-image-matrix]
+    needs: [validate-release-contract, oauth-continuation, oauth-continuation-main-receipt, release-image-matrix]
+    if: >-
+      ${{
+        always() &&
+        needs.validate-release-contract.result == 'success' &&
+        needs.release-image-matrix.result == 'success' &&
+        needs.release-image-matrix.outputs.delivery_mode == 'tar' &&
+        (
+          ((github.event_name == 'pull_request' || inputs.run_full_e2e == true) && needs.oauth-continuation.result == 'success') ||
+          (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.run_full_e2e != true && needs.oauth-continuation-main-receipt.result == 'success')
+        )
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -433,7 +824,16 @@ jobs:
 
   package-runtime:
     name: runtime-config
-    needs: [validate-release-contract, oauth-continuation]
+    needs: [validate-release-contract, oauth-continuation, oauth-continuation-main-receipt]
+    if: >-
+      ${{
+        always() &&
+        needs.validate-release-contract.result == 'success' &&
+        (
+          ((github.event_name == 'pull_request' || inputs.run_full_e2e == true) && needs.oauth-continuation.result == 'success') ||
+          (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && inputs.run_full_e2e != true && needs.oauth-continuation-main-receipt.result == 'success')
+        )
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -596,3 +996,80 @@ jobs:
             --sha "$GITHUB_SHA" \
             --checksum-manifest "release/henukit-release-checksums-${GITHUB_SHA}.sha256" \
             --jobs 6
+
+  publish-release-digest-manifest:
+    name: release-digest-manifest
+    needs: [validate-release-contract, release-image-matrix, build-image-acr, package-runtime]
+    if: >-
+      ${{
+        always() &&
+        needs.validate-release-contract.result == 'success' &&
+        needs.release-image-matrix.result == 'success' &&
+        needs.release-image-matrix.outputs.delivery_mode == 'acr' &&
+        needs.package-runtime.result == 'success' &&
+        (
+          needs.build-image-acr.result == 'success' ||
+          (needs.release-image-matrix.outputs.has_acr_builds == 'false' && needs.build-image-acr.result == 'skipped')
+        )
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Download incremental release plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: henukit-incremental-plan-${{ github.sha }}
+          path: release-plan
+
+      - name: Download verified runtime artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: henukit-runtime-${{ github.sha }}
+          path: release
+
+      - name: Download built ACR digest records
+        if: needs.release-image-matrix.outputs.has_acr_builds == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: henukit-acr-digest-*-${{ github.sha }}
+          path: release-digests
+          merge-multiple: true
+
+      - name: Assemble and verify GitHub-trusted Release Digest Manifest
+        env:
+          ACR_REGISTRY: ${{ needs.release-image-matrix.outputs.acr_registry }}
+          ACR_NAMESPACE: ${{ needs.release-image-matrix.outputs.acr_namespace }}
+        run: |
+          set -euo pipefail
+          mkdir -p release release-digests
+          (cd release && sha256sum -c "henukit-runtime-${GITHUB_SHA}.tar.gz.sha256")
+          manifest="release/henukit-release-digest-manifest-${GITHUB_SHA}.json"
+          node scripts/ops/build-release-digest-manifest.mjs \
+            --sha "$GITHUB_SHA" \
+            --registry "$ACR_REGISTRY" \
+            --namespace "$ACR_NAMESPACE" \
+            --plan "release-plan/incremental-plan-${GITHUB_SHA}.json" \
+            --built-dir release-digests \
+            --runtime-sha256-file "release/henukit-runtime-${GITHUB_SHA}.tar.gz.sha256" \
+            --output "$manifest"
+          runtime_sha256="$(awk '{print $1}' "release/henukit-runtime-${GITHUB_SHA}.tar.gz.sha256")"
+          node scripts/ops/build-release-digest-manifest.mjs \
+            --verify "$manifest" \
+            --sha "$GITHUB_SHA" \
+            --runtime-sha256 "$runtime_sha256" \
+            --registry "$ACR_REGISTRY" \
+            --namespace "$ACR_NAMESPACE"
+          printf 'Release digest manifest ready (%s bytes): %s\n' "$(wc -c < "$manifest" | tr -d '[:space:]')" "$manifest"
+
+      - name: Upload GitHub-trusted Release Digest Manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: henukit-release-digest-manifest-${{ github.sha }}
+          path: release/henukit-release-digest-manifest-${{ github.sha }}.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

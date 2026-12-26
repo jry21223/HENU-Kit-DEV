@@ -992,3 +992,199 @@ The watcher refuses non-root ownership, symlinks, or permissions broader than
 non-loopback endpoints, and continues honoring `HENUKIT_SKIP_OPTIONAL_IMAGES`
 so skipped optional images (such as `henukit-getwork-mcp`) are neither fetched
 from OSS nor downloaded from GitHub Actions.
+
+### Aliyun ACR incremental digest delivery (recommended fast lane)
+
+For 1–2 minute releases on GitHub-hosted runners (or 30–60 seconds on a
+self-hosted Buildx runner), HENU Kit supports **incremental service builds +
+Aliyun ACR layered push + immutable `@sha256:` Release Digest Manifest**.
+Instead of rebuilding all 20 images and shipping multi-GB `.docker.tar.gz`
+archives via `docker save` / `gzip` / `docker load`, CI builds only services
+whose exact dependency graph or deterministic `source_hash` changed, inherits
+verified `@sha256:` digests from the previous successful `main` Release Digest
+Manifest for unchanged services, and publishes a lightweight (<10 KB)
+GitHub-trusted `henukit-release-digest-manifest-<sha>.json`.
+
+#### Region & edition selection
+
+- Production (`124.220.0.112`) runs in Shanghai alongside
+  `oss://henukit-release-artifacts` (`oss-cn-shanghai`). Prefer **East China 2
+  (Shanghai / `cn-shanghai`)** for ACR (`registry.cn-shanghai.aliyuncs.com`) to
+  minimize push/pull latency.
+- **ACR Personal Edition**: low-cost starting point (namespace limit applies).
+  The account owner must sign in to the Aliyun Container Registry console once
+  to enable the instance, set a fixed **Registry Login Password**, and create
+  the namespace (e.g. `henukit`). Personal Edition shares one fixed login
+  password across repositories, so treat it carefully and migrate to ACR
+  Enterprise Edition with RAM-scoped credentials when stronger credential
+  isolation is required.
+- **ACR Enterprise Edition**: recommended for least-privilege RAM isolation,
+  dedicated VPC/public ACLs, and per-account push vs pull policies.
+
+#### Minimal RAM policies (ACR Enterprise Edition)
+
+1. **CI publisher RAM user (GitHub Actions `main` only — push + metadata):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": [
+           "cr:GetAuthorizationToken",
+           "cr:GetInstance",
+           "cr:ListRepository",
+           "cr:CreateRepository",
+           "cr:PushRepository",
+           "cr:PullRepository"
+         ],
+         "Resource": [
+           "acs:cr:cn-shanghai:<account-id>:instance/<instance-id>",
+           "acs:cr:cn-shanghai:<account-id>:repository/<instance-id>/<namespace>/*"
+         ]
+       }
+     ]
+   }
+   ```
+
+2. **Production host puller RAM user (production host only — read-only pull):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": [
+           "cr:GetAuthorizationToken",
+           "cr:PullRepository"
+         ],
+         "Resource": [
+           "acs:cr:cn-shanghai:<account-id>:instance/<instance-id>",
+           "acs:cr:cn-shanghai:<account-id>:repository/<instance-id>/<namespace>/*"
+         ]
+       }
+     ]
+   }
+   ```
+
+#### GitHub Actions configuration
+
+Configure these Variables and Secrets under `Settings -> Secrets and variables ->
+Actions`. When both `HENUKIT_ACR_REGISTRY` and `HENUKIT_ACR_NAMESPACE` are
+unset, `deploy-henukit.yml` cleanly stays on the legacy `tar`/OSS path. When
+either is set, configuration is **fail-closed** (both variables and both
+secrets must be valid and non-empty). Pull requests never receive ACR push
+credentials or self-hosted builder assignments.
+
+- Variable `HENUKIT_ACR_REGISTRY`: e.g. `registry.cn-shanghai.aliyuncs.com`
+- Variable `HENUKIT_ACR_NAMESPACE`: e.g. `henukit`
+- Secret `HENUKIT_ACR_USERNAME`: ACR login username (CI publisher)
+- Secret `HENUKIT_ACR_PASSWORD`: ACR login password or Enterprise Edition token
+- Variable `HENUKIT_ACR_ENABLE_REGISTRY_CACHE` (optional): set `true` to also
+  use `:buildcache` registry cache alongside GitHub-hosted `type=gha` cache
+- Variable `HENUKIT_USE_SELF_HOSTED_BUILDER` (optional): set `true` to route
+  `build-image-acr` to `["self-hosted","linux","x64","henukit-builder"]`
+  (default remains `ubuntu-24.04`)
+- Variable `HENUKIT_BUILD_RUNNER_JSON` (optional): custom runner label string or
+  non-empty JSON array overriding `HENUKIT_USE_SELF_HOSTED_BUILDER`
+
+#### CI gates and `workflow_dispatch` overrides
+
+- **`pull_request`**: keeps **100%** of existing contract tests, unit tests,
+  `portal-responsive`, `portal-practice-and-binding`, and `oauth-continuation`
+  Chromium E2E gates.
+- **`push` to `main`**: skips reinstalling Chromium for duplicate E2E suites
+  already passed on the merged PR; runs fast `validate-release-contract` plus
+  `oauth-continuation-main-receipt`, then plans incremental builds, pushes
+  changed images to ACR, and emits `henukit-release-digest-manifest-<sha>.json`.
+- **`workflow_dispatch` inputs**:
+  - `full_rebuild=true`: bypasses baseline digest inheritance and rebuilds all
+    20 images.
+  - `run_full_e2e=true`: runs all three Chromium E2E suites on `main` before
+    publishing release artifacts.
+
+#### Production host configuration (`/etc/henukit/`)
+
+1. Store read-only ACR pull credentials in a root-only `0400` file:
+
+   ```bash
+   sudo install -d -o root -g root -m 0700 /etc/henukit
+   sudo sh -c 'umask 077; cat > /etc/henukit/acr-pull.env' <<'EOF'
+   ACR_USERNAME=<read-only-acr-username>
+   ACR_PASSWORD=<read-only-acr-password>
+   EOF
+   sudo chown root:root /etc/henukit/acr-pull.env
+   sudo chmod 0400 /etc/henukit/acr-pull.env
+   ```
+
+2. Enable the digest-manifest fast lane in `/etc/henukit/actions-watch.env`:
+
+   ```bash
+   # Use "auto" during rollout (uses ACR digest manifest when present, falls
+   # back to tar/OSS for older pre-ACR SHAs), then switch to strict "acr-digest"
+   # (fail-closed if the GitHub-trusted digest manifest is missing).
+   HENUKIT_ARTIFACT_DELIVERY_MODE=auto
+   HENUKIT_ACR_REGISTRY=registry.cn-shanghai.aliyuncs.com
+   HENUKIT_ACR_NAMESPACE=henukit
+   HENUKIT_ACR_AUTH_FILE=/etc/henukit/acr-pull.env
+   HENUKIT_IMAGE_PULL_JOBS=6
+   ```
+
+Security guarantees preserved in ACR digest mode:
+
+- The watcher validates `henukit-release-digest-manifest-<sha>.json` against
+  the exact GitHub Actions run SHA, expected registry/namespace, canonical
+  20-service inventory, and verified `henukit-runtime-<sha>.tar.gz` SHA-256
+  before backup or approval.
+- Only missing or changed `@sha256:` images are pulled concurrently (via
+  `docker pull <repo>@sha256:<digest>`). After pulling, the watcher verifies
+  that local `RepoDigests` contains the exact GitHub-trusted digest and that
+  platform is `linux/amd64`; any mismatch fails closed before touching running
+  containers, and `docker logout` always runs in a `finally` block.
+- Unchanged services stay pinned to their already-running immutable `@sha256:`
+  digest via the read-only `0400` `docker-compose.henukit.digests.yml` override
+  (`pull_policy: never`, zero `build:` directives allowed), resulting in **0
+  restarts** for unchanged containers.
+- `.env.henukit` zero-drift verification, PG backups before SQL migrations, and
+  `HENUKIT_SKIP_OPTIONAL_IMAGES` (e.g. `henukit-getwork-mcp`) remain enforced.
+
+#### Rollback in ACR digest mode
+
+Each activated release keeps its immutable `release-digest-manifest.json` and
+`docker-compose.henukit.digests.yml` (`0400`) inside
+`/opt/henukit-releases/<sha>/`. On candidate failure (or manual rollback), the
+watcher passes the previous release's preserved
+`docker-compose.henukit.digests.yml` alongside
+`docker-compose.henukit.release.yml` to restore every container to the exact
+previous `@sha256:` digests within seconds (no image reload required).
+
+#### Optional `jerry-wsl` self-hosted Buildx runner setup
+
+When `jerry-wsl` (Linux `x86_64`, 8 vCPU, 35 GiB RAM, Docker `29.1.3`, Buildx
+`v0.36.0`) is approved as an optional builder for `main` releases, install the
+GitHub Actions runner in a dedicated directory using a short-lived registration
+token from `Settings -> Actions -> Runners -> New self-hosted runner`:
+
+```bash
+mkdir -p ~/actions-runner-henukit && cd ~/actions-runner-henukit
+# Download the latest linux-x64 tarball & verify its official SHA-256 from GitHub:
+# curl -o actions-runner-linux-x64.tar.gz -L https://github.com/actions/runner/releases/download/v<VER>/actions-runner-linux-x64-<VER>.tar.gz
+# echo "<SHA256>  actions-runner-linux-x64.tar.gz" | sha256sum -c
+tar xzf actions-runner-linux-x64.tar.gz
+./config.sh \
+  --url https://github.com/jry21223/HENU-Kit-DEV \
+  --token <SHORT_LIVED_REGISTRATION_TOKEN> \
+  --name jerry-wsl-builder \
+  --labels self-hosted,linux,x64,henukit-builder \
+  --unattended
+# Bypass the local proxy for Aliyun ACR image pushes (direct latency ~0.2s):
+echo "NO_PROXY=localhost,127.0.0.1,::1,.cn,.aliyuncs.com,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10" >> .env
+sudo ./svc.sh install
+sudo ./svc.sh start
+```
+
+Then set repository variable `HENUKIT_USE_SELF_HOSTED_BUILDER=true` (revert by
+setting it to `false` or deleting it). Pull requests never run on this
+self-hosted runner.

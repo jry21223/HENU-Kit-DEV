@@ -45,6 +45,25 @@ export PORTAL_VERSION="$release_sha"
 # value is replaced immediately before the application activation below.
 export PORTAL_DEPLOYED_AT="1970-01-01T00:00:00Z"
 compose=(docker compose --env-file "$env_file" -f "$runtime_dir/docker-compose.henukit.release.yml")
+digest_override="$runtime_dir/docker-compose.henukit.digests.yml"
+if [[ -e "$digest_override" || -L "$digest_override" ]]; then
+  [[ -f "$digest_override" && -r "$digest_override" && ! -L "$digest_override" ]] ||
+    die "digest Compose override must be a readable regular non-symlink file"
+  ! grep -Eq '^[[:space:]]*build:' "$digest_override" ||
+    die "digest Compose override must never declare source builds"
+  if grep -Eq '^[[:space:]]*image:' "$digest_override"; then
+    while IFS= read -r image_line; do
+      image_val="${image_line#*:}"
+      image_val="${image_val#"${image_val%%[![:space:]]*}"}"
+      image_val="${image_val%"${image_val##*[![:space:]]}"}"
+      image_val="${image_val%\"}"
+      image_val="${image_val#\"}"
+      [[ "$image_val" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?/[a-z0-9][a-z0-9._-]*/henukit-[a-z0-9-]+@sha256:[0-9a-f]{64}$ ]] ||
+        die "digest Compose override contains a non-immutable image reference: $image_val"
+    done < <(grep -E '^[[:space:]]*image:' "$digest_override")
+  fi
+  compose+=(-f "$digest_override")
+fi
 "${compose[@]}" config --quiet
 
 # init-henukit-dbs.sh runs only when a PostgreSQL volume is first created.
@@ -134,7 +153,11 @@ portal_deployed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 [[ "$portal_deployed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
   die "could not determine the Portal activation time"
 export PORTAL_DEPLOYED_AT="$portal_deployed_at"
-echo "Activating HENU Kit release $release_sha"
+if [[ -f "$digest_override" ]]; then
+  echo "Activating HENU Kit release $release_sha (immutable ACR digest incremental mode)"
+else
+  echo "Activating HENU Kit release $release_sha"
+fi
 "${compose[@]}" up -d --remove-orphans
 
 legacy_names='^(henukit-)?(study-api|study-worker|quizcraft-api|quizcraft-web)(-|$)'
