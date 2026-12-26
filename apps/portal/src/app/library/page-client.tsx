@@ -245,7 +245,7 @@ export default function LibraryHomePage() {
           }}
         />
 
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border border-line bg-paper-raised px-4 py-2.5 md:mb-6">
+        <div className="mb-6 hidden flex-wrap items-center justify-between gap-2 border border-line bg-paper-raised px-4 py-2.5 md:flex">
           <p className="font-mono text-xs text-ink/75">
             期末复习先看重点章节与不考项
           </p>
@@ -345,6 +345,18 @@ export default function LibraryHomePage() {
               )}
             </>
           )}
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border border-line bg-paper-raised px-4 py-2.5 md:hidden">
+          <p className="font-mono text-xs text-ink/75">
+            期末复习先看重点章节与不考项
+          </p>
+          <Link
+            href="/exam-scope"
+            className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+          >
+            期末范围墙 · 查范围 / 投稿 →
+          </Link>
         </div>
       </div>
 
