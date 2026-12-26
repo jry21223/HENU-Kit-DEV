@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 136" width="200" height="136"
+     fill="none" stroke="#FF4D00" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>河南留学欧美预备学校旧址</title>
+  <path id="flagpole" stroke-width="2.1"
+        d="M100 3 V28" />
+  <path id="crown" stroke-width="2.8"
+        d="M75.5 52 V41.5 Q78 34.5 84.5 36.5 L90 30 H96 L100 26.5 L104 30 H110 L115.5 36.5 Q122 34.5 124.5 41.5 V52" />
+  <path id="arch" stroke-width="2.2"
+        d="M83.5 57 Q84 43 97 41 M103 41 Q116 43 116.5 57 M79.5 53 Q82 40 97 37 M103 37 Q118 40 120.5 53 M97 36 H103 L102.5 45 H97.5 Z" />
+  <path id="arch-reveal" stroke-width="1.35" data-detail="fine"
+        d="M81.5 54 Q83 41.5 97 39 M103 39 Q117 41.5 118.5 54" />
+  <path id="cornice" stroke-width="2.6"
+        d="M7 50 H75.5 V55 H46 V58 M9 55 H43 M75.5 51 H82 M77 53 V67 M83.5 54 V67 M74 57 H84 M193 50 H124.5 V55 H154 V58 M191 55 H157 M124.5 51 H118 M123 53 V67 M116.5 54 V67 M126 57 H116" />
+  <path id="wing-roof" stroke-width="2.7"
+        d="M6 52 L10 48.5 H45 L48 52 Z M9 54 V64 M46 51 V64 M2.5 68 L26.5 55 L51 68 Z M194 52 L190 48.5 H155 L152 52 Z M191 54 V64 M154 51 V64 M197.5 68 L173.5 55 L149 68 Z" />
+  <path id="pediments" stroke-width="2.15"
+        d="M6 69 L9 75 H46 L49 69 M8 75 H46 V81 H8 Z M47 71 H72 M47 75 H72 M47 81 H72 M194 69 L191 75 H154 L151 69 M192 75 H154 V81 H192 Z M153 71 H128 M153 75 H128 M153 81 H128" />
+  <path id="tympanum" stroke-width="1.45" data-detail="fine"
+        d="M18 65 L26.5 60.5 L35 65 M10 78 H45 M49 78 H72 M9 52 H44 M51 52.5 H73 M182 65 L173.5 60.5 L165 65 M190 78 H155 M151 78 H128 M191 52 H156 M149 52.5 H127" />
+  <path id="wings" stroke-width="1.8"
+        d="M9 81 V121 M14 81 V121 M41 81 V121 M46 81 V121 M72 82 V121 M14 123 H39 M49 123 H74 M4 133 H75 M191 81 V121 M186 81 V121 M159 81 V121 M154 81 V121 M128 82 V121 M186 123 H161 M151 123 H126 M196 133 H125" />
+  <path id="windows" stroke-width="3.1"
+        d="M20.5 90 H35 V115 H20.5 Z M54.5 90 H69 V115 H54.5 Z M179.5 90 H165 V115 H179.5 Z M145.5 90 H131 V115 H145.5 Z" />
+  <path id="window-reveals" stroke-width="1.65" data-detail="fine"
+        d="M23 93 H32.5 V112.5 H23 Z M57 93 H66.5 V112.5 H57 Z M177 93 H167.5 V112.5 H177 Z M143 93 H133.5 V112.5 H143 Z" />
+  <path id="centre" stroke-width="2.45"
+        d="M83.5 57 H116.5 M88 67 V58 H112 V67 M72 67 H88 V70 H112 V67 H128 V84 H114 V78 H86 V84 H72 Z M72 74 H128 M88 69 H112" />
+  <path id="frieze" stroke-width="1.65" data-detail="fine"
+        d="M74 70 H85 M74 80 H84 M86 64 H100 M79 68 V73 M86 83 H100 M98 79 V83 M126 70 H115 M126 80 H116 M114 64 H100 M121 68 V73 M114 83 H100 M102 79 V83" />
+  <path id="portico" stroke-width="2.3"
+        d="M76 85 V122 H85 V85 M89 122 V91 Q89 86 93.5 86 H100 M88 92 H90 M88 98 H90 M88 118 H90 M86 84 H91 M124 85 V122 H115 V85 M111 122 V91 Q111 86 106.5 86 H100 M112 92 H110 M112 98 H110 M112 118 H110 M114 84 H109" />
+  <path id="columns" stroke-width="1.5" data-detail="fine"
+        d="M80.5 85 V121 M73.5 89 H85 M75 118 H84 M91 88 H99.5 M119.5 85 V121 M126.5 89 H115 M125 118 H116 M109 88 H100.5" />
+  <path id="plinths" stroke-width="1.8"
+        d="M4 133 V126 H6 V121 H14 V133 M4 126 H14 M38 133 V126 H40 V121 H47 V126 H50 V133 M38 126 H50 M196 133 V126 H194 V121 H186 V133 M196 126 H186 M162 133 V126 H160 V121 H153 V126 H150 V133 M162 126 H150" />
+  <path id="steps" stroke-width="2.05"
+        d="M74 133 V123 H86 V127 H114 V123 H126 V133 Z M72 133 H128 M78 129.5 H122" />
+  <path id="stonework" stroke-width="1.1" data-detail="fine"
+        d="M5 129 H14 M38 129 H49 M76 126 H84 M195 129 H186 M162 129 H151 M124 126 H116" />
+</svg>
