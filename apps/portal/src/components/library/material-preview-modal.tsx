@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import type { Material } from "@/lib/library/mock";
 import { MATERIAL_TYPES } from "@/lib/library/material-types";
@@ -17,9 +24,13 @@ import {
   libraryMaterialPreviewURL,
 } from "@/lib/api/client";
 import {
+  clampPdfPage,
+  computePdfPreviewLayout,
+  formatPdfPageLabel,
   parsePdfDocument,
   PdfPreviewError,
   renderPdfPageToCanvas,
+  shouldSwipeTurnPage,
   type ParsedPdfDocument,
 } from "@/lib/library/pdf-preview";
 import { MaterialCover } from "@/components/library/material-cover";
@@ -73,6 +84,18 @@ export default function MaterialPreviewModal({
   );
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+interface TouchSwipeStart {
+  x: number;
+  y: number;
+  time: number;
+  scrollLeft: number;
+  scrollWidth: number;
+  clientWidth: number;
+}
+
 function MaterialPreviewDialog({
   material,
   onClose,
@@ -85,20 +108,21 @@ function MaterialPreviewDialog({
   const titleId = useId();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(
-    null
-  );
+  const touchStartRef = useRef<TouchSwipeStart | null>(null);
 
   const [nativeSupported] = useState<boolean>(() => detectNativePdfViewer());
-  const [engine, setEngine] = useState<PreviewEngine>(() =>
-    detectNativePdfViewer() ? "native" : "canvas"
-  );
+  // Default to canvas everywhere: iOS Safari reports navigator.pdfViewerEnabled=true
+  // yet its embedded PDF <iframe> ignores #page=N, leaves pages uncentered, and hides
+  // total page count. Desktop users can still opt into the browser's native viewer.
+  const [engine, setEngine] = useState<PreviewEngine>("canvas");
   const [fitMode, setFitMode] = useState<FitMode>("page");
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState("1");
   const [zoom, setZoom] = useState<number>(100);
   const [largeConfirmed, setLargeConfirmed] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [parsedPageCount, setParsedPageCount] = useState<number | null>(null);
+  const [stageMeasured, setStageMeasured] = useState(false);
   const [stageSize, setStageSize] = useState({ width: 760, height: 680 });
   const [renderFallbackHint, setRenderFallbackHint] = useState(false);
   const [pdfState, setPdfState] = useState<PdfLoadState>({
@@ -120,9 +144,11 @@ function MaterialPreviewDialog({
   const totalPages =
     pdfState.status === "ready"
       ? pdfState.doc.pageCount
-      : material.pageCount && material.pageCount > 0
-        ? material.pageCount
-        : null;
+      : parsedPageCount !== null && parsedPageCount > 0
+        ? parsedPageCount
+        : material.pageCount && material.pageCount > 0
+          ? material.pageCount
+          : null;
 
   // Lock background scroll while modal is open
   useEffect(() => {
@@ -133,8 +159,8 @@ function MaterialPreviewDialog({
     };
   }, []);
 
-  // Track stage container width & height for fit-page and fit-width scaling
-  useEffect(() => {
+  // Track stage container width & height before painting the first canvas page
+  useIsomorphicLayoutEffect(() => {
     const measure = () => {
       const node = stageRef.current;
       if (!node) return;
@@ -146,6 +172,7 @@ function MaterialPreviewDialog({
             ? prev
             : { width, height }
         );
+        setStageMeasured(true);
       }
     };
     measure();
@@ -282,6 +309,7 @@ function MaterialPreviewDialog({
         if (!active) return;
         const parsed = await parsePdfDocument(bytes);
         if (!active) return;
+        setParsedPageCount(parsed.pageCount);
         setPdfState({ status: "ready", doc: parsed });
       } catch (err) {
         if (!active || controller.signal.aborted) return;
@@ -308,30 +336,30 @@ function MaterialPreviewDialog({
 
   // Render active page to canvas whenever page/zoom/fitMode/stageSize changes
   useEffect(() => {
-    if (pdfState.status !== "ready" || engine !== "canvas") return;
+    if (pdfState.status !== "ready" || engine !== "canvas" || !stageMeasured) {
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const targetPage = pdfState.doc.pages[page - 1];
     if (!targetPage) return;
 
     let cancelled = false;
-    const isDesktop = stageSize.width >= 640;
-    const padX = isDesktop ? 56 : 24;
-    const padY = isDesktop ? 36 : 24;
-    const usableWidth = Math.max(240, Math.min(stageSize.width - padX, 860));
-    const usableHeight = Math.max(240, stageSize.height - padY);
-
-    const widthScale = usableWidth / targetPage.width;
-    const heightScale = usableHeight / targetPage.height;
-    const baseScale =
-      fitMode === "page" ? Math.min(widthScale, heightScale) : widthScale;
-    const effectiveScale = Math.max(0.3, baseScale * (zoom / 100));
+    const layout = computePdfPreviewLayout({
+      pageWidth: targetPage.width,
+      pageHeight: targetPage.height,
+      stageWidth: stageSize.width,
+      stageHeight: stageSize.height,
+      fitMode,
+      zoom,
+    });
 
     void renderPdfPageToCanvas(pdfState.doc, page, canvas, {
-      scale: effectiveScale,
+      scale: layout.scale,
+      isCancelled: () => cancelled,
     })
       .then((result) => {
-        if (!cancelled) {
+        if (!cancelled && !result.cancelled) {
           setRenderFallbackHint(result.renderedPrimitives === 0);
         }
       })
@@ -342,18 +370,19 @@ function MaterialPreviewDialog({
     return () => {
       cancelled = true;
     };
-  }, [pdfState, engine, page, zoom, fitMode, stageSize]);
+  }, [pdfState, engine, stageMeasured, page, zoom, fitMode, stageSize]);
 
   const goToPage = useCallback(
     (next: number) => {
-      const clamped =
-        totalPages !== null
-          ? Math.max(1, Math.min(totalPages, next))
-          : Math.max(1, next);
+      const clamped = clampPdfPage(next, totalPages);
       setPage(clamped);
       setPageInput(String(clamped));
+      if (clamped !== page) {
+        setRenderFallbackHint(false);
+        stageRef.current?.scrollTo({ top: 0, left: 0 });
+      }
     },
-    [totalPages]
+    [page, totalPages]
   );
 
   const stepZoom = useCallback((delta: number) => {
@@ -427,12 +456,19 @@ function MaterialPreviewDialog({
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
     const touch = e.touches[0];
+    const node = stageRef.current;
     touchStartRef.current = {
       x: touch.clientX,
       y: touch.clientY,
       time: Date.now(),
+      scrollLeft: node?.scrollLeft ?? 0,
+      scrollWidth: node?.scrollWidth ?? 0,
+      clientWidth: node?.clientWidth ?? 0,
     };
   };
 
@@ -441,16 +477,20 @@ function MaterialPreviewDialog({
     touchStartRef.current = null;
     if (!start || e.changedTouches.length !== 1) return;
     const touch = e.changedTouches[0];
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-    const dt = Date.now() - start.time;
-    if (dt > 800 || Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) {
-      return;
-    }
-    if (dx < 0 && canNext) {
-      goToPage(page + 1);
-    } else if (dx > 0 && canPrev) {
-      goToPage(page - 1);
+    const node = stageRef.current;
+    const direction = shouldSwipeTurnPage({
+      dx: touch.clientX - start.x,
+      dy: touch.clientY - start.y,
+      dt: Date.now() - start.time,
+      scrollLeftStart: start.scrollLeft,
+      scrollLeftEnd: node?.scrollLeft ?? start.scrollLeft,
+      scrollWidth: node?.scrollWidth ?? start.scrollWidth,
+      clientWidth: node?.clientWidth ?? start.clientWidth,
+      canPrev,
+      canNext,
+    });
+    if (direction !== 0) {
+      goToPage(page + direction);
     }
   };
 
@@ -460,6 +500,7 @@ function MaterialPreviewDialog({
       aria-modal="true"
       aria-labelledby={titleId}
       data-library-preview-modal={isPdf ? "pdf" : "non-pdf"}
+      data-library-preview-engine={isPdf ? engine : undefined}
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/75 p-0 sm:p-4"
       onClick={onClose}
     >
@@ -565,7 +606,7 @@ function MaterialPreviewDialog({
               role="status"
               data-library-preview-page-badge
             >
-              {totalPages ? `第 ${page} / ${totalPages} 页` : `第 ${page} 页`}
+              {formatPdfPageLabel(page, totalPages)}
             </span>
 
             {/* 翻页控制组 */}
@@ -599,8 +640,11 @@ function MaterialPreviewDialog({
                   onBlur={commitPageInput}
                   className="min-h-11 w-11 border-x border-line bg-paper-raised px-1 text-center font-mono text-xs text-ink focus:border-focus-ring focus:outline-none sm:w-12"
                 />
-                <span className="shrink-0 whitespace-nowrap pr-1 text-ink/65">
-                  {totalPages ? `/ ${totalPages}` : ""}
+                <span
+                  data-library-preview-page-total
+                  className="shrink-0 whitespace-nowrap pr-1 text-ink/65"
+                >
+                  {totalPages ? `/ ${totalPages}` : "/ —"}
                   <span className="hidden sm:inline"> 页</span>
                 </span>
               </form>
@@ -691,17 +735,21 @@ function MaterialPreviewDialog({
           </div>
         )}
 
-        {/* 主体视区：沉静哑光暖纸台面（#E8E4DC），禁止背景网格线 */}
+        {/* 主体视区：沉静哑光暖纸台面（#E8E4DC），禁止背景网格线；滚动与内边距分离避免 Safari 溢出裁切 */}
         {isPdf ? (
           <div
             ref={stageRef}
             data-library-preview-stage
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
-            className="order-2 relative flex min-h-0 flex-1 overflow-auto bg-[#E8E4DC] p-3 sm:order-3 sm:px-7 sm:py-4"
+            onTouchCancel={() => {
+              touchStartRef.current = null;
+            }}
+            className="order-2 relative min-h-0 flex-1 overflow-auto bg-[#E8E4DC] sm:order-3"
           >
             {needsLargeConfirm ? (
-              <div className="m-auto w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6">
+              <div className="box-border flex min-h-full w-full items-center justify-center p-3 sm:px-7 sm:py-4">
+              <div className="w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6">
                 <p className="font-mono text-xs text-accent-text">
                   大文件流量提醒
                 </p>
@@ -729,10 +777,12 @@ function MaterialPreviewDialog({
                   </a>
                 </div>
               </div>
+              </div>
             ) : pdfState.status === "loading" ? (
+              <div className="box-border flex min-h-full w-full items-center justify-center p-3 sm:px-7 sm:py-4">
               <div
                 role="status"
-                className="m-auto w-full max-w-md border border-ink/25 bg-paper-raised p-5"
+                className="w-full max-w-md border border-ink/25 bg-paper-raised p-5"
               >
                 <p className="font-mono text-xs text-ink">
                   正在加载 PDF 预览…
@@ -765,10 +815,12 @@ function MaterialPreviewDialog({
                     : "在线浏览不计入下载次数，请稍候"}
                 </p>
               </div>
+              </div>
             ) : pdfState.status === "error" ? (
+              <div className="box-border flex min-h-full w-full items-center justify-center p-3 sm:px-7 sm:py-4">
               <div
                 role="alert"
-                className="m-auto w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6"
+                className="w-full max-w-lg border border-ink bg-paper-raised p-5 sm:p-6"
               >
                 <p className="font-mono text-xs text-accent-text">
                   预览加载受限
@@ -806,8 +858,9 @@ function MaterialPreviewDialog({
                   </a>
                 </div>
               </div>
+              </div>
             ) : pdfState.status === "native-ready" && engine === "native" ? (
-              <div className="flex w-full flex-1 flex-col">
+              <div className="box-border flex h-full min-h-0 w-full flex-col p-3 sm:px-7 sm:py-4">
                 <iframe
                   key={`${material.id}-${page}-${zoom}-${fitMode}`}
                   title={`${title} 第 ${page} 页在线预览`}
@@ -816,8 +869,11 @@ function MaterialPreviewDialog({
                 />
               </div>
             ) : pdfState.status === "ready" && engine === "canvas" ? (
-              <div className="m-auto flex flex-col items-center gap-3">
-                <div className="border border-ink/25 bg-paper-raised">
+              <div className="box-border flex min-h-full w-fit min-w-full flex-col items-center justify-center gap-3 p-3 sm:px-7 sm:py-4">
+                <div
+                  data-library-preview-page-frame
+                  className="shrink-0 bg-paper-raised ring-1 ring-ink/25"
+                >
                   <canvas
                     ref={canvasRef}
                     data-library-preview-canvas
@@ -828,7 +884,16 @@ function MaterialPreviewDialog({
 
                 {renderFallbackHint && (
                   <div className="w-full max-w-xl border border-ink/20 border-l-2 border-l-accent-text bg-paper-raised px-4 py-3 text-xs leading-5 text-ink">
-                    当前页包含特殊字库或扫描图像，若显示不完整可点击“新标签页”打开或直接下载原件查看完整排版。
+                    当前页包含特殊字库或扫描图像，若显示不完整可
+                    <a
+                      href={previewUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mx-0.5 inline underline decoration-accent-text underline-offset-2 hover:text-accent-text"
+                    >
+                      新标签页打开 ↗
+                    </a>
+                    或直接下载原件查看完整排版。
                   </div>
                 )}
               </div>

@@ -45,13 +45,150 @@ export interface PdfRenderResult {
   width: number;
   height: number;
   renderedPrimitives: number;
+  cancelled?: boolean;
+}
+
+export interface PdfPreviewLayout {
+  scale: number;
+  cssWidth: number;
+  cssHeight: number;
+  padX: number;
+  padY: number;
+  effectiveFitMode: "page" | "width";
 }
 
 const DEFAULT_PAGE_WIDTH = 595.28;
 const DEFAULT_PAGE_HEIGHT = 841.89;
 const MAX_CANVAS_SIDE = 4096;
+const MAX_CANVAS_AREA = 16_000_000;
 const MAX_TREE_DEPTH = 32;
 const MAX_OPS_PER_PAGE = 60_000;
+
+export const PDF_SWIPE_MAX_MS = 800;
+export const PDF_SWIPE_MIN_DISTANCE = 48;
+export const PDF_SWIPE_AXIS_RATIO = 1.4;
+
+/**
+ * Clamps a requested 1-based page number to the valid range for the document.
+ */
+export function clampPdfPage(next: number, totalPages: number | null): number {
+  const safeNext = Number.isFinite(next) ? Math.trunc(next) : 1;
+  if (totalPages !== null && Number.isFinite(totalPages) && totalPages > 0) {
+    return Math.max(1, Math.min(Math.trunc(totalPages), safeNext));
+  }
+  return Math.max(1, safeNext);
+}
+
+/**
+ * Formats the accessible status label for the current PDF page.
+ */
+export function formatPdfPageLabel(page: number, totalPages: number | null): string {
+  return totalPages !== null && totalPages > 0
+    ? `第 ${page} / ${totalPages} 页`
+    : `第 ${page} 页`;
+}
+
+/**
+ * Computes responsive scale and page box dimensions so mobile viewports always
+ * fit width symmetrically while desktop respects the selected fit mode.
+ */
+export function computePdfPreviewLayout(params: {
+  pageWidth: number;
+  pageHeight: number;
+  stageWidth: number;
+  stageHeight: number;
+  fitMode: "page" | "width";
+  zoom: number;
+  maxDesktopWidth?: number;
+}): PdfPreviewLayout {
+  const safePageWidth = params.pageWidth > 0 ? params.pageWidth : DEFAULT_PAGE_WIDTH;
+  const safePageHeight = params.pageHeight > 0 ? params.pageHeight : DEFAULT_PAGE_HEIGHT;
+  const isDesktop = params.stageWidth >= 640;
+  const padX = isDesktop ? 56 : 24;
+  const padY = isDesktop ? 32 : 24;
+  const maxDesktopWidth = params.maxDesktopWidth ?? 860;
+
+  const usableWidth = isDesktop
+    ? Math.max(240, Math.min(params.stageWidth - padX, maxDesktopWidth))
+    : Math.max(200, params.stageWidth - padX);
+  const usableHeight = Math.max(200, params.stageHeight - padY);
+
+  // Mobile has no fit-mode toggle; always fit width so narrow/short Safari
+  // viewports fill the horizontal space symmetrically without right-side voids.
+  const effectiveFitMode: "page" | "width" = isDesktop ? params.fitMode : "width";
+  const widthScale = usableWidth / safePageWidth;
+  const heightScale = usableHeight / safePageHeight;
+  const baseScale =
+    effectiveFitMode === "page" ? Math.min(widthScale, heightScale) : widthScale;
+  const scale = Math.max(0.3, baseScale * (params.zoom / 100));
+
+  return {
+    scale,
+    cssWidth: Math.max(120, Math.round(safePageWidth * scale)),
+    cssHeight: Math.max(120, Math.round(safePageHeight * scale)),
+    padX,
+    padY,
+    effectiveFitMode,
+  };
+}
+
+/**
+ * Decides whether a single-finger horizontal swipe should turn the page.
+ * When the stage overflows horizontally (zoomed in), page turning is allowed
+ * only if the gesture both started and ended at the matching horizontal edge.
+ */
+export function shouldSwipeTurnPage(params: {
+  dx: number;
+  dy: number;
+  dt: number;
+  scrollLeftStart: number;
+  scrollLeftEnd: number;
+  scrollWidth: number;
+  clientWidth: number;
+  canPrev: boolean;
+  canNext: boolean;
+}): -1 | 0 | 1 {
+  const {
+    dx,
+    dy,
+    dt,
+    scrollLeftStart,
+    scrollLeftEnd,
+    scrollWidth,
+    clientWidth,
+    canPrev,
+    canNext,
+  } = params;
+
+  if (
+    dt > PDF_SWIPE_MAX_MS ||
+    Math.abs(dx) < PDF_SWIPE_MIN_DISTANCE ||
+    Math.abs(dx) < Math.abs(dy) * PDF_SWIPE_AXIS_RATIO
+  ) {
+    return 0;
+  }
+
+  const hasHorizontalOverflow = scrollWidth > clientWidth + 2;
+  if (dx < 0 && canNext) {
+    if (hasHorizontalOverflow) {
+      const startedAtRightEdge = scrollLeftStart + clientWidth >= scrollWidth - 2;
+      const endedAtRightEdge = scrollLeftEnd + clientWidth >= scrollWidth - 2;
+      if (!startedAtRightEdge || !endedAtRightEdge) return 0;
+    }
+    return 1;
+  }
+
+  if (dx > 0 && canPrev) {
+    if (hasHorizontalOverflow) {
+      const startedAtLeftEdge = scrollLeftStart <= 2;
+      const endedAtLeftEdge = scrollLeftEnd <= 2;
+      if (!startedAtLeftEdge || !endedAtLeftEdge) return 0;
+    }
+    return -1;
+  }
+
+  return 0;
+}
 
 function bytesToLatin1(bytes: Uint8Array, start = 0, end = bytes.length): string {
   const slice = bytes.subarray(start, end);
@@ -820,14 +957,20 @@ export async function renderPdfPageToCanvas(
   doc: ParsedPdfDocument,
   pageNumber: number,
   canvas: HTMLCanvasElement,
-  options: { scale: number; dpr?: number }
+  options: { scale: number; dpr?: number; isCancelled?: () => boolean }
 ): Promise<PdfRenderResult> {
   const page = doc.pages[pageNumber - 1];
   if (!page) {
     throw new PdfPreviewError("EMPTY_PAGES", `第 ${pageNumber} 页不存在`);
   }
 
-  const dpr = Math.max(1, Math.min(2, options.dpr ?? (typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1)));
+  const dpr = Math.max(
+    1,
+    Math.min(
+      3,
+      options.dpr ?? (typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1)
+    )
+  );
   let cssWidth = Math.max(120, Math.round(page.width * options.scale));
   let cssHeight = Math.max(120, Math.round(page.height * options.scale));
   let pixelWidth = Math.round(cssWidth * dpr);
@@ -839,6 +982,42 @@ export async function renderPdfPageToCanvas(
     pixelHeight = Math.round(pixelHeight * ratio);
     cssWidth = Math.round(pixelWidth / dpr);
     cssHeight = Math.round(pixelHeight / dpr);
+  }
+  if (pixelWidth * pixelHeight > MAX_CANVAS_AREA) {
+    const areaRatio = Math.sqrt(MAX_CANVAS_AREA / (pixelWidth * pixelHeight));
+    pixelWidth = Math.floor(pixelWidth * areaRatio);
+    pixelHeight = Math.floor(pixelHeight * areaRatio);
+    cssWidth = Math.round(pixelWidth / dpr);
+    cssHeight = Math.round(pixelHeight / dpr);
+  }
+
+  const isCancelled = () => Boolean(options.isCancelled?.());
+  if (isCancelled()) {
+    return { width: cssWidth, height: cssHeight, renderedPrimitives: 0, cancelled: true };
+  }
+
+  // Decode all content streams for this page before touching the canvas so a
+  // cancelled/stale render never overwrites a newer page already on screen.
+  const decodedChunks: Uint8Array[] = [];
+  for (const ref of page.contentRefs) {
+    if (isCancelled()) {
+      return { width: cssWidth, height: cssHeight, renderedPrimitives: 0, cancelled: true };
+    }
+    const obj = doc.objects.get(ref);
+    if (!obj?.stream) continue;
+    try {
+      decodedChunks.push(await decodePdfStream(obj.stream, obj.dict));
+    } catch {
+      // Continue trying remaining streams
+    }
+  }
+  if (isCancelled()) {
+    return { width: cssWidth, height: cssHeight, renderedPrimitives: 0, cancelled: true };
+  }
+
+  const { fontCMaps, xObjects } = await resolvePageResources(doc, page);
+  if (isCancelled()) {
+    return { width: cssWidth, height: cssHeight, renderedPrimitives: 0, cancelled: true };
   }
 
   canvas.width = pixelWidth;
@@ -856,23 +1035,12 @@ export async function renderPdfPageToCanvas(
   ctx.fillStyle = "#FFFFFF";
   ctx.fillRect(0, 0, pixelWidth, pixelHeight);
 
-  const scaleX = pixelWidth / page.width;
-  const scaleY = pixelHeight / page.height;
-
-  // Decode all content streams for this page
-  const decodedChunks: Uint8Array[] = [];
-  for (const ref of page.contentRefs) {
-    const obj = doc.objects.get(ref);
-    if (!obj?.stream) continue;
-    try {
-      decodedChunks.push(await decodePdfStream(obj.stream, obj.dict));
-    } catch {
-      // Continue trying remaining streams
-    }
-  }
   if (decodedChunks.length === 0) {
     return { width: cssWidth, height: cssHeight, renderedPrimitives: 0 };
   }
+
+  const scaleX = pixelWidth / page.width;
+  const scaleY = pixelHeight / page.height;
 
   let totalLen = 0;
   for (const c of decodedChunks) totalLen += c.length + 1;
@@ -884,7 +1052,6 @@ export async function renderPdfPageToCanvas(
     merged[cursor++] = 0x20;
   }
 
-  const { fontCMaps, xObjects } = await resolvePageResources(doc, page);
   const tokens = tokenizeContentStream(merged);
 
   // Transform from PDF bottom-left space to Canvas top-left space
@@ -940,6 +1107,10 @@ export async function renderPdfPageToCanvas(
     if (token.kind !== "op") {
       args.push(token);
       continue;
+    }
+    if (isCancelled()) {
+      ctx.restore();
+      return { width: cssWidth, height: cssHeight, renderedPrimitives, cancelled: true };
     }
     opCount++;
     if (opCount > MAX_OPS_PER_PAGE) break;
@@ -1162,6 +1333,16 @@ export async function renderPdfPageToCanvas(
               const blob = new Blob([jpegCopy], { type: "image/jpeg" });
               if (typeof createImageBitmap === "function") {
                 const bitmap = await createImageBitmap(blob);
+                if (isCancelled()) {
+                  bitmap.close();
+                  ctx.restore();
+                  return {
+                    width: cssWidth,
+                    height: cssHeight,
+                    renderedPrimitives,
+                    cancelled: true,
+                  };
+                }
                 ctx.save();
                 // PDF images map into the unit square [0..1, 0..1] with inverted Y
                 ctx.translate(0, 1);

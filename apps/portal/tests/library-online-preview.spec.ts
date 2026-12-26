@@ -36,10 +36,10 @@ const DOCX_COVER_SVG_DATA_URL =
   );
 
 /**
- * Generates a real, spec-compliant 3-page PDF binary with distinct visual layout
+ * Generates a real, spec-compliant 5-page PDF binary with distinct visual layout
  * on each page so multi-page canvas rendering and page turning can be verified.
  */
-function buildThreePagePdfBytes(): Buffer {
+function buildFivePagePdfBytes(): Buffer {
   const streams = [
     // Page 1: Title block + orange rule + structured outline
     [
@@ -60,7 +60,7 @@ function buildThreePagePdfBytes(): Buffer {
       "0.09 0.08 0.07 rg",
       "BT /F1 13 Tf 68 476 Td (Key Formula Box: Turnaround = Completion - Arrival) Tj ET",
       "BT /F1 12 Tf 68 446 Td (Weighted Turnaround = Turnaround / Burst Time) Tj ET",
-      "BT /F1 11 Tf 48 72 Td (Page 1 of 3  |  HENU Kit Online Multi-Page Preview) Tj ET",
+      "BT /F1 11 Tf 48 72 Td (Page 1 of 5  |  HENU Kit Online Multi-Page Preview) Tj ET",
     ].join("\n"),
     // Page 2: Distinct memory paging diagram + table layout
     [
@@ -83,7 +83,7 @@ function buildThreePagePdfBytes(): Buffer {
       "BT /F1 12 Tf 328 562 Td (Low hardware overhead) Tj ET",
       "BT /F1 12 Tf 48 468 Td (Practice Question: Reference string 7, 0, 1, 2, 0, 3, 0, 4 with 3 frames) Tj ET",
       "BT /F1 12 Tf 48 440 Td (Expected Page Faults -> OPT: 6  |  LRU: 8  |  FIFO: 9) Tj ET",
-      "BT /F1 11 Tf 48 72 Td (Page 2 of 3  |  HENU Kit Online Multi-Page Preview) Tj ET",
+      "BT /F1 11 Tf 48 72 Td (Page 2 of 5  |  HENU Kit Online Multi-Page Preview) Tj ET",
     ].join("\n"),
     // Page 3: Exam summary & checklist
     [
@@ -94,21 +94,45 @@ function buildThreePagePdfBytes(): Buffer {
       "BT /F1 13 Tf 48 666 Td (Q1. Derive effective access time with TLB hit ratio 95%.) Tj ET",
       "BT /F1 13 Tf 48 632 Td (Q2. Compare inode direct vs indirect block addressing limits.) Tj ET",
       "BT /F1 13 Tf 48 598 Td (Q3. Prove semaphore mutual exclusion in producer-consumer.) Tj ET",
-      "BT /F1 11 Tf 48 72 Td (Page 3 of 3  |  HENU Kit Online Multi-Page Preview) Tj ET",
+      "BT /F1 11 Tf 48 72 Td (Page 3 of 5  |  HENU Kit Online Multi-Page Preview) Tj ET",
+    ].join("\n"),
+    // Page 4: Disk scheduling & file systems
+    [
+      "0.95 0.94 0.92 rg 36 720 523 82 re f",
+      "0.09 0.08 0.07 RG 1.5 w 36 720 523 82 re S",
+      "0.09 0.08 0.07 rg",
+      "BT /F1 22 Tf 56 756 Td (PAGE 04 : DISK SCHEDULING & I/O) Tj ET",
+      "BT /F1 13 Tf 48 666 Td (SSTF vs SCAN vs C-SCAN seek distance comparison.) Tj ET",
+      "BT /F1 13 Tf 48 632 Td (DMA controller cycle stealing and interrupt overhead.) Tj ET",
+      "BT /F1 11 Tf 48 72 Td (Page 4 of 5  |  HENU Kit Online Multi-Page Preview) Tj ET",
+    ].join("\n"),
+    // Page 5: Answer key
+    [
+      "0.09 0.08 0.07 rg 36 720 523 82 re f",
+      "0.95 0.94 0.92 rg",
+      "BT /F1 22 Tf 56 756 Td (PAGE 05 : REFERENCE ANSWER KEY) Tj ET",
+      "0.09 0.08 0.07 rg",
+      "BT /F1 13 Tf 48 666 Td (1. A  2. C  3. D  4. B  5. A  6. C  7. D  8. B) Tj ET",
+      "BT /F1 13 Tf 48 632 Td (Check all unit conversions before final submission.) Tj ET",
+      "BT /F1 11 Tf 48 72 Td (Page 5 of 5  |  HENU Kit Online Multi-Page Preview) Tj ET",
     ].join("\n"),
   ];
 
   const lines = [
     "%PDF-1.4",
     "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj",
-    "2 0 obj<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 595 842] >>endobj",
-    "3 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>endobj",
-    "4 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 6 0 R >> >> /Contents 8 0 R >>endobj",
-    "5 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 6 0 R >> >> /Contents 9 0 R >>endobj",
-    "6 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj",
-    `7 0 obj<< /Length ${Buffer.byteLength(streams[0], "latin1")} >>stream\n${streams[0]}\nendstream\nendobj`,
-    `8 0 obj<< /Length ${Buffer.byteLength(streams[1], "latin1")} >>stream\n${streams[1]}\nendstream\nendobj`,
-    `9 0 obj<< /Length ${Buffer.byteLength(streams[2], "latin1")} >>stream\n${streams[2]}\nendstream\nendobj`,
+    "2 0 obj<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 /MediaBox [0 0 595 842] >>endobj",
+    "3 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 9 0 R >>endobj",
+    "4 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 10 0 R >>endobj",
+    "5 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 11 0 R >>endobj",
+    "6 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 12 0 R >>endobj",
+    "7 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 13 0 R >>endobj",
+    "8 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj",
+    `9 0 obj<< /Length ${Buffer.byteLength(streams[0], "latin1")} >>stream\n${streams[0]}\nendstream\nendobj`,
+    `10 0 obj<< /Length ${Buffer.byteLength(streams[1], "latin1")} >>stream\n${streams[1]}\nendstream\nendobj`,
+    `11 0 obj<< /Length ${Buffer.byteLength(streams[2], "latin1")} >>stream\n${streams[2]}\nendstream\nendobj`,
+    `12 0 obj<< /Length ${Buffer.byteLength(streams[3], "latin1")} >>stream\n${streams[3]}\nendstream\nendobj`,
+    `13 0 obj<< /Length ${Buffer.byteLength(streams[4], "latin1")} >>stream\n${streams[4]}\nendstream\nendobj`,
     "%%EOF",
   ];
   return Buffer.from(lines.join("\n"), "latin1");
@@ -130,7 +154,7 @@ const PDF_MATERIAL = {
   fileSize: 2_457_600,
   fileFormat: "pdf",
   coverUrl: COVER_SVG_DATA_URL,
-  pageCount: 3,
+  // Intentionally omit pageCount to match real production catalog payloads.
   downloadAvailable: true,
 };
 
@@ -175,14 +199,22 @@ const LARGE_PDF_MATERIAL = {
 const ALL_MATERIALS = [PDF_MATERIAL, DOCX_MATERIAL, LARGE_PDF_MATERIAL];
 
 for (const viewport of [
-  { name: "desktop", width: 1440, height: 900 },
-  { name: "mobile", width: 390, height: 844 },
+  { name: "desktop", width: 1440, height: 900, mobile: false },
+  { name: "mobile", width: 390, height: 844, mobile: true },
+  { name: "mobile-compact", width: 390, height: 664, mobile: true },
 ]) {
   test(`${viewport.name}: library shelf & detail support PDF multi-page preview, non-PDF fallback, zero contrast violations`, async ({
     page,
   }) => {
-    await page.setViewportSize(viewport);
-    const pdfBytes = buildThreePagePdfBytes();
+    // Simulate Safari/Chrome reporting navigator.pdfViewerEnabled = true.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "pdfViewerEnabled", {
+        get: () => true,
+        configurable: true,
+      });
+    });
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const pdfBytes = buildFivePagePdfBytes();
     let previewHits = 0;
     let downloadHits = 0;
 
@@ -273,7 +305,11 @@ for (const viewport of [
     await pdfPreviewBtn.click();
     const pdfDialog = page.locator('[data-library-preview-modal="pdf"]');
     await expect(pdfDialog).toBeVisible();
-    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 3 页");
+    await expect(pdfDialog).toHaveAttribute("data-library-preview-engine", "canvas");
+    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 5 页");
+    await expect(pdfDialog.locator("[data-library-preview-page-total]")).toContainText("/ 5");
+    await expect(pdfDialog.getByLabel("当前页码")).toHaveValue("1");
+    await expect(pdfDialog.getByRole("button", { name: "上一页" })).toBeDisabled();
     const canvas = pdfDialog.locator("[data-library-preview-canvas]");
     await expect(canvas).toBeVisible();
 
@@ -292,14 +328,22 @@ for (const viewport of [
     expect(stageBox).not.toBeNull();
     expect(headerBox!.height).toBeLessThanOrEqual(49);
     expect(controlsBox!.height).toBeLessThanOrEqual(52);
-    if (viewport.name === "mobile") {
+    // Hard centering check: canvas must be horizontally centered inside the stage.
+    const page1CanvasBox = await canvas.boundingBox();
+    expect(page1CanvasBox).not.toBeNull();
+    const leftGap = page1CanvasBox!.x - stageBox!.x;
+    const rightGap = stageBox!.x + stageBox!.width - (page1CanvasBox!.x + page1CanvasBox!.width);
+    expect(Math.abs(leftGap - rightGap)).toBeLessThanOrEqual(2);
+
+    if (viewport.mobile) {
       expect(controlsBox!.y).toBeGreaterThanOrEqual(stageBox!.y + stageBox!.height - 2);
       expect(stageBox!.height / viewport.height).toBeGreaterThanOrEqual(0.8);
+      const fillRatio = page1CanvasBox!.width / stageBox!.width;
+      expect(fillRatio).toBeGreaterThanOrEqual(0.85);
+      expect(fillRatio).toBeLessThanOrEqual(0.96);
     } else {
       expect(controlsBox!.y).toBeGreaterThanOrEqual(headerBox!.y + headerBox!.height - 2);
       // Default fit-page mode keeps Page 1 uncropped inside the stage
-      const page1CanvasBox = await canvas.boundingBox();
-      expect(page1CanvasBox).not.toBeNull();
       expect(page1CanvasBox!.height).toBeLessThanOrEqual(stageBox!.height + 2);
 
       // Fit-width expands page width; fit-page restores full page
@@ -328,18 +372,32 @@ for (const viewport of [
       `${viewport.name} PDF preview modal color-contrast`
     ).toEqual([]);
 
-    // 3. Turn to page 2 and verify canvas visibly changed
+    // 3. Turn to page 2 -> page 3 -> back to page 2 and verify real canvas redraws
     await pdfDialog.getByRole("button", { name: "下一页" }).click();
-    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 2 / 3 页");
+    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 2 / 5 页");
+    await expect(pdfDialog.getByLabel("当前页码")).toHaveValue("2");
     await expect
       .poll(async () => canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL()))
       .not.toBe(page1DataUrl);
+    const page2DataUrl = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL());
 
-    // 4. Jump to page 3 via page input and test zoom
+    await pdfDialog.getByRole("button", { name: "下一页" }).click();
+    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 3 / 5 页");
+    await expect
+      .poll(async () => canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL()))
+      .not.toBe(page2DataUrl);
+
+    await pdfDialog.getByRole("button", { name: "上一页" }).click();
+    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 2 / 5 页");
+    await expect
+      .poll(async () => canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL()))
+      .toBe(page2DataUrl);
+
+    // 4. Jump to last page (5) via page input and test zoom + paging at 125%
     const pageInput = pdfDialog.getByLabel("当前页码");
-    await pageInput.fill("3");
+    await pageInput.fill("5");
     await pageInput.press("Enter");
-    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 3 / 3 页");
+    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 5 / 5 页");
     await expect(pdfDialog.getByRole("button", { name: "下一页" })).toBeDisabled();
 
     const widthBeforeZoom = await canvas.evaluate((el) => el.getBoundingClientRect().width);
@@ -348,6 +406,12 @@ for (const viewport of [
     await expect
       .poll(async () => canvas.evaluate((el) => el.getBoundingClientRect().width))
       .toBeGreaterThan(widthBeforeZoom);
+    const page5ZoomedUrl = await canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL());
+    await pdfDialog.getByRole("button", { name: "上一页" }).click();
+    await expect(pdfDialog.locator("[data-library-preview-page-badge]")).toHaveText("第 4 / 5 页");
+    await expect
+      .poll(async () => canvas.evaluate((el) => (el as HTMLCanvasElement).toDataURL()))
+      .not.toBe(page5ZoomedUrl);
 
     // Close PDF preview
     await pdfDialog.getByRole("button", { name: "关闭在线预览" }).click();
@@ -384,7 +448,7 @@ for (const viewport of [
     await expect(page.getByRole("button", { name: "查看封面", exact: true })).toHaveCount(0);
     await page.locator('[data-library-cover="image"] button').click();
     await expect(page.locator('[data-library-preview-modal="pdf"]')).toBeVisible();
-    await expect(page.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 3 页");
+    await expect(page.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 5 页");
     await page.locator('[data-library-preview-modal="pdf"]').getByRole("button", { name: "关闭在线预览" }).click();
 
     // 7. Non-PDF detail page keeps download + "查看封面" cover lightbox (no online preview button)
@@ -410,7 +474,7 @@ for (const viewport of [
 test("large PDF shows traffic confirmation before loading and preview failure recovers on retry", async ({
   page,
 }) => {
-  const pdfBytes = buildThreePagePdfBytes();
+  const pdfBytes = buildFivePagePdfBytes();
   let largeFetchCount = 0;
   let failOnce = true;
 
@@ -466,6 +530,6 @@ test("large PDF shows traffic confirmation before loading and preview failure re
 
   // Retry succeeds and renders multi-page PDF
   await dialog.getByRole("button", { name: "重试加载" }).click();
-  await expect(dialog.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 3 页");
+  await expect(dialog.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 5 页");
   expect(largeFetchCount).toBe(2);
 });
