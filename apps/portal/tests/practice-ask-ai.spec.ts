@@ -171,12 +171,19 @@ test("Desktop 1440x900: Ask AI floating popover injects context, streams math, s
   await revealTextBackgrounds(page);
   expect(await contrastViolations(page, '[data-testid="practice-ask-ai-fab"]')).toEqual([]);
 
-  // Open floating popover
+  // Open floating popover — context bar defaults to a compact single line
   await fab.click();
   const panel = page.getByTestId("practice-ask-ai-panel");
   await expect(panel).toBeVisible();
-  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("数据结构与算法");
-  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("未提交 · 启发引导");
+  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("已带入 Q-01 · 未提交");
+  await expect(page.getByTestId("practice-ask-ai-context-detail")).toHaveCount(0);
+
+  // Expand context summary on demand
+  await page.getByTestId("practice-ask-ai-context-toggle").click();
+  await expect(page.getByTestId("practice-ask-ai-context-detail")).toContainText("数据结构与算法");
+  await expect(page.getByTestId("practice-ask-ai-context-detail")).toContainText("未提交 · 启发引导");
+  await page.getByTestId("practice-ask-ai-context-toggle").click();
+  await expect(page.getByTestId("practice-ask-ai-context-detail")).toHaveCount(0);
 
   // Assistant deep-chat handoff link present & safe
   const assistantLink = page.getByTestId("practice-ask-ai-assistant-link");
@@ -210,9 +217,12 @@ test("Desktop 1440x900: Ask AI floating popover injects context, streams math, s
   await page.getByRole("button", { name: /快速排序/ }).click();
   await page.getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.getByText("回答错误")).toBeVisible();
-  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("已提交 · 错题精讲");
+  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("已提交 · 答错");
+  await page.getByTestId("practice-ask-ai-context-toggle").click();
+  await expect(page.getByTestId("practice-ask-ai-context-detail")).toContainText("已提交 · 错题精讲");
   await expect(page.getByTestId("practice-ask-ai-answer-summary")).toContainText("快速排序");
   await expect(page.getByTestId("practice-ask-ai-answer-summary")).toContainText("归并排序");
+  await page.getByTestId("practice-ask-ai-context-toggle").click();
 
   await page.getByTestId("practice-ask-ai-clear").click();
   await page.getByTestId("practice-ask-ai-quick-explain-why-wrong").click();
@@ -229,7 +239,8 @@ test("Desktop 1440x900: Ask AI floating popover injects context, streams math, s
   // Switch to Q-02 via desktop answer sheet → context syncs automatically
   await page.getByRole("button", { name: /第 2 题/ }).click();
   await expect(page.getByTestId("practice-ask-ai-switch-notice")).toContainText("已切换至 Q-02");
-  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("完全二叉树");
+  await page.getByTestId("practice-ask-ai-context-toggle").click();
+  await expect(page.getByTestId("practice-ask-ai-context-detail")).toContainText("完全二叉树");
 
   // One-click collapse restores FAB
   await page.getByTestId("practice-ask-ai-close").click();
@@ -349,7 +360,8 @@ test("Wrong questions review card opens Ask AI drawer with question context", as
   await expect(page.getByTestId("practice-wrong-question-card")).toBeVisible();
   await page.getByTestId("practice-wrong-ask-ai-0").click();
   await expect(page.getByTestId("practice-ask-ai-panel")).toBeVisible();
-  await expect(page.getByTestId("practice-ask-ai-context")).toContainText("归并排序的空间复杂度");
+  await page.getByTestId("practice-ask-ai-context-toggle").click();
+  await expect(page.getByTestId("practice-ask-ai-context-detail")).toContainText("归并排序的空间复杂度");
 });
 
 test("Rich LaTeX (\\(...\\), \\[...\\], cases, matrix), wide table, and code blocks render with zero overflow and zero contrast violations at 390px", async ({ page }) => {
@@ -416,4 +428,324 @@ test("Rich LaTeX (\\(...\\), \\[...\\], cases, matrix), wide table, and code blo
 
   await revealTextBackgrounds(page);
   expect(await contrastViolations(page, '[data-testid="practice-ask-ai-panel"]')).toEqual([]);
+});
+
+test("Desktop 1440x900: Ask AI supports edge/corner drag resize, expand toggle, keyboard nudge, double-click reset, persistence, and viewport clamp", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+
+  await setupQuizRoutes(page);
+  await page.route("**/api/v1/practice/ask-ai", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream; charset=utf-8",
+      body: [
+        `event: meta\ndata: {"mode":"hint","request_id":"req_resize_d1"}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ content: "归并排序递推式：$$T(n) = 2T(n/2) + O(n) = O(n \\log n)$$" })}\n\n`,
+        `event: done\ndata: {"finish_reason":"stop"}\n\n`,
+      ].join(""),
+    });
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openQuiz(page);
+  await page.getByTestId("practice-ask-ai-fab").click();
+
+  const panel = page.getByTestId("practice-ask-ai-panel");
+  await expect(panel).toBeVisible();
+
+  const initialBox = await panel.boundingBox();
+  expect(initialBox).not.toBeNull();
+  expect(Math.round(initialBox!.width)).toBe(436);
+  expect(Math.round(initialBox!.height)).toBe(620);
+
+  // Drag left edge left by 160px -> widens width while keeping height stable
+  const leftHandle = page.getByTestId("practice-ask-ai-resize-left");
+  const leftBox = (await leftHandle.boundingBox())!;
+  await page.mouse.move(leftBox.x + leftBox.width / 2, leftBox.y + leftBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(leftBox.x + leftBox.width / 2 - 160, leftBox.y + leftBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+
+  const afterLeft = (await panel.boundingBox())!;
+  expect(afterLeft.width).toBeGreaterThan(570);
+  expect(Math.abs(afterLeft.height - 620)).toBeLessThanOrEqual(4);
+
+  // Drag top edge up by 90px -> increases height
+  const topHandle = page.getByTestId("practice-ask-ai-resize-top");
+  const topBox = (await topHandle.boundingBox())!;
+  await page.mouse.move(topBox.x + topBox.width / 2, topBox.y + topBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(topBox.x + topBox.width / 2, topBox.y + topBox.height / 2 - 90, { steps: 6 });
+  await page.mouse.up();
+
+  const afterTop = (await panel.boundingBox())!;
+  expect(afterTop.height).toBeGreaterThan(690);
+
+  // Drag top-left corner up-left -> resizes both axes together
+  const cornerHandle = page.getByTestId("practice-ask-ai-resize-corner");
+  const cornerBox = (await cornerHandle.boundingBox())!;
+  await page.mouse.move(cornerBox.x + cornerBox.width / 2, cornerBox.y + cornerBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cornerBox.x + cornerBox.width / 2 - 100, cornerBox.y + cornerBox.height / 2 - 40, { steps: 6 });
+  await page.mouse.up();
+
+  const afterCorner = (await panel.boundingBox())!;
+  expect(afterCorner.width).toBeGreaterThan(afterTop.width + 60);
+  expect(afterCorner.height).toBeGreaterThan(afterTop.height + 20);
+
+  // Keyboard arrow nudge on left handle
+  await leftHandle.focus();
+  await page.keyboard.press("ArrowLeft");
+  const afterKey = (await panel.boundingBox())!;
+  expect(Math.round(afterKey.width)).toBe(Math.round(afterCorner.width) + 24);
+
+  // Reload & reopen preserves persisted desktop dimensions
+  await openQuiz(page);
+  await page.getByTestId("practice-ask-ai-fab").click();
+  await expect(panel).toBeVisible();
+  const persistedBox = (await panel.boundingBox())!;
+  expect(Math.abs(persistedBox.width - afterKey.width)).toBeLessThanOrEqual(4);
+  expect(Math.abs(persistedBox.height - afterKey.height)).toBeLessThanOrEqual(4);
+
+  // Viewport shrink re-clamps safely without overflowing or hiding behind header
+  await page.setViewportSize({ width: 780, height: 520 });
+  await page.waitForTimeout(100);
+  const clampedBox = (await panel.boundingBox())!;
+  expect(clampedBox.x).toBeGreaterThanOrEqual(16);
+  expect(clampedBox.y).toBeGreaterThanOrEqual(56);
+  expect(clampedBox.x + clampedBox.width).toBeLessThanOrEqual(780);
+  expect(clampedBox.y + clampedBox.height).toBeLessThanOrEqual(520);
+
+  // Restore viewport and test header expand/restore toggle + double-click reset
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(100);
+  const toggleBtn = page.getByTestId("practice-ask-ai-resize-toggle");
+  await toggleBtn.click();
+  const toggledFirst = (await panel.boundingBox())!;
+  await toggleBtn.click();
+  const toggledSecond = (await panel.boundingBox())!;
+  expect(Math.max(toggledFirst.width, toggledSecond.width)).toBeGreaterThanOrEqual(740);
+  expect(Math.min(toggledFirst.width, toggledSecond.width)).toBeLessThanOrEqual(444);
+
+  // Expand again then double-click left handle to reset to default 436x620
+  if (toggledSecond.width < 600) {
+    await toggleBtn.click();
+  }
+  await expect(panel).toBeVisible();
+  const expandedBox = (await panel.boundingBox())!;
+  expect(expandedBox.width).toBeGreaterThanOrEqual(740);
+
+  const resetLeftBox = (await leftHandle.boundingBox())!;
+  await page.mouse.dblclick(resetLeftBox.x + resetLeftBox.width / 2, resetLeftBox.y + resetLeftBox.height / 2);
+  const resetBox = (await panel.boundingBox())!;
+  expect(Math.abs(resetBox.width - 436)).toBeLessThanOrEqual(4);
+  expect(Math.abs(resetBox.height - 620)).toBeLessThanOrEqual(4);
+
+  await page.getByTestId("practice-ask-ai-quick-hint-approach").click();
+  await expect(page.getByTestId("practice-ask-ai-msg-assistant").first()).toContainText("归并排序");
+  await revealTextBackgrounds(page);
+  expect(await contrastViolations(page, '[data-testid="practice-ask-ai-panel"]')).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Mobile 390x844: Decluttered drawer leaves >=65% conversation space and supports vertical drag resize with persistence", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+
+  await setupQuizRoutes(page);
+  await page.route("**/api/v1/practice/ask-ai", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream; charset=utf-8",
+      body: [
+        `event: meta\ndata: {"mode":"hint","request_id":"req_resize_m1"}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ content: "核心思路：先比较递归树深度，归并排序始终保持 $\\log_2 n$。" })}\n\n`,
+        `event: done\ndata: {"finish_reason":"stop"}\n\n`,
+      ].join(""),
+    });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openQuiz(page);
+  await page.getByTestId("practice-ask-ai-fab").click();
+
+  const panel = page.getByTestId("practice-ask-ai-panel");
+  await expect(panel).toBeVisible();
+
+  // Check default conversation area ratio >= 65%
+  const ratio = await page.evaluate(() => {
+    const p = document.querySelector('[data-testid="practice-ask-ai-panel"]') as HTMLElement;
+    const scroller = p.querySelector(".overflow-y-auto") as HTMLElement;
+    return scroller.getBoundingClientRect().height / p.getBoundingClientRect().height;
+  });
+  expect(ratio).toBeGreaterThanOrEqual(0.65);
+
+  const initialBox = (await panel.boundingBox())!;
+  const handle = page.getByTestId("practice-ask-ai-mobile-resize");
+  const handleBox = (await handle.boundingBox())!;
+
+  // Drag up by 140px -> drawer expands safely up to ~92vh
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 - 140, { steps: 8 });
+  await page.mouse.up();
+
+  const tallerBox = (await panel.boundingBox())!;
+  expect(tallerBox.height).toBeGreaterThan(initialBox.height + 80);
+  expect(tallerBox.height).toBeLessThanOrEqual(Math.floor(844 * 0.92) + 2);
+
+  // Reload & reopen restores mobile height preference
+  await openQuiz(page);
+  await page.getByTestId("practice-ask-ai-fab").click();
+  await expect(panel).toBeVisible();
+  const persistedBox = (await panel.boundingBox())!;
+  expect(Math.abs(persistedBox.height - tallerBox.height)).toBeLessThanOrEqual(4);
+
+  // Drag down far -> clamps safely at >=45vh
+  const h2 = (await handle.boundingBox())!;
+  await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h2.x + h2.width / 2, h2.y + h2.height / 2 + 520, { steps: 8 });
+  await page.mouse.up();
+
+  const shorterBox = (await panel.boundingBox())!;
+  expect(shorterBox.height).toBeGreaterThanOrEqual(Math.round(844 * 0.45) - 2);
+  expect(shorterBox.height).toBeLessThan(initialBox.height - 150);
+
+  // Double-click mobile handle resets to default height
+  const h3 = (await handle.boundingBox())!;
+  await page.mouse.dblclick(h3.x + h3.width / 2, h3.y + h3.height / 2);
+  const resetBox = (await panel.boundingBox())!;
+  expect(Math.abs(resetBox.height - initialBox.height)).toBeLessThanOrEqual(4);
+
+  // Zero horizontal overflow & Axe contrast check
+  const overflow = await page.evaluate(() => ({
+    client: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth,
+  }));
+  expect(overflow.scroll).toBeLessThanOrEqual(overflow.client + 1);
+
+  await revealTextBackgrounds(page);
+  expect(await contrastViolations(page, '[data-testid="practice-ask-ai-panel"]')).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("Mobile compact 390x664 (iOS Safari height): Ask AI pill clears Option D and drawer keeps >=65% reading space", async ({ page }) => {
+  await page.route("**/api/v1/session", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        user_id: "11111111-1111-4111-8111-111111111111",
+        display_name: "测试同学",
+        expires_at: "2099-01-01T00:00:00Z",
+      }),
+    });
+  });
+  await page.route("**/api/v1/practice/catalog", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        banks: [
+          {
+            bank_id: bankID,
+            bank_version_id: bankVersionID,
+            name: "中国近现代史纲要",
+            question_count: 100,
+            available: true,
+            chapters: [{ id: "ch-1", name: "第一章 反对外国侵略的斗争" }],
+          },
+        ],
+        request_id: "req_cat_compact",
+      }),
+    });
+  });
+  await page.route("**/api/v1/practice/sessions", async (route) => {
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        request_id: "req_sess_compact",
+        data: {
+          session_id: sessionID,
+          bank_id: bankID,
+          bank_version_id: bankVersionID,
+          mode: "random",
+          excluded_unavailable_count: 0,
+          questions: [
+            {
+              question_id: q1ID,
+              question_version_id: q1VerID,
+              type: "single",
+              chapter_id: "ch-1",
+              chapter: "第一章 反对外国侵略的斗争",
+              content: "鸦片战争后，中国社会逐步沦为半殖民地主要是因为（ ）",
+              options: ["中国主权遭到破坏", "中国资源被掠夺", "自然经济解体", "民族资本主义产生"],
+            },
+          ],
+        },
+      }),
+    });
+  });
+  await page.route(`**/api/v1/practice/banks/${bankID}/favorites`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ request_id: "req_fav_compact", data: [] }),
+    });
+  });
+  await page.route(`**/api/v1/practice/sessions/${sessionID}/answers`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        request_id: "req_ans_compact",
+        data: {
+          question_id: q1ID,
+          question_version_id: q1VerID,
+          correct: true,
+          replayed: false,
+          expected_answer: 0,
+          analysis: "主权遭到破坏是沦为半殖民地的决定性原因。",
+        },
+      }),
+    });
+  });
+
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
+  await expect(page.getByRole("heading", { name: "组卷设置" })).toBeVisible();
+  await page.getByLabel("题数 / COUNT").fill("1");
+  await page.getByTestId("practice-session-start").click();
+  await expect(page.getByTestId("practice-question-card")).toBeVisible();
+
+  await page.getByRole("button", { name: /中国主权遭到破坏/ }).click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.getByText("回答正确")).toBeVisible();
+
+  // Confirm floating Ask AI pill does not overlap Option D at 390x664
+  const overlap = await page.evaluate(() => {
+    const fab = document.querySelector('[data-testid="practice-ask-ai-fab"]')!.getBoundingClientRect();
+    const btns = [...document.querySelectorAll('[data-testid="practice-question-card"] button')];
+    const dBtn = btns.find((b) => b.textContent?.includes("民族资本主义产生"));
+    if (!dBtn) return { found: false, overlaps: true };
+    const d = dBtn.getBoundingClientRect();
+    const overlaps = fab.left < d.right && fab.right > d.left && fab.top < d.bottom && fab.bottom > d.top;
+    return { found: true, overlaps, gap: Math.round(fab.top - d.bottom) };
+  });
+  expect(overlap.found).toBe(true);
+  expect(overlap.overlaps).toBe(false);
+
+  // Confirm expanded drawer still dedicates >=65% height to conversation
+  await page.getByTestId("practice-ask-ai-fab").click();
+  const panel = page.getByTestId("practice-ask-ai-panel");
+  await expect(panel).toBeVisible();
+  const ratio = await page.evaluate(() => {
+    const p = document.querySelector('[data-testid="practice-ask-ai-panel"]') as HTMLElement;
+    const s = p.querySelector(".overflow-y-auto") as HTMLElement;
+    return s.getBoundingClientRect().height / p.getBoundingClientRect().height;
+  });
+  expect(ratio).toBeGreaterThanOrEqual(0.65);
 });

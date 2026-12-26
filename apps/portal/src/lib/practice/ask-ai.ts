@@ -128,28 +128,28 @@ export function quickPromptsForQuestion(
       {
         id: "hint-approach",
         label: "梳理思路（不剧透）",
-        prompt: "我还没提交这道题，请先帮我梳理核心考点和解题思路，不要直接透露答案。",
+        prompt: "帮我梳理思路，先别透露答案。",
         mode: "hint",
       },
       {
         id: "hint-concept",
         label: "拆解本题考点",
-        prompt: "这道题主要考查哪个知识点？做题时最容易踩什么坑？请先别剧透答案。",
+        prompt: "这题考什么知识点，容易踩什么坑？",
         mode: "hint",
       },
     ];
     if (context.question_type !== "blank") {
       prompts.push({
         id: "hint-eliminate",
-        label: "怎么排除干扰项",
-        prompt: "请提示我如何分析各个选项、排除明显干扰项，暂时不要直接告诉我最终选项。",
+        label: "排除干扰项",
+        prompt: "怎么排除明显干扰项？先别说答案。",
         mode: "hint",
       });
     }
     prompts.push({
       id: "direct-answer",
-      label: "直接讲答案与思路",
-      prompt: "请直接为我讲解这道题的推理过程、最终结论和记忆要点。",
+      label: "直接讲答案",
+      prompt: "直接讲答案和推导过程。",
       mode: "direct_answer",
       accent: true,
     });
@@ -161,20 +161,20 @@ export function quickPromptsForQuestion(
       {
         id: "explain-why-wrong",
         label: "为什么我选的错",
-        prompt: "请重点对比我选的答案和参考答案，帮我讲清楚为什么我选的是错的。",
+        prompt: "对比我的作答，为什么我选错了？",
         mode: "explain",
         accent: true,
       },
       {
         id: "explain-simple",
         label: "通俗讲一遍",
-        prompt: "请用通俗直白的话，一步步把这道题的考点和推导重新讲一遍。",
+        prompt: "通俗讲讲思路和考点。",
         mode: "explain",
       },
       {
         id: "explain-mnemonic",
         label: "考前速记口诀",
-        prompt: "请帮我提炼这道题的考前速记口诀和同类题辨析要点。",
+        prompt: "总结考前速记口诀和同类辨析。",
         mode: "explain",
       },
     ];
@@ -184,19 +184,19 @@ export function quickPromptsForQuestion(
     {
       id: "explain-simple",
       label: "通俗讲一遍",
-      prompt: "请用通俗直白的话把这道题的核心原理和解题步骤串讲一遍。",
+      prompt: "讲讲核心原理和解题思路。",
       mode: "explain",
     },
     {
       id: "explain-pitfalls",
       label: "易错点与变式",
-      prompt: "这道题有哪些常见易错点？考试时可能会怎么出变式题？",
+      prompt: "有哪些易错点和常见变式？",
       mode: "explain",
     },
     {
       id: "explain-mnemonic",
       label: "考前速记口诀",
-      prompt: "请帮我总结这道题的考前速记口诀和关键结论。",
+      prompt: "总结考前速记口诀。",
       mode: "explain",
     },
   ];
