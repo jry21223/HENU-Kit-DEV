@@ -285,6 +285,9 @@ for (const viewport of [
 
     // 1. Library shelf entry: honest CTA copy & single accent on PDF only
     await page.goto("/library", { waitUntil: "domcontentloaded" });
+    // CI runs `next dev`, whose floating bottom-left indicator intercepts taps
+    // on the mobile bottom-left "上一页" button. Production builds omit it.
+    await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
     const pdfPreviewBtn = page.locator('[data-library-card-preview="mat-pdf-01"]');
     const docxPreviewBtn = page.locator('[data-library-card-preview="mat-docx-01"]');
     await expect(pdfPreviewBtn).toBeVisible();
