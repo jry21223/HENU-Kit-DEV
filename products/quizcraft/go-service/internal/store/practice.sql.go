@@ -1540,6 +1540,92 @@ func (q *Queries) ListPublishedBanks(ctx context.Context) ([]ListPublishedBanksR
 	return items, nil
 }
 
+const listRandomPracticeQuestions = `-- name: ListRandomPracticeQuestions :many
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
+FROM quizcraft_bank_version_questions m
+JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+WHERE m.bank_version_id=$1
+  AND ($2::text='' OR qv.chapter_id=$2 OR qv.chapter_name=$2)
+  AND (
+    NOT $3::boolean
+    OR NOT EXISTS (
+      SELECT 1
+      FROM quizcraft_practice_attempts a
+      JOIN quizcraft_practice_sessions s ON s.id=a.session_id
+      LEFT JOIN quizcraft_practice_session_claims c ON c.session_id=s.id
+      WHERE a.question_id=m.question_id
+        AND a.bank_version_id=m.bank_version_id
+        AND s.bank_version_id=m.bank_version_id
+        AND s.mode='random'
+        AND ($2::text='' OR s.chapter_id=$2)
+        AND (
+          ($4::uuid IS NOT NULL AND (a.user_id=$4::uuid OR c.user_id=$4::uuid OR s.actor_key=$5))
+          OR ($4::uuid IS NULL AND s.actor_key=$5)
+        )
+    )
+  )
+ORDER BY md5(m.question_id::text || $6::uuid::text)
+LIMIT $7
+`
+
+type ListRandomPracticeQuestionsParams struct {
+	BankVersionID  uuid.UUID     `json:"bank_version_id"`
+	ChapterID      string        `json:"chapter_id"`
+	UnansweredOnly bool          `json:"unanswered_only"`
+	UserID         uuid.NullUUID `json:"user_id"`
+	ActorKey       string        `json:"actor_key"`
+	SessionID      uuid.UUID     `json:"session_id"`
+	QuestionCount  int32         `json:"question_count"`
+}
+
+type ListRandomPracticeQuestionsRow struct {
+	QuestionID        uuid.UUID `json:"question_id"`
+	QuestionVersionID uuid.UUID `json:"question_version_id"`
+	Type              string    `json:"type"`
+	ChapterID         string    `json:"chapter_id"`
+	ChapterName       string    `json:"chapter_name"`
+	Content           string    `json:"content"`
+	Options           []byte    `json:"options"`
+	Answer            []byte    `json:"answer"`
+}
+
+func (q *Queries) ListRandomPracticeQuestions(ctx context.Context, arg ListRandomPracticeQuestionsParams) ([]ListRandomPracticeQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, listRandomPracticeQuestions,
+		arg.BankVersionID,
+		arg.ChapterID,
+		arg.UnansweredOnly,
+		arg.UserID,
+		arg.ActorKey,
+		arg.SessionID,
+		arg.QuestionCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRandomPracticeQuestionsRow{}
+	for rows.Next() {
+		var i ListRandomPracticeQuestionsRow
+		if err := rows.Scan(
+			&i.QuestionID,
+			&i.QuestionVersionID,
+			&i.Type,
+			&i.ChapterID,
+			&i.ChapterName,
+			&i.Content,
+			&i.Options,
+			&i.Answer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScoredBankIDsWindow = `-- name: ListScoredBankIDsWindow :many
 SELECT DISTINCT a.bank_id
 FROM quizcraft_practice_attempts a

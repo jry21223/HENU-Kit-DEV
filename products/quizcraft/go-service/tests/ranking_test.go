@@ -345,7 +345,9 @@ func TestRankingSettlementFactsAreImmutableAndRewardFree(t *testing.T) {
 
 func createRankingSession(t *testing.T, baseURL, auth string, report quizcraft.ImportReport, key string) (string, practiceQuestionResponse) {
 	t.Helper()
-	status, body := requestJSON(t, http.MethodPost, baseURL+"/api/v1/practice/sessions", map[string]string{"Cookie": auth, "Idempotency-Key": key}, map[string]any{"bank_id": report.BankID, "bank_version_id": report.BankVersionID, "mode": "random", "question_count": 4})
+	// Ranking tests deliberately repeat the same question across sessions; use
+	// difficult mode because random mode prefers unanswered questions first.
+	status, body := requestJSON(t, http.MethodPost, baseURL+"/api/v1/practice/sessions", map[string]string{"Cookie": auth, "Idempotency-Key": key}, map[string]any{"bank_id": report.BankID, "bank_version_id": report.BankVersionID, "mode": "difficult", "question_count": 4})
 	if status != http.StatusCreated {
 		t.Fatalf("ranking session = %d %s", status, body)
 	}

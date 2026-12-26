@@ -1061,11 +1061,16 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 const (
 	chapterTailRepeatNotice      = "这一章还没做过的题只剩这些了。剩下的都是已经做过、会重复出现的题。"
 	chapterExhaustedRepeatNotice = "这一章的题都做过了，这一组是重复出现的题。"
+	randomTailRepeatNotice       = "这个题库还没做过的题只剩这些了。剩下的都是已经做过、会重复出现的题。"
+	randomExhaustedRepeatNotice  = "这个题库的题都做过了，这一组是重复出现的题。"
 )
 
 func selectPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
-	if input.Mode == "chapter" {
+	switch input.Mode {
+	case "chapter":
 		return selectChapterPracticeQuestions(ctx, queries, actor, input, sessionID)
+	case "random":
+		return selectRandomPracticeQuestions(ctx, queries, actor, input, sessionID)
 	}
 	rows, err := queries.ListPracticeQuestions(ctx, store.ListPracticeQuestionsParams{BankVersionID: input.BankVersionID, ChapterID: strings.TrimSpace(input.ChapterID), Difficult: input.Mode == "difficult", SessionID: sessionID, QuestionCount: int32(input.QuestionCount)})
 	if err != nil {
@@ -1073,6 +1078,41 @@ func selectPracticeQuestions(ctx context.Context, queries *store.Queries, actor 
 	}
 	questions, err := practiceQuestionsFromList(rows)
 	return questions, "", err
+}
+
+func selectRandomPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	params := store.ListRandomPracticeQuestionsParams{
+		BankVersionID:  input.BankVersionID,
+		ChapterID:      strings.TrimSpace(input.ChapterID),
+		UnansweredOnly: true,
+		UserID:         nullableUUID(actor.userID),
+		ActorKey:       actor.key,
+		SessionID:      sessionID,
+		QuestionCount:  int32(input.QuestionCount),
+	}
+	unanswered, err := queries.ListRandomPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == input.QuestionCount {
+		questions, err := practiceQuestionsFromRandom(unanswered)
+		return questions, "", err
+	}
+	params.UnansweredOnly = false
+	bankQuestions, err := queries.ListRandomPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == len(bankQuestions) {
+		questions, err := practiceQuestionsFromRandom(unanswered)
+		return questions, "", err
+	}
+	if len(unanswered) == 0 {
+		questions, err := practiceQuestionsFromRandom(bankQuestions)
+		return questions, randomExhaustedRepeatNotice, err
+	}
+	questions, err := practiceQuestionsFromRandom(unanswered)
+	return questions, randomTailRepeatNotice, err
 }
 
 func selectChapterPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
@@ -1111,6 +1151,18 @@ func selectChapterPracticeQuestions(ctx context.Context, queries *store.Queries,
 }
 
 func practiceQuestionsFromList(rows []store.ListPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
+	for _, row := range rows {
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			return nil, err
+		}
+		questions = append(questions, question)
+	}
+	return questions, nil
+}
+
+func practiceQuestionsFromRandom(rows []store.ListRandomPracticeQuestionsRow) ([]practiceQuestion, error) {
 	questions := make([]practiceQuestion, 0, len(rows))
 	for _, row := range rows {
 		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)

@@ -2634,7 +2634,7 @@ components:
             repeat_notice:
               type: string
               minLength: 1
-              description: 章节练习题不够一组时，告诉学生剩下的是已经做过的题。
+              description: 章节或随机练习题不够一组时，告诉学生剩下的是已经做过的题。
             questions:
               type: array
               items:
