@@ -215,7 +215,7 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 			BaseURL:         cfg.PracticeAI.BaseURL,
 			APIKey:          cfg.PracticeAI.APIKey,
 			Model:           cfg.PracticeAI.Model,
-			DisableThinking: cfg.PracticeAI.DisableThinking,
+			ReasoningEffort: cfg.PracticeAI.ReasoningEffort,
 			Timeout:         time.Duration(cfg.PracticeAI.TimeoutSeconds) * time.Second,
 			MaxTokens:       cfg.PracticeAI.MaxTokens,
 		})

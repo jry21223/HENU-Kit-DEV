@@ -99,16 +99,28 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	const thinkingKeepaliveInterval = 5 * time.Second
 	controller := http.NewResponseController(w)
-	streamStarted := false
-	startStream := func() {
-		if streamStarted {
+	headersStarted := false
+	metaSent := false
+	var lastKeepalive time.Time
+
+	ensureSSEHeaders := func() {
+		if headersStarted {
 			return
 		}
-		streamStarted = true
+		headersStarted = true
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
+	}
+
+	startStream := func() {
+		ensureSSEHeaders()
+		if metaSent {
+			return
+		}
+		metaSent = true
 		meta, _ := json.Marshal(map[string]string{
 			"mode":       mode,
 			"request_id": reqID,
@@ -117,31 +129,58 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 		_ = controller.Flush()
 	}
 
-	callMeta, err := h.practiceAI.AskStreamWithMeta(r.Context(), req, func(delta string) error {
-		startStream()
-		payload, _ := json.Marshal(map[string]string{"content": delta})
-		if _, writeErr := fmt.Fprintf(w, "event: delta\ndata: %s\n\n", payload); writeErr != nil {
+	sendThinkingKeepalive := func() error {
+		now := time.Now()
+		if headersStarted && now.Sub(lastKeepalive) < thinkingKeepaliveInterval {
+			return nil
+		}
+		ensureSSEHeaders()
+		lastKeepalive = now
+		if _, writeErr := io.WriteString(w, ": thinking\n\n"); writeErr != nil {
 			return writeErr
 		}
 		return controller.Flush()
+	}
+
+	callMeta, err := h.practiceAI.AskStreamWithHooks(r.Context(), req, practiceai.StreamHooks{
+		OnReasoning: sendThinkingKeepalive,
+		OnDelta: func(delta string) error {
+			startStream()
+			payload, _ := json.Marshal(map[string]string{"content": delta})
+			if _, writeErr := fmt.Fprintf(w, "event: delta\ndata: %s\n\n", payload); writeErr != nil {
+				return writeErr
+			}
+			return controller.Flush()
+		},
 	})
 	if err != nil {
-		if !streamStarted {
+		if !headersStarted {
 			h.writePracticeAIFailure(w, r, mode, true, callMeta, time.Since(startedAt), err)
 			return
 		}
-		logPracticeAIFailure(reqID, mode, true, callMeta, time.Since(startedAt), practiceAIErrorCode(err))
+		errCode := practiceAIErrorCode(err)
+		logPracticeAIFailure(reqID, mode, true, callMeta, time.Since(startedAt), errCode)
 		errPayload, _ := json.Marshal(map[string]string{
-			"error":   "PRACTICE_AI_UPSTREAM_ERROR",
-			"message": "回答生成中断，请稍后重试。",
+			"error":   errCode,
+			"message": practiceAIStreamErrorMessage(errCode),
 		})
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", errPayload)
 		_ = controller.Flush()
 		return
 	}
 
-	if !streamStarted {
-		h.writePracticeAIFailure(w, r, mode, true, callMeta, time.Since(startedAt), practiceai.ErrUpstreamFailed)
+	if !metaSent {
+		if !headersStarted {
+			h.writePracticeAIFailure(w, r, mode, true, callMeta, time.Since(startedAt), practiceai.ErrUpstreamFailed)
+			return
+		}
+		logPracticeAIFailure(reqID, mode, true, callMeta, time.Since(startedAt), "PRACTICE_AI_UPSTREAM_ERROR")
+		errPayload, _ := json.Marshal(map[string]string{
+			"error":   "PRACTICE_AI_UPSTREAM_ERROR",
+			"message": practiceAIStreamErrorMessage("PRACTICE_AI_UPSTREAM_ERROR"),
+		})
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", errPayload)
+		_ = controller.Flush()
 		return
 	}
 	finishReason := callMeta.FinishReason
@@ -151,6 +190,17 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 	donePayload, _ := json.Marshal(map[string]string{"finish_reason": finishReason})
 	_, _ = fmt.Fprintf(w, "event: done\ndata: %s\n\n", donePayload)
 	_ = controller.Flush()
+}
+
+func practiceAIStreamErrorMessage(errCode string) string {
+	switch errCode {
+	case "PRACTICE_AI_RATE_LIMITED":
+		return "提问太频繁了，请稍后再试。"
+	case "PRACTICE_AI_TIMEOUT":
+		return "AI 助教响应超时，请稍后重试。"
+	default:
+		return "回答生成中断，请稍后重试。"
+	}
 }
 
 func practiceAIErrorCode(err error) string {

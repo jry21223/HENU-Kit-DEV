@@ -10,11 +10,14 @@ func TestPracticeAIFromEnvDefaultsUnlimitedAndAllowsOptInQuotas(t *testing.T) {
 	if defaults.Model != "deepseek-flash" {
 		t.Fatalf("Model = %q, want deepseek-flash", defaults.Model)
 	}
-	if defaults.MaxTokens != 2048 {
-		t.Fatalf("MaxTokens = %d, want 2048", defaults.MaxTokens)
+	if defaults.ReasoningEffort != "medium" {
+		t.Fatalf("ReasoningEffort = %q, want medium", defaults.ReasoningEffort)
 	}
-	if defaults.DisableThinking != nil {
-		t.Fatalf("DisableThinking = %v, want nil when unset", *defaults.DisableThinking)
+	if defaults.MaxTokens != 65536 {
+		t.Fatalf("MaxTokens = %d, want 65536", defaults.MaxTokens)
+	}
+	if defaults.TimeoutSeconds != 120 {
+		t.Fatalf("TimeoutSeconds = %d, want 120", defaults.TimeoutSeconds)
 	}
 	if defaults.UserRPM != 0 || defaults.UserDailyLimit != 0 ||
 		defaults.AnonRPM != 0 || defaults.AnonDailyLimit != 0 ||
@@ -23,54 +26,74 @@ func TestPracticeAIFromEnvDefaultsUnlimitedAndAllowsOptInQuotas(t *testing.T) {
 	}
 
 	env := map[string]string{
-		"PRACTICE_AI_BASE_URL":   "https://upstream.example/v1",
-		"PRACTICE_AI_API_KEY":    "test-only-key",
-		"PRACTICE_AI_RPM_USER":   "12",
-		"PRACTICE_AI_DAILY_USER": "80",
-		"PRACTICE_AI_RPM_ANON":   "0",
-		"PRACTICE_AI_DAILY_ANON": "-5",
-		"PRACTICE_AI_RPM_IP":     "30",
-		"PRACTICE_AI_DAILY_IP":   "200",
+		"PRACTICE_AI_BASE_URL":        "https://upstream.example/v1",
+		"PRACTICE_AI_API_KEY":         "test-only-key",
+		"PRACTICE_AI_TIMEOUT_SECONDS": "150",
+		"PRACTICE_AI_MAX_TOKENS":      "65536",
+		"PRACTICE_AI_RPM_USER":        "12",
+		"PRACTICE_AI_DAILY_USER":      "80",
+		"PRACTICE_AI_RPM_ANON":        "0",
+		"PRACTICE_AI_DAILY_ANON":      "-5",
+		"PRACTICE_AI_RPM_IP":          "30",
+		"PRACTICE_AI_DAILY_IP":        "200",
 	}
 	optIn := practiceAIFromEnv(func(k string) string { return env[k] })
 	if !optIn.Enabled {
 		t.Fatal("expected practice AI enabled when URL and key are configured")
 	}
+	if optIn.TimeoutSeconds != 150 || optIn.MaxTokens != 65536 {
+		t.Fatalf("unexpected timeout/max_tokens: timeout=%d max_tokens=%d", optIn.TimeoutSeconds, optIn.MaxTokens)
+	}
 	if optIn.UserRPM != 12 || optIn.UserDailyLimit != 80 || optIn.AnonRPM != 0 || optIn.AnonDailyLimit != 0 || optIn.IPRPM != 30 || optIn.IPDailyLimit != 200 {
 		t.Fatalf("unexpected opt-in quotas: %+v", optIn)
 	}
+
+	clamped := practiceAIFromEnv(func(k string) string {
+		switch k {
+		case "PRACTICE_AI_TIMEOUT_SECONDS":
+			return "999"
+		case "PRACTICE_AI_MAX_TOKENS":
+			return "999999"
+		default:
+			return ""
+		}
+	})
+	if clamped.TimeoutSeconds != 180 || clamped.MaxTokens != 65536 {
+		t.Fatalf("unexpected upper clamp: timeout=%d max_tokens=%d", clamped.TimeoutSeconds, clamped.MaxTokens)
+	}
 }
 
-func TestPracticeAIDisableThinkingEnvParsing(t *testing.T) {
+func TestPracticeAIReasoningEffortEnvParsing(t *testing.T) {
 	cases := []struct {
-		raw  string
-		want *bool
+		model string
+		raw   string
+		want  string
 	}{
-		{"", nil},
-		{"maybe", nil},
-		{"1", boolPtr(true)},
-		{" TRUE ", boolPtr(true)},
-		{"on", boolPtr(true)},
-		{"yes", boolPtr(true)},
-		{"0", boolPtr(false)},
-		{" False ", boolPtr(false)},
-		{"off", boolPtr(false)},
-		{"no", boolPtr(false)},
+		{"deepseek-flash", "", "medium"},
+		{"deepseek-flash", "invalid", "medium"},
+		{"deepseek-flash", "none", "none"},
+		{"deepseek-flash", " LOW ", "low"},
+		{"deepseek-flash", "Medium", "medium"},
+		{"deepseek-flash", "high", "high"},
+		{"deepseek-flash", "MAX", "max"},
+		{"gpt-4o-mini", "", ""},
+		{"gpt-4o-mini", "invalid", ""},
+		{"gpt-4o-mini", "high", "high"},
+		{"gpt-4o-mini", "none", "none"},
 	}
 	for _, tc := range cases {
 		cfg := practiceAIFromEnv(func(k string) string {
-			if k == "PRACTICE_AI_DISABLE_THINKING" {
+			switch k {
+			case "PRACTICE_AI_MODEL":
+				return tc.model
+			case "PRACTICE_AI_REASONING_EFFORT":
 				return tc.raw
+			default:
+				return ""
 			}
-			return ""
 		})
-		if tc.want == nil && cfg.DisableThinking != nil {
-			t.Fatalf("raw=%q: got %v, want nil", tc.raw, *cfg.DisableThinking)
-		}
-		if tc.want != nil && (cfg.DisableThinking == nil || *cfg.DisableThinking != *tc.want) {
-			t.Fatalf("raw=%q: got %v, want %v", tc.raw, cfg.DisableThinking, *tc.want)
+		if cfg.ReasoningEffort != tc.want {
+			t.Fatalf("model=%q raw=%q: got %q, want %q", tc.model, tc.raw, cfg.ReasoningEffort, tc.want)
 		}
 	}
 }
-
-func boolPtr(v bool) *bool { return &v }

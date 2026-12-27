@@ -234,19 +234,24 @@ func sampleAskRequest() AskRequest {
 	}
 }
 
-func TestClientThinkingPayloadAndDefaultMaxTokens(t *testing.T) {
+func TestClientThinkingEffortPayloadDefaultsAndOverrides(t *testing.T) {
 	cases := []struct {
 		name            string
 		model           string
-		disableThinking *bool
+		reasoningEffort string
 		wantHasThinking bool
 		wantType        string
+		wantEffort      string
+		wantTemperature bool
 	}{
-		{"deepseek-flash default disables thinking", "deepseek-flash", nil, true, "disabled"},
-		{"DeepSeek mixed case default disables thinking", "DeepSeek-Chat", nil, true, "disabled"},
-		{"non-deepseek default omits thinking", "gpt-4o-mini", nil, false, ""},
-		{"explicit false overrides deepseek", "deepseek-flash", boolPtr(false), false, ""},
-		{"explicit true forces thinking disabled on other model", "gpt-4o-mini", boolPtr(true), true, "disabled"},
+		{"deepseek-flash default enables medium thinking and omits temperature", "deepseek-flash", "", true, "enabled", "medium", false},
+		{"DeepSeek mixed case default enables medium thinking", "DeepSeek-Chat", "", true, "enabled", "medium", false},
+		{"deepseek-flash explicit low effort omits temperature", "deepseek-flash", "low", true, "enabled", "low", false},
+		{"deepseek-flash explicit high effort omits temperature", "deepseek-flash", "high", true, "enabled", "high", false},
+		{"deepseek-flash explicit max effort omits temperature", "deepseek-flash", "max", true, "enabled", "max", false},
+		{"deepseek-flash none disables thinking and keeps temperature", "deepseek-flash", "none", true, "disabled", "", true},
+		{"non-deepseek default omits thinking and keeps temperature", "gpt-4o-mini", "", false, "", "", true},
+		{"non-deepseek explicit high enables thinking and omits temperature", "gpt-4o-mini", "high", true, "enabled", "high", false},
 	}
 
 	for _, tc := range cases {
@@ -269,17 +274,20 @@ func TestClientThinkingPayloadAndDefaultMaxTokens(t *testing.T) {
 				BaseURL:         upstream.URL + "/v1",
 				APIKey:          "sk-test-key",
 				Model:           tc.model,
-				DisableThinking: tc.disableThinking,
+				ReasoningEffort: tc.reasoningEffort,
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if client.timeout != 120*time.Second {
+				t.Fatalf("default timeout = %s, want 120s", client.timeout)
 			}
 			reply, meta, err := client.AskJSONWithMeta(context.Background(), sampleAskRequest())
 			if err != nil || reply != "ok" {
 				t.Fatalf("AskJSONWithMeta failed: reply=%q meta=%+v err=%v", reply, meta, err)
 			}
-			if gotMax, _ := captured["max_tokens"].(float64); int(gotMax) != 2048 {
-				t.Fatalf("max_tokens = %v, want 2048", captured["max_tokens"])
+			if gotMax, _ := captured["max_tokens"].(float64); int(gotMax) != 65536 {
+				t.Fatalf("max_tokens = %v, want 65536", captured["max_tokens"])
 			}
 			thinkingRaw, exists := captured["thinking"]
 			if exists != tc.wantHasThinking {
@@ -291,13 +299,27 @@ func TestClientThinkingPayloadAndDefaultMaxTokens(t *testing.T) {
 					t.Fatalf("thinking = %#v, want type=%q", thinkingRaw, tc.wantType)
 				}
 			}
+			effortRaw, effortExists := captured["reasoning_effort"]
+			if tc.wantEffort == "" {
+				if effortExists {
+					t.Fatalf("reasoning_effort should be omitted, got %#v", effortRaw)
+				}
+			} else if !effortExists || effortRaw != tc.wantEffort {
+				t.Fatalf("reasoning_effort = %#v (exists=%v), want %q", effortRaw, effortExists, tc.wantEffort)
+			}
+			tempRaw, tempExists := captured["temperature"]
+			if tempExists != tc.wantTemperature {
+				t.Fatalf("temperature present = %v (val=%#v), want %v", tempExists, tempRaw, tc.wantTemperature)
+			}
 		})
 	}
 }
 
-func TestAskStreamReasoningOnlyReturnsErrorWithDiagnostics(t *testing.T) {
+func TestAskStreamReasoningKeepaliveAndErrorOnlyWhenNoContentDelivered(t *testing.T) {
 	reasoningText := strings.Repeat("思", 900)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// 1. Reasoning-only stream signals OnReasoning keep-alive, never delivers
+	// reasoning text, and fails only after the stream ends with delivered=false.
+	upstreamOnlyReasoning := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		chunk, _ := json.Marshal(map[string]any{
 			"choices": []map[string]any{{
@@ -308,29 +330,79 @@ func TestAskStreamReasoningOnlyReturnsErrorWithDiagnostics(t *testing.T) {
 		_, _ = io.WriteString(w, "data: "+string(chunk)+"\n\n")
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
-	defer upstream.Close()
+	defer upstreamOnlyReasoning.Close()
 
 	client, err := NewClient(ClientConfig{
-		BaseURL: upstream.URL + "/v1",
+		BaseURL: upstreamOnlyReasoning.URL + "/v1",
 		APIKey:  "sk-test-key",
 		Model:   "deepseek-flash",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	called := false
-	meta, err := client.AskStreamWithMeta(context.Background(), sampleAskRequest(), func(delta string) error {
-		called = true
-		return nil
+	reasoningSignals := 0
+	deltaCalled := false
+	meta, err := client.AskStreamWithHooks(context.Background(), sampleAskRequest(), StreamHooks{
+		OnReasoning: func() error {
+			reasoningSignals++
+			return nil
+		},
+		OnDelta: func(string) error {
+			deltaCalled = true
+			return nil
+		},
 	})
 	if !errors.Is(err, ErrUpstreamFailed) {
 		t.Fatalf("err = %v, want ErrUpstreamFailed", err)
 	}
-	if called {
-		t.Fatal("reasoning_content must never be forwarded to onDelta")
+	if reasoningSignals != 1 {
+		t.Fatalf("reasoningSignals = %d, want 1", reasoningSignals)
+	}
+	if deltaCalled {
+		t.Fatal("reasoning_content must never be forwarded to OnDelta")
 	}
 	if meta.UpstreamStatus != http.StatusOK || !meta.SawReasoning || meta.Delivered || meta.FinishReason != "length" {
 		t.Fatalf("unexpected meta: %+v", meta)
+	}
+
+	// 2. Reasoning followed by real content succeeds without leaking reasoning.
+	upstreamReasoningThenAnswer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"reasoning_content":"先分析两层循环"}}]}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"时间复杂度是 $O(n^2)$。"}}]}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstreamReasoningThenAnswer.Close()
+
+	client2, err := NewClient(ClientConfig{
+		BaseURL: upstreamReasoningThenAnswer.URL + "/v1",
+		APIKey:  "sk-test-key",
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	reasoningSignals = 0
+	meta2, err := client2.AskStreamWithHooks(context.Background(), sampleAskRequest(), StreamHooks{
+		OnReasoning: func() error {
+			reasoningSignals++
+			return nil
+		},
+		OnDelta: func(delta string) error {
+			got.WriteString(delta)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error after reasoning+content: %v", err)
+	}
+	if reasoningSignals != 1 || got.String() != "时间复杂度是 $O(n^2)$。" {
+		t.Fatalf("reasoningSignals=%d got=%q", reasoningSignals, got.String())
+	}
+	if !meta2.SawReasoning || !meta2.Delivered || meta2.FinishReason != "stop" {
+		t.Fatalf("unexpected meta2: %+v", meta2)
 	}
 }
 

@@ -270,7 +270,7 @@ func TestPracticeAskAIFinishReasonLengthPropagatedToDoneEvent(t *testing.T) {
 	}
 }
 
-func TestPracticeAskAIReasoningOnlyAndInlineErrorLogSanitized(t *testing.T) {
+func TestPracticeAskAIReasoningKeepaliveAndLogSanitized(t *testing.T) {
 	const (
 		secretKey  = "sk-log-redaction-secret-123456"
 		stemMarker = "UNIQUE_STEM_CONTENT_DO_NOT_LOG"
@@ -283,7 +283,43 @@ func TestPracticeAskAIReasoningOnlyAndInlineErrorLogSanitized(t *testing.T) {
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(prevWriter) })
 
-	// 1. Reasoning-only stream -> 502 + sanitized diagnostic log with saw_reasoning=true, delivered=false
+	// 1. Reasoning followed by answer -> emits SSE comment keep-alive, never leaks reasoning, succeeds with done event.
+	thinkingThenAnswer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"reasoning_content":"`+reasoning+`"}}]}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"reasoning_content":"still thinking"}}]}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"时间复杂度是 $O(n^2)$。"},"finish_reason":"stop"}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer thinkingThenAnswer.Close()
+
+	clientOk, err := practiceai.NewClient(practiceai.ClientConfig{
+		BaseURL: thinkingThenAnswer.URL + "/v1",
+		APIKey:  secretKey,
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testMCPHandler(t, "")
+	h.practiceAI = clientOk
+	h.practiceAILimiter = practiceai.NewLimiter(nil, practiceai.QuotaConfig{})
+
+	body := `{"question":{"question_type":"single","stem":"` + stemMarker + `","submitted":false},"messages":[{"role":"user","content":"` + userPrompt + `"}],"stream":true}`
+	wOk := serveMCP(t, h, practiceAskAIRequest(t, h, body, ""), http.StatusOK)
+	if !strings.HasPrefix(wOk.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("expected SSE Content-Type, got %q", wOk.Header().Get("Content-Type"))
+	}
+	rawOk := wOk.Body.String()
+	if !strings.HasPrefix(rawOk, ": thinking\n\n") || !strings.Contains(rawOk, "event: meta") || !strings.Contains(rawOk, "时间复杂度是 $O(n^2)$。") || !strings.Contains(rawOk, "event: done") {
+		t.Fatalf("unexpected keep-alive SSE body:\n%s", rawOk)
+	}
+	if strings.Contains(rawOk, reasoning) || strings.Contains(rawOk, "still thinking") {
+		t.Fatalf("reasoning_content must never be returned to user:\n%s", rawOk)
+	}
+
+	// 2. Reasoning-only stream -> emits keep-alive during thinking, then event: error + sanitized diagnostic log.
+	logBuf.Reset()
 	reasoningUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"reasoning_content":"`+reasoning+`"},"finish_reason":"length"}]}`+"\n\n")
@@ -299,14 +335,14 @@ func TestPracticeAskAIReasoningOnlyAndInlineErrorLogSanitized(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := testMCPHandler(t, "")
 	h.practiceAI = client1
-	h.practiceAILimiter = practiceai.NewLimiter(nil, practiceai.QuotaConfig{})
 
-	body := `{"question":{"question_type":"single","stem":"` + stemMarker + `","submitted":false},"messages":[{"role":"user","content":"` + userPrompt + `"}],"stream":true}`
-	w := serveMCP(t, h, practiceAskAIRequest(t, h, body, ""), http.StatusBadGateway)
-	if !strings.Contains(w.Body.String(), "PRACTICE_AI_UPSTREAM_ERROR") {
-		t.Fatalf("expected PRACTICE_AI_UPSTREAM_ERROR, got %s", w.Body.String())
+	w := serveMCP(t, h, practiceAskAIRequest(t, h, body, ""), http.StatusOK)
+	if !strings.HasPrefix(w.Body.String(), ": thinking\n\n") {
+		t.Fatalf("expected keep-alive comment during reasoning, got:\n%s", w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "event: error") || !strings.Contains(w.Body.String(), "PRACTICE_AI_UPSTREAM_ERROR") {
+		t.Fatalf("expected SSE error event with PRACTICE_AI_UPSTREAM_ERROR, got %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), reasoning) {
 		t.Fatal("reasoning_content must never be returned to user")
@@ -335,7 +371,7 @@ func TestPracticeAskAIReasoningOnlyAndInlineErrorLogSanitized(t *testing.T) {
 		}
 	}
 
-	// 2. Inline rate_limit_error in HTTP 200 SSE -> 429 + Retry-After + upstream_error_type=rate_limit_error
+	// 3. Inline rate_limit_error in HTTP 200 SSE before any chunk -> 429 + Retry-After + upstream_error_type=rate_limit_error
 	logBuf.Reset()
 	inlineErrUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

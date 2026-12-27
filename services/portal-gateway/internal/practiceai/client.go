@@ -16,13 +16,30 @@ import (
 	"time"
 )
 
+const (
+	defaultMaxTokens         = 65536
+	maxAllowedTokens         = 65536
+	defaultTimeout           = 120 * time.Second
+	defaultReasoningEffort   = "medium"
+	maxJSONResponseBytes     = 2 << 20
+	maxStreamResponseBytes   = 16 << 20
+	maxStreamScannerLineSize = 256 << 10
+)
+
 type ClientConfig struct {
 	BaseURL         string
 	APIKey          string
 	Model           string
-	DisableThinking *bool
+	ReasoningEffort string
 	Timeout         time.Duration
 	MaxTokens       int
+}
+
+// StreamHooks receives streaming callbacks. OnReasoning is invoked only for
+// diagnostic/keep-alive signals and never receives reasoning text.
+type StreamHooks struct {
+	OnDelta     func(delta string) error
+	OnReasoning func() error
 }
 
 // CallMeta carries non-sensitive diagnostic metadata from an upstream
@@ -40,7 +57,7 @@ type Client struct {
 	endpoint        string
 	apiKey          string
 	model           string
-	disableThinking bool
+	reasoningEffort string
 	maxTokens       int
 	timeout         time.Duration
 	httpClient      *http.Client
@@ -61,19 +78,16 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
-		timeout = 28 * time.Second
+		timeout = defaultTimeout
 	}
 	maxTokens := cfg.MaxTokens
 	if maxTokens < 128 {
-		maxTokens = 2048
+		maxTokens = defaultMaxTokens
 	}
-	if maxTokens > 2048 {
-		maxTokens = 2048
+	if maxTokens > maxAllowedTokens {
+		maxTokens = maxAllowedTokens
 	}
-	disableThinking := strings.Contains(strings.ToLower(model), "deepseek")
-	if cfg.DisableThinking != nil {
-		disableThinking = *cfg.DisableThinking
-	}
+	reasoningEffort := normalizeReasoningEffort(cfg.ReasoningEffort, model)
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
@@ -82,7 +96,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		endpoint:        endpoint,
 		apiKey:          apiKey,
 		model:           model,
-		disableThinking: disableThinking,
+		reasoningEffort: reasoningEffort,
 		maxTokens:       maxTokens,
 		timeout:         timeout,
 		httpClient: &http.Client{
@@ -121,17 +135,29 @@ func resolveCompletionsEndpoint(rawBase string) (string, error) {
 	return u.String(), nil
 }
 
+func normalizeReasoningEffort(raw, model string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "none", "low", "medium", "high", "max":
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+	if strings.Contains(strings.ToLower(model), "deepseek") {
+		return defaultReasoningEffort
+	}
+	return ""
+}
+
 type openAIThinking struct {
 	Type string `json:"type"`
 }
 
 type openAIChatRequest struct {
-	Model       string          `json:"model"`
-	Messages    []ChatMessage   `json:"messages"`
-	MaxTokens   int             `json:"max_tokens"`
-	Temperature float64         `json:"temperature"`
-	Stream      bool            `json:"stream"`
-	Thinking    *openAIThinking `json:"thinking,omitempty"`
+	Model           string          `json:"model"`
+	Messages        []ChatMessage   `json:"messages"`
+	MaxTokens       int             `json:"max_tokens"`
+	Temperature     *float64        `json:"temperature,omitempty"`
+	Stream          bool            `json:"stream"`
+	Thinking        *openAIThinking `json:"thinking,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 }
 
 type openAIStreamError struct {
@@ -185,7 +211,7 @@ func (c *Client) AskJSONWithMeta(ctx context.Context, req AskRequest) (string, C
 	if err := checkUpstreamStatus(resp); err != nil {
 		return "", meta, err
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseBytes))
 	if err != nil {
 		return "", meta, mapTransportError(reqCtx, err)
 	}
@@ -226,6 +252,13 @@ func (c *Client) AskStream(ctx context.Context, req AskRequest, onDelta func(del
 // diagnostic metadata alongside any error. Reasoning deltas are observed for
 // diagnostics only and are never forwarded to onDelta.
 func (c *Client) AskStreamWithMeta(ctx context.Context, req AskRequest, onDelta func(delta string) error) (CallMeta, error) {
+	return c.AskStreamWithHooks(ctx, req, StreamHooks{OnDelta: onDelta})
+}
+
+// AskStreamWithHooks executes a streaming chat completion, invoking OnReasoning
+// (without passing reasoning text) during thinking phases for SSE keep-alive
+// and OnDelta for visible answer text.
+func (c *Client) AskStreamWithHooks(ctx context.Context, req AskRequest, hooks StreamHooks) (CallMeta, error) {
 	var meta CallMeta
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -243,7 +276,7 @@ func (c *Client) AskStreamWithMeta(ctx context.Context, req AskRequest, onDelta 
 
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(contentType, "application/json") {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseBytes))
 		if readErr != nil {
 			return meta, mapTransportError(reqCtx, readErr)
 		}
@@ -269,11 +302,14 @@ func (c *Client) AskStreamWithMeta(ctx context.Context, req AskRequest, onDelta 
 			return meta, ErrUpstreamFailed
 		}
 		meta.Delivered = true
-		return meta, onDelta(text)
+		if hooks.OnDelta == nil {
+			return meta, nil
+		}
+		return meta, hooks.OnDelta(text)
 	}
 
-	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 2<<20))
-	scanner.Buffer(make([]byte, 0, 16<<10), 256<<10)
+	scanner := bufio.NewScanner(io.LimitReader(resp.Body, maxStreamResponseBytes))
+	scanner.Buffer(make([]byte, 0, 16<<10), maxStreamScannerLineSize)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, ":") {
@@ -302,12 +338,19 @@ func (c *Client) AskStreamWithMeta(ctx context.Context, req AskRequest, onDelta 
 		}
 		if choice.Delta.ReasoningContent != "" {
 			meta.SawReasoning = true
+			if hooks.OnReasoning != nil && !meta.Delivered {
+				if err := hooks.OnReasoning(); err != nil {
+					return meta, err
+				}
+			}
 		}
 		delta := choice.Delta.Content
 		if delta != "" {
 			meta.Delivered = true
-			if err := onDelta(delta); err != nil {
-				return meta, err
+			if hooks.OnDelta != nil {
+				if err := hooks.OnDelta(delta); err != nil {
+					return meta, err
+				}
 			}
 		}
 	}
@@ -321,15 +364,27 @@ func (c *Client) AskStreamWithMeta(ctx context.Context, req AskRequest, onDelta 
 }
 
 func (c *Client) doChatRequest(ctx context.Context, req AskRequest, stream bool) (*http.Response, error) {
+	// Per DeepSeek's official deepseek-flash contract, thinking mode supports
+	// none/low/high/max (medium maps to high upstream) and ignores temperature /
+	// presence_penalty / frequency_penalty while enabled, so omit temperature
+	// whenever thinking is enabled.
 	payload := openAIChatRequest{
-		Model:       c.model,
-		Messages:    BuildMessages(req),
-		MaxTokens:   c.maxTokens,
-		Temperature: 0.3,
-		Stream:      stream,
+		Model:     c.model,
+		Messages:  BuildMessages(req),
+		MaxTokens: c.maxTokens,
+		Stream:    stream,
 	}
-	if c.disableThinking {
+	switch c.reasoningEffort {
+	case "":
+		temp := 0.3
+		payload.Temperature = &temp
+	case "none":
+		temp := 0.3
+		payload.Temperature = &temp
 		payload.Thinking = &openAIThinking{Type: "disabled"}
+	default:
+		payload.Thinking = &openAIThinking{Type: "enabled"}
+		payload.ReasoningEffort = c.reasoningEffort
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
