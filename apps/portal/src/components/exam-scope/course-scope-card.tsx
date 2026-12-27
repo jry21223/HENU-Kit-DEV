@@ -7,7 +7,9 @@ import {
   type ExamScopeCourse,
   type ExamScopeVerificationStatus,
 } from "@/data/exam-scope";
+import { getExamScheduleForCourse } from "@/data/exam-schedule";
 import { cn } from "@/lib/cn";
+import { ExamScheduleStatusBadge } from "./exam-schedule-section";
 import { ScoreBreakdownBar, ScoreBreakdownTable } from "./score-breakdown";
 
 const STATUS_BADGE_STYLE: Record<
@@ -49,11 +51,15 @@ export function CourseScopeCard({
     (course.practiceBankKey
       ? `/practice?bank=${encodeURIComponent(course.practiceBankKey)}`
       : "/practice");
+  const scheduleEntries = getExamScheduleForCourse(course.id);
+  const primarySchedule = scheduleEntries[0] ?? null;
+  const secondarySchedules = scheduleEntries.slice(1);
 
   return (
     <article
+      id={`exam-scope-card-${course.id}`}
       data-testid={`exam-scope-card-${course.id}`}
-      className="flex flex-col border border-ink bg-paper-raised"
+      className="flex scroll-mt-20 flex-col border border-ink bg-paper-raised"
     >
       {/* 顶部编号与审核状态条 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
@@ -96,6 +102,36 @@ export function CourseScopeCard({
         </div>
 
         <p className="text-sm leading-6 text-ink/80">{course.summary}</p>
+
+        {/* 关联考期角标 */}
+        {primarySchedule ? (
+          <div
+            data-testid={`exam-scope-schedule-badge-${course.id}`}
+            className="space-y-1.5 border border-line bg-paper px-3 py-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-mono text-xs tabular-nums text-ink">
+                <span className="text-ink/70">考期：</span>
+                <span className="font-medium">
+                  {primarySchedule.date} {primarySchedule.timeRange}
+                </span>
+              </p>
+              <ExamScheduleStatusBadge status={primarySchedule.status} />
+            </div>
+            {secondarySchedules.map((secondary) => (
+              <p
+                key={secondary.id}
+                className="border-l-2 border-accent bg-accent/5 px-2.5 py-1 text-xs leading-5 text-accent-text"
+              >
+                另见{secondary.department}：
+                <span className="whitespace-nowrap font-mono tabular-nums">
+                  {secondary.date} {secondary.timeRange}
+                </span>
+                （公开汇总·待核），注意区分
+              </p>
+            ))}
+          </div>
+        ) : null}
 
         {/* 题型与分值结构条 */}
         <ScoreBreakdownBar
