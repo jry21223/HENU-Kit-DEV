@@ -28,9 +28,43 @@ test.describe("期末范围墙页面与交互", () => {
     await expect(page).toHaveURL(/\/exam-scope$/);
     await expect(page).toHaveTitle("期末范围墙 | HENU Kit");
     await expect(page.getByRole("heading", { level: 1, name: "期末范围墙" })).toBeVisible();
+    await expect(
+      page.getByText("仅供考期参考，考场座号与最终时间以教务系统为准")
+    ).toBeVisible();
     await expect(page.locator("main")).toContainText(
       `当前显示 ${EXAM_SCOPE_COURSES.length} / ${EXAM_SCOPE_COURSES.length} 门课程`
     );
+
+    // 1.5 考期筛选切换与范围墙课程联动
+    const scheduleFilters = page.getByRole("group", { name: "按类别筛选考期" });
+    await scheduleFilters.getByRole("button", { name: "公共必修课（17）" }).click();
+    await expect(page.getByTestId("exam-schedule-group-public")).toBeVisible();
+    await expect(page.getByTestId("exam-schedule-group-software_2025")).toHaveCount(0);
+
+    await scheduleFilters.getByRole("button", { name: "软件学院 25 级（5）" }).click();
+    await expect(page.getByTestId("exam-schedule-group-software_2025")).toBeVisible();
+    await expect(page.getByTestId("exam-schedule-group-public")).toHaveCount(0);
+    await expect(
+      page.getByTestId("exam-schedule-item-sw25-2027-01-10-probability")
+    ).toContainText("勿与 1 月 5 日数学学院公共课混淆");
+
+    await page
+      .getByTestId("exam-schedule-item-sw25-2027-01-09-data-structures")
+      .getByRole("link", { name: "查看范围 →" })
+      .click();
+    await expect(page.getByTestId("exam-scope-detail-data-structures")).toBeVisible();
+
+    await scheduleFilters.getByRole("button", { name: "全部（22）" }).click();
+    await expect(page.getByTestId("exam-schedule-group-public")).toBeVisible();
+    await expect(page.getByTestId("exam-schedule-group-software_2025")).toBeVisible();
+
+    // 考期投稿/纠错入口复用真实投稿抽屉
+    await page.getByRole("button", { name: "投稿考期 / 纠错 →" }).click();
+    const scheduleDialog = page.getByRole("dialog");
+    await expect(scheduleDialog).toBeVisible();
+    await expect(scheduleDialog).toContainText("其他院系考试时间");
+    await scheduleDialog.getByRole("button", { name: "关闭" }).click();
+    await expect(scheduleDialog).toHaveCount(0);
 
     // 2. 按学院筛选（公共基础课 2 门，其他学院空态）
     await page.getByRole("group", { name: "按学院筛选" }).getByRole("button", { name: "公共基础课" }).click();

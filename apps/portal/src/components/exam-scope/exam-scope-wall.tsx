@@ -19,7 +19,9 @@ import {
   fetchExamScopes,
 } from "@/lib/exam-scope/api";
 import { cn } from "@/lib/cn";
+import type { ExamScheduleFilterCategory } from "@/data/exam-schedule";
 import { CourseScopeCard } from "./course-scope-card";
+import { ExamScheduleSection } from "./exam-schedule-section";
 import {
   ExamScopeSubmissionDrawer,
   type SubmissionPreset,
@@ -75,6 +77,7 @@ export default function ExamScopeWall({
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerPreset, setDrawerPreset] = useState<SubmissionPreset | null>(null);
+  const [drawerHint, setDrawerHint] = useState<string | undefined>(undefined);
   const filterSectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -89,6 +92,10 @@ export default function ExamScopeWall({
 
   const termOptions = useMemo(() => buildFilterTerms(courses), [courses]);
   const collegeOptions = useMemo(() => buildFilterColleges(courses), [courses]);
+  const availableCourseSlugs = useMemo(
+    () => new Set(courses.map((course) => course.id)),
+    [courses]
+  );
   const summary = useMemo(() => getExamScopeSummary(courses), [courses]);
   const filteredCourses = useMemo(
     () => filterExamScopeCourses(courses, filters),
@@ -116,8 +123,12 @@ export default function ExamScopeWall({
     filterSectionRef.current?.focus();
   };
 
-  const openSubmitDrawer = (preset: SubmissionPreset | null = null) => {
+  const openSubmitDrawer = (
+    preset: SubmissionPreset | null = null,
+    hint?: string
+  ) => {
     setDrawerPreset(preset);
+    setDrawerHint(hint);
     setDrawerOpen(true);
   };
 
@@ -128,6 +139,41 @@ export default function ExamScopeWall({
       collegeName: course.collegeName,
       courseName: course.courseName,
     });
+  };
+
+  const handleOpenScheduleSubmit = (category: ExamScheduleFilterCategory) => {
+    const collegeName =
+      category === "software_2025"
+        ? "软件学院"
+        : category === "public"
+          ? "公共基础课"
+          : "其他学院";
+    openSubmitDrawer(
+      {
+        termLabel: "2026 冬",
+        collegeName,
+      },
+      "可提交：其他院系考试时间、考期勘误、重点范围或往年真题线索；提交后进入待人工核实队列。"
+    );
+  };
+
+  const handleJumpToCourse = (slug: string) => {
+    setFilters(DEFAULT_FILTERS);
+    setExpandedIds((prev) => {
+      if (prev.has(slug)) return prev;
+      const next = new Set(prev);
+      next.add(slug);
+      return next;
+    });
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(`exam-scope-card-${slug}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+          window.history.replaceState(null, "", `#exam-scope-card-${slug}`);
+        }
+      });
+    }
   };
 
   return (
@@ -207,13 +253,21 @@ export default function ExamScopeWall({
           </p>
         </section>
 
+        {/* 2026-2027-1 期末考期速查 */}
+        <ExamScheduleSection
+          availableCourseSlugs={availableCourseSlugs}
+          onJumpToCourse={handleJumpToCourse}
+          onOpenScheduleSubmit={handleOpenScheduleSubmit}
+        />
+
         {/* 多维筛选面板 */}
         <section
+          id="exam-scope-filter"
           ref={filterSectionRef}
           role="search"
           aria-label="期末范围筛选"
           tabIndex={-1}
-          className="mt-6 border border-ink bg-paper-raised p-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring md:mt-8 md:p-5"
+          className="mt-8 scroll-mt-20 border border-ink bg-paper-raised p-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring md:mt-10 md:p-5"
         >
           <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_240px]">
             <div>
@@ -487,6 +541,7 @@ export default function ExamScopeWall({
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         preset={drawerPreset}
+        hint={drawerHint}
       />
     </SiteShell>
   );

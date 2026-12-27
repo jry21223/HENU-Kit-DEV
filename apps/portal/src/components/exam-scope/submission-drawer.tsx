@@ -69,12 +69,14 @@ export function ExamScopeSubmissionDrawer({
   open,
   onOpenChange,
   preset,
+  hint,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preset?: SubmissionPreset | null;
+  hint?: string;
 }) {
-  const formKey = `${open ? "open" : "closed"}-${preset?.termLabel ?? ""}-${preset?.collegeName ?? ""}-${preset?.courseName ?? ""}`;
+  const formKey = `${open ? "open" : "closed"}-${preset?.termLabel ?? ""}-${preset?.collegeName ?? ""}-${preset?.courseName ?? ""}-${hint ?? ""}`;
 
   return (
     <ExamScopeSubmissionDrawerBody
@@ -82,6 +84,7 @@ export function ExamScopeSubmissionDrawer({
       open={open}
       onOpenChange={onOpenChange}
       preset={preset}
+      hint={hint}
     />
   );
 }
@@ -90,10 +93,12 @@ function ExamScopeSubmissionDrawerBody({
   open,
   onOpenChange,
   preset,
+  hint,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preset?: SubmissionPreset | null;
+  hint?: string;
 }) {
   const [form, setForm] = useState<ExamScopeSubmissionForm>(() =>
     createInitialSubmissionForm(preset ?? undefined)
@@ -204,7 +209,8 @@ function ExamScopeSubmissionDrawerBody({
               投稿 / 补充考试范围
             </DialogTitle>
             <DialogDescription>
-              填写已核实的题型分值与重点章节，提交进入待人工审核队列，核实通过后上墙公示。
+              {hint ??
+                "填写已核实的题型分值与重点章节，提交进入待人工审核队列，核实通过后上墙公示。"}
             </DialogDescription>
           </DialogHeader>
 
