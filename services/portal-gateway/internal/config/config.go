@@ -9,18 +9,19 @@ import (
 )
 
 type PracticeAIConfig struct {
-	Enabled        bool
-	BaseURL        string
-	APIKey         string
-	Model          string
-	TimeoutSeconds int
-	MaxTokens      int
-	UserRPM        int
-	UserDailyLimit int
-	AnonRPM        int
-	AnonDailyLimit int
-	IPRPM          int
-	IPDailyLimit   int
+	Enabled         bool
+	BaseURL         string
+	APIKey          string
+	Model           string
+	DisableThinking *bool
+	TimeoutSeconds  int
+	MaxTokens       int
+	UserRPM         int
+	UserDailyLimit  int
+	AnonRPM         int
+	AnonDailyLimit  int
+	IPRPM           int
+	IPDailyLimit    int
 }
 
 type ServiceAuth struct {
@@ -307,19 +308,29 @@ func practiceAIFromEnv(getenv func(string) string) PracticeAIConfig {
 	case "1", "true", "on", "yes":
 		enabled = baseURL != "" && apiKey != ""
 	}
+	var disableThinking *bool
+	switch strings.ToLower(strings.TrimSpace(getenv("PRACTICE_AI_DISABLE_THINKING"))) {
+	case "1", "true", "on", "yes":
+		v := true
+		disableThinking = &v
+	case "0", "false", "off", "no":
+		v := false
+		disableThinking = &v
+	}
 	return PracticeAIConfig{
-		Enabled:        enabled,
-		BaseURL:        baseURL,
-		APIKey:         apiKey,
-		Model:          model,
-		TimeoutSeconds: envIntClamped(getenv, "PRACTICE_AI_TIMEOUT_SECONDS", 28, 5, 60),
-		MaxTokens:      envIntClamped(getenv, "PRACTICE_AI_MAX_TOKENS", 900, 128, 2048),
-		UserRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 0, 0, 120),
-		UserDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 0, 0, 2000),
-		AnonRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 0, 0, 60),
-		AnonDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 0, 0, 500),
-		IPRPM:          envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 0, 0, 240),
-		IPDailyLimit:   envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 0, 0, 5000),
+		Enabled:         enabled,
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
+		Model:           model,
+		DisableThinking: disableThinking,
+		TimeoutSeconds:  envIntClamped(getenv, "PRACTICE_AI_TIMEOUT_SECONDS", 28, 5, 60),
+		MaxTokens:       envIntClamped(getenv, "PRACTICE_AI_MAX_TOKENS", 2048, 128, 2048),
+		UserRPM:         envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 0, 0, 120),
+		UserDailyLimit:  envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 0, 0, 2000),
+		AnonRPM:         envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 0, 0, 60),
+		AnonDailyLimit:  envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 0, 0, 500),
+		IPRPM:           envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 0, 0, 240),
+		IPDailyLimit:    envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 0, 0, 5000),
 	}
 }
 

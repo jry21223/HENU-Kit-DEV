@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -237,5 +239,136 @@ func TestPracticeAskAIDefaultUnlimitedAllowsConsecutiveRequests(t *testing.T) {
 	}
 	if calls.Load() != 24 {
 		t.Fatalf("expected all 24 consecutive requests to reach upstream without 429, got %d", calls.Load())
+	}
+}
+
+func TestPracticeAskAIFinishReasonLengthPropagatedToDoneEvent(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"第一部分\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+
+	client, err := practiceai.NewClient(practiceai.ClientConfig{
+		BaseURL: upstream.URL + "/v1",
+		APIKey:  "sk-length-test-key",
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testMCPHandler(t, "")
+	h.practiceAI = client
+	h.practiceAILimiter = practiceai.NewLimiter(nil, practiceai.QuotaConfig{})
+
+	body := `{"question":{"question_type":"single","stem":"冒泡排序时间复杂度","submitted":false},"messages":[{"role":"user","content":"简短提示"}],"stream":true}`
+	w := serveMCP(t, h, practiceAskAIRequest(t, h, body, ""), http.StatusOK)
+	if !strings.Contains(w.Body.String(), "event: done\ndata: {\"finish_reason\":\"length\"}\n\n") {
+		t.Fatalf("expected done event with finish_reason=length, got:\n%s", w.Body.String())
+	}
+}
+
+func TestPracticeAskAIReasoningOnlyAndInlineErrorLogSanitized(t *testing.T) {
+	const (
+		secretKey  = "sk-log-redaction-secret-123456"
+		stemMarker = "UNIQUE_STEM_CONTENT_DO_NOT_LOG"
+		userPrompt = "UNIQUE_USER_PROMPT_DO_NOT_LOG"
+		reasoning  = "UNIQUE_REASONING_TEXT_DO_NOT_LOG"
+	)
+
+	var logBuf bytes.Buffer
+	prevWriter := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(prevWriter) })
+
+	// 1. Reasoning-only stream -> 502 + sanitized diagnostic log with saw_reasoning=true, delivered=false
+	reasoningUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"reasoning_content":"`+reasoning+`"},"finish_reason":"length"}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer reasoningUpstream.Close()
+
+	client1, err := practiceai.NewClient(practiceai.ClientConfig{
+		BaseURL: reasoningUpstream.URL + "/v1",
+		APIKey:  secretKey,
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testMCPHandler(t, "")
+	h.practiceAI = client1
+	h.practiceAILimiter = practiceai.NewLimiter(nil, practiceai.QuotaConfig{})
+
+	body := `{"question":{"question_type":"single","stem":"` + stemMarker + `","submitted":false},"messages":[{"role":"user","content":"` + userPrompt + `"}],"stream":true}`
+	w := serveMCP(t, h, practiceAskAIRequest(t, h, body, ""), http.StatusBadGateway)
+	if !strings.Contains(w.Body.String(), "PRACTICE_AI_UPSTREAM_ERROR") {
+		t.Fatalf("expected PRACTICE_AI_UPSTREAM_ERROR, got %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), reasoning) {
+		t.Fatal("reasoning_content must never be returned to user")
+	}
+
+	logLine1 := logBuf.String()
+	for _, want := range []string{
+		"practice ask-ai failed",
+		"req_id=",
+		"mode=hint",
+		"stream=true",
+		"upstream_status=200",
+		"finish_reason=length",
+		"saw_reasoning=true",
+		"delivered=false",
+		"elapsed_ms=",
+		"error_code=PRACTICE_AI_UPSTREAM_ERROR",
+	} {
+		if !strings.Contains(logLine1, want) {
+			t.Fatalf("missing %q in diagnostic log: %s", want, logLine1)
+		}
+	}
+	for _, forbidden := range []string{secretKey, "Authorization", "Bearer", stemMarker, userPrompt, reasoning, reasoningUpstream.URL} {
+		if strings.Contains(logLine1, forbidden) {
+			t.Fatalf("diagnostic log leaked forbidden value %q: %s", forbidden, logLine1)
+		}
+	}
+
+	// 2. Inline rate_limit_error in HTTP 200 SSE -> 429 + Retry-After + upstream_error_type=rate_limit_error
+	logBuf.Reset()
+	inlineErrUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"error":{"type":"rate_limit_error","code":"gateway_concurrency_limit","message":"`+secretKey+`"}}`+"\n\n")
+	}))
+	defer inlineErrUpstream.Close()
+
+	client2, err := practiceai.NewClient(practiceai.ClientConfig{
+		BaseURL: inlineErrUpstream.URL + "/v1",
+		APIKey:  secretKey,
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.practiceAI = client2
+	w2 := serveMCP(t, h, practiceAskAIRequest(t, h, body, ""), http.StatusTooManyRequests)
+	if w2.Header().Get("Retry-After") == "" || !strings.Contains(w2.Body.String(), "PRACTICE_AI_RATE_LIMITED") {
+		t.Fatalf("expected 429 PRACTICE_AI_RATE_LIMITED, got headers=%v body=%s", w2.Header(), w2.Body.String())
+	}
+	logLine2 := logBuf.String()
+	for _, want := range []string{
+		"upstream_status=200",
+		"error_code=PRACTICE_AI_RATE_LIMITED",
+		"upstream_error_type=rate_limit_error",
+	} {
+		if !strings.Contains(logLine2, want) {
+			t.Fatalf("missing %q in inline error log: %s", want, logLine2)
+		}
+	}
+	for _, forbidden := range []string{secretKey, "Authorization", "Bearer", stemMarker, userPrompt, inlineErrUpstream.URL} {
+		if strings.Contains(logLine2, forbidden) {
+			t.Fatalf("inline error log leaked forbidden value %q: %s", forbidden, logLine2)
+		}
 	}
 }

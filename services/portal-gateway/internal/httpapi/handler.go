@@ -212,11 +212,12 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 	var practiceAIClient *practiceai.Client
 	if cfg.PracticeAI.Enabled {
 		client, err := practiceai.NewClient(practiceai.ClientConfig{
-			BaseURL:   cfg.PracticeAI.BaseURL,
-			APIKey:    cfg.PracticeAI.APIKey,
-			Model:     cfg.PracticeAI.Model,
-			Timeout:   time.Duration(cfg.PracticeAI.TimeoutSeconds) * time.Second,
-			MaxTokens: cfg.PracticeAI.MaxTokens,
+			BaseURL:         cfg.PracticeAI.BaseURL,
+			APIKey:          cfg.PracticeAI.APIKey,
+			Model:           cfg.PracticeAI.Model,
+			DisableThinking: cfg.PracticeAI.DisableThinking,
+			Timeout:         time.Duration(cfg.PracticeAI.TimeoutSeconds) * time.Second,
+			MaxTokens:       cfg.PracticeAI.MaxTokens,
 		})
 		if err != nil {
 			log.Printf("practice ask-ai disabled: invalid upstream configuration")

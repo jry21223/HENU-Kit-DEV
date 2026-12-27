@@ -10,6 +10,12 @@ func TestPracticeAIFromEnvDefaultsUnlimitedAndAllowsOptInQuotas(t *testing.T) {
 	if defaults.Model != "deepseek-flash" {
 		t.Fatalf("Model = %q, want deepseek-flash", defaults.Model)
 	}
+	if defaults.MaxTokens != 2048 {
+		t.Fatalf("MaxTokens = %d, want 2048", defaults.MaxTokens)
+	}
+	if defaults.DisableThinking != nil {
+		t.Fatalf("DisableThinking = %v, want nil when unset", *defaults.DisableThinking)
+	}
 	if defaults.UserRPM != 0 || defaults.UserDailyLimit != 0 ||
 		defaults.AnonRPM != 0 || defaults.AnonDailyLimit != 0 ||
 		defaults.IPRPM != 0 || defaults.IPDailyLimit != 0 {
@@ -34,3 +40,37 @@ func TestPracticeAIFromEnvDefaultsUnlimitedAndAllowsOptInQuotas(t *testing.T) {
 		t.Fatalf("unexpected opt-in quotas: %+v", optIn)
 	}
 }
+
+func TestPracticeAIDisableThinkingEnvParsing(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want *bool
+	}{
+		{"", nil},
+		{"maybe", nil},
+		{"1", boolPtr(true)},
+		{" TRUE ", boolPtr(true)},
+		{"on", boolPtr(true)},
+		{"yes", boolPtr(true)},
+		{"0", boolPtr(false)},
+		{" False ", boolPtr(false)},
+		{"off", boolPtr(false)},
+		{"no", boolPtr(false)},
+	}
+	for _, tc := range cases {
+		cfg := practiceAIFromEnv(func(k string) string {
+			if k == "PRACTICE_AI_DISABLE_THINKING" {
+				return tc.raw
+			}
+			return ""
+		})
+		if tc.want == nil && cfg.DisableThinking != nil {
+			t.Fatalf("raw=%q: got %v, want nil", tc.raw, *cfg.DisableThinking)
+		}
+		if tc.want != nil && (cfg.DisableThinking == nil || *cfg.DisableThinking != *tc.want) {
+			t.Fatalf("raw=%q: got %v, want %v", tc.raw, cfg.DisableThinking, *tc.want)
+		}
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }
