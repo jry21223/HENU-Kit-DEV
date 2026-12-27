@@ -9,18 +9,19 @@ import (
 )
 
 type PracticeAIConfig struct {
-	Enabled        bool
-	BaseURL        string
-	APIKey         string
-	Model          string
-	TimeoutSeconds int
-	MaxTokens      int
-	UserRPM        int
-	UserDailyLimit int
-	AnonRPM        int
-	AnonDailyLimit int
-	IPRPM          int
-	IPDailyLimit   int
+	Enabled         bool
+	BaseURL         string
+	APIKey          string
+	Model           string
+	ReasoningEffort string
+	TimeoutSeconds  int
+	MaxTokens       int
+	UserRPM         int
+	UserDailyLimit  int
+	AnonRPM         int
+	AnonDailyLimit  int
+	IPRPM           int
+	IPDailyLimit    int
 }
 
 type ServiceAuth struct {
@@ -307,20 +308,33 @@ func practiceAIFromEnv(getenv func(string) string) PracticeAIConfig {
 	case "1", "true", "on", "yes":
 		enabled = baseURL != "" && apiKey != ""
 	}
+	reasoningEffort := normalizePracticeAIReasoningEffort(getenv("PRACTICE_AI_REASONING_EFFORT"), model)
 	return PracticeAIConfig{
-		Enabled:        enabled,
-		BaseURL:        baseURL,
-		APIKey:         apiKey,
-		Model:          model,
-		TimeoutSeconds: envIntClamped(getenv, "PRACTICE_AI_TIMEOUT_SECONDS", 28, 5, 60),
-		MaxTokens:      envIntClamped(getenv, "PRACTICE_AI_MAX_TOKENS", 900, 128, 2048),
-		UserRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 0, 0, 120),
-		UserDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 0, 0, 2000),
-		AnonRPM:        envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 0, 0, 60),
-		AnonDailyLimit: envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 0, 0, 500),
-		IPRPM:          envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 0, 0, 240),
-		IPDailyLimit:   envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 0, 0, 5000),
+		Enabled:         enabled,
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
+		Model:           model,
+		ReasoningEffort: reasoningEffort,
+		TimeoutSeconds:  envIntClamped(getenv, "PRACTICE_AI_TIMEOUT_SECONDS", 120, 5, 180),
+		MaxTokens:       envIntClamped(getenv, "PRACTICE_AI_MAX_TOKENS", 65536, 128, 65536),
+		UserRPM:         envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 0, 0, 120),
+		UserDailyLimit:  envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 0, 0, 2000),
+		AnonRPM:         envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 0, 0, 60),
+		AnonDailyLimit:  envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 0, 0, 500),
+		IPRPM:           envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 0, 0, 240),
+		IPDailyLimit:    envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 0, 0, 5000),
 	}
+}
+
+func normalizePracticeAIReasoningEffort(raw, model string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "none", "low", "medium", "high", "max":
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+	if strings.Contains(strings.ToLower(model), "deepseek") {
+		return "medium"
+	}
+	return ""
 }
 
 func envIntClamped(getenv func(string) string, key string, fallback, minVal, maxVal int) int {

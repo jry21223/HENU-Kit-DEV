@@ -2,6 +2,11 @@ package practiceai
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -214,5 +219,266 @@ func TestLimiterDisabledByDefaultAllowsConsecutiveRequests(t *testing.T) {
 				t.Fatalf("anonymous request %d rejected under default unlimited config: ok=%v retry=%d", i, ok, retry)
 			}
 		}
+	}
+}
+
+func sampleAskRequest() AskRequest {
+	return AskRequest{
+		Question: QuestionContext{
+			QuestionType: "single",
+			Stem:         "冒泡排序时间复杂度是多少？",
+			Options:      []string{"O(n)", "O(n^2)"},
+		},
+		Mode:     ModeHint,
+		Messages: []ChatMessage{{Role: "user", Content: "请简单提示"}},
+	}
+}
+
+func TestClientThinkingEffortPayloadDefaultsAndOverrides(t *testing.T) {
+	cases := []struct {
+		name            string
+		model           string
+		reasoningEffort string
+		wantHasThinking bool
+		wantType        string
+		wantEffort      string
+		wantTemperature bool
+	}{
+		{"deepseek-flash default enables medium thinking and omits temperature", "deepseek-flash", "", true, "enabled", "medium", false},
+		{"DeepSeek mixed case default enables medium thinking", "DeepSeek-Chat", "", true, "enabled", "medium", false},
+		{"deepseek-flash explicit low effort omits temperature", "deepseek-flash", "low", true, "enabled", "low", false},
+		{"deepseek-flash explicit high effort omits temperature", "deepseek-flash", "high", true, "enabled", "high", false},
+		{"deepseek-flash explicit max effort omits temperature", "deepseek-flash", "max", true, "enabled", "max", false},
+		{"deepseek-flash none disables thinking and keeps temperature", "deepseek-flash", "none", true, "disabled", "", true},
+		{"non-deepseek default omits thinking and keeps temperature", "gpt-4o-mini", "", false, "", "", true},
+		{"non-deepseek explicit high enables thinking and omits temperature", "gpt-4o-mini", "high", true, "enabled", "high", false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured map[string]any
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read body: %v", err)
+				}
+				if err := json.Unmarshal(raw, &captured); err != nil {
+					t.Errorf("unmarshal body: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+			}))
+			defer upstream.Close()
+
+			client, err := NewClient(ClientConfig{
+				BaseURL:         upstream.URL + "/v1",
+				APIKey:          "sk-test-key",
+				Model:           tc.model,
+				ReasoningEffort: tc.reasoningEffort,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if client.timeout != 120*time.Second {
+				t.Fatalf("default timeout = %s, want 120s", client.timeout)
+			}
+			reply, meta, err := client.AskJSONWithMeta(context.Background(), sampleAskRequest())
+			if err != nil || reply != "ok" {
+				t.Fatalf("AskJSONWithMeta failed: reply=%q meta=%+v err=%v", reply, meta, err)
+			}
+			if gotMax, _ := captured["max_tokens"].(float64); int(gotMax) != 65536 {
+				t.Fatalf("max_tokens = %v, want 65536", captured["max_tokens"])
+			}
+			thinkingRaw, exists := captured["thinking"]
+			if exists != tc.wantHasThinking {
+				t.Fatalf("thinking present = %v (val=%#v), want %v", exists, thinkingRaw, tc.wantHasThinking)
+			}
+			if tc.wantHasThinking {
+				thinkingMap, ok := thinkingRaw.(map[string]any)
+				if !ok || thinkingMap["type"] != tc.wantType {
+					t.Fatalf("thinking = %#v, want type=%q", thinkingRaw, tc.wantType)
+				}
+			}
+			effortRaw, effortExists := captured["reasoning_effort"]
+			if tc.wantEffort == "" {
+				if effortExists {
+					t.Fatalf("reasoning_effort should be omitted, got %#v", effortRaw)
+				}
+			} else if !effortExists || effortRaw != tc.wantEffort {
+				t.Fatalf("reasoning_effort = %#v (exists=%v), want %q", effortRaw, effortExists, tc.wantEffort)
+			}
+			tempRaw, tempExists := captured["temperature"]
+			if tempExists != tc.wantTemperature {
+				t.Fatalf("temperature present = %v (val=%#v), want %v", tempExists, tempRaw, tc.wantTemperature)
+			}
+		})
+	}
+}
+
+func TestAskStreamReasoningKeepaliveAndErrorOnlyWhenNoContentDelivered(t *testing.T) {
+	reasoningText := strings.Repeat("思", 900)
+	// 1. Reasoning-only stream signals OnReasoning keep-alive, never delivers
+	// reasoning text, and fails only after the stream ends with delivered=false.
+	upstreamOnlyReasoning := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"choices": []map[string]any{{
+				"delta":         map[string]any{"reasoning_content": reasoningText},
+				"finish_reason": "length",
+			}},
+		})
+		_, _ = io.WriteString(w, "data: "+string(chunk)+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstreamOnlyReasoning.Close()
+
+	client, err := NewClient(ClientConfig{
+		BaseURL: upstreamOnlyReasoning.URL + "/v1",
+		APIKey:  "sk-test-key",
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasoningSignals := 0
+	deltaCalled := false
+	meta, err := client.AskStreamWithHooks(context.Background(), sampleAskRequest(), StreamHooks{
+		OnReasoning: func() error {
+			reasoningSignals++
+			return nil
+		},
+		OnDelta: func(string) error {
+			deltaCalled = true
+			return nil
+		},
+	})
+	if !errors.Is(err, ErrUpstreamFailed) {
+		t.Fatalf("err = %v, want ErrUpstreamFailed", err)
+	}
+	if reasoningSignals != 1 {
+		t.Fatalf("reasoningSignals = %d, want 1", reasoningSignals)
+	}
+	if deltaCalled {
+		t.Fatal("reasoning_content must never be forwarded to OnDelta")
+	}
+	if meta.UpstreamStatus != http.StatusOK || !meta.SawReasoning || meta.Delivered || meta.FinishReason != "length" {
+		t.Fatalf("unexpected meta: %+v", meta)
+	}
+
+	// 2. Reasoning followed by real content succeeds without leaking reasoning.
+	upstreamReasoningThenAnswer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"reasoning_content":"先分析两层循环"}}]}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"时间复杂度是 $O(n^2)$。"}}]}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstreamReasoningThenAnswer.Close()
+
+	client2, err := NewClient(ClientConfig{
+		BaseURL: upstreamReasoningThenAnswer.URL + "/v1",
+		APIKey:  "sk-test-key",
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	reasoningSignals = 0
+	meta2, err := client2.AskStreamWithHooks(context.Background(), sampleAskRequest(), StreamHooks{
+		OnReasoning: func() error {
+			reasoningSignals++
+			return nil
+		},
+		OnDelta: func(delta string) error {
+			got.WriteString(delta)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error after reasoning+content: %v", err)
+	}
+	if reasoningSignals != 1 || got.String() != "时间复杂度是 $O(n^2)$。" {
+		t.Fatalf("reasoningSignals=%d got=%q", reasoningSignals, got.String())
+	}
+	if !meta2.SawReasoning || !meta2.Delivered || meta2.FinishReason != "stop" {
+		t.Fatalf("unexpected meta2: %+v", meta2)
+	}
+}
+
+func TestAskStreamInlineErrorMapsRateLimitAndReturnsImmediately(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `data: {"error":{"type":"rate_limit_error","code":"gateway_concurrency_limit","message":"Concurrency limit exceeded"}}`+"\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case <-time.After(3 * time.Second):
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+
+	client, err := NewClient(ClientConfig{
+		BaseURL: upstream.URL + "/v1",
+		APIKey:  "sk-test-key",
+		Model:   "deepseek-flash",
+		Timeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	meta, err := client.AskStreamWithMeta(context.Background(), sampleAskRequest(), func(string) error {
+		t.Fatal("must not emit delta on inline stream error")
+		return nil
+	})
+	var rateErr *RateLimitError
+	if !errors.As(err, &rateErr) {
+		t.Fatalf("err = %v, want *RateLimitError", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("expected immediate abort on inline error, took %s", time.Since(start))
+	}
+	if meta.UpstreamStatus != http.StatusOK || meta.UpstreamErrorType != "rate_limit_error" || meta.Delivered {
+		t.Fatalf("unexpected meta: %+v", meta)
+	}
+}
+
+func TestAskStreamPropagatesFinishReasonLengthAndSanitizesErrorType(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"先看两层循环"}}]}
+`+"\n")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"length"}]}
+`+"\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+
+	client, err := NewClient(ClientConfig{
+		BaseURL: upstream.URL + "/v1",
+		APIKey:  "sk-test-key",
+		Model:   "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	meta, err := client.AskStreamWithMeta(context.Background(), sampleAskRequest(), func(delta string) error {
+		got.WriteString(delta)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.String() != "先看两层循环" || !meta.Delivered || meta.FinishReason != "length" || meta.SawReasoning {
+		t.Fatalf("got=%q meta=%+v", got.String(), meta)
+	}
+
+	if sanitized := sanitizeErrorToken("sk-secret leaked prompt"); sanitized != "redacted" {
+		t.Fatalf("sanitizeErrorToken should redact unsafe token, got %q", sanitized)
 	}
 }

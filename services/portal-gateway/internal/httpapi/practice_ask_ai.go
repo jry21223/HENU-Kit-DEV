@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"henukit.dev/portal-gateway/internal/practice"
 	"henukit.dev/portal-gateway/internal/practiceai"
@@ -79,14 +81,16 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	reqID := requestIDOf(w, r)
+	startedAt := time.Now()
 	if !req.WantStream() {
-		reply, err := h.practiceAI.AskJSON(r.Context(), req)
+		reply, meta, err := h.practiceAI.AskJSONWithMeta(r.Context(), req)
 		if err != nil {
-			h.writePracticeAIFailure(w, r, err)
+			h.writePracticeAIFailure(w, r, mode, false, meta, time.Since(startedAt), err)
 			return
 		}
 		writeJSON(w, http.StatusOK, practiceai.AskResponse{
-			RequestID: requestIDOf(w, r),
+			RequestID: reqID,
 			Data: practiceai.AskResponseData{
 				Reply: reply,
 				Mode:  mode,
@@ -95,55 +99,157 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	const thinkingKeepaliveInterval = 5 * time.Second
 	controller := http.NewResponseController(w)
-	streamStarted := false
-	startStream := func() {
-		if streamStarted {
+	headersStarted := false
+	metaSent := false
+	var lastKeepalive time.Time
+
+	ensureSSEHeaders := func() {
+		if headersStarted {
 			return
 		}
-		streamStarted = true
+		headersStarted = true
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
+	}
+
+	startStream := func() {
+		ensureSSEHeaders()
+		if metaSent {
+			return
+		}
+		metaSent = true
 		meta, _ := json.Marshal(map[string]string{
 			"mode":       mode,
-			"request_id": requestIDOf(w, r),
+			"request_id": reqID,
 		})
 		_, _ = fmt.Fprintf(w, "event: meta\ndata: %s\n\n", meta)
 		_ = controller.Flush()
 	}
 
-	err = h.practiceAI.AskStream(r.Context(), req, func(delta string) error {
-		startStream()
-		payload, _ := json.Marshal(map[string]string{"content": delta})
-		if _, writeErr := fmt.Fprintf(w, "event: delta\ndata: %s\n\n", payload); writeErr != nil {
+	sendThinkingKeepalive := func() error {
+		now := time.Now()
+		if headersStarted && now.Sub(lastKeepalive) < thinkingKeepaliveInterval {
+			return nil
+		}
+		ensureSSEHeaders()
+		lastKeepalive = now
+		if _, writeErr := io.WriteString(w, ": thinking\n\n"); writeErr != nil {
 			return writeErr
 		}
 		return controller.Flush()
+	}
+
+	callMeta, err := h.practiceAI.AskStreamWithHooks(r.Context(), req, practiceai.StreamHooks{
+		OnReasoning: sendThinkingKeepalive,
+		OnDelta: func(delta string) error {
+			startStream()
+			payload, _ := json.Marshal(map[string]string{"content": delta})
+			if _, writeErr := fmt.Fprintf(w, "event: delta\ndata: %s\n\n", payload); writeErr != nil {
+				return writeErr
+			}
+			return controller.Flush()
+		},
 	})
 	if err != nil {
-		if !streamStarted {
-			h.writePracticeAIFailure(w, r, err)
+		if !headersStarted {
+			h.writePracticeAIFailure(w, r, mode, true, callMeta, time.Since(startedAt), err)
 			return
 		}
+		errCode := practiceAIErrorCode(err)
+		logPracticeAIFailure(reqID, mode, true, callMeta, time.Since(startedAt), errCode)
 		errPayload, _ := json.Marshal(map[string]string{
-			"error":   "PRACTICE_AI_UPSTREAM_ERROR",
-			"message": "回答生成中断，请稍后重试。",
+			"error":   errCode,
+			"message": practiceAIStreamErrorMessage(errCode),
 		})
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", errPayload)
 		_ = controller.Flush()
 		return
 	}
 
-	if !streamStarted {
-		h.writePracticeAIFailure(w, r, practiceai.ErrUpstreamFailed)
+	if !metaSent {
+		if !headersStarted {
+			h.writePracticeAIFailure(w, r, mode, true, callMeta, time.Since(startedAt), practiceai.ErrUpstreamFailed)
+			return
+		}
+		logPracticeAIFailure(reqID, mode, true, callMeta, time.Since(startedAt), "PRACTICE_AI_UPSTREAM_ERROR")
+		errPayload, _ := json.Marshal(map[string]string{
+			"error":   "PRACTICE_AI_UPSTREAM_ERROR",
+			"message": practiceAIStreamErrorMessage("PRACTICE_AI_UPSTREAM_ERROR"),
+		})
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", errPayload)
+		_ = controller.Flush()
 		return
 	}
-	_, _ = io.WriteString(w, "event: done\ndata: {\"finish_reason\":\"stop\"}\n\n")
+	finishReason := callMeta.FinishReason
+	if finishReason == "" {
+		finishReason = "stop"
+	}
+	donePayload, _ := json.Marshal(map[string]string{"finish_reason": finishReason})
+	_, _ = fmt.Fprintf(w, "event: done\ndata: %s\n\n", donePayload)
 	_ = controller.Flush()
 }
 
-func (h *Handler) writePracticeAIFailure(w http.ResponseWriter, r *http.Request, err error) {
+func practiceAIStreamErrorMessage(errCode string) string {
+	switch errCode {
+	case "PRACTICE_AI_RATE_LIMITED":
+		return "提问太频繁了，请稍后再试。"
+	case "PRACTICE_AI_TIMEOUT":
+		return "AI 助教响应超时，请稍后重试。"
+	default:
+		return "回答生成中断，请稍后重试。"
+	}
+}
+
+func practiceAIErrorCode(err error) string {
+	var rateErr *practiceai.RateLimitError
+	switch {
+	case errors.As(err, &rateErr):
+		return "PRACTICE_AI_RATE_LIMITED"
+	case errors.Is(err, practiceai.ErrUpstreamTimeout):
+		return "PRACTICE_AI_TIMEOUT"
+	default:
+		return "PRACTICE_AI_UPSTREAM_ERROR"
+	}
+}
+
+func logPracticeAIFailure(reqID, mode string, stream bool, meta practiceai.CallMeta, elapsed time.Duration, errCode string) {
+	finishReason := meta.FinishReason
+	if finishReason == "" {
+		finishReason = "none"
+	}
+	msg := fmt.Sprintf(
+		"practice ask-ai failed req_id=%s mode=%s stream=%t upstream_status=%d finish_reason=%s saw_reasoning=%t delivered=%t elapsed_ms=%d error_code=%s",
+		reqID,
+		mode,
+		stream,
+		meta.UpstreamStatus,
+		finishReason,
+		meta.SawReasoning,
+		meta.Delivered,
+		elapsed.Milliseconds(),
+		errCode,
+	)
+	if meta.UpstreamErrorType != "" {
+		msg += fmt.Sprintf(" upstream_error_type=%s", meta.UpstreamErrorType)
+	}
+	log.Print(msg)
+}
+
+func (h *Handler) writePracticeAIFailure(
+	w http.ResponseWriter,
+	r *http.Request,
+	mode string,
+	stream bool,
+	meta practiceai.CallMeta,
+	elapsed time.Duration,
+	err error,
+) {
+	errCode := practiceAIErrorCode(err)
+	logPracticeAIFailure(requestIDOf(w, r), mode, stream, meta, elapsed, errCode)
+
 	var rateErr *practiceai.RateLimitError
 	switch {
 	case errors.As(err, &rateErr):

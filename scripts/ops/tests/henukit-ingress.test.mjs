@@ -90,3 +90,35 @@ test("Compose edge exposes only the exact Library internal GHA submission routes
     "console.henukit.cn must never expose Library internal GHA routes directly",
   );
 });
+
+test("Compose edge disables buffering and extends timeouts for Practice Ask AI SSE", () => {
+  const consoleServerStart = composeEdge.indexOf("server_name console.henukit.cn;");
+  assert.ok(consoleServerStart > 0, "console.henukit.cn server block must exist");
+  const portalServer = composeEdge.slice(0, consoleServerStart);
+  const consoleServer = composeEdge.slice(consoleServerStart);
+
+  const route = "location = /api/v1/practice/ask-ai {";
+  const routeStart = portalServer.indexOf(route);
+  const genericApiStart = portalServer.indexOf("location /api/ {");
+  assert.ok(routeStart > 0, "exact /api/v1/practice/ask-ai route must exist on henukit.cn");
+  assert.ok(routeStart < genericApiStart, "exact /api/v1/practice/ask-ai route must precede location /api/");
+
+  const block = portalServer.slice(routeStart, portalServer.indexOf("}", routeStart));
+  for (const directive of [
+    "proxy_buffering off;",
+    "proxy_request_buffering off;",
+    "proxy_cache off;",
+    "gzip off;",
+    "proxy_read_timeout 180s;",
+    "proxy_send_timeout 180s;",
+    "proxy_http_version 1.1;",
+    "set $portal_gateway_upstream portal-gateway:8084;",
+    "proxy_pass http://$portal_gateway_upstream;",
+  ]) {
+    assert.ok(block.includes(directive), `missing directive ${directive} in /api/v1/practice/ask-ai block`);
+  }
+  assert.ok(
+    !consoleServer.includes("/api/v1/practice/ask-ai"),
+    "console.henukit.cn must not expose /api/v1/practice/ask-ai",
+  );
+});
