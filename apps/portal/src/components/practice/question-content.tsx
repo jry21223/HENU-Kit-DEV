@@ -1,8 +1,8 @@
 import Img from "@/components/ui/img";
 
 /** Only reviewed, content-addressed Practice figures become network requests. */
-const FIGURE = /!\[([^\]\n]*)\]\((\/practice-assets\/h3c\/[a-f0-9]{64}\.png)\)/g;
-const FIGURE_SOURCE = /^\/practice-assets\/h3c\/[a-f0-9]{64}\.png$/;
+const FIGURE = /!\[([^\]\n]*)\]\((\/practice-assets\/[a-z0-9_-]+\/[a-f0-9]{64}\.png)\)/g;
+const FIGURE_SOURCE = /^\/practice-assets\/[a-z0-9_-]+\/[a-f0-9]{64}\.png$/;
 export const PRACTICE_FIGURE_ROW_CLASS = "my-4 flex min-w-0 items-start gap-2 whitespace-normal";
 
 export function isPracticeFigureSource(src: unknown): src is string {

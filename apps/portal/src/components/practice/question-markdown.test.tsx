@@ -81,12 +81,15 @@ describe("question Markdown", () => {
 
   it("combines fenced commands with reviewed figures without requesting untrusted images", () => {
     const path = `/practice-assets/h3c/${"a".repeat(64)}.png`;
-    const html = renderToStaticMarkup(<QuestionMarkdown content={`配置：\n\n\`\`\`\ninterface GE1/0\n ip address 10.1.1.1 24\n\`\`\`\n\n![网络拓扑](${path})\n\n![外部图](https://outside.example/a.png)\n![越界图](/practice-assets/h3c/../secret.png)`} />);
+    const dlPath = `/practice-assets/digital_logic/${"c".repeat(64)}.png`;
+    const html = renderToStaticMarkup(<QuestionMarkdown content={`配置：\n\n\`\`\`\ninterface GE1/0\n ip address 10.1.1.1 24\n\`\`\`\n\n![网络拓扑](${path})\n\n![状态图](${dlPath})\n\n![外部图](https://outside.example/a.png)\n![越界图](/practice-assets/h3c/../secret.png)\n![嵌套图](/practice-assets/digital_logic/sub/${"d".repeat(64)}.png)\n![大写图](/practice-assets/digital_logic/${"D".repeat(64)}.png)`} />);
     expect(html).toContain("<pre");
     expect(html).toContain(" ip address 10.1.1.1 24");
     expect(html).toContain(`src="${path}"`);
+    expect(html).toContain(`src="${dlPath}"`);
     expect(html).toContain('aria-label="打开网络拓扑原图"');
-    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html).toContain('aria-label="打开状态图原图"');
+    expect(html.match(/<img /g)).toHaveLength(2);
     expect(html).not.toContain('src="https://');
   });
 
