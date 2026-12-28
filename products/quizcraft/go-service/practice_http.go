@@ -119,11 +119,12 @@ type workshopScope struct {
 }
 
 type createSessionRequest struct {
-	BankID        uuid.UUID `json:"bank_id"`
-	BankVersionID uuid.UUID `json:"bank_version_id"`
-	Mode          string    `json:"mode"`
-	ChapterID     string    `json:"chapter_id"`
-	QuestionCount int       `json:"question_count"`
+	BankID         uuid.UUID `json:"bank_id"`
+	BankVersionID  uuid.UUID `json:"bank_version_id"`
+	Mode           string    `json:"mode"`
+	ChapterID      string    `json:"chapter_id"`
+	QuestionCount  int       `json:"question_count"`
+	UnansweredOnly bool      `json:"unanswered_only,omitempty"`
 }
 
 type answerSubmissionRequest struct {
@@ -1032,6 +1033,10 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 		return
 	}
 	if len(questions) == 0 {
+		if input.UnansweredOnly {
+			writeError(writer, http.StatusConflict, "no_unanswered_questions", "no unanswered questions remain for this practice selection")
+			return
+		}
 		writeError(writer, http.StatusBadRequest, "empty_selection", "no questions match this practice selection")
 		return
 	}
@@ -1066,6 +1071,9 @@ const (
 )
 
 func selectPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	if input.UnansweredOnly {
+		return selectUnansweredPracticeQuestions(ctx, queries, actor, input, sessionID)
+	}
 	switch input.Mode {
 	case "chapter":
 		return selectChapterPracticeQuestions(ctx, queries, actor, input, sessionID)
@@ -1077,6 +1085,23 @@ func selectPracticeQuestions(ctx context.Context, queries *store.Queries, actor 
 		return nil, "", err
 	}
 	questions, err := practiceQuestionsFromList(rows)
+	return questions, "", err
+}
+
+func selectUnansweredPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	rows, err := queries.ListUnansweredPracticeQuestions(ctx, store.ListUnansweredPracticeQuestionsParams{
+		BankVersionID: input.BankVersionID,
+		ChapterID:     strings.TrimSpace(input.ChapterID),
+		UserID:        nullableUUID(actor.userID),
+		ActorKey:      actor.key,
+		Difficult:     input.Mode == "difficult",
+		SessionID:     sessionID,
+		QuestionCount: int32(input.QuestionCount),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	questions, err := practiceQuestionsFromUnanswered(rows)
 	return questions, "", err
 }
 
@@ -1175,6 +1200,18 @@ func practiceQuestionsFromRandom(rows []store.ListRandomPracticeQuestionsRow) ([
 }
 
 func practiceQuestionsFromChapter(rows []store.ListChapterPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
+	for _, row := range rows {
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			return nil, err
+		}
+		questions = append(questions, question)
+	}
+	return questions, nil
+}
+
+func practiceQuestionsFromUnanswered(rows []store.ListUnansweredPracticeQuestionsRow) ([]practiceQuestion, error) {
 	questions := make([]practiceQuestion, 0, len(rows))
 	for _, row := range rows {
 		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)

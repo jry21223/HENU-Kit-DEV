@@ -937,6 +937,9 @@ components:
         bank_version_id: { type: string, format: uuid }
         mode: { type: string, const: random }
         question_count: { type: integer, minimum: 1, maximum: 500 }
+        unanswered_only:
+          type: boolean
+          description: When true, draw only questions this learner has never answered in any mode or version of this bank. Returns 409 no_unanswered_questions when none remain.
     DifficultPracticeSelection:
       type: object
       required: [bank_id, bank_version_id, mode]
@@ -945,6 +948,9 @@ components:
         bank_version_id: { type: string, format: uuid }
         mode: { type: string, const: difficult }
         question_count: { type: integer, minimum: 1, maximum: 500 }
+        unanswered_only:
+          type: boolean
+          description: When true, draw only questions this learner has never answered in any mode or version of this bank. Returns 409 no_unanswered_questions when none remain.
     ChapterPracticeSelection:
       type: object
       required: [bank_id, bank_version_id, mode, chapter_id]
@@ -954,6 +960,9 @@ components:
         mode: { type: string, const: chapter }
         chapter_id: { type: string, minLength: 1, maxLength: 160 }
         question_count: { type: integer, minimum: 1, maximum: 500 }
+        unanswered_only:
+          type: boolean
+          description: When true, draw only questions this learner has never answered in any mode or version of this bank within the selected chapter. Returns 409 no_unanswered_questions when none remain.
     PracticeSession:
       type: object
       required: [session_id, bank_id, bank_version_id, mode, excluded_unavailable_count, questions]

@@ -1177,6 +1177,8 @@ func (h *Handler) writePracticeCommandFailure(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "practice_session_forbidden", Message: "暂无练习权限。如有疑问，请到账户中心提交工单。", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandNotFound):
 		writeJSON(w, http.StatusNotFound, contract.ErrorEnvelope{Error: "practice_session_not_found", Message: "练习记录不存在，请刷新后重试", RequestID: requestIDOf(w, r)})
+	case errors.Is(err, practice.ErrPracticeCommandNoUnanswered):
+		writeJSON(w, http.StatusConflict, contract.ErrorEnvelope{Error: "no_unanswered_questions", Message: "当前范围的题你都刷完啦，可以切回随机重刷或去错题复习。", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandConflict):
 		writeJSON(w, http.StatusConflict, contract.ErrorEnvelope{Error: "practice_command_conflict", Message: "操作内容有更新，请刷新后重试", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandInvalid):

@@ -506,6 +506,7 @@ export interface PortalPracticeSessionInput {
   mode: "random" | "difficult" | "chapter" | "favorites";
   chapter_id?: string;
   question_count?: number;
+  unanswered_only?: boolean;
 }
 
 /** A server-selected question. It deliberately has no answer key. */

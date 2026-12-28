@@ -721,6 +721,9 @@ type ChapterPracticeSelection struct {
 	ChapterId     string                       `json:"chapter_id"`
 	Mode          ChapterPracticeSelectionMode `json:"mode"`
 	QuestionCount *int                         `json:"question_count,omitempty"`
+
+	// UnansweredOnly When true, draw only questions this learner has never answered in any mode or version of this bank within the selected chapter. Returns 409 no_unanswered_questions when none remain.
+	UnansweredOnly *bool `json:"unanswered_only,omitempty"`
 }
 
 // ChapterPracticeSelectionMode defines model for ChapterPracticeSelection.Mode.
@@ -808,6 +811,9 @@ type DifficultPracticeSelection struct {
 	BankVersionId openapi_types.UUID             `json:"bank_version_id"`
 	Mode          DifficultPracticeSelectionMode `json:"mode"`
 	QuestionCount *int                           `json:"question_count,omitempty"`
+
+	// UnansweredOnly When true, draw only questions this learner has never answered in any mode or version of this bank. Returns 409 no_unanswered_questions when none remain.
+	UnansweredOnly *bool `json:"unanswered_only,omitempty"`
 }
 
 // DifficultPracticeSelectionMode defines model for DifficultPracticeSelection.Mode.
@@ -1142,6 +1148,9 @@ type RandomPracticeSelection struct {
 	BankVersionId openapi_types.UUID          `json:"bank_version_id"`
 	Mode          RandomPracticeSelectionMode `json:"mode"`
 	QuestionCount *int                        `json:"question_count,omitempty"`
+
+	// UnansweredOnly When true, draw only questions this learner has never answered in any mode or version of this bank. Returns 409 no_unanswered_questions when none remain.
+	UnansweredOnly *bool `json:"unanswered_only,omitempty"`
 }
 
 // RandomPracticeSelectionMode defines model for RandomPracticeSelection.Mode.

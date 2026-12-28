@@ -1659,6 +1659,89 @@ func (q *Queries) ListScoredBankIDsWindow(ctx context.Context, arg ListScoredBan
 	return items, nil
 }
 
+const listUnansweredPracticeQuestions = `-- name: ListUnansweredPracticeQuestions :many
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
+FROM quizcraft_bank_version_questions m
+JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+LEFT JOIN quizcraft_question_stats stats ON stats.question_id=m.question_id
+WHERE m.bank_version_id=$1
+  AND ($2::text='' OR qv.chapter_id=$2 OR qv.chapter_name=$2)
+  AND NOT EXISTS (
+    SELECT 1
+    FROM quizcraft_practice_attempts a
+    JOIN quizcraft_practice_sessions s ON s.id=a.session_id
+    LEFT JOIN quizcraft_practice_session_claims c ON c.session_id=s.id
+    WHERE a.bank_id=m.bank_id
+      AND a.question_id=m.question_id
+      AND (
+        ($3::uuid IS NOT NULL AND (a.user_id=$3::uuid OR c.user_id=$3::uuid OR s.actor_key=$4))
+        OR ($3::uuid IS NULL AND s.actor_key=$4)
+      )
+  )
+ORDER BY
+  CASE WHEN $5::boolean THEN CASE WHEN COALESCE(stats.attempt_count,0)=0 THEN 1 ELSE stats.correct_count::numeric/stats.attempt_count END END ASC,
+  md5(m.question_id::text || $6::uuid::text)
+LIMIT $7
+`
+
+type ListUnansweredPracticeQuestionsParams struct {
+	BankVersionID uuid.UUID     `json:"bank_version_id"`
+	ChapterID     string        `json:"chapter_id"`
+	UserID        uuid.NullUUID `json:"user_id"`
+	ActorKey      string        `json:"actor_key"`
+	Difficult     bool          `json:"difficult"`
+	SessionID     uuid.UUID     `json:"session_id"`
+	QuestionCount int32         `json:"question_count"`
+}
+
+type ListUnansweredPracticeQuestionsRow struct {
+	QuestionID        uuid.UUID `json:"question_id"`
+	QuestionVersionID uuid.UUID `json:"question_version_id"`
+	Type              string    `json:"type"`
+	ChapterID         string    `json:"chapter_id"`
+	ChapterName       string    `json:"chapter_name"`
+	Content           string    `json:"content"`
+	Options           []byte    `json:"options"`
+	Answer            []byte    `json:"answer"`
+}
+
+func (q *Queries) ListUnansweredPracticeQuestions(ctx context.Context, arg ListUnansweredPracticeQuestionsParams) ([]ListUnansweredPracticeQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, listUnansweredPracticeQuestions,
+		arg.BankVersionID,
+		arg.ChapterID,
+		arg.UserID,
+		arg.ActorKey,
+		arg.Difficult,
+		arg.SessionID,
+		arg.QuestionCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnansweredPracticeQuestionsRow{}
+	for rows.Next() {
+		var i ListUnansweredPracticeQuestionsRow
+		if err := rows.Scan(
+			&i.QuestionID,
+			&i.QuestionVersionID,
+			&i.Type,
+			&i.ChapterID,
+			&i.ChapterName,
+			&i.Content,
+			&i.Options,
+			&i.Answer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWrongReviewQuestions = `-- name: ListWrongReviewQuestions :many
 SELECT b.id AS bank_id, b.name AS bank_name,
        m.question_id, m.question_version_id,
