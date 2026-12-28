@@ -178,6 +178,85 @@ describe("QuizCraft Practice commands", () => {
     });
   });
 
+  it("passes unanswered_only: true and preserves 409 no_unanswered_questions for empty-state handling", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            request_id: "req_unanswered",
+            data: {
+              session_id: sessionID,
+              bank_id: bankID,
+              bank_version_id: bankVersionID,
+              mode: "random",
+              excluded_unavailable_count: 0,
+              questions: [
+                {
+                  question_id: questionID,
+                  question_version_id: questionVersionID,
+                  type: "single",
+                  chapter_id: "chapter-new",
+                  chapter: "新增章节",
+                  content: "新加入的题目",
+                  options: ["甲", "乙"],
+                },
+              ],
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: "no_unanswered_questions",
+            message: "当前范围的题你都刷完啦，可以切回随机重刷或去错题复习。",
+            request_id: "req_unanswered_empty",
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const { createPracticeSession, formatPortalError, PortalHttpError } = await import("./client");
+    const created = await createPracticeSession(
+      {
+        bank_id: bankID,
+        bank_version_id: bankVersionID,
+        mode: "random",
+        question_count: 20,
+        unanswered_only: true,
+      },
+      "practice-create-unanswered-0001"
+    );
+    expect(created.data.questions).toHaveLength(1);
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      mode: "random",
+      unanswered_only: true,
+      question_count: 20,
+    });
+
+    const empty = await createPracticeSession(
+      {
+        bank_id: bankID,
+        bank_version_id: bankVersionID,
+        mode: "random",
+        question_count: 20,
+        unanswered_only: true,
+      },
+      "practice-create-unanswered-0002"
+    ).catch((error: unknown) => error);
+    expect(empty).toBeInstanceOf(PortalHttpError);
+    expect(empty).toMatchObject({
+      status: 409,
+      errorCode: "no_unanswered_questions",
+    });
+    expect(formatPortalError(empty)).toBe(
+      "当前范围的题你都刷完啦，可以切回随机重刷或去错题复习。"
+    );
+  });
+
   it("keeps the live quiz route free of local question fixtures and local answer checks", async () => {
     const source = await readFile(new URL("../../app/practice/quiz/page.tsx", import.meta.url), "utf8");
     expect(source).not.toMatch(/@\/lib\/practice\/mock|\bQUIZ_SET\b/);

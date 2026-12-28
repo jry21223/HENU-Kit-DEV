@@ -2661,6 +2661,9 @@ components:
           type: integer
           minimum: 1
           maximum: 500
+        unanswered_only:
+          type: boolean
+          description: 设为 true 时仅抽取当前学习者在该题库（跨模式与版本）尚未作答的题目；无剩余未刷题时返回 409 no_unanswered_questions。
 
     PortalPracticeQuestion:
       type: object

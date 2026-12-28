@@ -1,6 +1,10 @@
 package practice
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -158,4 +162,42 @@ func TestValidatePracticeAnswerEnvelopeRejectsIncompleteOrUnclosedCoreData(t *te
 			}
 		})
 	}
+}
+
+func TestCommandClientCreateSessionDistinguishesNoUnansweredConflict(t *testing.T) {
+	t.Run("no_unanswered_questions returns ErrPracticeCommandNoUnanswered", func(t *testing.T) {
+		core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"request_id":"req_empty","error":{"code":"no_unanswered_questions","message":"no unanswered questions remain"}}`))
+		}))
+		defer core.Close()
+
+		client, err := NewCommandClient(core.URL, "portal-cmd", strings.Repeat("s", 32), "k1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.CreateSession(context.Background(), "11111111-1111-4111-8111-111111111111", "req_test", "unanswered-key-00001", []byte(`{"bank_id":"33333333-3333-4333-8333-333333333333","bank_version_id":"44444444-4444-4444-8444-444444444444","mode":"random","unanswered_only":true}`), nil)
+		if !errors.Is(err, ErrPracticeCommandNoUnanswered) {
+			t.Fatalf("err = %v, want ErrPracticeCommandNoUnanswered", err)
+		}
+	})
+
+	t.Run("other 409 stays ErrPracticeCommandConflict", func(t *testing.T) {
+		core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"request_id":"req_conflict","error":{"code":"idempotency_conflict","message":"conflict"}}`))
+		}))
+		defer core.Close()
+
+		client, err := NewCommandClient(core.URL, "portal-cmd", strings.Repeat("s", 32), "k1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.CreateSession(context.Background(), "11111111-1111-4111-8111-111111111111", "req_test", "conflict-key-0000001", []byte(`{"bank_id":"33333333-3333-4333-8333-333333333333","bank_version_id":"44444444-4444-4444-8444-444444444444","mode":"random"}`), nil)
+		if !errors.Is(err, ErrPracticeCommandConflict) {
+			t.Fatalf("err = %v, want ErrPracticeCommandConflict", err)
+		}
+	})
 }

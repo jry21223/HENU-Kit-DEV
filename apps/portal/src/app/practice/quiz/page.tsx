@@ -10,6 +10,7 @@ import {
   fetchBankFavorites,
   fetchPracticeFeedbackStatus,
   formatPortalError,
+  PortalHttpError,
   PortalUnauthorizedError,
   redirectToLogin,
   submitPracticeAnswer,
@@ -26,7 +27,7 @@ import type {
 } from "@/lib/api/types";
 import { authStore } from "@/lib/auth/store";
 import { useDeferredFetch } from "@/lib/api/use-deferred-fetch";
-import SessionSetup, { type SessionSelection } from "@/components/practice/session-setup/session-setup";
+import SessionSetup, { type SessionSelection, type SessionStartResult } from "@/components/practice/session-setup/session-setup";
 import { createIdempotencyKey, readPracticeSessionHandoff } from "@/lib/practice/session-handoff";
 import { isValidQuestionCount } from "@/lib/practice/question-count";
 import { useIdempotencyKey } from "@/lib/practice/use-idempotency-key";
@@ -568,7 +569,7 @@ export default function QuizPage() {
     setRestart((value) => value + 1);
   };
 
-  const startCommittedSession = async (selection: SessionSelection): Promise<string | null> => {
+  const startCommittedSession = async (selection: SessionSelection): Promise<SessionStartResult> => {
     if (!setup || !isValidQuestionCount(selection.questionCount)) {
       return "当前组卷设置无效，请重新选择题数。";
     }
@@ -580,6 +581,7 @@ export default function QuizPage() {
       bank_version_id: setup.bankVersionID,
       mode: selection.mode,
       ...(selection.mode === "chapter" ? { chapter_id: selection.chapterID } : {}),
+      ...(selection.unansweredOnly ? { unanswered_only: true } : {}),
       question_count: selection.questionCount,
     };
     const scope = `create:${JSON.stringify(input)}`;
@@ -595,6 +597,14 @@ export default function QuizPage() {
       setLoadState(response.data.questions.length === 0 ? "empty" : "ready");
       return null;
     } catch (error) {
+      if (
+        selection.unansweredOnly &&
+        error instanceof PortalHttpError &&
+        error.errorCode === "no_unanswered_questions"
+      ) {
+        clearIdempotencyKey(scope, idempotencyKeys);
+        return { kind: "no-unanswered" };
+      }
       // Keep the setup mounted with its exact selection. Retry uses the same
       // command body and idempotency key, never a second read of the URL.
       return formatPortalError(error);

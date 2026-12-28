@@ -218,6 +218,30 @@ WHERE m.bank_version_id=sqlc.arg(bank_version_id)
 ORDER BY md5(m.question_id::text || sqlc.arg(session_id)::uuid::text)
 LIMIT sqlc.arg(question_count);
 
+-- name: ListUnansweredPracticeQuestions :many
+SELECT m.question_id,m.question_version_id,qv.type,qv.chapter_id,qv.chapter_name,qv.content,COALESCE(qv.options,'null'::jsonb) AS options,qv.answer
+FROM quizcraft_bank_version_questions m
+JOIN quizcraft_question_versions qv ON qv.id=m.question_version_id AND qv.question_id=m.question_id AND qv.bank_id=m.bank_id
+LEFT JOIN quizcraft_question_stats stats ON stats.question_id=m.question_id
+WHERE m.bank_version_id=sqlc.arg(bank_version_id)
+  AND (sqlc.arg(chapter_id)::text='' OR qv.chapter_id=sqlc.arg(chapter_id) OR qv.chapter_name=sqlc.arg(chapter_id))
+  AND NOT EXISTS (
+    SELECT 1
+    FROM quizcraft_practice_attempts a
+    JOIN quizcraft_practice_sessions s ON s.id=a.session_id
+    LEFT JOIN quizcraft_practice_session_claims c ON c.session_id=s.id
+    WHERE a.bank_id=m.bank_id
+      AND a.question_id=m.question_id
+      AND (
+        (sqlc.narg(user_id)::uuid IS NOT NULL AND (a.user_id=sqlc.narg(user_id)::uuid OR c.user_id=sqlc.narg(user_id)::uuid OR s.actor_key=sqlc.arg(actor_key)))
+        OR (sqlc.narg(user_id)::uuid IS NULL AND s.actor_key=sqlc.arg(actor_key))
+      )
+  )
+ORDER BY
+  CASE WHEN sqlc.arg(difficult)::boolean THEN CASE WHEN COALESCE(stats.attempt_count,0)=0 THEN 1 ELSE stats.correct_count::numeric/stats.attempt_count END END ASC,
+  md5(m.question_id::text || sqlc.arg(session_id)::uuid::text)
+LIMIT sqlc.arg(question_count);
+
 -- name: LockSubmission :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1,0));
 

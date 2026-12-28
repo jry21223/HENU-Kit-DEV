@@ -36,6 +36,7 @@ export const GATEWAY_USER_MESSAGE_CODES: ReadonlySet<string> = new Set([
   "practice_command_invalid",
   "practice_command_invalid_response",
   "practice_commands_unavailable",
+  "no_unanswered_questions",
   "practice_session_forbidden",
   "practice_session_not_found",
   "quizcraft_catalog_invalid_response",

@@ -27,6 +27,7 @@ var (
 	ErrPracticeCommandForbidden    = errors.New("QuizCraft denied access to the practice session")
 	ErrPracticeCommandNotFound     = errors.New("QuizCraft practice session was not found")
 	ErrPracticeCommandConflict     = errors.New("QuizCraft practice command conflicted")
+	ErrPracticeCommandNoUnanswered = errors.New("QuizCraft found no unanswered questions")
 	ErrPracticeCommandRateLimited  = errors.New("QuizCraft rate-limited the practice command")
 	ErrPracticeCommandUnavailable  = errors.New("QuizCraft practice commands are unavailable")
 	ErrPracticeCommandInvalid      = errors.New("QuizCraft returned an invalid practice command response")
@@ -192,6 +193,10 @@ func (c *CommandClient) command(ctx context.Context, method, path, actorUserID, 
 	case http.StatusNotFound:
 		return CommandResult{}, ErrPracticeCommandNotFound
 	case http.StatusConflict:
+		errBody, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
+		if parsePracticeErrorCode(errBody) == "no_unanswered_questions" {
+			return CommandResult{}, ErrPracticeCommandNoUnanswered
+		}
 		return CommandResult{}, ErrPracticeCommandConflict
 	case http.StatusTooManyRequests:
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 16<<10))
@@ -544,6 +549,18 @@ func practiceStringArray(raw json.RawMessage) bool {
 
 func isPracticeJSONNull(raw json.RawMessage) bool {
 	return strings.TrimSpace(string(raw)) == "null"
+}
+
+func parsePracticeErrorCode(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Error.Code)
 }
 
 func parsePracticeDifficultyIneligible(body []byte) (*PracticeCommandIneligibleError, bool) {
