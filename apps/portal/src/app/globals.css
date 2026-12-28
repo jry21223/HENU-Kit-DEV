@@ -176,6 +176,17 @@ body {
   }
 }
 
+@keyframes feedback-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .enter-flip {
     animation: enter-flip 0.9s cubic-bezier(0.25, 1, 0.5, 1) backwards;
@@ -206,6 +217,10 @@ body {
 
   .enter-drop {
     animation: enter-drop 0.32s cubic-bezier(0.25, 1, 0.5, 1) backwards;
+  }
+
+  .feedback-pop {
+    animation: feedback-pop 0.22s cubic-bezier(0.25, 1, 0.5, 1) both;
   }
 }
 

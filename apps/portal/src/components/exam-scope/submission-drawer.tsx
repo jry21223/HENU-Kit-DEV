@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DisclosurePanel } from "@/components/disclosure-panel";
+import { InviteCopyButton } from "@/components/invite-copy-button";
 import {
   Dialog,
   DialogContent,
@@ -27,6 +29,11 @@ import {
   type SubmissionFieldKey,
   type SubmissionSourceType,
 } from "@/lib/exam-scope/submission";
+import {
+  buildCourseInviteText,
+  buildExamScopeUrl,
+  copyTextToClipboard,
+} from "@/lib/share-invite";
 import { cn } from "@/lib/cn";
 
 export type SubmissionPreset = {
@@ -35,35 +42,6 @@ export type SubmissionPreset = {
   collegeName?: string;
   courseName?: string;
 };
-
-async function copyDraftText(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // 权限受限时走降级复制
-    }
-  }
-  if (typeof document === "undefined") return false;
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.left = "-9999px";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  let ok = false;
-  try {
-    ok = document.execCommand("copy");
-  } catch {
-    ok = false;
-  } finally {
-    document.body.removeChild(textarea);
-  }
-  return ok;
-}
 
 export function ExamScopeSubmissionDrawer({
   open,
@@ -111,6 +89,10 @@ function ExamScopeSubmissionDrawerBody({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [optionalOpen, setOptionalOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
   const [qqOpen, setQqOpen] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -133,10 +115,17 @@ function ExamScopeSubmissionDrawerBody({
     []
   );
 
+  const revealOptionalIfNeeded = (errs: Partial<Record<SubmissionFieldKey, string>>) => {
+    if (errs.questionPattern || errs.contributorHandle || errs.sourceType) {
+      setOptionalOpen(true);
+    }
+  };
+
   const handleGenerateDraft = () => {
     const validation = validateSubmissionForm(form);
     if (!validation.valid) {
       setErrors(validation.errors);
+      revealOptionalIfNeeded(validation.errors);
       return;
     }
     setErrors({});
@@ -151,6 +140,7 @@ function ExamScopeSubmissionDrawerBody({
     const validation = validateSubmissionForm(form);
     if (!validation.valid) {
       setErrors(validation.errors);
+      revealOptionalIfNeeded(validation.errors);
       return;
     }
     setErrors({});
@@ -185,7 +175,7 @@ function ExamScopeSubmissionDrawerBody({
 
   const handleCopy = async () => {
     if (!generatedDraft) return;
-    const ok = await copyDraftText(generatedDraft);
+    const ok = await copyTextToClipboard(generatedDraft);
     setCopyState(ok ? "copied" : "failed");
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
@@ -194,30 +184,46 @@ function ExamScopeSubmissionDrawerBody({
     }, 2500);
   };
 
+  const getFollowupInviteText = () => {
+    if (preset?.targetSlug) {
+      return buildCourseInviteText({
+        courseName: form.courseName.trim() || preset.courseName || "这门课程",
+        collegeName: form.collegeName.trim() || preset.collegeName || "河南大学",
+        slug: preset.targetSlug,
+        status: "pending_review",
+        origin: typeof window !== "undefined" ? window.location.origin : undefined,
+      });
+    }
+    const url = buildExamScopeUrl(
+      typeof window !== "undefined" ? window.location.origin : undefined
+    );
+    return `我刚向 HENU Kit 期末范围墙提交了「${form.courseName.trim() || "课程"}」范围，有同课同学欢迎一起来核对或补充：${url}`;
+  };
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           className="fixed inset-x-0 bottom-0 top-auto h-[92dvh] max-h-[92dvh] w-full translate-x-0 translate-y-0 border-x-0 border-b-0 border-t border-ink bg-paper md:inset-y-0 md:right-0 md:left-auto md:top-0 md:h-dvh md:max-h-dvh md:w-[min(94vw,36rem)] md:border-y-0 md:border-r-0 md:border-l"
-          bodyClassName="p-5 sm:p-7"
+          bodyClassName="p-4 sm:p-6"
         >
           <DialogHeader>
             <p className="font-mono text-xs tracking-[0.16em] text-accent-text">
               SUBMIT // EXAM SCOPE
             </p>
-            <DialogTitle className="mt-1.5 text-2xl">
+            <DialogTitle className="mt-1 text-xl sm:text-2xl">
               投稿 / 补充考试范围
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-xs leading-5 sm:text-sm sm:leading-6">
               {hint ??
-                "填写已核实的题型分值与重点章节，提交进入待人工审核队列，核实通过后上墙公示。"}
+                "填写重点章节或题型分值，人工核实后上墙公示。"}
             </DialogDescription>
           </DialogHeader>
 
           {/* 审核流转三步条 */}
           <ol
             aria-label="审核流转流程"
-            className="mt-4 grid grid-cols-3 border border-ink bg-paper-raised font-mono text-xs"
+            className="mt-3 grid grid-cols-3 border border-ink bg-paper-raised font-mono text-xs sm:mt-4"
           >
             {[
               { step: "01", label: "提交审核", active: !generatedDraft && !receipt },
@@ -227,14 +233,14 @@ function ExamScopeSubmissionDrawerBody({
               <li
                 key={item.step}
                 className={cn(
-                  "px-3 py-2.5",
+                  "px-2.5 py-2 sm:px-3 sm:py-2.5",
                   idx > 0 && "border-l border-line",
                   item.active ? "bg-ink text-paper" : "text-ink/75"
                 )}
               >
                 <span
                   className={cn(
-                    "mr-1.5 tracking-widest",
+                    "mr-1 tracking-widest",
                     item.active ? "text-accent" : "text-accent-text"
                   )}
                 >
@@ -245,49 +251,85 @@ function ExamScopeSubmissionDrawerBody({
             ))}
           </ol>
 
-          {/* 隐私边界提示 */}
-          <div className="mt-4 border-l-2 border-accent bg-paper-raised px-3.5 py-2.5 text-xs leading-5 text-ink/80">
-            <p className="font-medium text-ink">隐私与合规提醒</p>
-            <p className="mt-1">
-              请勿填写任课教师个人手机号、邮箱、真实学生姓名或私人聊天群号；仅整理公开教学安排与考试范围要点。
-            </p>
+          {/* 渐进式隐私边界提示 */}
+          <div className="mt-3 border-l-2 border-accent bg-paper-raised px-3 py-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs leading-5 text-ink/80">
+                请勿含姓名、学号或教师联系方式
+              </p>
+              <button
+                type="button"
+                aria-expanded={privacyOpen}
+                aria-controls="exam-scope-privacy-panel"
+                onClick={() => setPrivacyOpen((prev) => !prev)}
+                className="inline-flex min-h-11 shrink-0 items-center gap-1 px-1 font-mono text-xs text-accent-text transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                <span>{privacyOpen ? "收起" : "隐私规则"}</span>
+                <span aria-hidden="true">{privacyOpen ? "▴" : "▾"}</span>
+              </button>
+            </div>
+            <DisclosurePanel id="exam-scope-privacy-panel" open={privacyOpen}>
+              <p className="border-t border-line py-2 text-xs leading-5 text-ink/75">
+                请勿填写任课教师个人手机号、邮箱、真实学生姓名或私人聊天群号；仅整理公开教学安排与考试范围要点。系统会自动拦截常见隐私信息。
+              </p>
+            </DisclosurePanel>
           </div>
 
           {generatedDraft ? (
             <div
               data-testid={receipt ? "exam-scope-submit-success" : "exam-scope-draft-result"}
-              className="mt-5 space-y-4"
+              className="enter-drop mt-4 space-y-4 sm:mt-5"
             >
               <div
                 role="status"
-                className="border border-ink bg-paper-raised p-4"
+                className="border border-ink bg-paper-raised p-4 sm:p-5"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 border border-ink bg-ink px-2 py-0.5 font-mono text-xs text-paper">
-                    <span aria-hidden="true" className="size-1.5 bg-accent" />
-                    {receipt ? "已提交 · 待人工审核" : "草稿已生成 · 待人工核实"}
+                <div className="flex items-start gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="feedback-pop mt-0.5 inline-flex size-8 shrink-0 items-center justify-center border border-ink bg-ink text-accent"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      className="size-4"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="square"
+                      strokeLinejoin="miter"
+                    >
+                      <path d="M2.5 8.5L6.2 12L13.5 4.5" />
+                    </svg>
                   </span>
-                  <span className="font-mono text-xs text-ink/65">
-                    {receipt ? "未直接写入公开列表" : "未直接写入公开列表"}
-                  </span>
-                </div>
-                {receipt ? (
-                  <div className="mt-3 space-y-1.5 text-xs leading-6 text-ink/80">
-                    <p>
-                      投稿已进入人工审核队列，核实无误后将同步更新至期末范围墙。
-                    </p>
-                    <p className="font-mono text-xs text-ink">
-                      提交编号：
-                      <span className="select-all break-all font-bold">
-                        {receipt.submission_id}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 border border-ink bg-ink px-2 py-0.5 font-mono text-xs text-paper">
+                        <span aria-hidden="true" className="size-1.5 bg-accent" />
+                        {receipt ? "已提交 · 待人工审核" : "草稿已生成 · 待人工核实"}
                       </span>
+                    </div>
+                    <p className="font-display text-lg font-bold text-ink">
+                      {receipt ? "收到啦，感谢补充" : "结构化草稿已整理好"}
                     </p>
+                    {receipt ? (
+                      <p className="text-xs leading-6 text-ink/80">
+                        投稿已进入人工核实队列，核对无误后将同步更新至期末范围墙。不会直接写入公开列表。
+                      </p>
+                    ) : (
+                      <p className="text-xs leading-6 text-ink/80">
+                        可复制发送给交流群或同课同学，核实无误后同步更新至期末范围墙。
+                      </p>
+                    )}
+                    {receipt ? (
+                      <p className="font-mono text-xs text-ink/75">
+                        提交编号：
+                        <span className="select-all break-all font-bold text-ink">
+                          {receipt.submission_id}
+                        </span>
+                      </p>
+                    ) : null}
                   </div>
-                ) : (
-                  <p className="mt-3 text-xs leading-6 text-ink/80">
-                    已为你整理为标准结构化投稿草稿，可复制发送到交流群，核实无误后同步更新至期末范围墙。
-                  </p>
-                )}
+                </div>
               </div>
 
               <div className="border border-line bg-paper-raised p-4">
@@ -297,11 +339,11 @@ function ExamScopeSubmissionDrawerBody({
                 </pre>
               </div>
 
-              <div className="flex flex-wrap gap-2.5">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="inline-flex min-h-11 flex-1 items-center justify-center border border-ink bg-ink px-4 font-mono text-xs font-medium text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                  className="inline-flex min-h-11 flex-1 items-center justify-center border border-ink bg-ink px-4 font-mono text-xs font-medium text-paper transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-accent hover:bg-accent hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                 >
                   {copyState === "copied"
                     ? "已复制草稿"
@@ -309,10 +351,19 @@ function ExamScopeSubmissionDrawerBody({
                       ? "请手动全选复制"
                       : "复制结构化草稿"}
                 </button>
+                <InviteCopyButton
+                  getText={getFollowupInviteText}
+                  idleLabel="邀请同课同学核对"
+                  copiedLabel="已复制邀请文案"
+                  className="flex-1"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setQqOpen(true)}
-                  className="inline-flex min-h-11 items-center justify-center border border-ink bg-paper-raised px-4 font-mono text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                  className="inline-flex min-h-11 flex-1 items-center justify-center border border-line bg-paper-raised px-4 font-mono text-xs font-medium text-ink transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-ink hover:bg-ink hover:text-paper active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                 >
                   打开交流群
                 </button>
@@ -322,7 +373,7 @@ function ExamScopeSubmissionDrawerBody({
                     setGeneratedDraft(null);
                     setReceipt(null);
                   }}
-                  className="inline-flex min-h-11 items-center justify-center border border-line bg-paper-raised px-4 font-mono text-xs text-ink/80 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                  className="inline-flex min-h-11 flex-1 items-center justify-center border border-line bg-paper-raised px-4 font-mono text-xs text-ink/80 transition-[transform,color,border-color] duration-150 ease-out hover:border-ink hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                 >
                   {receipt ? "继续补充" : "返回修改"}
                 </button>
@@ -340,13 +391,13 @@ function ExamScopeSubmissionDrawerBody({
             <form
               noValidate
               onSubmit={handleSubmit}
-              className="mt-5 space-y-4"
+              className="mt-4 space-y-3.5 sm:mt-5 sm:space-y-4"
             >
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
                 <div>
                   <label
                     htmlFor="submit-term"
-                    className="mb-1.5 block font-mono text-xs text-ink/80"
+                    className="mb-1 block font-mono text-xs text-ink/80"
                   >
                     学期 <span className="text-accent-text">*</span>
                   </label>
@@ -378,7 +429,7 @@ function ExamScopeSubmissionDrawerBody({
                 <div>
                   <label
                     htmlFor="submit-college"
-                    className="mb-1.5 block font-mono text-xs text-ink/80"
+                    className="mb-1 block font-mono text-xs text-ink/80"
                   >
                     学院 / 归属 <span className="text-accent-text">*</span>
                   </label>
@@ -413,7 +464,7 @@ function ExamScopeSubmissionDrawerBody({
               <div>
                 <label
                   htmlFor="submit-course"
-                  className="mb-1.5 block font-mono text-xs text-ink/80"
+                  className="mb-1 block font-mono text-xs text-ink/80"
                 >
                   课程名称 <span className="text-accent-text">*</span>
                 </label>
@@ -440,68 +491,15 @@ function ExamScopeSubmissionDrawerBody({
 
               <div>
                 <label
-                  htmlFor="submit-source"
-                  className="mb-1.5 block font-mono text-xs text-ink/80"
-                >
-                  信息来源类型 <span className="text-accent-text">*</span>
-                </label>
-                <select
-                  id="submit-source"
-                  value={form.sourceType}
-                  onChange={(e) =>
-                    updateField("sourceType", e.target.value as SubmissionSourceType)
-                  }
-                  className="min-h-11 w-full border border-ink/30 bg-paper-raised px-3 text-sm text-ink outline-none focus:border-focus-ring"
-                >
-                  {SUBMISSION_SOURCE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="submit-pattern"
-                  className="mb-1.5 block font-mono text-xs text-ink/80"
-                >
-                  题型与分值说明（选填）
-                </label>
-                <textarea
-                  id="submit-pattern"
-                  rows={2}
-                  value={form.questionPattern}
-                  onChange={(e) => updateField("questionPattern", e.target.value)}
-                  placeholder="如：单选 10×2 分，填空 10×1 分，综合应用 4 题共 50 分"
-                  aria-invalid={Boolean(errors.questionPattern)}
-                  aria-describedby={
-                    errors.questionPattern ? "submit-pattern-err" : undefined
-                  }
-                  className="w-full resize-y border border-ink/30 bg-paper-raised p-3 text-sm leading-6 text-ink outline-none placeholder:text-ink/60 focus:border-focus-ring"
-                />
-                {errors.questionPattern ? (
-                  <p
-                    id="submit-pattern-err"
-                    role="alert"
-                    className="mt-1 text-xs text-accent-text"
-                  >
-                    {errors.questionPattern}
-                  </p>
-                ) : null}
-              </div>
-
-              <div>
-                <label
                   htmlFor="submit-detail"
-                  className="mb-1.5 block font-mono text-xs text-ink/80"
+                  className="mb-1 block font-mono text-xs text-ink/80"
                 >
                   复习范围、重点章节或不考提示{" "}
                   <span className="text-accent-text">*</span>
                 </label>
                 <textarea
                   id="submit-detail"
-                  rows={4}
+                  rows={3}
                   value={form.scopeDetail}
                   onChange={(e) => updateField("scopeDetail", e.target.value)}
                   placeholder="写明截止章节、已确认不考内容或教学班差异提醒（至少 10 字）"
@@ -520,34 +518,108 @@ function ExamScopeSubmissionDrawerBody({
                 ) : null}
               </div>
 
-              <div>
-                <label
-                  htmlFor="submit-handle"
-                  className="mb-1.5 block font-mono text-xs text-ink/80"
+              {/* 选填细项分层披露（手机默认收起，桌面默认展开） */}
+              <div className="border border-line bg-paper-raised">
+                <button
+                  type="button"
+                  aria-expanded={optionalOpen}
+                  aria-controls="exam-scope-optional-fields"
+                  onClick={() => setOptionalOpen((prev) => !prev)}
+                  className="flex min-h-11 w-full items-center justify-between gap-2 px-3.5 py-2 text-left font-mono text-xs text-ink/80 transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
                 >
-                  公开网名（选填，留空则显示匿名同学）
-                </label>
-                <input
-                  id="submit-handle"
-                  type="text"
-                  value={form.contributorHandle}
-                  onChange={(e) => updateField("contributorHandle", e.target.value)}
-                  placeholder="请勿填写真实姓名或联系方式"
-                  aria-invalid={Boolean(errors.contributorHandle)}
-                  aria-describedby={
-                    errors.contributorHandle ? "submit-handle-err" : undefined
-                  }
-                  className="min-h-11 w-full border border-ink/30 bg-paper-raised px-3 text-sm text-ink outline-none placeholder:text-ink/60 focus:border-focus-ring"
-                />
-                {errors.contributorHandle ? (
-                  <p
-                    id="submit-handle-err"
-                    role="alert"
-                    className="mt-1 text-xs text-accent-text"
-                  >
-                    {errors.contributorHandle}
-                  </p>
-                ) : null}
+                  <span>补充题型、来源与署名（选填）</span>
+                  <span aria-hidden="true" className="text-accent-text">
+                    {optionalOpen ? "收起 ▴" : "展开 ▾"}
+                  </span>
+                </button>
+                <DisclosurePanel
+                  id="exam-scope-optional-fields"
+                  open={optionalOpen}
+                  innerClassName="space-y-3.5 border-t border-line p-3.5"
+                >
+                  <div>
+                    <label
+                      htmlFor="submit-source"
+                      className="mb-1 block font-mono text-xs text-ink/80"
+                    >
+                      信息来源类型
+                    </label>
+                    <select
+                      id="submit-source"
+                      value={form.sourceType}
+                      onChange={(e) =>
+                        updateField("sourceType", e.target.value as SubmissionSourceType)
+                      }
+                      className="min-h-11 w-full border border-ink/30 bg-paper px-3 text-sm text-ink outline-none focus:border-focus-ring"
+                    >
+                      {SUBMISSION_SOURCE_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="submit-pattern"
+                      className="mb-1 block font-mono text-xs text-ink/80"
+                    >
+                      题型与分值说明（选填）
+                    </label>
+                    <textarea
+                      id="submit-pattern"
+                      rows={2}
+                      value={form.questionPattern}
+                      onChange={(e) => updateField("questionPattern", e.target.value)}
+                      placeholder="如：单选 10×2 分，填空 10×1 分，综合应用 4 题共 50 分"
+                      aria-invalid={Boolean(errors.questionPattern)}
+                      aria-describedby={
+                        errors.questionPattern ? "submit-pattern-err" : undefined
+                      }
+                      className="w-full resize-y border border-ink/30 bg-paper p-3 text-sm leading-6 text-ink outline-none placeholder:text-ink/60 focus:border-focus-ring"
+                    />
+                    {errors.questionPattern ? (
+                      <p
+                        id="submit-pattern-err"
+                        role="alert"
+                        className="mt-1 text-xs text-accent-text"
+                      >
+                        {errors.questionPattern}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="submit-handle"
+                      className="mb-1 block font-mono text-xs text-ink/80"
+                    >
+                      公开网名（选填，留空则显示匿名同学）
+                    </label>
+                    <input
+                      id="submit-handle"
+                      type="text"
+                      value={form.contributorHandle}
+                      onChange={(e) => updateField("contributorHandle", e.target.value)}
+                      placeholder="请勿填写真实姓名或联系方式"
+                      aria-invalid={Boolean(errors.contributorHandle)}
+                      aria-describedby={
+                        errors.contributorHandle ? "submit-handle-err" : undefined
+                      }
+                      className="min-h-11 w-full border border-ink/30 bg-paper px-3 text-sm text-ink outline-none placeholder:text-ink/60 focus:border-focus-ring"
+                    />
+                    {errors.contributorHandle ? (
+                      <p
+                        id="submit-handle-err"
+                        role="alert"
+                        className="mt-1 text-xs text-accent-text"
+                      >
+                        {errors.contributorHandle}
+                      </p>
+                    ) : null}
+                  </div>
+                </DisclosurePanel>
               </div>
 
               {submitError ? (
@@ -559,7 +631,7 @@ function ExamScopeSubmissionDrawerBody({
                 </div>
               ) : null}
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3.5">
                 <p className="text-xs leading-5 text-ink/65">
                   提交后不会直接公开，经人工核实后上墙。
                 </p>
@@ -568,14 +640,14 @@ function ExamScopeSubmissionDrawerBody({
                     type="button"
                     disabled={submitting}
                     onClick={handleGenerateDraft}
-                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-paper-raised px-4 font-mono text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-paper-raised px-4 font-mono text-xs font-medium text-ink transition-[transform,color,background-color,border-color] duration-150 ease-out hover:bg-ink hover:text-paper active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                   >
                     仅生成草稿
                   </button>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-ink px-5 font-mono text-xs font-medium text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-70"
+                    className="inline-flex min-h-11 items-center justify-center border border-ink bg-ink px-5 font-mono text-xs font-medium text-paper transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-accent hover:bg-accent hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-70 motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                   >
                     {submitting ? "提交中…" : "提交待审核"}
                   </button>
