@@ -28,6 +28,7 @@ export default function SubHero({
   counters,
   fig,
   scene,
+  action,
   compactOnMobile = false,
 }: {
   index: string;
@@ -38,6 +39,8 @@ export default function SubHero({
   /** 画板左上角的图注：拉丁编号与英文名拉开字距，中文名不拉开（DESIGN_SYSTEM.md 第 4 节）。 */
   fig: { code: string; name: string; en: string };
   scene: React.ReactNode;
+  /** 可选轻量行动按钮，贴在计数右侧留白处，不额外增加移动端首屏高度。 */
+  action?: React.ReactNode;
   compactOnMobile?: boolean;
 }) {
   const sectionRef = useRef<HTMLElement>(null);
@@ -91,7 +94,7 @@ export default function SubHero({
       ) : null}
       <div className={cn("relative mx-auto grid max-w-site lg:grid-cols-2", compactOnMobile ? "lg:min-h-[52vh]" : "min-h-[52vh]")}>
         {/* 左：文案 + 计数；移动端在标题右侧留白区铺开无边框工程线稿 */}
-        <div className={cn("flex flex-col justify-center px-5 md:px-8", compactOnMobile ? "py-5 lg:py-14" : "py-14")}>
+        <div className={cn("flex flex-col justify-center px-5 md:px-8", compactOnMobile ? "py-3.5 lg:py-14" : "py-14")}>
           {/* 移动端线稿绝对定位在标题行右上角，不占文档流高度：首屏的搜索和第一条内容不被往下推。 */}
           <div className="relative">
             <div className="min-w-0">
@@ -130,29 +133,32 @@ export default function SubHero({
 
           <p
             data-hero-title
-            className={cn("enter-rise max-w-md text-sm leading-7 text-ink/70", compactOnMobile ? "mt-3 lg:mt-5" : "mt-5")}
+            className={cn("enter-rise max-w-md text-sm leading-6 text-ink/70 lg:leading-7", compactOnMobile ? "mt-2 lg:mt-5" : "mt-5")}
             style={{ animationDelay: "0.18s" }}
           >
             {slogan}
           </p>
           <div
             data-hero-title
-            className={cn("enter-rise flex flex-wrap gap-x-10 gap-y-3", compactOnMobile ? "mt-4 lg:mt-8" : "mt-8")}
+            className={cn("enter-rise flex flex-wrap items-end justify-between gap-x-6 gap-y-2.5 lg:gap-x-10 lg:gap-y-3", compactOnMobile ? "mt-2.5 lg:mt-8" : "mt-8")}
             style={{ animationDelay: "0.26s" }}
           >
-            {counters.map((c, i) => (
-              <div key={c.label} aria-busy={c.busy ?? false}>
-                <p className="font-mono text-xs text-ink/60">{c.label}</p>
-                <p className="mt-1 font-display text-3xl font-bold tabular-nums">
-                  <span ref={(el) => { counterRefs.current[i] = el; }} aria-hidden="true">
-                    {c.value === null ? "—" : formatNum(c.value)}
-                  </span>
-                  <span className="sr-only" aria-live="polite">
-                    {c.value === null ? (c.busy ? "加载中" : "暂不可用") : formatNum(c.value)}
-                  </span>
-                </p>
-              </div>
-            ))}
+            <div className="flex flex-wrap gap-x-8 gap-y-2 lg:gap-x-10">
+              {counters.map((c, i) => (
+                <div key={c.label} aria-busy={c.busy ?? false}>
+                  <p className="font-mono text-xs text-ink/60">{c.label}</p>
+                  <p className="mt-1 font-display text-3xl font-bold tabular-nums">
+                    <span ref={(el) => { counterRefs.current[i] = el; }} aria-hidden="true">
+                      {c.value === null ? "—" : formatNum(c.value)}
+                    </span>
+                    <span className="sr-only" aria-live="polite">
+                      {c.value === null ? (c.busy ? "加载中" : "暂不可用") : formatNum(c.value)}
+                    </span>
+                  </p>
+                </div>
+              ))}
+            </div>
+            {action ? <div className="shrink-0">{action}</div> : null}
           </div>
         </div>
 

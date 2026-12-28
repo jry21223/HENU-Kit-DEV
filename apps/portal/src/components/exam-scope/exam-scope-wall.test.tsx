@@ -25,6 +25,12 @@ describe("ExamScopeWall SSR rendering", () => {
     expect(html).toContain("勿与 1 月 5 日数学学院公共课混淆");
     expect(html).toContain("当前显示 6 / 6 门课程");
     expect(html).toContain("投稿范围");
+    expect(html).toContain("邀请同学共建");
+    expect(html).toContain("查看说明与口径");
+    expect(html).toContain("学院覆盖与缺口");
+    expect(html).toContain("待补充 →");
+    expect(html).toContain("叫同学来补这科 →");
+    expect(html).toContain("motion-reduce:transition-none");
     expect(html).toContain("共建与审核流转");
     expect(html).toContain("同学提交范围");
     expect(html).toContain("人工交叉核实");

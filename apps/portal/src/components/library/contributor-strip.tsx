@@ -84,7 +84,7 @@ export default function ContributorStrip({
           <button
             type="button"
             onClick={onOpenLeaderboard}
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap border border-line px-2 py-1 font-mono text-xs text-ink/75 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3 md:py-1.5"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap border border-line px-2 py-1 font-mono text-xs text-ink/75 transition-[transform,color,border-color] duration-150 ease-out hover:border-ink hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100 md:px-3 md:py-1.5"
           >
             查看完整榜单
           </button>
@@ -92,7 +92,7 @@ export default function ContributorStrip({
             <button
               type="button"
               onClick={onOpenMySubmissions}
-              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap border border-line px-2 py-1 font-mono text-xs text-ink/75 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3 md:py-1.5"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap border border-line px-2 py-1 font-mono text-xs text-ink/75 transition-[transform,color,border-color] duration-150 ease-out hover:border-ink hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100 md:px-3 md:py-1.5"
             >
               我的投稿
             </button>
@@ -100,7 +100,7 @@ export default function ContributorStrip({
           <button
             type="button"
             onClick={onOpenSubmit}
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap border border-ink bg-ink px-2.5 py-1 font-mono text-xs text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3.5 md:py-1.5"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap border border-ink bg-ink px-2.5 py-1 font-mono text-xs text-paper transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-accent hover:bg-accent hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100 md:px-3.5 md:py-1.5"
           >
             我要投稿 +
           </button>

@@ -13,7 +13,10 @@ import type { Material } from "@/lib/library/mock";
 import { rememberLibraryMaterials, toMaterial } from "@/lib/library/gateway";
 import { MATERIAL_TYPES, type MaterialType } from "@/lib/library/material-types";
 import { readableMaterialTitle } from "@/lib/library/material-title";
+import { DisclosurePanel } from "@/components/disclosure-panel";
+import { InviteCopyButton } from "@/components/invite-copy-button";
 import ContributorStrip from "@/components/library/contributor-strip";
+import { buildLibraryInviteText } from "@/lib/share-invite";
 import LeaderboardDrawer from "@/components/library/leaderboard-drawer";
 import MaterialCard from "@/components/library/material-card";
 import MaterialPreviewModal from "@/components/library/material-preview-modal";
@@ -59,19 +62,31 @@ export default function LibraryHomePage() {
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
   const [submitTab, setSubmitTab] = useState<"upload" | "mine">("upload");
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [previewMaterial, setPreviewMaterial] = useState<Material | null>(null);
   const filtersRef = useRef<HTMLDivElement>(null);
   useReveal();
   useScrollRestoration(loadState === "ready");
 
   useEffect(() => {
-    const rawQuery = new URLSearchParams(window.location.search).get("q");
+    const params = new URLSearchParams(window.location.search);
+    const rawQuery = params.get("q");
     const nextQuery = rawQuery?.trim() ?? "";
-    if (!nextQuery) return;
-    const nextView: LibraryView = { ...DEFAULT_VIEW, query: nextQuery };
-    rememberedView = nextView;
+    const shouldOpenSubmit = params.get("submit") === "1" || params.get("submit") === "true";
+    if (!nextQuery && !shouldOpenSubmit) return;
     const timer = window.setTimeout(() => {
-      setView(nextView);
+      if (nextQuery) {
+        const nextView: LibraryView = { ...DEFAULT_VIEW, query: nextQuery };
+        rememberedView = nextView;
+        setView(nextView);
+      }
+      if (shouldOpenSubmit) {
+        setSubmitTab("upload");
+        setSubmitModalOpen(true);
+        params.delete("submit");
+        const nextSearch = params.toString();
+        window.history.replaceState(null, "", nextSearch ? `/library?${nextSearch}` : "/library");
+      }
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
@@ -217,6 +232,22 @@ export default function LibraryHomePage() {
         ]}
         fig={{ code: "FIG.02", name: "书脊", en: "SPINES" }}
         scene={<SceneBooks />}
+        action={
+          <InviteCopyButton
+            getText={() =>
+              buildLibraryInviteText({
+                materialCount: loadState === "ready" ? statistics?.materialCount ?? null : null,
+                subjectCount: loadState === "ready" ? subjects.length : null,
+                origin: typeof window !== "undefined" ? window.location.origin : undefined,
+              })
+            }
+            idleLabel="邀请共建"
+            copiedLabel="已复制邀请"
+            ariaLabel="复制资料库邀请共建文案"
+            variant="outline"
+            className="px-3"
+          />
+        }
         compactOnMobile
       />
 
@@ -245,16 +276,37 @@ export default function LibraryHomePage() {
           }}
         />
 
-        <div className="mb-6 hidden flex-wrap items-center justify-between gap-2 border border-line bg-paper-raised px-4 py-2.5 md:flex">
-          <p className="font-mono text-xs text-ink/75">
-            期末复习先看重点章节与不考项
-          </p>
-          <Link
-            href="/exam-scope"
-            className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-          >
-            期末范围墙 · 查范围 / 投稿 →
-          </Link>
+        <div className="mb-6 hidden border border-line bg-paper-raised px-4 py-1.5 md:block">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-mono text-xs text-ink/75">
+              {loadState === "ready" && subjects.length > 0
+                ? `已覆盖 ${subjects.length} 个科目 · 期末复习可先看重点章节与不考项`
+                : "期末复习先看重点章节与不考项"}
+            </p>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                aria-expanded={rulesOpen}
+                aria-controls="library-rules-panel"
+                onClick={() => setRulesOpen((prev) => !prev)}
+                className="inline-flex min-h-11 items-center gap-1 font-mono text-xs text-ink/75 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                <span>{rulesOpen ? "收起投稿规则" : "投稿规则"}</span>
+                <span aria-hidden="true">{rulesOpen ? "▴" : "▾"}</span>
+              </button>
+              <Link
+                href="/exam-scope"
+                className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                期末范围墙 · 查范围 / 投稿 →
+              </Link>
+            </div>
+          </div>
+          <DisclosurePanel id="library-rules-panel" open={rulesOpen}>
+            <p className="border-t border-line py-2.5 text-xs leading-6 text-ink/75">
+              支持 pdf、pptx、ppt、docx、md、txt、zip 格式（单个上限 100 MB）；需使用 @henu.edu.cn 校园邮箱登录投递，审核通过并上架后自动署名致谢并计入贡献榜。请勿上传含个人隐私或未经授权的教材文件。
+            </p>
+          </DisclosurePanel>
         </div>
 
         {/* 搜索 + 筛选行 */}
@@ -301,7 +353,7 @@ export default function LibraryHomePage() {
                 onClick={() => changeFilters({ type: t })}
                 aria-pressed={type === t}
                 className={cn(
-                  "min-h-11 min-w-11 border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:px-3 md:py-1.5",
+                  "min-h-11 min-w-11 border px-2 py-1 font-mono text-xs transition-[transform,color,background-color,border-color] duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100 md:px-3 md:py-1.5",
                   type === t ? "border-ink bg-ink text-paper" : "border-line text-ink/60 hover:border-ink/40"
                 )}
               >
@@ -322,9 +374,17 @@ export default function LibraryHomePage() {
             />
           ) : (
             <>
-              <p role="status" className="mb-1.5 font-mono text-xs text-ink/60 md:mb-3">
-                已显示 {Math.min(visibleCount, items.length)} / {items.length} 份
-              </p>
+              <div className="mb-1.5 flex items-center justify-between gap-2 md:mb-3">
+                <p role="status" className="font-mono text-xs tabular-nums text-ink/60">
+                  已显示 {Math.min(visibleCount, items.length)} / {items.length} 份
+                </p>
+                <Link
+                  href="/exam-scope"
+                  className="inline-flex min-h-11 items-center px-1 font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:hidden"
+                >
+                  期末范围墙 →
+                </Link>
+              </div>
               <div className="grid gap-2 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
                 {items.slice(0, visibleCount).map((m) => (
                   <MaterialCard

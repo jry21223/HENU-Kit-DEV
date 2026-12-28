@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { InviteCopyButton } from "@/components/invite-copy-button";
 import {
   EXAM_SCOPE_STATUS_META,
   formatExamScopeDate,
@@ -8,6 +9,7 @@ import {
   type ExamScopeVerificationStatus,
 } from "@/data/exam-scope";
 import { getExamScheduleForCourse } from "@/data/exam-schedule";
+import { buildCourseInviteText } from "@/lib/share-invite";
 import { cn } from "@/lib/cn";
 import { ExamScheduleStatusBadge } from "./exam-schedule-section";
 import { ScoreBreakdownBar, ScoreBreakdownTable } from "./score-breakdown";
@@ -55,6 +57,15 @@ export function CourseScopeCard({
   const primarySchedule = scheduleEntries[0] ?? null;
   const secondarySchedules = scheduleEntries.slice(1);
 
+  const getCourseInviteText = () =>
+    buildCourseInviteText({
+      courseName: course.courseName,
+      collegeName: course.collegeName,
+      slug: course.id,
+      status: course.verificationStatus,
+      origin: typeof window !== "undefined" ? window.location.origin : undefined,
+    });
+
   return (
     <article
       id={`exam-scope-card-${course.id}`}
@@ -62,7 +73,7 @@ export function CourseScopeCard({
       className="flex scroll-mt-20 flex-col border border-ink bg-paper-raised"
     >
       {/* 顶部编号与审核状态条 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 md:px-5 md:py-3.5">
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
           <span className="tracking-widest text-accent-text">{course.code}</span>
           <span aria-hidden="true" className="text-ink/40">
@@ -88,9 +99,9 @@ export function CourseScopeCard({
       </div>
 
       {/* 主体摘要 */}
-      <div className="flex flex-1 flex-col gap-4 p-5">
+      <div className="flex flex-1 flex-col gap-3.5 p-4 md:gap-4 md:p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-2xl leading-snug font-bold tracking-tight text-ink">
+          <h2 className="font-display text-xl leading-snug font-bold tracking-tight text-ink md:text-2xl">
             {course.courseName}
           </h2>
           <time
@@ -107,7 +118,7 @@ export function CourseScopeCard({
         {primarySchedule ? (
           <div
             data-testid={`exam-scope-schedule-badge-${course.id}`}
-            className="space-y-1.5 border border-line bg-paper px-3 py-2.5"
+            className="space-y-1.5 border border-line bg-paper px-3 py-2"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-mono text-xs tabular-nums text-ink">
@@ -190,7 +201,7 @@ export function CourseScopeCard({
           <div
             id={detailId}
             data-testid={`exam-scope-detail-${course.id}`}
-            className="space-y-5 border-t border-ink pt-4"
+            className="enter-drop space-y-5 border-t border-ink pt-4"
           >
             {course.scoreBreakdown.length > 0 ? (
               <div className="space-y-2">
@@ -258,40 +269,53 @@ export function CourseScopeCard({
         ) : null}
       </div>
 
-      {/* 底部操作栏：展开详情 + 站内资料库 / 刷题联动 + 补充本课 */}
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line bg-paper px-5 py-3">
-        <button
-          type="button"
-          onClick={onToggleExpand}
-          aria-expanded={expanded}
-          aria-controls={expanded ? detailId : undefined}
-          className="inline-flex min-h-11 items-center border border-ink bg-paper-raised px-3.5 font-mono text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-        >
-          {expanded ? "收起详情" : "展开完整范围"}
-        </button>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={libraryHref}
-            className="inline-flex min-h-11 items-center border border-line bg-paper-raised px-3 font-mono text-xs text-ink/80 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+      {/* 底部操作栏：查阅联动 + 补充本课 + 叫同学来补这科 */}
+      <div className="mt-auto space-y-2 border-t border-line bg-paper px-4 py-3 md:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onToggleExpand}
+            aria-expanded={expanded}
+            aria-controls={expanded ? detailId : undefined}
+            className="inline-flex min-h-11 items-center border border-ink bg-paper-raised px-3.5 font-mono text-xs font-medium text-ink transition-[transform,color,background-color,border-color] duration-150 ease-out hover:bg-ink hover:text-paper active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
           >
-            查资料 →
-          </Link>
-          {course.hasPracticeEntry ? (
+            {expanded ? "收起详情" : "展开完整范围"}
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
             <Link
-              href={practiceHref}
-              className="inline-flex min-h-11 items-center border border-line bg-paper-raised px-3 font-mono text-xs text-ink/80 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              href={libraryHref}
+              className="inline-flex min-h-11 items-center border border-line bg-paper-raised px-3 font-mono text-xs text-ink/80 transition-[transform,color,border-color] duration-150 ease-out hover:border-ink hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
             >
-              去刷题 →
+              查资料 →
             </Link>
-          ) : null}
+            {course.hasPracticeEntry ? (
+              <Link
+                href={practiceHref}
+                className="inline-flex min-h-11 items-center border border-line bg-paper-raised px-3 font-mono text-xs text-ink/80 transition-[transform,color,border-color] duration-150 ease-out hover:border-ink hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
+              >
+                去刷题 →
+              </Link>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2">
           <button
             type="button"
             onClick={() => onOpenSubmitForCourse(course)}
-            className="inline-flex min-h-11 items-center px-2.5 font-mono text-xs text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            className="inline-flex min-h-11 items-center px-1 font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
           >
             补充本课
           </button>
+          <InviteCopyButton
+            getText={getCourseInviteText}
+            idleLabel="叫同学来补这科 →"
+            copiedLabel="已复制本课链接"
+            ariaLabel={`复制${course.courseName}补充邀请文案`}
+            variant="ghost"
+            className="px-2"
+          />
         </div>
       </div>
     </article>
