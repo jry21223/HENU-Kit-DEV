@@ -1,4 +1,5 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { NextConfig } from "next";
 
@@ -11,6 +12,13 @@ for (const file of ["libheif.js", "LICENSE"]) {
   copyFileSync(join(heifPackage, "libheif", file), join(heifDir, file));
 }
 copyFileSync(join(heifPackage, "LICENSE"), join(heifDir, "LICENSE-js"));
+
+// Ensure self-hosted pdfjs-dist assets exist even when Next.js is invoked
+// directly (`exec next dev` in Playwright/CI) without going through `predev`.
+const pdfjsScript = join(process.cwd(), "scripts/copy-pdfjs-assets.mjs");
+if (existsSync(pdfjsScript)) {
+  execFileSync(process.execPath, [pdfjsScript], { stdio: "inherit" });
+}
 
 function localPlaywrightOrigin(raw: string | undefined): string {
   if (!raw) return "";
