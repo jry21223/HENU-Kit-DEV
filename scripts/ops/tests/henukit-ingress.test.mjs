@@ -122,3 +122,63 @@ test("Compose edge disables buffering and extends timeouts for Practice Ask AI S
     "console.henukit.cn must not expose /api/v1/practice/ask-ai",
   );
 });
+
+test("Compose edge disables buffering and gzip for Library PDF preview streams while keeping the maintenance fence", () => {
+  const consoleServerStart = composeEdge.indexOf("server_name console.henukit.cn;");
+  assert.ok(consoleServerStart > 0, "console.henukit.cn server block must exist");
+  const portalServer = composeEdge.slice(0, consoleServerStart);
+  const consoleServer = composeEdge.slice(consoleServerStart);
+
+  const previewRoute = "location ~ ^/api/v1/library/materials/[^/]+/preview$ {";
+  const failClosedInternal = "location ~ ^/api/v1/library/internal(?:/|$)";
+  const publicLibraryFence = "location ~ ^/api/v1/library(?:/|$)";
+
+  const previewStart = portalServer.indexOf(previewRoute);
+  assert.ok(previewStart > 0, "Library PDF preview stream route must exist on henukit.cn");
+  assert.ok(
+    portalServer.indexOf(failClosedInternal) < previewStart,
+    "Library internal fail-closed route must precede the preview route",
+  );
+  assert.ok(
+    previewStart < portalServer.indexOf(publicLibraryFence),
+    "Library PDF preview route must match before the generic /api/v1/library regex route",
+  );
+
+  // Extract the balanced location block (contains an inner `if (...) { ... }`).
+  const openBrace = portalServer.indexOf("{", previewStart);
+  let depth = 0;
+  let endIndex = -1;
+  for (let i = openBrace; i < portalServer.length; i += 1) {
+    if (portalServer[i] === "{") depth += 1;
+    else if (portalServer[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        endIndex = i + 1;
+        break;
+      }
+    }
+  }
+  assert.ok(endIndex > openBrace, "preview location block must be balanced");
+  const block = portalServer.slice(previewStart, endIndex);
+
+  for (const directive of [
+    "if (-f /srv/materials/.maintenance)",
+    "return 503",
+    "proxy_buffering off;",
+    "proxy_cache off;",
+    "gzip off;",
+    "proxy_read_timeout 180s;",
+    "proxy_send_timeout 180s;",
+    'proxy_set_header Accept-Encoding "";',
+    "proxy_http_version 1.1;",
+    "set $portal_gateway_upstream portal-gateway:8084;",
+    "proxy_pass http://$portal_gateway_upstream;",
+  ]) {
+    assert.ok(block.includes(directive), `missing directive ${directive} in Library preview block`);
+  }
+
+  assert.ok(
+    !consoleServer.includes("/api/v1/library/materials/[^/]+/preview"),
+    "console.henukit.cn must not expose the public Library preview stream block",
+  );
+});

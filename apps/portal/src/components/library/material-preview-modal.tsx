@@ -27,11 +27,11 @@ import {
   clampPdfPage,
   computePdfPreviewLayout,
   formatPdfPageLabel,
-  parsePdfDocument,
+  loadPdfDocument,
+  mapPreviewHttpError,
   PdfPreviewError,
-  renderPdfPageToCanvas,
   shouldSwipeTurnPage,
-  type ParsedPdfDocument,
+  type LoadedPdfDocument,
 } from "@/lib/library/pdf-preview";
 import { MaterialCover } from "@/components/library/material-cover";
 
@@ -44,7 +44,7 @@ type PreviewEngine = "canvas" | "native";
 type FitMode = "page" | "width";
 type PdfLoadState =
   | { status: "loading"; loadedBytes: number; totalBytes: number }
-  | { status: "ready"; doc: ParsedPdfDocument }
+  | { status: "ready"; doc: LoadedPdfDocument }
   | { status: "native-ready" }
   | { status: "error"; message: string; unsupported?: boolean };
 
@@ -202,12 +202,14 @@ function MaterialPreviewDialog({
     return () => node.removeEventListener("wheel", onWheel);
   }, [isPdf]);
 
-  // Load PDF bytes for Canvas mode, or validate headers for Native mode
+  // Load PDF via self-hosted pdfjs-dist (Range-capable) for Canvas mode,
+  // or validate headers for Native mode
   useEffect(() => {
     if (!isPdf || needsLargeConfirm) return;
 
     const controller = new AbortController();
     let active = true;
+    let loadedDoc: LoadedPdfDocument | null = null;
 
     async function load() {
       if (engine === "native") {
@@ -224,7 +226,12 @@ function MaterialPreviewDialog({
           });
           if (!active) return;
           if (!headResp.ok) {
-            setPdfState(mapPreviewError(headResp.status));
+            const httpErr = mapPreviewHttpError(headResp.status);
+            setPdfState({
+              status: "error",
+              unsupported: httpErr.status === 415,
+              message: httpErr.message,
+            });
             return;
           }
           setPdfState({ status: "native-ready" });
@@ -245,78 +252,31 @@ function MaterialPreviewDialog({
       });
 
       try {
-        const resp = await fetch(previewUrl, {
-          method: "GET",
-          credentials: "same-origin",
+        const doc = await loadPdfDocument(previewUrl, {
           signal: controller.signal,
+          onProgress: (loadedBytes, totalBytes) => {
+            if (!active || loadedDoc) return;
+            setPdfState({
+              status: "loading",
+              loadedBytes,
+              totalBytes: totalBytes > 0 ? totalBytes : declaredSize,
+            });
+          },
         });
-        if (!active) return;
-        if (!resp.ok) {
-          setPdfState(mapPreviewError(resp.status));
+        if (!active) {
+          void doc.destroy();
           return;
         }
-        const contentType = resp.headers.get("Content-Type") ?? "";
-        if (
-          contentType &&
-          !contentType.toLowerCase().includes("application/pdf")
-        ) {
-          setPdfState({
-            status: "error",
-            unsupported: true,
-            message: "暂仅支持 PDF 在线多页预览，请下载原件查看。",
-          });
-          return;
-        }
-        const totalHeader = Number.parseInt(
-          resp.headers.get("Content-Length") ?? "",
-          10
-        );
-        const totalBytes =
-          Number.isFinite(totalHeader) && totalHeader > 0
-            ? totalHeader
-            : declaredSize;
-
-        let bytes: Uint8Array;
-        if (resp.body && typeof resp.body.getReader === "function") {
-          const reader = resp.body.getReader();
-          const chunks: Uint8Array[] = [];
-          let received = 0;
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-              chunks.push(value);
-              received += value.byteLength;
-              if (active) {
-                setPdfState({
-                  status: "loading",
-                  loadedBytes: received,
-                  totalBytes,
-                });
-              }
-            }
-          }
-          bytes = new Uint8Array(received);
-          let offset = 0;
-          for (const chunk of chunks) {
-            bytes.set(chunk, offset);
-            offset += chunk.byteLength;
-          }
-        } else {
-          bytes = new Uint8Array(await resp.arrayBuffer());
-        }
-
-        if (!active) return;
-        const parsed = await parsePdfDocument(bytes);
-        if (!active) return;
-        setParsedPageCount(parsed.pageCount);
-        setPdfState({ status: "ready", doc: parsed });
+        loadedDoc = doc;
+        setParsedPageCount(doc.pageCount);
+        setPdfState({ status: "ready", doc });
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         if (err instanceof PdfPreviewError) {
           setPdfState({
             status: "error",
-            message: `${err.message}，请尝试新标签页打开或直接下载原件。`,
+            unsupported: err.code === "HTTP_ERROR" && err.status === 415,
+            message: err.message,
           });
           return;
         }
@@ -331,6 +291,10 @@ function MaterialPreviewDialog({
     return () => {
       active = false;
       controller.abort();
+      if (loadedDoc) {
+        void loadedDoc.destroy();
+        loadedDoc = null;
+      }
     };
   }, [isPdf, needsLargeConfirm, engine, declaredSize, previewUrl, reloadNonce]);
 
@@ -341,31 +305,33 @@ function MaterialPreviewDialog({
     }
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const targetPage = pdfState.doc.pages[page - 1];
-    if (!targetPage) return;
+    if (page < 1 || page > pdfState.doc.pageCount) return;
 
     let cancelled = false;
-    const layout = computePdfPreviewLayout({
-      pageWidth: targetPage.width,
-      pageHeight: targetPage.height,
-      stageWidth: stageSize.width,
-      stageHeight: stageSize.height,
-      fitMode,
-      zoom,
-    });
 
-    void renderPdfPageToCanvas(pdfState.doc, page, canvas, {
-      scale: layout.scale,
-      isCancelled: () => cancelled,
-    })
-      .then((result) => {
+    void (async () => {
+      try {
+        const pageSize = await pdfState.doc.getPageSize(page);
+        if (cancelled) return;
+        const layout = computePdfPreviewLayout({
+          pageWidth: pageSize.width,
+          pageHeight: pageSize.height,
+          stageWidth: stageSize.width,
+          stageHeight: stageSize.height,
+          fitMode,
+          zoom,
+        });
+        const result = await pdfState.doc.renderPageToCanvas(page, canvas, {
+          scale: layout.scale,
+          isCancelled: () => cancelled,
+        });
         if (!cancelled && !result.cancelled) {
-          setRenderFallbackHint(result.renderedPrimitives === 0);
+          setRenderFallbackHint(false);
         }
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) setRenderFallbackHint(true);
-      });
+      }
+    })();
 
     return () => {
       cancelled = true;
@@ -789,7 +755,7 @@ function MaterialPreviewDialog({
                 </p>
                 <div className="mt-3 h-1.5 w-full overflow-hidden border border-ink/20 bg-paper">
                   <div
-                    className="h-full bg-ink transition-all duration-150"
+                    className="h-full bg-ink transition-all duration-150 motion-reduce:transition-none"
                     style={{
                       width:
                         pdfState.totalBytes > 0
@@ -1013,24 +979,4 @@ function MaterialPreviewDialog({
       </div>
     </div>
   );
-}
-
-function mapPreviewError(status: number): PdfLoadState {
-  if (status === 404) {
-    return {
-      status: "error",
-      message: "资料不存在或已下架，请返回资料库重新选择。",
-    };
-  }
-  if (status === 415) {
-    return {
-      status: "error",
-      unsupported: true,
-      message: "暂仅支持 PDF 在线多页预览，请下载原件查看。",
-    };
-  }
-  return {
-    status: "error",
-    message: "在线预览暂时不可用，请稍后重试或直接下载原件。",
-  };
 }

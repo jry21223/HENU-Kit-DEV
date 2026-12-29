@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/copy-pdfjs-assets.mjs",
     "dev": "next dev -p 3001",
+    "prebuild": "node scripts/copy-pdfjs-assets.mjs",
     "build": "next build && pnpm run test:library-public-artifact && pnpm run test:mock-public-artifact",
     "start": "next start -p 3001",
     "lint": "eslint",
@@ -39,6 +41,7 @@
     "katex": "^0.19.1",
     "libheif-js": "1.23.7",
     "next": "16.4.6",
+    "pdfjs-dist": "5.4.624",
     "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",

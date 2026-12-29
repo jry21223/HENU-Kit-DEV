@@ -1,84 +1,123 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildPdfDocumentOptions,
   clampPdfPage,
+  classifyPdfJsError,
+  computeCanvasBackingSize,
   computePdfPreviewLayout,
-  estimatePdfPageCountFromSlice,
   formatPdfPageLabel,
-  hasPdfMagicHeader,
-  parsePdfDocument,
-  parseToUnicodeCMap,
+  isPdfRenderCancelledError,
+  PDFJS_CMAP_URL,
+  PDFJS_ICC_URL,
+  PDFJS_STANDARD_FONT_DATA_URL,
+  PDFJS_WASM_URL,
+  PDFJS_WORKER_SRC,
   PdfPreviewError,
-  renderPdfPageToCanvas,
   shouldSwipeTurnPage,
 } from "./pdf-preview";
 
-function buildSampleMultiPagePdf(): Uint8Array {
-  const text = [
-    "%PDF-1.4",
-    "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj",
-    "2 0 obj<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 595 842] >>endobj",
-    "3 0 obj<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>endobj",
-    "4 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Contents 7 0 R >>endobj",
-    "5 0 obj<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>endobj",
-    "6 0 obj<< /Length 42 >>stream\nBT /F1 18 Tf 40 760 Td (Page 1 Cover) Tj ET\nendstream\nendobj",
-    "7 0 obj<< /Length 44 >>stream\nBT /F1 18 Tf 40 520 Td (Page 2 Lecture) Tj ET\nendstream\nendobj",
-    "8 0 obj<< /Length 44 >>stream\nBT /F1 18 Tf 40 760 Td (Page 3 Summary) Tj ET\nendstream\nendobj",
-    "%%EOF",
-  ].join("\n");
-  return new TextEncoder().encode(text);
-}
-
-describe("pdf-preview parser", () => {
-  it("parses multi-page PDF page tree with inherited and overridden MediaBox", async () => {
-    const bytes = buildSampleMultiPagePdf();
-    expect(hasPdfMagicHeader(bytes)).toBe(true);
-    expect(estimatePdfPageCountFromSlice(bytes)).toBe(3);
-
-    const doc = await parsePdfDocument(bytes);
-    expect(doc.pageCount).toBe(3);
-    expect(doc.pages[0]).toMatchObject({ pageNumber: 1, width: 595, height: 842, contentRefs: [6] });
-    expect(doc.pages[1]).toMatchObject({ pageNumber: 2, width: 842, height: 595, contentRefs: [7] });
-    expect(doc.pages[2]).toMatchObject({ pageNumber: 3, width: 595, height: 842, contentRefs: [8] });
+describe("pdf-preview pdfjs-dist configuration and error classification", () => {
+  it("builds strictly self-hosted pdfjs-dist options with eval disabled and Range enabled", () => {
+    const opts = buildPdfDocumentOptions("/api/v1/library/materials/mat-1/preview");
+    expect(opts).toEqual({
+      url: "/api/v1/library/materials/mat-1/preview",
+      withCredentials: true,
+      cMapUrl: PDFJS_CMAP_URL,
+      cMapPacked: true,
+      standardFontDataUrl: PDFJS_STANDARD_FONT_DATA_URL,
+      wasmUrl: PDFJS_WASM_URL,
+      iccUrl: PDFJS_ICC_URL,
+      isEvalSupported: false,
+      disableRange: false,
+      disableStream: false,
+      disableAutoFetch: true,
+      rangeChunkSize: 65536,
+    });
+    for (const assetPath of [
+      PDFJS_WORKER_SRC,
+      opts.cMapUrl,
+      opts.standardFontDataUrl,
+      opts.wasmUrl,
+      opts.iccUrl,
+    ]) {
+      expect(assetPath.startsWith("/pdfjs/")).toBe(true);
+      expect(assetPath).not.toMatch(/^https?:\/\//i);
+    }
   });
 
-  it("rejects non-PDF payloads such as spoofed HTML", async () => {
-    const html = new TextEncoder().encode("<html><script>alert(1)</script></html>");
-    expect(hasPdfMagicHeader(html)).toBe(false);
-    await expect(parsePdfDocument(html)).rejects.toBeInstanceOf(PdfPreviewError);
+  it("classifies HTTP, password, invalid PDF, network, and decode errors cleanly", () => {
+    const err404 = classifyPdfJsError({ name: "UnexpectedResponseException", status: 404 });
+    expect(err404).toBeInstanceOf(PdfPreviewError);
+    expect(err404.code).toBe("HTTP_ERROR");
+    expect(err404.status).toBe(404);
+    expect(err404.message).toContain("资料不存在");
+
+    const err415 = classifyPdfJsError({ name: "UnexpectedResponseException", status: 415 });
+    expect(err415.code).toBe("HTTP_ERROR");
+    expect(err415.status).toBe(415);
+    expect(err415.message).toContain("暂仅支持 PDF");
+
+    const err503 = classifyPdfJsError({ name: "UnexpectedResponseException", status: 503 });
+    expect(err503.code).toBe("HTTP_ERROR");
+    expect(err503.status).toBe(503);
+    expect(err503.message).toContain("在线预览暂时不可用");
+
+    const errMissing = classifyPdfJsError({ name: "MissingPDFException" });
+    expect(errMissing.code).toBe("HTTP_ERROR");
+    expect(errMissing.status).toBe(404);
+
+    const errPassword = classifyPdfJsError({ name: "PasswordException" });
+    expect(errPassword.code).toBe("PASSWORD_REQUIRED");
+    expect(errPassword.message).toContain("已加密");
+
+    const errInvalid = classifyPdfJsError({ name: "InvalidPDFException" });
+    expect(errInvalid.code).toBe("INVALID_PDF");
+    expect(errInvalid.message).toContain("不是有效的 PDF");
+
+    const errNet = classifyPdfJsError(new TypeError("Failed to fetch"));
+    expect(errNet.code).toBe("NETWORK_ERROR");
+    expect(errNet.message).toContain("网络连接中断");
+
+    const errGeneric = classifyPdfJsError(new Error("boom"));
+    expect(errGeneric.code).toBe("DECODE_FAILED");
+    expect(errGeneric.message).toContain("PDF 解析失败");
   });
 
-  it("decodes ToUnicode CMap bfchar and bfrange tables for CJK text", () => {
-    const cmap = `
-      1 beginbfchar
-      <0041> <6CB3>
-      endbfchar
-      1 beginbfrange
-      <0042> <0043> <5357>
-      endbfrange
-    `;
-    const parsed = parseToUnicodeCMap(cmap);
-    expect(parsed.get("0041")).toBe("河");
-    expect(parsed.get("0042")).toBe("南");
-    expect(parsed.get("0043")).toBe(String.fromCodePoint(0x5358));
+  it("identifies cancellation exceptions without misclassifying real failures", () => {
+    expect(isPdfRenderCancelledError({ name: "RenderingCancelledException" })).toBe(true);
+    expect(isPdfRenderCancelledError({ name: "AbortException" })).toBe(true);
+    expect(isPdfRenderCancelledError({ name: "AbortError" })).toBe(true);
+    expect(isPdfRenderCancelledError(new Error("Failed"))).toBe(false);
+    expect(isPdfRenderCancelledError(null)).toBe(false);
   });
 
-  it("guards against cyclic /Pages references without infinite recursion", async () => {
-    const cyclic = new TextEncoder().encode(
-      [
-        "%PDF-1.4",
-        "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj",
-        "2 0 obj<< /Type /Pages /Kids [2 0 R 3 0 R] /Count 1 >>endobj",
-        "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] >>endobj",
-        "%%EOF",
-      ].join("\n")
-    );
-    const doc = await parsePdfDocument(cyclic);
-    expect(doc.pageCount).toBe(1);
-    expect(doc.pages[0].width).toBe(400);
+  it("clamps backing canvas dimensions to mobile GPU limits", () => {
+    const normal = computeCanvasBackingSize({
+      pageWidth: 595,
+      pageHeight: 842,
+      scale: 1,
+      dpr: 2,
+    });
+    expect(normal).toEqual({
+      cssWidth: 595,
+      cssHeight: 842,
+      pixelWidth: 1190,
+      pixelHeight: 1684,
+    });
+
+    const oversized = computeCanvasBackingSize({
+      pageWidth: 2000,
+      pageHeight: 3000,
+      scale: 2,
+      dpr: 3,
+    });
+    expect(oversized.pixelWidth).toBeLessThanOrEqual(4096);
+    expect(oversized.pixelHeight).toBeLessThanOrEqual(4096);
+    expect(oversized.pixelWidth * oversized.pixelHeight).toBeLessThanOrEqual(16_000_000);
   });
 });
 
-describe("pdf-preview layout, paging, swipe, and cancellation", () => {
+describe("pdf-preview layout, paging, and swipe", () => {
   it("fits mobile width symmetrically on narrow and compact Safari viewports", () => {
     const compact = computePdfPreviewLayout({
       pageWidth: 595,
@@ -235,28 +274,5 @@ describe("pdf-preview layout, paging, swipe, and cancellation", () => {
         canNext: true,
       })
     ).toBe(0);
-  });
-
-  it("aborts stale canvas renders before mutating canvas pixels", async () => {
-    const doc = await parsePdfDocument(buildSampleMultiPagePdf());
-    let contextRequested = false;
-    const mockCanvas = {
-      width: 100,
-      height: 100,
-      style: { width: "100px", height: "100px" },
-      getContext: () => {
-        contextRequested = true;
-        return null;
-      },
-    } as unknown as HTMLCanvasElement;
-
-    const result = await renderPdfPageToCanvas(doc, 1, mockCanvas, {
-      scale: 0.6,
-      dpr: 3,
-      isCancelled: () => true,
-    });
-    expect(result.cancelled).toBe(true);
-    expect(contextRequested).toBe(false);
-    expect(mockCanvas.width).toBe(100);
   });
 });

@@ -118,24 +118,37 @@ function buildFivePagePdfBytes(): Buffer {
     ].join("\n"),
   ];
 
-  const lines = [
-    "%PDF-1.4",
-    "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj",
-    "2 0 obj<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 /MediaBox [0 0 595 842] >>endobj",
-    "3 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 9 0 R >>endobj",
-    "4 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 10 0 R >>endobj",
-    "5 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 11 0 R >>endobj",
-    "6 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 12 0 R >>endobj",
-    "7 0 obj<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 13 0 R >>endobj",
-    "8 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj",
-    `9 0 obj<< /Length ${Buffer.byteLength(streams[0], "latin1")} >>stream\n${streams[0]}\nendstream\nendobj`,
-    `10 0 obj<< /Length ${Buffer.byteLength(streams[1], "latin1")} >>stream\n${streams[1]}\nendstream\nendobj`,
-    `11 0 obj<< /Length ${Buffer.byteLength(streams[2], "latin1")} >>stream\n${streams[2]}\nendstream\nendobj`,
-    `12 0 obj<< /Length ${Buffer.byteLength(streams[3], "latin1")} >>stream\n${streams[3]}\nendstream\nendobj`,
-    `13 0 obj<< /Length ${Buffer.byteLength(streams[4], "latin1")} >>stream\n${streams[4]}\nendstream\nendobj`,
-    "%%EOF",
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5 /MediaBox [0 0 595 842] >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 9 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 10 0 R >>\nendobj\n",
+    "5 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 11 0 R >>\nendobj\n",
+    "6 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 12 0 R >>\nendobj\n",
+    "7 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 8 0 R >> >> /Contents 13 0 R >>\nendobj\n",
+    "8 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    `9 0 obj\n<< /Length ${Buffer.byteLength(streams[0], "latin1")} >>\nstream\n${streams[0]}\nendstream\nendobj\n`,
+    `10 0 obj\n<< /Length ${Buffer.byteLength(streams[1], "latin1")} >>\nstream\n${streams[1]}\nendstream\nendobj\n`,
+    `11 0 obj\n<< /Length ${Buffer.byteLength(streams[2], "latin1")} >>\nstream\n${streams[2]}\nendstream\nendobj\n`,
+    `12 0 obj\n<< /Length ${Buffer.byteLength(streams[3], "latin1")} >>\nstream\n${streams[3]}\nendstream\nendobj\n`,
+    `13 0 obj\n<< /Length ${Buffer.byteLength(streams[4], "latin1")} >>\nstream\n${streams[4]}\nendstream\nendobj\n`,
   ];
-  return Buffer.from(lines.join("\n"), "latin1");
+
+  const header = "%PDF-1.4\n";
+  let offset = Buffer.byteLength(header, "latin1");
+  const xrefEntries = ["0000000000 65535 f \n"];
+  for (const obj of objects) {
+    xrefEntries.push(`${String(offset).padStart(10, "0")} 00000 n \n`);
+    offset += Buffer.byteLength(obj, "latin1");
+  }
+  const xrefStart = offset;
+  const trailer =
+    `xref\n0 ${objects.length + 1}\n` +
+    xrefEntries.join("") +
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
+    `startxref\n${xrefStart}\n%%EOF\n`;
+
+  return Buffer.from(header + objects.join("") + trailer, "latin1");
 }
 
 const PDF_MATERIAL = {
@@ -535,4 +548,157 @@ test("large PDF shows traffic confirmation before loading and preview failure re
   await dialog.getByRole("button", { name: "重试加载" }).click();
   await expect(dialog.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 5 页");
   expect(largeFetchCount).toBe(2);
+});
+
+/**
+ * Generates a valid single-page PDF with `/Rotate 90` and content drawn inside
+ * a `/Subtype /Form` XObject (the exact patterns that broke the legacy regex renderer).
+ */
+function buildRotatedFormXObjectPdfBytes(): Buffer {
+  const formStream = [
+    "0.09 0.08 0.07 rg 40 40 500 320 re f",
+    "1 0.30 0 rg 40 360 500 40 re f",
+    "0.95 0.94 0.92 rg",
+    "BT /F1 24 Tf 70 200 Td (FORM XOBJECT ROTATED 90) Tj ET",
+  ].join("\n");
+  const pageStream = "q /Fm0 Do Q";
+
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 90 /Resources << /XObject << /Fm0 5 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    `5 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Length ${Buffer.byteLength(formStream, "latin1")} >>\nstream\n${formStream}\nendstream\nendobj\n`,
+    `6 0 obj\n<< /Length ${Buffer.byteLength(pageStream, "latin1")} >>\nstream\n${pageStream}\nendstream\nendobj\n`,
+  ];
+
+  const header = "%PDF-1.4\n";
+  let offset = Buffer.byteLength(header, "latin1");
+  const xrefEntries = ["0000000000 65535 f \n"];
+  for (const obj of objects) {
+    xrefEntries.push(`${String(offset).padStart(10, "0")} 00000 n \n`);
+    offset += Buffer.byteLength(obj, "latin1");
+  }
+  const trailer =
+    `xref\n0 ${objects.length + 1}\n` +
+    xrefEntries.join("") +
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
+    `startxref\n${offset}\n%%EOF\n`;
+
+  return Buffer.from(header + objects.join("") + trailer, "latin1");
+}
+
+test("self-hosted pdfjs-dist renders /Rotate 90 + Form XObject upright and handles invalid PDF payloads", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rotatedPdf = buildRotatedFormXObjectPdfBytes();
+  const pdfjsRequests: Array<{ url: string; status: number }> = [];
+  const consoleErrors: string[] = [];
+
+  page.on("response", (resp) => {
+    if (resp.url().includes("/pdfjs/")) {
+      pdfjsRequests.push({ url: resp.url(), status: resp.status() });
+    }
+  });
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: '{"authenticated":false}' })
+  );
+  await page.route("**/api/v1/library/leaderboard", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: { season: null, all_time: [], my_rank: null, acknowledgements: [] },
+        request_id: "req_lb",
+      }),
+    })
+  );
+  await page.route("**/api/v1/library/materials", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        materials: [PDF_MATERIAL],
+        statistics: {
+          releaseId: "0123456789abcdef0123456789abcdef01234567-0123456789abcdef",
+          materialCount: 1,
+          downloadStarts: 10,
+          countingSince: "2026-08-11T00:00:00Z",
+          asOf: "2026-12-29T10:00:00Z",
+        },
+        request_id: "req_catalog",
+      }),
+    })
+  );
+
+  let mode: "rotated" | "invalid" = "rotated";
+  await page.route("**/api/v1/library/materials/mat-pdf-01/preview", (route) => {
+    if (mode === "invalid") {
+      return route.fulfill({
+        status: 200,
+        headers: { "Content-Type": "application/pdf" },
+        body: Buffer.from("<html>not a pdf</html>", "utf8"),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Length": String(rotatedPdf.byteLength),
+        "Accept-Ranges": "bytes",
+      },
+      body: rotatedPdf,
+    });
+  });
+
+  await page.goto("/library", { waitUntil: "domcontentloaded" });
+  await page.locator('[data-library-card-preview="mat-pdf-01"]').click();
+  const dialog = page.locator('[data-library-preview-modal="pdf"]');
+  const canvas = dialog.locator("[data-library-preview-canvas]");
+  await expect(dialog.locator("[data-library-preview-page-badge]")).toHaveText("第 1 / 1 页");
+  await expect(canvas).toBeVisible();
+
+  // /Rotate 90 on 595x842 MediaBox must render landscape (width > height) with non-blank Form XObject content.
+  await expect
+    .poll(async () =>
+      canvas.evaluate((el) => {
+        const c = el as HTMLCanvasElement;
+        const rect = c.getBoundingClientRect();
+        const data = c.getContext("2d")?.getImageData(0, 0, c.width, c.height).data;
+        let nonWhite = 0;
+        if (data) {
+          for (let i = 0; i < data.length; i += 16) {
+            if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) nonWhite++;
+          }
+        }
+        return { landscape: rect.width > rect.height, nonWhite };
+      })
+    )
+    .toMatchObject({ landscape: true });
+
+  const nonWhitePixels = await canvas.evaluate((el) => {
+    const c = el as HTMLCanvasElement;
+    const data = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    let nonWhite = 0;
+    for (let i = 0; i < data.length; i += 16) {
+      if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) nonWhite++;
+    }
+    return nonWhite;
+  });
+  expect(nonWhitePixels).toBeGreaterThan(200);
+  expect(dialog.getByText("当前页包含特殊字库或扫描图像")).toHaveCount(0);
+  expect(pdfjsRequests.some((r) => r.url.endsWith("/pdfjs/pdf.worker.min.mjs") && r.status === 200)).toBe(true);
+  expect(pdfjsRequests.every((r) => r.status === 200)).toBe(true);
+  expect(consoleErrors).toEqual([]);
+
+  await dialog.getByRole("button", { name: "关闭在线预览" }).click();
+
+  // Invalid PDF bytes show actionable error + fallback links
+  mode = "invalid";
+  await page.locator('[data-library-card-preview="mat-pdf-01"]').click();
+  await expect(dialog.getByRole("alert")).toContainText("文件内容不是有效的 PDF 文档");
+  await expect(dialog.getByRole("alert").getByRole("link", { name: /下载资料/ })).toBeVisible();
 });
