@@ -3,6 +3,7 @@ import {
   EXAM_SCOPE_COLLEGES,
   EXAM_SCOPE_COURSES,
   EXAM_SCOPE_TERMS,
+  buildExamScopeCollegeWalls,
   filterExamScopeCourses,
   formatExamScopeDate,
   getExamScopeSummary,
@@ -142,6 +143,37 @@ describe("exam scope seed data", () => {
     expect(summary.pendingReview).toBe(3);
     expect(summary.collecting).toBe(1);
     expect(summary.latestUpdatedAt).toBe("2026-12-24");
+  });
+
+  it("builds college wall bricks with filled colleges first and promotes blank colleges when populated", () => {
+    const walls = buildExamScopeCollegeWalls(EXAM_SCOPE_COURSES);
+    expect(walls.map((w) => [w.id, w.count, w.isBlank])).toEqual([
+      ["software-college", 4, false],
+      ["public-general", 2, false],
+      ["computer-info", 0, true],
+      ["ai-college", 0, true],
+      ["math-stats", 0, true],
+      ["other-colleges", 0, true],
+    ]);
+
+    expect(walls[0].verifiedCount).toBe(1);
+    expect(walls[0].pendingCount).toBe(2);
+    expect(walls[0].collectingCount).toBe(1);
+    expect(walls[5].submissionLabel).toBe("其他学院");
+
+    const promoted = buildExamScopeCollegeWalls([
+      ...EXAM_SCOPE_COURSES,
+      {
+        ...EXAM_SCOPE_COURSES[0],
+        id: "ai-intro",
+        collegeId: "ai-college",
+        collegeName: "人工智能学院",
+        courseName: "人工智能导论",
+      },
+    ]);
+    const aiBrick = promoted.find((w) => w.id === "ai-college")!;
+    expect(aiBrick.isBlank).toBe(false);
+    expect(aiBrick.count).toBe(1);
   });
 });
 

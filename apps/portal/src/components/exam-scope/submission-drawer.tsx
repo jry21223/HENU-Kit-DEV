@@ -35,6 +35,7 @@ import {
   copyTextToClipboard,
 } from "@/lib/share-invite";
 import { cn } from "@/lib/cn";
+import { AgentPromptBar } from "./agent-prompt-bar";
 
 export type SubmissionPreset = {
   targetSlug?: string;
@@ -391,8 +392,18 @@ function ExamScopeSubmissionDrawerBody({
             <form
               noValidate
               onSubmit={handleSubmit}
-              className="mt-4 space-y-3.5 sm:mt-5 sm:space-y-4"
+              className="mt-3.5 space-y-3.5 sm:mt-4 sm:space-y-4"
             >
+              <AgentPromptBar
+                variant="exam-scope"
+                promptContext={{
+                  termLabel: form.termLabel,
+                  collegeName: form.collegeName,
+                  courseName: form.courseName,
+                  targetSlug: preset?.targetSlug,
+                }}
+              />
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
                 <div>
                   <label

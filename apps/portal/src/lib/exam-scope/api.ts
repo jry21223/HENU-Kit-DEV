@@ -122,6 +122,9 @@ function inferCollegeId(college: string, explicitId?: string): string {
   if (explicitId?.trim()) return explicitId.trim();
   if (college === "软件学院") return "software-college";
   if (college === "公共基础课") return "public-general";
+  if (college === "计算机与信息工程学院") return "computer-info";
+  if (college === "人工智能学院") return "ai-college";
+  if (college === "数学与统计学院") return "math-stats";
   if (college === "其他学院" || college === "其他学院（待补充）") return "other-colleges";
   return `college:${college}`;
 }

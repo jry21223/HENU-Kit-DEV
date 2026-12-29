@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DisclosurePanel } from "@/components/disclosure-panel";
+import { AgentPromptBar } from "@/components/exam-scope/agent-prompt-bar";
 import { InviteCopyButton } from "@/components/invite-copy-button";
 import { Combobox } from "@/components/ui/combobox";
 import {
@@ -445,6 +446,13 @@ export default function SubmissionModal({
             </p>
           </DisclosurePanel>
         </div>
+
+        <AgentPromptBar
+          variant="library"
+          promptContext={college.trim() ? { collegeName: college.trim() } : undefined}
+          onNavigateAway={() => onOpenChange(false)}
+          className="mt-2.5"
+        />
 
         {session === undefined ? (
           <div className="mt-5 border border-line px-4 py-8 text-center font-mono text-xs text-ink/60">

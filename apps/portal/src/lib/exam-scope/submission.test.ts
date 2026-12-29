@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  EXAM_SCOPE_MCP_ENDPOINT,
+  buildExamScopeAgentPrompt,
   createInitialSubmissionForm,
   detectSensitiveInfo,
   formatSubmissionDraft,
@@ -96,5 +98,39 @@ describe("formatSubmissionDraft", () => {
     expect(draft).toContain("来源类型：课程通知或课件整理");
     expect(draft).toContain("公开署名：匿名同学");
     expect(draft).toContain("审核状态：待人工核实");
+  });
+});
+
+describe("buildExamScopeAgentPrompt", () => {
+  it("points to the writable /mcp/library endpoint and real exam_scope tools with dynamic context", () => {
+    const prompt = buildExamScopeAgentPrompt({
+      termLabel: "2026 冬",
+      collegeName: "人工智能学院",
+      courseName: "数据结构",
+      targetSlug: "data-structures",
+    });
+
+    expect(prompt).toContain(EXAM_SCOPE_MCP_ENDPOINT);
+    expect(prompt).toContain("https://henukit.cn/mcp/library");
+    expect(prompt).toContain("exam_scope_list");
+    expect(prompt).toContain("exam_scope_get");
+    expect(prompt).toContain("exam_scope_submit");
+    expect(prompt).toContain("term：2026-winter");
+    expect(prompt).toContain("college：人工智能学院");
+    expect(prompt).toContain("course_name：数据结构");
+    expect(prompt).toContain("target_slug：data-structures");
+    expect(prompt).toContain("question_types_note");
+    expect(prompt).toContain("excluded_topics");
+    expect(prompt).toContain("严禁包含");
+    expect(prompt).toContain("暂无 MCP 上传工具");
+    expect(detectSensitiveInfo(prompt)).toEqual([]);
+  });
+
+  it("uses sensible defaults without inventing missing course or college values", () => {
+    const prompt = buildExamScopeAgentPrompt();
+    expect(prompt).toContain("term：2026-winter");
+    expect(prompt).not.toContain("target_slug：");
+    expect(prompt).not.toContain("course_name：");
+    expect(prompt).not.toContain("college：");
   });
 });
