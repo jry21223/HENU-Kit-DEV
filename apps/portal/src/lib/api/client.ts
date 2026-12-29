@@ -125,6 +125,8 @@ export class PortalHttpError extends PortalApiError {
   readonly serverMessage?: string;
   /** Optional Retry-After header value (seconds or HTTP-date), e.g. on 429 rate limits. */
   readonly retryAfter?: string;
+  /** Raw parsed JSON error body when available, for callers with closed-set structured schemas. */
+  readonly body?: unknown;
 
   constructor(
     path: string,
@@ -133,7 +135,8 @@ export class PortalHttpError extends PortalApiError {
     requestId?: string,
     errorCode?: string,
     serverMessage?: string,
-    retryAfter?: string
+    retryAfter?: string,
+    body?: unknown
   ) {
     super(message, {
       code: "PORTAL_HTTP_ERROR",
@@ -145,6 +148,7 @@ export class PortalHttpError extends PortalApiError {
     this.errorCode = errorCode;
     this.serverMessage = serverMessage;
     this.retryAfter = retryAfter;
+    this.body = body;
   }
 }
 
@@ -168,9 +172,10 @@ export class PortalForbiddenError extends PortalHttpError {
     message: string,
     requestId?: string,
     errorCode?: string,
-    serverMessage?: string
+    serverMessage?: string,
+    body?: unknown
   ) {
-    super(path, 403, message, requestId, undefined, serverMessage);
+    super(path, 403, message, requestId, undefined, serverMessage, undefined, body);
     this.name = "PortalForbiddenError";
     this.errorCode = errorCode;
     (this as { code: string }).code = "PORTAL_FORBIDDEN";
@@ -208,28 +213,39 @@ async function parseErrorBody(
   errorCode?: string;
   serverMessage?: string;
   retryAfter?: string;
+  body?: unknown;
 }> {
   const headerRequestId = res.headers.get("X-Request-Id")?.trim() || undefined;
   const retryAfter = res.headers.get("Retry-After")?.trim() || undefined;
   try {
-    const body = (await res.json()) as ErrorEnvelope;
+    const parsed = (await res.json()) as ErrorEnvelope & { req_id?: unknown; error_code?: unknown };
     // Gateway errors are a flat string; Career upstream errors are forwarded
     // verbatim as {code, message}. Both carry the stable code the caller
     // branches on (lifetime_required, AI_UNCONFIGURED, EXTRACT_RATE_LIMITED…).
-    const raw = body.error;
-    const errorCode = typeof raw === "string" ? raw : raw?.code;
+    const raw = parsed.error;
+    const errorCode =
+      typeof raw === "string"
+        ? raw
+        : (raw?.code ?? (typeof parsed.error_code === "string" ? parsed.error_code : undefined));
     const message =
       typeof raw === "string" ? raw : (raw?.message ?? res.statusText) || `HTTP ${res.status}`;
+    const bodyRequestId =
+      typeof parsed.request_id === "string" && parsed.request_id.trim()
+        ? parsed.request_id
+        : typeof parsed.req_id === "string" && parsed.req_id.trim()
+          ? parsed.req_id
+          : undefined;
     return {
       message,
-      requestId: body.request_id || headerRequestId,
+      requestId: bodyRequestId || headerRequestId,
       errorCode,
       // Only a flat envelope can carry a message written for users. The
       // Gateway writes its own errors flat and the allowlist names only its
       // codes, so portal-api's flat not_found stays withheld; a nested
       // {code, message} is an upstream body passed through.
-      serverMessage: typeof raw === "string" ? body.message : undefined,
+      serverMessage: typeof raw === "string" ? parsed.message : undefined,
       retryAfter,
+      body: parsed,
     };
   } catch {
     return { message: res.statusText || `HTTP ${res.status}`, requestId: headerRequestId, retryAfter };
@@ -281,13 +297,13 @@ async function apiFetch<T>(
   }
 
   if (res.status === 403) {
-    const { message, requestId, errorCode, serverMessage } = await parseErrorBody(res);
-    throw new PortalForbiddenError(path, message, requestId, errorCode, serverMessage);
+    const { message, requestId, errorCode, serverMessage, body } = await parseErrorBody(res);
+    throw new PortalForbiddenError(path, message, requestId, errorCode, serverMessage, body);
   }
 
   if (!res.ok) {
-    const { message, requestId, errorCode, serverMessage, retryAfter } = await parseErrorBody(res);
-    throw new PortalHttpError(path, res.status, message, requestId, errorCode, serverMessage, retryAfter);
+    const { message, requestId, errorCode, serverMessage, retryAfter, body } = await parseErrorBody(res);
+    throw new PortalHttpError(path, res.status, message, requestId, errorCode, serverMessage, retryAfter, body);
   }
 
   try {

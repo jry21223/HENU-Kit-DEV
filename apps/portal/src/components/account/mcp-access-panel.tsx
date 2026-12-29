@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useAccountConsoleUnauthorizedHandler } from "@/components/account/account-console-session";
+import { CampusBindErrorCard } from "@/components/account/campus-bind-error-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -15,6 +16,7 @@ import {
   getMcpAccess,
   revokeMcpToken,
   unbindMcpCampusAccount,
+  type CampusBindFeedback,
   type CreateMcpTokenInput,
   type McpAccess,
   type McpAccessSnapshot,
@@ -117,15 +119,39 @@ function ConfigCode({ text }: { text: string }) {
 }
 
 type CommandArea = "campus" | "token";
-type CommandMessage = { area: CommandArea; text: string; code?: string; error?: true };
+type CommandMessage = {
+  area: CommandArea;
+  text: string;
+  code?: string;
+  bindError?: CampusBindFeedback;
+  error?: true;
+};
 
-function CommandFeedback({ area, message, pending }: {
+function CommandFeedback({
+  area,
+  message,
+  pending,
+  onFocusUsername,
+  onFocusPassword,
+}: {
   area: CommandArea;
   message: CommandMessage | null;
   pending: CommandArea | null;
+  onFocusUsername?: () => void;
+  onFocusPassword?: () => void;
 }) {
   if (pending === area) return <p role="status" className={muted}>正在处理…</p>;
   if (message?.area !== area) return null;
+  if (message.bindError) {
+    return (
+      <CampusBindErrorCard
+        key={`${message.bindError.code}:${message.bindError.requestId ?? ""}:${message.bindError.stage}:${message.bindError.reason}`}
+        feedback={message.bindError}
+        onFocusUsername={onFocusUsername}
+        onFocusPassword={onFocusPassword}
+      />
+    );
+  }
   return (
     <p role={message.error ? "alert" : "status"} className={muted}>
       {message.text}
@@ -183,13 +209,24 @@ function PublicAccess({ data }: { data: McpAccess }) {
   );
 }
 
-function CampusAccount({ account, busy, feedback, onBind, onUnbind }: {
+function CampusAccount({
+  account,
+  busy,
+  message,
+  pending,
+  onBind,
+  onUnbind,
+}: {
   account: McpAccessSnapshot["campus_account"];
   busy: boolean;
-  feedback: ReactNode;
+  message: CommandMessage | null;
+  pending: CommandArea | null;
   onBind: (username: string, password: string) => void;
   onUnbind: () => void;
 }) {
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -207,14 +244,26 @@ function CampusAccount({ account, busy, feedback, onBind, onUnbind }: {
       {(!account.bound || account.degraded) && (
         <form method="post" aria-labelledby="mcp-campus-title" className="max-w-xl space-y-3" onSubmit={submit}>
           <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-            <label className={field}>学号<Input name="username" autoComplete="off" maxLength={128} required /></label>
-            <label className={field}>密码<Input name="password" type="password" autoComplete="off" maxLength={1024} required /></label>
+            <label className={field}>
+              学号
+              <Input ref={usernameRef} name="username" autoComplete="off" maxLength={128} required />
+            </label>
+            <label className={field}>
+              密码
+              <Input ref={passwordRef} name="password" type="password" autoComplete="off" maxLength={1024} required />
+            </label>
           </fieldset>
           <Button type="submit" disabled={busy}>{account.bound ? "重新绑定" : "绑定校园账号"}</Button>
         </form>
       )}
       {account.bound && <Button type="button" variant="outline" disabled={busy} onClick={onUnbind}>解除校园绑定</Button>}
-      {feedback}
+      <CommandFeedback
+        area="campus"
+        message={message}
+        pending={pending}
+        onFocusUsername={() => usernameRef.current?.focus()}
+        onFocusPassword={() => passwordRef.current?.focus()}
+      />
     </Section>
   );
 }
@@ -436,7 +485,7 @@ export function AccountMcpPanel() {
     request: () => Promise<T>,
     apply: (result: T) => void,
     success?: string,
-    feedback?: (error: unknown) => { text: string; code: string },
+    feedback?: (error: unknown) => CampusBindFeedback,
   ) {
     if (actionInFlight.current) return false;
     actionInFlight.current = true;
@@ -451,8 +500,12 @@ export function AccountMcpPanel() {
       return true;
     } catch (error) {
       if (version === pageVersion.current && !handleUnauthorized(error)) {
-        const detail = feedback?.(error) ?? { text: formatPortalError(error) };
-        setMessage({ area, ...detail, error: true });
+        if (feedback) {
+          const bindError = feedback(error);
+          setMessage({ area, text: bindError.text, code: bindError.code, bindError, error: true });
+        } else {
+          setMessage({ area, text: formatPortalError(error), error: true });
+        }
       }
       return false;
     } finally {
@@ -489,8 +542,11 @@ export function AccountMcpPanel() {
       {data && <PublicAccess data={data} />}
       {data?.configured && (
         <>
-          <CampusAccount account={data.campus_account} busy={pending !== null}
-            feedback={<CommandFeedback area="campus" message={message} pending={pending} />}
+          <CampusAccount
+            account={data.campus_account}
+            busy={pending !== null}
+            message={message}
+            pending={pending}
             onBind={(username, password) => void command("campus", () => bindMcpCampusAccount(username, password), updateCampusAccount, "校园账号已绑定。", campusBindFeedback)}
             onUnbind={() => void command("campus", unbindMcpCampusAccount, updateCampusAccount, "已解除校园绑定。")}
           />

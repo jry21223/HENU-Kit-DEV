@@ -2,7 +2,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PortalHttpError } from "./client";
-import { campusBindFeedback } from "./mcp-access";
+import {
+  CAMPUS_BIND_DETAIL_REASONS,
+  CAMPUS_BIND_HOST_LABELS,
+  CAMPUS_BIND_REDIRECT_REASONS,
+  CAMPUS_BIND_STAGES,
+  campusBindFeedback,
+} from "./mcp-access";
 import {
   BINDING_USER_MESSAGE_CODES,
   BINDING_WITHHELD_CODES,
@@ -66,13 +72,37 @@ describe("Gateway error code allowlist", () => {
 
   it("keeps local campus binding hints aligned with the Gateway allowlist", () => {
     const source = readFileSync(join(repoRoot, "services/portal-gateway/internal/httpapi/mcp_access.go"), "utf8");
-    const table = source.split("var campusBindMessages = map[string]string{")[1].split("}")[0];
-    const entries = [...table.matchAll(/"([A-Z_]+)":\s*"([^"]+)"/g)];
-    expect(entries.length).toBeGreaterThanOrEqual(31);
-    for (const [, code, text] of entries) {
-      const error = new PortalHttpError("/campus-account/bind", 400, "unsafe", undefined, code, "unsafe");
-      expect(campusBindFeedback(error)).toEqual({ code, text });
+    const table = source.split("var campusBindCatalog = map[string]campusBindErrorSpec{")[1].split("\n}\n")[0];
+    const entries = [
+      ...table.matchAll(
+        /"([A-Z_]+)":\s*\{\s*DefaultStage:\s*"([^"]+)",\s*DefaultReason:\s*"([^"]+)",\s*Retryable:\s*(true|false),\s*Message:\s*"([^"]+)",\s*ActionHint:\s*"([^"]+)",\s*\}/g
+      ),
+    ];
+    expect(entries.length).toBe(36);
+    for (const [, code, stage, reason, retryableRaw, text, actionHint] of entries) {
+      const retryable = retryableRaw === "true";
+      const status = code === "RATE_LIMITED" ? 429 : 400;
+      const error = new PortalHttpError("/campus-account/bind", status, "unsafe", undefined, code, "unsafe");
+      expect(campusBindFeedback(error)).toEqual({
+        code,
+        text,
+        actionHint,
+        stage,
+        reason,
+        detailCode: reason,
+        retryable,
+        httpStatus: status,
+      });
     }
+
+    const extractGoKeys = (varName: string) => {
+      const block = source.split(`var ${varName} = map[string]struct{}{`)[1].split("\n}\n")[0];
+      return [...block.matchAll(/"([a-z0-9_]+)":/g)].map((m) => m[1]).sort();
+    };
+    expect([...CAMPUS_BIND_STAGES].sort()).toEqual(extractGoKeys("campusBindStages"));
+    expect([...CAMPUS_BIND_DETAIL_REASONS].sort()).toEqual(extractGoKeys("campusBindDetailReasons"));
+    expect([...CAMPUS_BIND_REDIRECT_REASONS].sort()).toEqual(extractGoKeys("campusBindRedirectReasons"));
+    expect([...CAMPUS_BIND_HOST_LABELS].sort()).toEqual(extractGoKeys("campusBindHostLabels"));
   });
 
   it("decides on every QQ binding error code Platform Core returns", () => {
