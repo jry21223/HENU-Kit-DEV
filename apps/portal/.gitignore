@@ -42,3 +42,6 @@ next-env.d.ts
 
 # Standalone browser decoder copied by next.config.ts
 /public/libheif/
+
+# Self-hosted pdfjs-dist worker, CMaps, standard fonts, ICC profiles, and WASM decoders copied by scripts/copy-pdfjs-assets.mjs
+/public/pdfjs/

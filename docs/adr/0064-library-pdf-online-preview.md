@@ -45,14 +45,33 @@ ADR-0031.
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'`.
 - **Portal multi-page UI & non-PDF degradation**: `apps/portal` adds clear
   「在线预览」 entry points on Library cards, material detail pages, and the
-  cover lightbox without adding external npm dependencies (`pnpm-lock.yaml`
-  unchanged). PDF materials support multi-page browsing (page turn, page jump,
-  zoom, keyboard shortcuts, mobile touch swipe, >15 MB traffic confirmation,
-  and graceful fallback + download); non-PDF formats display the cover,
-  metadata/summary/tags, an explicit 「暂仅支持 PDF 在线多页预览」 notice, and
-  one-click download. Legacy `/library/read/` and `/library/slides/` routes
-  continue redirecting to `/library/item/{id}`, and no paid/static text enters
-  production artifacts.
+  cover lightbox. PDF materials support multi-page browsing (page turn, page
+  jump, zoom, keyboard shortcuts, mobile touch swipe, >15 MB traffic
+  confirmation, and graceful fallback + download); non-PDF formats display the
+  cover, metadata/summary/tags, an explicit 「暂仅支持 PDF 在线多页预览」
+  notice, and one-click download. Legacy `/library/read/` and
+  `/library/slides/` routes continue redirecting to `/library/item/{id}`, and no
+  paid/static text enters production artifacts.
+- **Self-hosted `pdfjs-dist` client renderer (2026-12-29 amendment, hc-137)**:
+  The initial zero-dependency regex PDF parser in
+  `apps/portal/src/lib/library/pdf-preview.ts` could not render real course
+  exam PDFs containing Word/MathType Form XObjects, MiKTeX CJK embedded
+  subfonts without `/ToUnicode`, `CambriaMath` UTF-16 surrogate pairs,
+  `SymbolMT`/`MT-Extra` Unicode Private Use Area encodings, `/Rotate` page
+  orientation, `Type3` fonts, or nested-Form / non-JPEG scanned images. We
+  therefore approve a single pinned client-side PDF dependency (`pdfjs-dist`,
+  loaded dynamically via `pdfjs-dist/legacy/build/pdf.mjs` for Safari 16+ and
+  in-app WebView compatibility) with all runtime assets (`pdf.worker.min.mjs`,
+  `cmaps/`, `standard_fonts/`, `wasm/`, `iccs/`) self-hosted under
+  `/pdfjs/` from the portal image (zero external CDN requests) and
+  `isEvalSupported: false`. Server-side zero conversion, private OSS
+  isolation, signed-URL secrecy, and no-download-count invariants remain
+  strictly unchanged.
+- **Edge streaming passthrough**: `infra/nginx/henukit.conf.example` disables
+  `proxy_buffering` and `gzip` on `^/api/v1/library/materials/[^/]+/preview$`
+  while preserving the `/srv/materials/.maintenance` fence, so `Content-Length`,
+  `Accept-Ranges: bytes`, and `206 Partial Content` range chunks stream cleanly
+  without temporary-file disk buffering.
 
 ## Consequences
 
