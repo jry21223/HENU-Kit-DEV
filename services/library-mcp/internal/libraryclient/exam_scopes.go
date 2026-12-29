@@ -24,35 +24,52 @@ type ExamScopeQuestionType struct {
 	Detail      string `json:"detail"`
 	Points      int    `json:"points"`
 	Approximate bool   `json:"approximate,omitempty"`
+	Inferred    bool   `json:"inferred,omitempty"`
 	Note        string `json:"note,omitempty"`
+}
+
+// ExamScopeEvidencePaper cites one real past exam material backing an inferred scope.
+type ExamScopeEvidencePaper struct {
+	MaterialID   string `json:"material_id"`
+	Title        string `json:"title"`
+	Term         string `json:"term,omitempty"`
+	PaperType    string `json:"paper_type,omitempty"`
+	ScoreSummary string `json:"score_summary,omitempty"`
 }
 
 // ExamScope represents one published course exam scope from Library.
 type ExamScope struct {
-	Slug                 string                  `json:"slug"`
-	Code                 string                  `json:"code"`
-	CourseName           string                  `json:"course_name"`
-	Term                 string                  `json:"term"`
-	TermLabel            string                  `json:"term_label"`
-	College              string                  `json:"college"`
-	CollegeID            string                  `json:"college_id"`
-	Status               string                  `json:"status"`
-	Summary              string                  `json:"summary"`
-	ScoreNote            string                  `json:"score_note"`
-	QuestionTypes        []ExamScopeQuestionType `json:"question_types"`
-	KeyChapters          []string                `json:"key_chapters"`
-	HighFreqPoints       []string                `json:"high_freq_points"`
-	ExcludedTopics       []string                `json:"excluded_topics"`
-	StudyTips            []string                `json:"study_tips"`
-	DiscrepancyNotes     []string                `json:"discrepancy_notes"`
-	Keywords             []string                `json:"keywords"`
-	LinkedLibrarySubject string                  `json:"linked_library_subject"`
-	LinkedPracticeBank   string                  `json:"linked_practice_bank"`
-	LibraryURL           string                  `json:"library_url,omitempty"`
-	PracticeURL          string                  `json:"practice_url,omitempty"`
-	UpdatedAt            string                  `json:"updated_at"`
-	URL                  string                  `json:"url"`
-	SubmitURL            string                  `json:"submit_url"`
+	Slug                 string                   `json:"slug"`
+	Code                 string                   `json:"code"`
+	CourseName           string                   `json:"course_name"`
+	Term                 string                   `json:"term"`
+	TermLabel            string                   `json:"term_label"`
+	College              string                   `json:"college"`
+	CollegeID            string                   `json:"college_id"`
+	Grade                string                   `json:"grade,omitempty"`
+	GradeLabel           string                   `json:"grade_label,omitempty"`
+	RecommendedSemester  string                   `json:"recommended_semester,omitempty"`
+	Status               string                   `json:"status"`
+	SourceType           string                   `json:"source_type,omitempty"`
+	Confidence           string                   `json:"confidence,omitempty"`
+	InferenceDisclaimer  string                   `json:"inference_disclaimer,omitempty"`
+	EvidencePapers       []ExamScopeEvidencePaper `json:"evidence_papers,omitempty"`
+	Summary              string                   `json:"summary"`
+	ScoreNote            string                   `json:"score_note"`
+	QuestionTypes        []ExamScopeQuestionType  `json:"question_types"`
+	KeyChapters          []string                 `json:"key_chapters"`
+	HighFreqPoints       []string                 `json:"high_freq_points"`
+	ExcludedTopics       []string                 `json:"excluded_topics"`
+	StudyTips            []string                 `json:"study_tips"`
+	DiscrepancyNotes     []string                 `json:"discrepancy_notes"`
+	Keywords             []string                 `json:"keywords"`
+	LinkedLibrarySubject string                   `json:"linked_library_subject"`
+	LinkedPracticeBank   string                   `json:"linked_practice_bank"`
+	LibraryURL           string                   `json:"library_url,omitempty"`
+	PracticeURL          string                   `json:"practice_url,omitempty"`
+	UpdatedAt            string                   `json:"updated_at"`
+	URL                  string                   `json:"url"`
+	SubmitURL            string                   `json:"submit_url"`
 }
 
 // ExamScopeList represents GET /api/v1/exam-scopes response data.

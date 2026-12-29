@@ -15,7 +15,7 @@ function desktopSpanClass(
   if (!entry.isBlank) {
     if (filledCount === 1) return "md:col-span-12";
     if (filledCount === 2) {
-      return entry.count > 2 ? "md:col-span-7" : "md:col-span-5";
+      return entry.count > 2 ? "md:col-span-6" : "md:col-span-6";
     }
     if (filledCount === 3) return "md:col-span-4";
     return "md:col-span-6 lg:col-span-4";
@@ -38,6 +38,9 @@ function statusDotClass(course: ExamScopeCourse): string {
   if (course.verificationStatus === "pending_review") {
     return "bg-mid border border-ink/70";
   }
+  if (course.verificationStatus === "inferred") {
+    return "bg-paper border border-dashed border-ink/80";
+  }
   return "bg-paper border border-accent-text";
 }
 
@@ -45,6 +48,7 @@ function statusSummaryText(entry: ExamScopeCollegeWallEntry): string {
   const parts: string[] = [];
   if (entry.verifiedCount > 0) parts.push(`${entry.verifiedCount} 已核实`);
   if (entry.pendingCount > 0) parts.push(`${entry.pendingCount} 待复核`);
+  if (entry.inferredCount > 0) parts.push(`${entry.inferredCount} 往年推断`);
   if (entry.collectingCount > 0) parts.push(`${entry.collectingCount} 补充中`);
   return parts.join(" · ");
 }
@@ -97,7 +101,7 @@ export function CollegeWallGrid({
               </span>
               <span
                 aria-hidden="true"
-                className="flex flex-wrap items-center justify-end gap-1.5"
+                className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5"
               >
                 {entry.courses.map((course) => (
                   <span

@@ -4,6 +4,7 @@ export type ExamScopeInviteSummary = {
   total: number;
   verified: number;
   pendingReview: number;
+  inferred?: number;
   collecting: number;
   scheduleTotal?: number;
   origin?: string;
@@ -13,7 +14,7 @@ export type CourseInviteParams = {
   courseName: string;
   collegeName: string;
   slug: string;
-  status: "verified" | "pending_review" | "collecting";
+  status: "verified" | "pending_review" | "inferred" | "collecting";
   origin?: string;
 };
 
@@ -53,9 +54,13 @@ export function buildExamScopeInviteText(params: ExamScopeInviteSummary): string
     typeof params.scheduleTotal === "number" && params.scheduleTotal > 0
       ? `与 ${params.scheduleTotal} 场公共考期`
       : "";
+  const inferredPart =
+    typeof params.inferred === "number" && params.inferred > 0
+      ? `、往年推断 ${params.inferred}`
+      : "";
   const url = buildExamScopeUrl(params.origin);
   return [
-    `HENU Kit 期末范围墙已收录 ${params.total} 门课程（已核实 ${params.verified}、待复核 ${params.pendingReview}、待补充 ${params.collecting}）${schedulePart}。`,
+    `HENU Kit 期末范围墙已收录 ${params.total} 门课程（已核实 ${params.verified}、待复核 ${params.pendingReview}${inferredPart}、待补充 ${params.collecting}）${schedulePart}。`,
     "如果你有本班已确认的题型分值、截止章节或不考项，欢迎花 1 分钟补充或纠错（请勿包含个人隐私与联系方式）：",
     url,
   ].join("\n");
@@ -65,7 +70,9 @@ export function buildCourseInviteText(params: CourseInviteParams): string {
   const actionLabel =
     params.status === "verified"
       ? "核对或补充题型、章节与教学班差异"
-      : "补充本学期题型分值、截止章节或不考项";
+      : params.status === "inferred"
+        ? "用本学期任课教师通知替代或校对往年真题推断"
+        : "补充本学期题型分值、截止章节或不考项";
   const url = buildCourseDirectUrl(params.slug, "submit", params.origin);
   return [
     `【${params.collegeName} · ${params.courseName}】正在征集期末范围。`,

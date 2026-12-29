@@ -10,6 +10,7 @@ describe("exam scope API mapping", () => {
   it("maps API statuses to UI statuses accurately", () => {
     expect(mapApiStatusToUi("verified")).toBe("verified");
     expect(mapApiStatusToUi("needs_review")).toBe("pending_review");
+    expect(mapApiStatusToUi("inferred")).toBe("inferred");
     expect(mapApiStatusToUi("updating")).toBe("collecting");
   });
 
@@ -44,6 +45,47 @@ describe("exam scope API mapping", () => {
     expect(mapped.updatedAt).toBe("2026-12-26");
     expect(mapped.libraryQuery).toBe("操作系统");
     expect(mapped.practiceBankKey).toBe("操作系统");
+    // Backward compatibility: older API payloads omitting grade/provenance fall back safely.
+    expect(mapped.grade).toBe("general");
+    expect(mapped.gradeLabel).toBe("跨年级公共课");
+    expect(mapped.sourceType).toBe("community_verified");
+    expect(mapped.evidencePapers).toEqual([]);
+
+    const inferredMapped = mapApiExamScopeToCourse(
+      {
+        slug: "advanced-math-a1",
+        course_name: "高等数学 A（一）",
+        term: "2026-winter",
+        college: "公共基础课",
+        grade: "freshman",
+        grade_label: "大一",
+        recommended_semester: "大一上",
+        status: "inferred",
+        source_type: "past_exam_inferred",
+        confidence: "high",
+        inference_disclaimer: "根据往年真题分析推断 · 仅供参考",
+        evidence_papers: [
+          {
+            material_id: "4492b4b4-e75e-59e6-882f-cb135cebd1f1",
+            title: "高等数学A（一）_真题_2023-2024学年第1学期A卷",
+            term: "2023-2024-1",
+          },
+        ],
+        summary: "一元微积分核心课程",
+        question_types: [{ type: "选择题", detail: "10 题 × 3 分", points: 30, inferred: true }],
+        updated_at: "2026-12-29T00:00:00Z",
+      },
+      6
+    );
+    expect(inferredMapped.verificationStatus).toBe("inferred");
+    expect(inferredMapped.grade).toBe("freshman");
+    expect(inferredMapped.gradeLabel).toBe("大一");
+    expect(inferredMapped.recommendedSemester).toBe("大一上");
+    expect(inferredMapped.sourceType).toBe("past_exam_inferred");
+    expect(inferredMapped.confidence).toBe("high");
+    expect(inferredMapped.inferenceDisclaimer).toContain("仅供参考");
+    expect(inferredMapped.evidencePapers).toHaveLength(1);
+    expect(inferredMapped.scoreBreakdown[0].inferred).toBe(true);
 
     const trusted = mapApiExamScopeToCourse(
       {

@@ -78,10 +78,67 @@ func TestExamScopeMCPTools(t *testing.T) {
 							"updated_at":"2026-12-24T00:00:00Z",
 							"url":"https://henukit.cn/exam-scope?course=computer-networks",
 							"submit_url":"https://henukit.cn/exam-scope?submit=computer-networks"
+						},
+						{
+							"slug":"advanced-math-a1",
+							"course_name":"高等数学 A（一）",
+							"term":"2026-winter",
+							"college":"公共基础课",
+							"grade":"freshman",
+							"grade_label":"大一",
+							"recommended_semester":"大一上",
+							"status":"inferred",
+							"source_type":"past_exam_inferred",
+							"confidence":"high",
+							"inference_disclaimer":"根据往年真题分析推断 · 仅供参考 / 以教务系统与任课教师最新通知为准",
+							"evidence_papers":[{"material_id":"4492b4b4-e75e-59e6-882f-cb135cebd1f1","title":"高等数学A（一）_真题_2023-2024学年第1学期A卷","term":"2023-2024-1"}],
+							"summary":"一元微积分核心课程",
+							"question_types":[{"type":"选择题","detail":"10 题 × 3 分","points":30,"inferred":true}],
+							"key_chapters":["第 1 章 极限"],
+							"excluded_topics":[],
+							"high_freq_points":["未定式极限"],
+							"study_tips":["重点练计算题"],
+							"discrepancy_notes":["软件类含空间平面"],
+							"keywords":["高数A一"],
+							"linked_library_subject":"高等数学A（一）",
+							"linked_practice_bank":"",
+							"updated_at":"2026-12-29T00:00:00Z",
+							"url":"https://henukit.cn/exam-scope?course=advanced-math-a1",
+							"submit_url":"https://henukit.cn/exam-scope?submit=advanced-math-a1"
 						}
 					]
 				},
 				"request_id":"req_list"
+			}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/exam-scopes/advanced-math-a1":
+			_, _ = w.Write([]byte(`{
+				"data":{
+					"slug":"advanced-math-a1",
+					"course_name":"高等数学 A（一）",
+					"term":"2026-winter",
+					"college":"公共基础课",
+					"grade":"freshman",
+					"grade_label":"大一",
+					"recommended_semester":"大一上",
+					"status":"inferred",
+					"source_type":"past_exam_inferred",
+					"confidence":"high",
+					"inference_disclaimer":"根据往年真题分析推断 · 仅供参考 / 以教务系统与任课教师最新通知为准",
+					"evidence_papers":[{"material_id":"4492b4b4-e75e-59e6-882f-cb135cebd1f1","title":"高等数学A（一）_真题_2023-2024学年第1学期A卷","term":"2023-2024-1"}],
+					"summary":"一元微积分核心课程",
+					"question_types":[{"type":"选择题","detail":"10 题 × 3 分","points":30,"inferred":true}],
+					"key_chapters":["第 1 章 极限"],
+					"excluded_topics":[],
+					"high_freq_points":["未定式极限"],
+					"study_tips":["重点练计算题"],
+					"discrepancy_notes":["软件类含空间平面"],
+					"linked_library_subject":"高等数学A（一）",
+					"linked_practice_bank":"",
+					"updated_at":"2026-12-29T00:00:00Z",
+					"url":"https://henukit.cn/exam-scope?course=advanced-math-a1",
+					"submit_url":"https://henukit.cn/exam-scope?submit=advanced-math-a1"
+				},
+				"request_id":"req_get_inferred"
 			}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/exam-scopes/data-structures":
 			_, _ = w.Write([]byte(`{
@@ -152,22 +209,42 @@ func TestExamScopeMCPTools(t *testing.T) {
 	session := connectMCPClient(t, srv.URL)
 	t.Cleanup(func() { _ = session.Close() })
 
-	// 1. exam_scope_list
+	// 1. exam_scope_list (with grade, source_type, and status=inferred)
 	listRes, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
 		Name:      "exam_scope_list",
-		Arguments: map[string]any{"q": "Floyd", "status": "verified", "limit": 5},
+		Arguments: map[string]any{"q": "Floyd", "status": "inferred", "grade": "freshman", "source_type": "past_exam_inferred", "limit": 5},
 	})
 	if err != nil || listRes.IsError {
 		t.Fatalf("exam_scope_list failed: err=%v res=%+v", err, listRes)
 	}
-	if !strings.Contains(lastListQuery, "status=verified") || !strings.Contains(lastListQuery, "q=Floyd") {
+	if !strings.Contains(lastListQuery, "status=inferred") ||
+		!strings.Contains(lastListQuery, "grade=freshman") ||
+		!strings.Contains(lastListQuery, "source_type=past_exam_inferred") ||
+		!strings.Contains(lastListQuery, "q=Floyd") {
 		t.Fatalf("unexpected list query: %q", lastListQuery)
 	}
 	listJSON, _ := json.Marshal(listRes.StructuredContent)
 	if !strings.Contains(string(listJSON), `"wall_url":"https://henukit.cn/exam-scope"`) ||
 		!strings.Contains(string(listJSON), `"practice_url":"/practice?bank=data_structures"`) ||
+		!strings.Contains(string(listJSON), `"grade":"freshman"`) ||
+		!strings.Contains(string(listJSON), `"source_type":"past_exam_inferred"`) ||
+		!strings.Contains(string(listJSON), `"inference_disclaimer"`) ||
+		!strings.Contains(string(listJSON), `"4492b4b4-e75e-59e6-882f-cb135cebd1f1"`) ||
 		!strings.Contains(string(listJSON), `"library_url":"/library?q=`) {
 		t.Fatalf("unexpected list output: %s", listJSON)
+	}
+
+	// 1b. exam_scope_get on inferred course exposes disclaimer and evidence papers in text & JSON
+	getInferred, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
+		Name:      "exam_scope_get",
+		Arguments: map[string]any{"slug": "advanced-math-a1"},
+	})
+	if err != nil || getInferred.IsError {
+		t.Fatalf("exam_scope_get inferred failed: err=%v res=%+v", err, getInferred)
+	}
+	inferredText := resultText(getInferred)
+	if !strings.Contains(inferredText, "往年真题推断声明") || !strings.Contains(inferredText, "仅供参考") || !strings.Contains(inferredText, "推断依据") {
+		t.Fatalf("expected inferred disclaimer and evidence in text result, got: %q", inferredText)
 	}
 
 	// 2. exam_scope_get by slug

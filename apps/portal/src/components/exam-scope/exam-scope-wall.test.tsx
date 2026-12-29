@@ -19,13 +19,21 @@ describe("ExamScopeWall SSR rendering (college wall level 1)", () => {
     expect(html).toContain("考期速查（2026-2027-1）");
     expect(html).toContain("22 场");
 
+    // 顶部单行年级筛选栏与统计摘要
+    expect(html).toContain("exam-scope-grade-filter");
+    expect(html).toContain("大一");
+    expect(html).toContain("大二");
+    expect(html).toContain("跨年级");
+    expect(html).toContain("17 门课程");
+    expect(html).toContain("11 往年推断");
+
     // 学院砖块（实体高亮 + 柔和留白）
     expect(html).toContain("software-college");
     expect(html).toContain("软件学院");
-    expect(html).toContain("4 门课程");
+    expect(html).toContain("9 门课程");
     expect(html).toContain("public-general");
     expect(html).toContain("公共基础课");
-    expect(html).toContain("2 门课程");
+    expect(html).toContain("8 门课程");
     expect(html).toContain("计算机与信息工程学院");
     expect(html).toContain("人工智能学院");
     expect(html).toContain("数学与统计学院");
@@ -69,12 +77,32 @@ describe("CourseScopeSummaryRow (level 2)", () => {
       />
     );
 
+    expect(probCourse.sourceType).toBe("mixed_inferred");
     expect(html).toContain("概率论与数理统计 A");
     expect(html).toContain("待复核");
+    expect(html).toContain("题型据往年真题推断");
     expect(html).toContain("2027-01-10 14:30–16:30");
     expect(html).toContain("两院日期不同");
     expect(html).toContain("查看题型与范围");
     expect(html).not.toContain("题型与分值明细");
+  });
+
+  it("renders dashed inferred badge and low-confidence label on inferred courses", () => {
+    const mathA1 = EXAM_SCOPE_COURSES.find((c) => c.id === "advanced-math-a1")!;
+    const htmlA1 = renderToStaticMarkup(
+      <CourseScopeSummaryRow course={mathA1} index={0} onSelectCourse={() => {}} />
+    );
+    expect(htmlA1).toContain("border-dashed");
+    expect(htmlA1).toContain("往年推断");
+    expect(htmlA1).toContain("大一上 · 依据 4 份真题");
+
+    const cppCourse = EXAM_SCOPE_COURSES.find(
+      (c) => c.id === "cpp-programming-basics"
+    )!;
+    const htmlCpp = renderToStaticMarkup(
+      <CourseScopeSummaryRow course={cppCourse} index={1} onSelectCourse={() => {}} />
+    );
+    expect(htmlCpp).toContain("往年推断·低置信");
   });
 });
 
@@ -137,6 +165,37 @@ describe("CourseScopeDetail (level 3)", () => {
     expect(html).toContain("10:50–12:50");
     expect(html).toContain("数学与统计学院");
     expect(html).toContain("注意区分");
+    expect(html).toContain("题型据往年真题推断");
+    expect(html).toContain("推断依据（8 份往年真题）");
     expect(html).toContain("仅供考期参考，考场座号与最终时间以教务系统为准");
+  });
+
+  it("renders dashed disclaimer banner, confidence label, and evidence list on inferred course detail", () => {
+    const mathA1 = EXAM_SCOPE_COURSES.find((c) => c.id === "advanced-math-a1")!;
+    const html = renderToStaticMarkup(
+      <CourseScopeDetail course={mathA1} onOpenSubmitForCourse={() => {}} />
+    );
+
+    expect(html).toContain("exam-scope-inferred-banner");
+    expect(html).toContain("往年真题推断 · 仅供参考");
+    expect(html).toContain("高置信度");
+    expect(html).toContain("我有本学期老师范围 →");
+    expect(html).toContain("大一上");
+    expect(html).toContain("推断依据（4 份往年真题）");
+    expect(html).toContain("高等数学A（一）_真题_2023-2024学年第1学期A卷");
+  });
+
+  it("renders C/C++ low-confidence detail honestly without fabricated score breakdown", () => {
+    const cppCourse = EXAM_SCOPE_COURSES.find(
+      (c) => c.id === "cpp-programming-basics"
+    )!;
+    const html = renderToStaticMarkup(
+      <CourseScopeDetail course={cppCourse} onOpenSubmitForCourse={() => {}} />
+    );
+
+    expect(html).toContain("往年推断·低置信");
+    expect(html).toContain("低置信度");
+    expect(html).toContain("暂不虚构分值表");
+    expect(html).not.toContain("题型与分值明细");
   });
 });

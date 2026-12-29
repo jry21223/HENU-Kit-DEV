@@ -20,7 +20,7 @@ func (h *Handler) listExamScopes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forward := url.Values{}
-	for _, key := range []string{"term", "college", "status", "q", "limit"} {
+	for _, key := range []string{"term", "college", "grade", "source_type", "status", "q", "limit"} {
 		if val := strings.TrimSpace(r.URL.Query().Get(key)); val != "" {
 			forward.Set(key, val)
 		}

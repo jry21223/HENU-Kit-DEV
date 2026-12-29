@@ -56,16 +56,65 @@ func TestDetectExamScopePII(t *testing.T) {
 }
 
 func TestExamScopeSeedDataHasNoPII(t *testing.T) {
+	if len(examScopeSeedData) != 17 {
+		t.Fatalf("examScopeSeedData count = %d, want 17", len(examScopeSeedData))
+	}
+	rejectedMockJavaIDs := map[string]bool{
+		"82391c21-be74-50d8-87ee-1836999d1a50": true,
+		"ac733afe-059a-5d4e-8103-0be79d952cb4": true,
+		"464d90cf-0cec-5bd3-89f5-872c36bc81c8": true,
+	}
 	for _, s := range examScopeSeedData {
-		fields := []string{s.courseName, s.summary, s.scoreNote, s.college, s.termLabel}
+		fields := []string{
+			s.courseName, s.summary, s.scoreNote, s.college, s.termLabel,
+			s.gradeLabel, s.recommendedSemester, s.inferenceDisclaimer,
+		}
 		fields = append(fields, s.keyChapters...)
 		fields = append(fields, s.highFreqPoints...)
 		fields = append(fields, s.excludedTopics...)
 		fields = append(fields, s.studyTips...)
 		fields = append(fields, s.discrepancyNotes...)
+		for _, ev := range s.evidencePapers {
+			if rejectedMockJavaIDs[ev.MaterialID] {
+				t.Fatalf("seed course %s cites rejected suspicious mock PDF %s", s.slug, ev.MaterialID)
+			}
+			if _, err := uuid.Parse(ev.MaterialID); err != nil {
+				t.Fatalf("seed course %s has invalid evidence material_id %q: %v", s.slug, ev.MaterialID, err)
+			}
+			fields = append(fields, ev.Title, ev.Term, ev.ScoreSummary)
+		}
 		for _, text := range fields {
 			if hits := detectExamScopePII(text); len(hits) > 0 {
 				t.Fatalf("seed course %s triggered PII hits %v on %q", s.slug, hits, text)
+			}
+		}
+		if !examScopeAllowedGrades[s.grade] {
+			t.Fatalf("seed course %s has invalid grade %q", s.slug, s.grade)
+		}
+		if !examScopeAllowedStatuses[s.status] {
+			t.Fatalf("seed course %s has invalid status %q", s.slug, s.status)
+		}
+		if !examScopeAllowedSourceTypes[s.sourceType] {
+			t.Fatalf("seed course %s has invalid sourceType %q", s.slug, s.sourceType)
+		}
+		if s.sourceType == "past_exam_inferred" || s.sourceType == "mixed_inferred" {
+			if !strings.Contains(s.inferenceDisclaimer, "仅供参考") {
+				t.Fatalf("inferred course %s missing disclaimer: %q", s.slug, s.inferenceDisclaimer)
+			}
+			if len(s.evidencePapers) == 0 {
+				t.Fatalf("inferred course %s missing evidence_papers", s.slug)
+			}
+		}
+		if s.slug == "cpp-programming-basics" && len(s.questionTypes) != 0 {
+			t.Fatalf("cpp-programming-basics must not fabricate question_types, got %d", len(s.questionTypes))
+		}
+		if len(s.questionTypes) > 0 {
+			total := 0
+			for _, qt := range s.questionTypes {
+				total += qt.Points
+			}
+			if total != 100 {
+				t.Fatalf("seed course %s question_types sum = %d, want 100", s.slug, total)
 			}
 		}
 	}
@@ -113,12 +162,17 @@ func TestExamScopeEndToEnd(t *testing.T) {
 		t.Fatalf("ping redis: %v", err)
 	}
 
-	migrationSQL, err := os.ReadFile("db/migrations/000013_exam_scopes.up.sql")
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
-	}
-	if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
-		t.Fatalf("apply migration: %v", err)
+	for _, migPath := range []string{
+		"db/migrations/000013_exam_scopes.up.sql",
+		"db/migrations/000014_exam_scopes_grade_and_provenance.up.sql",
+	} {
+		migrationSQL, err := os.ReadFile(migPath)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", migPath, err)
+		}
+		if _, err := pool.Exec(ctx, string(migrationSQL)); err != nil {
+			t.Fatalf("apply migration %s: %v", migPath, err)
+		}
 	}
 	// Idempotent re-seed must preserve existing records.
 	const origSummary = "KEEP_THIS_SUMMARY"
@@ -127,7 +181,7 @@ func TestExamScopeEndToEnd(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM library_exam_scope_submissions`)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM library_exam_scopes WHERE slug NOT IN ('data-structures','digital-logic','computer-networks','probability-statistics-a','marxism-principles','python-development')`)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM library_exam_scopes WHERE slug = 'operating-systems'`)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM library_exam_scopes WHERE slug = 'python-development'`)
 		_ = SeedExamScopes(context.Background(), pool)
 	})
@@ -193,7 +247,7 @@ func TestExamScopeEndToEnd(t *testing.T) {
 		return resp
 	}
 
-	// 1. List all 6 seeded courses.
+	// 1. List all 17 seeded courses.
 	resp := doSigned(dlClient, "d1", dlSecret, http.MethodGet, "/api/v1/exam-scopes", nil, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/v1/exam-scopes status = %d", resp.StatusCode)
@@ -204,8 +258,35 @@ func TestExamScopeEndToEnd(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&listEnv); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if listEnv.Data.Total != 6 || len(listEnv.Data.Items) != 6 {
-		t.Fatalf("got total=%d len=%d, want 6", listEnv.Data.Total, len(listEnv.Data.Items))
+	if listEnv.Data.Total != 17 || len(listEnv.Data.Items) != 17 {
+		t.Fatalf("got total=%d len=%d, want 17", listEnv.Data.Total, len(listEnv.Data.Items))
+	}
+	if listEnv.Data.Summary.Inferred != 11 {
+		t.Fatalf("got summary.inferred=%d, want 11", listEnv.Data.Summary.Inferred)
+	}
+
+	// 1b. Filter by grade=freshman and status=inferred.
+	respFreshman := doSigned(dlClient, "d1", dlSecret, http.MethodGet, "/api/v1/exam-scopes?grade=freshman&status=inferred", nil, nil)
+	if respFreshman.StatusCode != http.StatusOK {
+		t.Fatalf("GET freshman inferred status = %d", respFreshman.StatusCode)
+	}
+	var freshmanEnv struct {
+		Data ExamScopeListResponse `json:"data"`
+	}
+	_ = json.NewDecoder(respFreshman.Body).Decode(&freshmanEnv)
+	if freshmanEnv.Data.Total != 8 {
+		t.Fatalf("freshman inferred total = %d, want 8", freshmanEnv.Data.Total)
+	}
+	for _, it := range freshmanEnv.Data.Items {
+		if it.Grade != "freshman" || it.Status != "inferred" || len(it.EvidencePapers) == 0 || it.InferenceDisclaimer == "" {
+			t.Fatalf("invalid freshman inferred item: %+v", it)
+		}
+	}
+
+	// 1c. Invalid grade returns 400.
+	respBadGrade := doSigned(dlClient, "d1", dlSecret, http.MethodGet, "/api/v1/exam-scopes?grade=invalid", nil, nil)
+	if respBadGrade.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid grade status = %d, want 400", respBadGrade.StatusCode)
 	}
 
 	// 2. Query filter matches excluded topic Floyd.

@@ -193,6 +193,8 @@ export const EXAM_SCHEDULE_ITEMS: readonly ExamScheduleItem[] = [
     courseName: "线性代数 A",
     department: "数学与统计学院",
     status: "public_pending",
+    scopeSlug: "linear-algebra",
+    isPrimaryCardBadge: true,
   },
   {
     id: "pub-2027-01-06-edtech",
