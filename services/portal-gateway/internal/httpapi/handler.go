@@ -317,6 +317,7 @@ func (h *Handler) Router() chi.Router {
 	// feedback status) answer an honest 503, never a legacy portal-api or mock
 	// fallback.
 	r.Get("/api/v1/practice/catalog", h.getQuizCraftCatalog)
+	r.Get("/api/v1/practice/feedback-board", h.getQuizCraftFeedbackBoard)
 	r.Get("/api/v1/practice/banks/{bank_id}/difficulty", h.getQuizCraftBankDifficulty)
 	r.Put("/api/v1/practice/banks/{bank_id}/difficulty-rating", h.upsertQuizCraftBankDifficultyRating)
 	r.Get(practice.OverallRankingPath, h.getQuizCraftOverallRanking)

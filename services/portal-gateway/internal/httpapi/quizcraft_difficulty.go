@@ -24,7 +24,7 @@ type difficultyIneligibleResponse struct {
 	RequiredSessions      int64  `json:"required_sessions"`
 }
 
-func (h *Handler) practiceDifficultyReadClient() *practice.Client {
+func (h *Handler) practicePublicReadClient() *practice.Client {
 	if h.quizCraft != nil {
 		return h.quizCraft
 	}
@@ -36,7 +36,7 @@ func (h *Handler) practiceDifficultyReadClient() *practice.Client {
 // can_rate=false; signed-in browsers also receive their rating & eligibility.
 func (h *Handler) getQuizCraftBankDifficulty(w http.ResponseWriter, r *http.Request) {
 	setPrivateResponseHeaders(w)
-	client := h.practiceDifficultyReadClient()
+	client := h.practicePublicReadClient()
 	if client == nil {
 		writeJSON(w, http.StatusNotFound, contract.ErrorEnvelope{Error: "not found", Message: "内容不存在或已下架", RequestID: requestIDOf(w, r)})
 		return
