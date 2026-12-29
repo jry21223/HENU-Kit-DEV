@@ -158,25 +158,34 @@ describe("Account Console MCP access", () => {
   });
 
   it.each([
-    [400, "IDS_REDIRECT_FAILED", "统一认证"],
-    [400, "IDS_CAPTCHA_REQUIRED", "验证码"],
-    [400, "IDS_MFA_REQUIRED", "二次验证"],
-    [400, "IDS_INVALID_CREDENTIALS", "学号或密码"],
-    [504, "IDS_UPSTREAM_TIMEOUT", "超时"],
-    [503, "IDS_UPSTREAM_UNAVAILABLE", "统一认证"],
-    [502, "JW_REDIRECT_FAILED", "教务系统"],
-    [500, "STORE_WRITE_FAILED", "保存"],
-    [503, "GATEWAY_UPSTREAM_UNAVAILABLE", "绑定服务"],
-    [400, "BIND_FAILED", "稍后重试"],
-    [429, "RATE_LIMITED", "频繁"],
-    [400, "STORE_VERIFY_FAILED", "刷新"],
-    [400, "IDS_ACCOUNT_LOCKED", "解锁"],
-    [400, "JW_RESULT_UNKNOWN", "查看"],
-    [400, "secret-unknown", "稍后重试"],
-  ] as const)("shows a safe binding hint for %i %s", async (status, code, hint) => {
+    [400, "IDS_REDIRECT_FAILED", "统一认证", "ids.henu.edu.cn"],
+    [400, "IDS_CAPTCHA_REQUIRED", "验证码", "ids.henu.edu.cn"],
+    [400, "IDS_MFA_REQUIRED", "二次认证", "安全验证"],
+    [400, "IDS_PASSWORD_CHANGE_REQUIRED", "修改密码", "新密码"],
+    [400, "IDS_SECURITY_ACTION_REQUIRED", "安全处理", "ids.henu.edu.cn"],
+    [400, "IDS_INVALID_CREDENTIALS", "学号或密码", "大小写"],
+    [504, "IDS_UPSTREAM_TIMEOUT", "超时", "刷新"],
+    [503, "IDS_UPSTREAM_UNAVAILABLE", "统一认证", "维护"],
+    [400, "JW_ACCOUNT_LOCKED", "锁定", "教务处"],
+    [400, "JW_RATE_LIMITED", "频繁", "1 至 3 分钟"],
+    [400, "JW_ACCESS_DENIED", "拒绝", "xk.henu.edu.cn"],
+    [502, "JW_REDIRECT_FAILED", "教务系统", "xk.henu.edu.cn"],
+    [500, "STORE_WRITE_FAILED", "保存", "排查编号"],
+    [503, "GATEWAY_UPSTREAM_UNAVAILABLE", "绑定服务", "刷新"],
+    [400, "BIND_FAILED", "稍后重试", "排查编号"],
+    [429, "RATE_LIMITED", "频繁", "片刻"],
+    [400, "STORE_VERIFY_FAILED", "绑定状态", "刷新"],
+    [400, "IDS_ACCOUNT_LOCKED", "锁定", "解锁"],
+    [400, "JW_RESULT_UNKNOWN", "教务", "查看"],
+    [400, "secret-unknown", "稍后重试", "排查编号"],
+  ] as const)("shows a safe binding hint and action guidance for %i %s", async (status, code, hint, actionHint) => {
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(Response.json(snapshot))
-      .mockResolvedValueOnce(Response.json({ error: code, message: "敏感 secret-stack" }, { status })));
+      .mockResolvedValueOnce(Response.json({
+        error: code,
+        message: "敏感 secret-stack",
+        action_hint: "secret-action",
+      }, { status })));
     await open();
     getInput("username").value = "20261234";
     const password = getInput("password");
@@ -184,9 +193,107 @@ describe("Account Console MCP access", () => {
     await act(async () => password.form?.requestSubmit());
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain(hint);
+    expect(alert?.textContent).toContain(actionHint);
     expect(alert?.querySelector("code")?.textContent).toBe(code === "secret-unknown" ? "BIND_FAILED" : code);
     expect(container.textContent).not.toContain("secret");
     expect(password.value).toBe("");
+  });
+
+  it("discloses structured redirect diagnostics on demand and copies sanitized fields without credentials", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(snapshot))
+      .mockResolvedValueOnce(Response.json({
+        error: "JW_REDIRECT_FAILED",
+        error_code: "JW_REDIRECT_FAILED",
+        message: "raw https://ids.henu.edu.cn/?ticket=ST-secret",
+        stage: "jw_redirect",
+        reason: "redirect_blocked",
+        detail_code: "host_not_allowed",
+        retryable: true,
+        http_status: 302,
+        request_id: "hb_trace_20261229_jw",
+        redirect_reason: "host_not_allowed",
+        from_host: "ids",
+        to_host: "xk",
+      }, { status: 400 })));
+
+    const clipboard = vi.fn().mockResolvedValue(undefined);
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboard } });
+    try {
+      await open();
+      getInput("username").value = "2026998877";
+      const password = getInput("password");
+      password.value = "my-secret-pass";
+      await act(async () => password.form?.requestSubmit());
+
+      const card = container.querySelector('[data-campus-bind-error="JW_REDIRECT_FAILED"]');
+      const alert = card?.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("可重试");
+      expect(alert?.textContent).toContain("统一认证已通过");
+      expect(alert?.querySelector('[role="status"]')).toBeNull();
+
+      const toggle = card?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(card?.textContent).not.toContain("hb_trace_20261229_jw");
+
+      await act(async () => toggle?.click());
+      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+      expect(card?.textContent).toContain("jw_redirect");
+      expect(card?.textContent).toContain("host_not_allowed");
+      expect(card?.textContent).toContain("ids → xk");
+      expect(card?.textContent).toContain("302");
+      expect(card?.textContent).toContain("hb_trace_20261229_jw");
+
+      const copyButton = [...container.querySelectorAll("button")].find((btn) => btn.textContent?.includes("复制排查信息"));
+      expect(copyButton).toBeTruthy();
+      await act(async () => copyButton?.click());
+
+      expect(clipboard).toHaveBeenCalledOnce();
+      const copied = clipboard.mock.calls[0][0] as string;
+      expect(copied).toContain("error_code: JW_REDIRECT_FAILED");
+      expect(copied).toContain("stage: jw_redirect");
+      expect(copied).toContain("reason: redirect_blocked");
+      expect(copied).toContain("detail_code: host_not_allowed");
+      expect(copied).toContain("redirect_reason: host_not_allowed");
+      expect(copied).toContain("redirect_hosts: ids -> xk");
+      expect(copied).toContain("http_status: 302");
+      expect(copied).toContain("request_id: hb_trace_20261229_jw");
+      expect(copied).not.toContain("2026998877");
+      expect(copied).not.toContain("my-secret-pass");
+      expect(copied).not.toContain("ST-secret");
+      expect(copyButton?.getAttribute("data-copy-state")).toBe("copied");
+      expect(copyButton?.textContent).toContain("已复制排查信息");
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("shows non-retryable browser guidance for IDS_CAPTCHA_REQUIRED and focuses password on retry", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(snapshot))
+      .mockResolvedValueOnce(Response.json({
+        error: "IDS_CAPTCHA_REQUIRED",
+        stage: "ids_form",
+        reason: "captcha_required",
+        retryable: false,
+        request_id: "req_captcha_01",
+      }, { status: 400 })));
+
+    await open();
+    getInput("username").value = "20261234";
+    const password = getInput("password");
+    password.value = "campus-secret";
+    await act(async () => password.form?.requestSubmit());
+
+    const card = container.querySelector('[data-campus-bind-error="IDS_CAPTCHA_REQUIRED"]');
+    expect(card?.textContent).toContain("需先处理");
+    const idsLink = card?.querySelector<HTMLAnchorElement>('a[href="https://ids.henu.edu.cn"]');
+    expect(idsLink?.textContent).toContain("前往统一认证");
+    expect(idsLink?.getAttribute("rel")).toContain("noopener");
+    await act(async () => getButton("处理后重新绑定").click());
+    expect(document.activeElement).toBe(password);
   });
 
   it("shows a local network error without revealing the exception", async () => {
