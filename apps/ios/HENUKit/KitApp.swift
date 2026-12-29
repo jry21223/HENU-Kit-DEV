@@ -156,23 +156,43 @@ struct Root: View {
     @AppStorage("last") var last = 2
     var body: some View {
         @Bindable var kit = kit
-        TabView(selection: $kit.tab) {
-            Tab("首页", systemImage: "house", value: 0) { Home() }
-            Tab("资料库", systemImage: "books.vertical", value: 1) { Library() }
-            Tab("刷题", systemImage: "pencil.and.list.clipboard", value: 2) { Practice() }
-            Tab("范围墙", systemImage: "square.grid.2x2", value: 3) { ExamWall() }
-            Tab("我的", systemImage: "person", value: 4) { More() }
-        }
-        .onChange(of: kit.tab) { _, t in if (1...3).contains(t) { last = t } }
-        .sheet(item: $kit.extra) { e in
-            SheetFrame(e == .log ? "更新日志" : "河大助手") { if e == .log { Changelog() } else { Assistant() } }
-        }
-        .sheet(isPresented: $kit.showLogin) { SheetFrame("邮箱登录") { Login() } }
-        .sheet(item: $kit.selected) { bank in SheetFrame("练习设置") { Setup(bank: bank) } }
-        .fullScreenCover(item: $kit.active, onDismiss: { Task { await kit.stats() } }) { play in
-            Quiz(play: play)
-        }
-        .fullScreenCover(item: $kit.preview) { m in Reader(material: m) }
-        .task { await kit.startup() }
+        VStack(spacing: 0) {
+            TabView(selection: $kit.tab) {
+                Tab("首页", systemImage: "house", value: 0) { Home().toolbar(.hidden, for: .tabBar) }
+                Tab("资料库", systemImage: "books.vertical", value: 1) {
+                    Library().toolbar(.hidden, for: .tabBar)
+                }
+                Tab("刷题", systemImage: "pencil.and.list.clipboard", value: 2) {
+                    Practice().toolbar(.hidden, for: .tabBar)
+                }
+                Tab("范围墙", systemImage: "square.grid.2x2", value: 3) {
+                    ExamWall().toolbar(.hidden, for: .tabBar)
+                }
+                Tab("我的", systemImage: "person", value: 4) { More().toolbar(.hidden, for: .tabBar) }
+            }.clipped()
+                .overlay(alignment: .bottom) {
+                    if [1, 2, 3].contains(kit.tab) {
+                        LinearGradient(
+                            colors: [Color.paper.opacity(0), .paper, .paper], startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 16).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+            StudyNavigation(selection: $kit.tab)
+        }.background(Color.paper.ignoresSafeArea())
+            .onChange(of: kit.tab) { _, t in if (1...3).contains(t) { last = t } }
+            .sheet(item: $kit.extra) { e in
+                SheetFrame(e == .log ? "主站更新日志" : "河大助手") {
+                    if e == .log { Changelog() } else { Assistant() }
+                }
+            }
+            .sheet(isPresented: $kit.showLogin) { SheetFrame("邮箱登录") { Login() } }
+            .sheet(item: $kit.selected) { bank in SheetFrame("练习设置") { Setup(bank: bank) } }
+            .fullScreenCover(item: $kit.active, onDismiss: { Task { await kit.stats() } }) { play in
+                Quiz(play: play)
+            }
+            .fullScreenCover(item: $kit.preview) { m in Reader(material: m) }
+            .task { await kit.startup() }
     }
 }

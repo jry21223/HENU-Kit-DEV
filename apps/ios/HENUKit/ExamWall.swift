@@ -2,116 +2,233 @@ import SwiftUI
 
 struct ExamWall: View {
     @Environment(Kit.self) var kit
+    @Environment(\.kitReduce) var reduce
+    @Environment(\.dynamicTypeSize) var size
     @State var filter = ""
     @State var text = ""
+    @State var college: String?
+    @State var slug: String?
     @State var preset: Course?
+    @State var suggested = ""
+    private var groups: [College] { College.groups(kit.courses) }
+    private var selected: College? { groups.first { $0.id == college } }
+    private var current: Course? { selected?.courses.first { $0.id == slug } }
+    private var transition: AnyTransition { reduce ? .identity : .opacity.combined(with: .offset(x: 22)) }
+    private var animation: Animation? { reduce ? nil : .spring(duration: 0.38, bounce: 0.08) }
     var body: some View {
         @Bindable var kit = kit
-        let list = kit.courses.filter {
-            (filter.isEmpty || $0.status == filter)
-                && (text.isEmpty || $0.course_name.localizedCaseInsensitiveContains(text)
-                    || $0.college.contains(text))
-        }
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Heading("期末范围墙", "03   /   EXAM SCOPE")
-                    Button("投稿范围", systemImage: "plus") {
-                        preset = nil
-                        kit.submit = true
-                    }.font(.subheadline.bold()).fixedSize().frame(minHeight: 44)
+        ZStack(alignment: .topLeading) {
+            if let group = selected {
+                if let course = current {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            HStack {
+                                back(group.id) { slug = nil }
+                                Spacer()
+                                Button("补充本课") { contribute(course, group.id) }.buttonStyle(TouchStyle())
+                                    .foregroundStyle(Color.spice).font(
+                                        .subheadline.weight(.medium))
+                            }
+                            ScopeDetail(course: course)
+                        }.padding(.horizontal, 24).padding(.vertical, 12).padding(.bottom, 20)
+                    }.transition(transition)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            back("范围墙") {
+                                college = nil
+                                filter = ""
+                            }
+                            Heading(group.id).padding(.vertical, 15)
+                            Strip(
+                                pairs: [
+                                    ("", "全部"), ("verified", "已核实"), ("needs_review", "待复核"),
+                                    ("updating", "征集中"),
+                                ], selection: $filter)
+                            Rule()
+                            let courses = group.courses.filter { filter.isEmpty || $0.status == filter }
+                            if courses.isEmpty { Text("暂无这个状态的课程。").note().padding(.vertical, 24) }
+                            ForEach(courses) { course in courseLink(course) }
+                            Button("补充课程", systemImage: "plus") { contribute(nil, group.id) }.buttonStyle(
+                                TouchStyle()
+                            ).foregroundStyle(Color.spice).font(
+                                .subheadline.weight(.medium)
+                            ).padding(.top, 24)
+                        }.padding(.horizontal, 24).padding(.vertical, 12)
+                    }.transition(transition)
                 }
-                Rule(heavy: true)
-                Search(text: $text, hint: "查找课程或学院")
-                Strip(
-                    pairs: [("", "全部"), ("verified", "已核实"), ("needs_review", "待复核"), ("updating", "征集中")],
-                    selection: $filter)
-                if kit.fallback { Text("2026 冬 · 离线收录 \(kit.courses.count) 科，以任课教师通知为准。").note() }
-                if list.isEmpty { Text("没有符合条件的课程，请调整筛选。").note() }
-                ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
-                    ScopeCard(course: c, index: i, total: list.count) {
-                        preset = c
-                        kit.submit = true
-                    }.arrive(i)
-                }
-            }.padding(20)
-        }.background(Color.paper).refreshable { await kit.refresh() }.scrollDismissesKeyboard(.interactively)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        HStack {
+                            Heading("期末范围墙")
+                            Button("投稿范围", systemImage: "plus") { contribute(nil, "") }.font(
+                                .subheadline.weight(.medium)
+                            ).fixedSize().foregroundStyle(Color.spice).buttonStyle(TouchStyle())
+                        }
+                        Search(text: $text, hint: "搜索学院或课程")
+                        if kit.fallback { Text("当前显示 2026 冬离线资料，下拉可刷新。").note() }
+                        if text.trim.isEmpty {
+                            let available = groups.filter { !$0.courses.isEmpty }
+                            grid(available)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("更多学院").font(.headline)
+                                Text("如果你有课程范围，欢迎在这里分享。").note()
+                            }.padding(.top, 12)
+                            grid(groups.filter { $0.courses.isEmpty })
+                        } else {
+                            let results = kit.courses.filter {
+                                $0.college.contains(text.trim)
+                                    || $0.course_name.localizedCaseInsensitiveContains(text.trim)
+                            }
+                            if results.isEmpty { Text("没有匹配的课程，试试其他关键词。").note() }
+                            VStack(spacing: 0) { ForEach(results) { course in courseLink(course) } }
+                        }
+                    }.padding(24)
+                }.refreshable { await kit.refresh() }.scrollDismissesKeyboard(.interactively).transition(
+                    transition)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color.paper)
+            .clipped()
             .sheet(isPresented: $kit.submit) {
-                SheetFrame(preset == nil ? "投稿范围" : "补充本课") { Submission(course: preset) }
+                SheetFrame(preset == nil ? "投稿范围" : "补充本课") {
+                    Submission(course: preset, suggested: suggested)
+                }
             }
     }
-}
-struct ScopeCard: View {
-    @Environment(Kit.self) var kit
-    let course: Course, index: Int, total: Int, submit: () -> Void
-    @State var expanded = false
-    let colors: [Color] = [.ink, .signal, .ash, .pair(0xd3a043, 0xd3a043), .success]
-    var body: some View {
-        let c = course
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(String(format: "%02d / %02d", index + 1, total)).mono()
-                Spacer()
-                Text(c.verification).font(.caption.bold()).foregroundStyle(
-                    c.status == "verified" ? Color.success : Color.spice
-                ).padding(7).background(Color.linen)
-            }
-            Text(c.course_name).font(.title.bold())
-            Text(c.college + "  ·  " + c.season + "  ·  " + c.updated_at.prefix(10)).note()
-            Text(c.summary).lineSpacing(4)
-            if let scores = c.question_types, !scores.isEmpty {
-                let sum = max(1, scores.reduce(0) { $0 + max(0, $1.points) })
-                GeometryReader { geo in
-                    HStack(spacing: 0) {
-                        ForEach(scores.indices, id: \.self) { i in
-                            Rectangle().fill(colors[i % colors.count]).frame(
-                                width: geo.size.width * max(0, scores[i].points) / sum)
+    func grid(_ colleges: [College]) -> some View {
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.flexible(), spacing: 14), count: size.isAccessibilitySize ? 1 : 2),
+            spacing: 14
+        ) {
+            ForEach(colleges) { group in
+                let empty = group.courses.isEmpty
+                Button {
+                    if empty {
+                        contribute(nil, group.id == "其他学院" ? "" : group.id)
+                    } else {
+                        withAnimation(animation) {
+                            college = group.id
+                            filter = ""
                         }
                     }
-                }.frame(height: 15)
+                } label: {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(group.id).font(empty ? .body.weight(.medium) : .title3.bold()).fixedSize(
+                            horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        HStack {
+                            Text(empty ? "待补充" : "\(group.courses.count) 门课")
+                            Spacer()
+                            Image(systemName: empty ? "plus" : "chevron.right").font(.caption)
+                        }.font(.subheadline).foregroundStyle(empty ? Color.ash : Color.spice)
+                    }.padding(18).frame(
+                        maxWidth: .infinity, minHeight: empty ? 110 : 132, alignment: .topLeading
+                    )
+                    .background(empty ? Color.linen : Color.card, in: RoundedRectangle(cornerRadius: 19))
+                }.buttonStyle(.plain).accessibilityLabel(group.id).accessibilityValue(
+                    empty ? "待补充" : "\(group.courses.count) 门课")
+            }
+        }
+    }
+    func courseLink(_ course: Course) -> some View {
+        Button {
+            withAnimation(animation) {
+                college = course.college
+                slug = course.id
+            }
+        } label: {
+            StudyRow(title: course.course_name, summary: course.examSummary) {
+                Text(course.verification).font(.caption.weight(.medium)).foregroundStyle(
+                    course.status == "verified" ? Color.success : Color.ash)
+            }
+        }.buttonStyle(.plain).accessibilityLabel(course.course_name).accessibilityValue(
+            course.examSummary + "，" + course.verification)
+    }
+    func back(_ name: String, _ action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(animation) { action() }
+        } label: {
+            Label(name, systemImage: "chevron.left").font(.subheadline).frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("scope.back")
+    }
+    func contribute(_ course: Course?, _ college: String) {
+        preset = course
+        suggested = college
+        kit.submit = true
+    }
+}
+
+private struct ScopeDetail: View {
+    @Environment(Kit.self) var kit
+    let course: Course
+    var body: some View {
+        let c = course
+        VStack(alignment: .leading, spacing: 8) {
+            Heading(c.course_name)
+            Text(c.season + " · " + c.verification + " · " + String(c.updated_at.prefix(10)) + " 更新").note()
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            if c.times.count > 1 {
+                Text("同一课程分院排考，请核对所在学院。").font(.subheadline.bold()).foregroundStyle(Color.spice)
+            }
+            ForEach(c.times, id: \.date) { slot in
+                Text(slot.audienceLabel).note()
+                Text(slot.date + "   " + slot.timeRange).font(.headline).monospacedDigit()
+            }
+            Text("考试时间、考场和座号以教务系统为准。").note()
+        }.tile(.linen)
+        HStack(spacing: 12) {
+            Button("查资料") { kit.openLibrary(c.subject) }.buttonStyle(ActionStyle(primary: false))
+            Button("去刷题") { kit.practice(c) }.buttonStyle(ActionStyle())
+        }
+        Text(c.summary).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+        if let scores = c.question_types, !scores.isEmpty {
+            let total = max(1, scores.reduce(0) { $0 + max(0, $1.points) })
+            Text("题型与分值").font(.title3.bold())
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(scores.indices, id: \.self) { i in
                     let s = scores[i]
                     HStack {
-                        Rectangle().fill(colors[i % colors.count]).frame(width: 8, height: 8)
-                        Text(s.type).font(.subheadline.bold())
-                        Spacer()
+                        Text(s.type).font(.subheadline.weight(.medium))
                         Text(s.detail ?? "").font(.caption).foregroundStyle(Color.ash)
-                        Text((s.approximate == true ? "约 " : "") + s.points.formatted() + " 分").mono(14)
+                        Spacer()
+                        Text((s.approximate == true ? "约 " : "") + s.points.formatted() + " 分").font(
+                            .subheadline.weight(.medium)
+                        ).monospacedDigit()
                     }
+                    GeometryReader { geo in
+                        Capsule().fill(Color.linen).overlay(alignment: .leading) {
+                            Capsule().fill(Color.ash.opacity(0.65)).frame(
+                                width: geo.size.width * max(0, s.points) / total)
+                        }
+                    }.frame(height: 3)
+                    if let note = s.note { Text(note).note() }
                 }
             }
-            HStack {
-                Button("查资料 →") { kit.openLibrary(c.subject) }.buttonStyle(ActionStyle(primary: false))
-                Button("去刷题 →") { kit.practice(c) }.buttonStyle(ActionStyle())
-            }
-            DisclosureGroup("重点章节与口径说明", isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let note = c.score_note { Text(note).note() }
-                    sections("重点章节", c.key_chapters)
-                    sections("高频考点", c.high_freq_points)
-                    if let excluded = c.excluded_topics, !excluded.isEmpty {
-                        sections("已确认不考", excluded).tile(.linen)
-                    }
-                    sections("口径差异", c.discrepancy_notes)
-                    sections("复习建议", c.study_tips)
-                    ForEach(c.question_types ?? [], id: \.type) { item in
-                        if let note = item.note { Text(item.type + " · " + note).note() }
-                    }
-                }.padding(.vertical, 12)
-            }
-            Rule()
-            Button("补充本课", systemImage: "square.and.pencil", action: submit).frame(minHeight: 44)
-        }.tile()
+        }
+        if let note = c.score_note, !note.isEmpty { Text(note).note() }
+        sections("重点章节", c.key_chapters)
+        sections("高频考点", c.high_freq_points)
+        sections("已确认不考", c.excluded_topics)
+        sections("口径差异", c.discrepancy_notes)
+        sections("复习建议", c.study_tips)
     }
     @ViewBuilder func sections(_ title: String, _ items: [String]?) -> some View {
         if let items, !items.isEmpty {
-            Text(title).font(.headline)
-            ForEach(items, id: \.self) { Text("· " + $0).note() }
+            Rule().padding(.top, 6)
+            Text(title).font(.title3.bold())
+            ForEach(items, id: \.self) {
+                Text($0).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
 struct Submission: View {
     let course: Course?
+    let suggested: String
     @Environment(Kit.self) var kit
     @State var name = ""
     @State var college = ""
@@ -163,7 +280,7 @@ struct Submission: View {
         CopyButton(label: "复制备用草稿", value: draft).disabled(!warning.isEmpty || busy)
             .onAppear {
                 name = course?.course_name ?? ""
-                college = course?.college ?? ""
+                college = course?.college ?? suggested
                 term = course?.term ?? term
             }
     }

@@ -55,7 +55,13 @@ private final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
     }
 }
 
+struct NoUnanswered: Error {}
 actor Gateway {
+    static func noUnanswered(_ status: Int, _ data: Data) -> Bool {
+        struct Failure: Decodable { let error: String }
+        return status == 409
+            && (try? JSONDecoder().decode(Failure.self, from: data).error) == "no_unanswered_questions"
+    }
     static let base: URL = {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "HENUKitAPIBaseURL") as? String,
             let u = URL(string: raw), u.scheme == "https", u.host != nil, u.user == nil, u.password == nil,
@@ -106,6 +112,11 @@ actor Gateway {
         async throws -> Data
     {
         let (data, response) = try await session.data(for: request(route, method, body, key))
+        if route == "practice/sessions",
+            Self.noUnanswered((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+        {
+            throw NoUnanswered()
+        }
         try validate(response)
         return data
     }

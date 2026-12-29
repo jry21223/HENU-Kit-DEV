@@ -1,0 +1,68 @@
+[
+  {
+    "scopeSlug": "probability-statistics-a",
+    "date": "2027-01-05",
+    "timeRange": "10:50–12:50",
+    "department": "数学与统计学院",
+    "status": "public_pending",
+    "isPrimaryCardBadge": false
+  },
+  {
+    "scopeSlug": "marxism-principles",
+    "date": "2027-01-05",
+    "timeRange": "14:30–16:00",
+    "department": "马克思主义学院",
+    "status": "public_pending",
+    "isPrimaryCardBadge": true
+  },
+  {
+    "scopeSlug": "digital-logic",
+    "date": "2027-01-08",
+    "timeRange": "10:20–12:20",
+    "department": "软件学院",
+    "audience": "2025级 网工/软工",
+    "campus": "金明校区",
+    "status": "dept_verified",
+    "isPrimaryCardBadge": true
+  },
+  {
+    "scopeSlug": "data-structures",
+    "date": "2027-01-09",
+    "timeRange": "10:20–12:20",
+    "department": "软件学院",
+    "audience": "2025级 网工/软工",
+    "campus": "金明校区",
+    "status": "dept_verified",
+    "isPrimaryCardBadge": true
+  },
+  {
+    "scopeSlug": "probability-statistics-a",
+    "date": "2027-01-10",
+    "timeRange": "14:30–16:30",
+    "department": "软件学院",
+    "audience": "2025级 网工/软工",
+    "campus": "金明校区",
+    "status": "dept_verified",
+    "isPrimaryCardBadge": true
+  },
+  {
+    "scopeSlug": "computer-networks",
+    "date": "2027-01-11",
+    "timeRange": "10:20–12:20",
+    "department": "软件学院",
+    "audience": "2025级 网工",
+    "campus": "金明校区",
+    "status": "dept_verified",
+    "isPrimaryCardBadge": true
+  },
+  {
+    "scopeSlug": "python-development",
+    "date": "2027-01-12",
+    "timeRange": "10:20–12:20",
+    "department": "软件学院",
+    "audience": "2025级 软工",
+    "campus": "金明校区",
+    "status": "dept_verified",
+    "isPrimaryCardBadge": true
+  }
+]

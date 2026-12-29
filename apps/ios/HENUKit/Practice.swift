@@ -2,15 +2,28 @@ import SwiftUI
 
 enum Mode: String, CaseIterable {
     case sequential = "顺序练习"
+    case unanswered = "未刷"
     case chapter = "章节新题优先"
     case random = "随机新题优先"
     case exam = "模拟测验"
     case wrong = "错题重练"
     case favorites = "收藏夹"
     case difficult = "挑战难题"
+    var requiresLogin: Bool { personal || self == .unanswered }
+    func sessionFields(_ bank: Bank, chapter: String?, count: Int) -> [String: Any] {
+        var fields: [String: Any] = [
+            "bank_id": bank.id, "bank_version_id": bank.bank_version_id,
+            "mode": self == .chapter ? "chapter" : self == .difficult ? "difficult" : "random",
+            "question_count": self == .wrong ? min(500, bank.question_count) : count,
+        ]
+        if self == .chapter { fields["chapter_id"] = chapter }
+        if self == .unanswered { fields["unanswered_only"] = true }
+        return fields
+    }
     var personal: Bool { self == .wrong || self == .favorites }
     var explanation: String {
         switch self {
+        case .unanswered: "只抽取这门课里你还没答过的题，不用旧题补足。"
         case .sequential: "按题库章节顺序排列，同章保留本组出题顺序。"
         case .chapter: "先抽取所选章节尚未作答的题。"
         case .random: "先抽取未答题目，不足时加入已答题。"
@@ -33,6 +46,7 @@ extension Kit {
         -> Play
     {
         var route = "practice/sessions"
+        if mode.requiresLogin && account == nil { throw KitError.login }
         var request = [String: Any]()
         var wrong = Set<String>()
         if mode == .wrong {
@@ -48,12 +62,7 @@ extension Kit {
         if mode == .favorites {
             route = "practice/banks/\(bank.id)/favorites/practice-sessions"
         } else {
-            request = [
-                "bank_id": bank.id, "bank_version_id": bank.bank_version_id,
-                "mode": mode == .chapter ? "chapter" : mode == .difficult ? "difficult" : "random",
-                "question_count": mode == .wrong ? min(500, bank.question_count) : count,
-            ]
-            if mode == .chapter, let chapter { request["chapter_id"] = chapter }
+            request = mode.sessionFields(bank, chapter: chapter, count: count)
         }
         var round = try await api.read(
             route, Round.self, "POST",
@@ -91,39 +100,46 @@ struct Practice: View {
             kit.findBank.trim.isEmpty || $0.name.localizedCaseInsensitiveContains(kit.findBank.trim)
         }
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                Heading("在线刷题", "02   /   PRACTICE")
-                Rule(heavy: true)
-                HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("已练题库掌握度").note()
-                        Text(mastery.map { Int($0 * 100).description + "%" } ?? "— %").mono(38)
-                        Button(kit.account == nil ? "登录查看 →" : "学习统计 →") {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Heading("在线刷题")
+                        Button {
                             if kit.account == nil { kit.showLogin = true } else { stats = true }
-                        }.font(.subheadline.bold()).frame(minHeight: 44)
-                    }.fixedSize()
-                    Mesh(globe: true, mastery: mastery ?? 0).frame(maxWidth: .infinity).frame(height: 180)
-                }.padding(.leading, 16).background(Color.linen)
-                HStack {
+                        } label: {
+                            HStack(spacing: 7) {
+                                if let mastery {
+                                    Gauge(value: min(1, mastery)) { EmptyView() }.gaugeStyle(
+                                        .accessoryCircularCapacity
+                                    ).tint(Color.spice).scaleEffect(0.48).frame(width: 24, height: 24)
+                                    Text("掌握度 \(Int(mastery*100))%")
+                                } else {
+                                    Text(kit.account == nil ? "登录查看掌握度" : "学习统计")
+                                }
+                                Image(systemName: "chevron.right").font(.caption2)
+                            }.font(.subheadline).foregroundStyle(Color.ash).frame(minHeight: 44)
+                        }
+                    }
+                    Mesh(globe: true, mastery: mastery ?? 0).frame(width: 108, height: 104)
+                }
+                HStack(spacing: 0) {
                     Button("刷题榜", systemImage: "trophy") { board = true }
                     Spacer()
                     Button("错题本", systemImage: "bookmark") {
-                        kit.selected = list.first
                         mode = .wrong
-                    }
+                        kit.selected = list.first
+                    }.disabled(list.isEmpty)
                     Spacer()
                     Button("收藏夹", systemImage: "star") {
-                        kit.selected = list.first
                         mode = .favorites
-                    }
-                }.font(.subheadline.bold()).frame(minHeight: 44)
-                Search(text: $kit.findBank, hint: "搜索题库")
+                        kit.selected = list.first
+                    }.disabled(list.isEmpty)
+                }.buttonStyle(TouchStyle()).labelStyle(.titleAndIcon).font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.ink).frame(
+                        minHeight: 54
+                    ).padding(.vertical, 10)
+                Search(text: $kit.findBank, hint: "搜索题库").padding(.bottom, 18)
                 Notice(kit.bankNote)
-                HStack {
-                    Text("题库目录").font(.headline)
-                    Spacer()
-                    Text("\(list.count) 科").mono()
-                }
                 if list.isEmpty {
                     if kit.loading { ProgressView() } else { Text("没有匹配的题库，请更换关键词或下拉刷新。").note() }
                 }
@@ -132,19 +148,14 @@ struct Practice: View {
                         mode = .random
                         kit.selected = bank
                     } label: {
-                        HStack(spacing: 14) {
-                            Text(String(format: "%02d", i + 1)).mono().foregroundStyle(Color.spice)
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(bank.name).font(.headline)
-                                Text("\(bank.question_count) 题   /   \(bank.chapters.count) 章").mono()
-                                    .foregroundStyle(Color.ash)
-                            }
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                        }.tile()
+                        StudyRow(
+                            title: bank.name, summary: "\(bank.question_count) 题 · \(bank.chapters.count) 章"
+                        ) {
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.ash)
+                        }
                     }.buttonStyle(.plain).arrive(i)
                 }
-            }.padding(20)
+            }.padding(24)
         }.background(Color.paper).scrollDismissesKeyboard(.interactively).refreshable { await kit.refresh() }
             .sheet(isPresented: $board) { SheetFrame("刷题榜") { RankingView() } }
             .sheet(isPresented: $stats) { SheetFrame("学习统计") { Statistics() } }
@@ -210,6 +221,7 @@ struct Setup: View {
     @State var chapter = ""
     @State var count = 10
     @State var busy = false
+    @State var exhausted = false
     @State var note = ""
     @State var key = UUID().uuidString
     @State var reviews = [Question]()
@@ -218,7 +230,9 @@ struct Setup: View {
     private var current: Bank { kit.banks.first { $0.id == chosen } ?? bank }
     var body: some View {
         @Bindable var kit = kit
-        Heading(current.name, "共 \(current.question_count) 题")
+        Heading(current.name, "共 \(current.question_count) 题").accessibilityElement(children: .ignore)
+            .accessibilityLabel(current.name).accessibilityValue("共 \(current.question_count) 题")
+            .accessibilityIdentifier("setup.bank")
         if kit.mode.personal {
             Picker("切换题库", selection: $chosen) { ForEach(kit.banks) { Text($0.name).tag($0.id) } }.disabled(
                 busy
@@ -240,13 +254,14 @@ struct Setup: View {
                         .foregroundStyle(picked ? Color.paper : Color.ink)
                         .background {
                             if picked {
-                                Rectangle().fill(Color.ink).matchedGeometryEffect(
+                                RoundedRectangle(cornerRadius: 13).fill(Color.ink).matchedGeometryEffect(
                                     id: "mode", in: selectedMode)
                             } else {
-                                Rectangle().fill(Color.linen)
+                                RoundedRectangle(cornerRadius: 13).fill(Color.linen)
                             }
                         }
-                }.buttonStyle(.plain).accessibilityAddTraits(picked ? .isSelected : [])
+                }.buttonStyle(.plain).accessibilityLabel(option.rawValue).accessibilityAddTraits(
+                    picked ? .isSelected : [])
             }
         }.disabled(busy)
         Text(kit.mode.explanation).note()
@@ -259,8 +274,8 @@ struct Setup: View {
         Stepper("练习 \(count) 题", value: $count, in: 1...max(1, min(current.question_count, 500))).disabled(
             busy)
         Notice(note)
-        if kit.mode.personal && kit.account == nil {
-            Button("登录后查看") {
+        if kit.mode.requiresLogin && kit.account == nil {
+            Button(kit.mode == .unanswered ? "登录后练未刷题" : "登录后查看") {
                 dismiss()
                 Task {
                     try? await Task.sleep(for: .milliseconds(400))
@@ -269,7 +284,7 @@ struct Setup: View {
             }.buttonStyle(ActionStyle())
         } else {
             Button(busy ? "正在组题…" : "开始练习 →") { begin() }.buttonStyle(ActionStyle()).disabled(
-                busy || (kit.mode == .chapter && chapter.isEmpty)
+                busy || exhausted || (kit.mode == .chapter && chapter.isEmpty)
             ).interactiveDismissDisabled(busy)
         }
         if kit.mode.personal {
@@ -285,6 +300,7 @@ struct Setup: View {
         }
         Color.clear.frame(height: 1).task(id: current.id + kit.mode.rawValue) {
             reviews = []
+            exhausted = false
             note = ""
             offset = nil
             key = UUID().uuidString
@@ -312,6 +328,9 @@ struct Setup: View {
                 dismiss()
                 try await Task.sleep(for: .milliseconds(420))
                 kit.active = play
+            } catch is NoUnanswered {
+                exhausted = true
+                note = "这门课的题都已答过，可以切回随机练习或复习错题。"
             } catch { note = (error as? LocalizedError)?.errorDescription ?? "组题失败，请检查网络后重试。" }
         }
     }

@@ -15,16 +15,15 @@ extension Color {
     static let ink = pair(0x111111, 0xf9f8f4), ash = pair(0x6e6b63, 0xc5bfb4),
         spice = pair(0xbb3800, 0xff9369)
     static let signal = pair(0xff4d00, 0xff753e), success = pair(0x316b44, 0x89d59b)
-    static let hair = ink.opacity(0.21)
+    static let hair = ink.opacity(0.13)
 }
 extension View {
     func mono(_ size: CGFloat = 12) -> some View {
         font(.system(size: size, weight: .semibold, design: .monospaced))
     }
     func tile(_ fill: Color = .card) -> some View {
-        padding(16).frame(maxWidth: .infinity, alignment: .leading).background(fill).overlay {
-            Rectangle().strokeBorder(Color.hair, lineWidth: 0.65)
-        }
+        padding(16).frame(maxWidth: .infinity, alignment: .leading).background(
+            fill, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
     }
     func note() -> some View {
         font(.subheadline).foregroundStyle(Color.ash).lineSpacing(4).fixedSize(
@@ -47,18 +46,18 @@ private struct Appear: ViewModifier {
 }
 struct Rule: View {
     var heavy = false
-    var body: some View { Rectangle().fill(heavy ? Color.ink : Color.hair).frame(height: heavy ? 1.6 : 0.65) }
+    var body: some View { Rectangle().fill(heavy ? Color.ink : Color.hair).frame(height: heavy ? 1 : 0.5) }
 }
 struct Heading: View {
     let title, tag: String
-    init(_ title: String, _ tag: String) {
+    init(_ title: String, _ tag: String = "") {
         self.title = title
         self.tag = tag
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(tag).mono().tracking(1.4).foregroundStyle(Color.spice)
-            Text(title).font(.system(size: 34, weight: .heavy)).tracking(-1.3)
+            if !tag.isEmpty { Text(tag).font(.subheadline).foregroundStyle(Color.ash) }
+            Text(title).font(.largeTitle.bold()).tracking(-0.8).accessibilityAddTraits(.isHeader)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -67,7 +66,9 @@ struct ActionStyle: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.headline).padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 48)
-            .foregroundStyle(primary ? Color.paper : Color.ink).background(primary ? Color.ink : Color.linen)
+            .foregroundStyle(primary ? Color.paper : Color.ink).background(
+                primary ? Color.ink : Color.linen, in: RoundedRectangle(cornerRadius: 14)
+            )
             .opacity(!enabled ? 0.38 : configuration.isPressed ? 0.65 : 1)
     }
 }
@@ -81,7 +82,8 @@ struct Search: View {
             if !text.isEmpty {
                 Button("清除", systemImage: "xmark.circle.fill") { text = "" }.labelStyle(.iconOnly)
             }
-        }.padding(.horizontal, 14).frame(minHeight: 46).background(Color.linen)
+        }.padding(.horizontal, 14).frame(minHeight: 46).foregroundStyle(Color.ash).background(
+            Color.linen, in: RoundedRectangle(cornerRadius: 13))
     }
 }
 struct Strip: View {
@@ -96,13 +98,16 @@ struct Strip: View {
                     Button {
                         withAnimation(reduce ? nil : .snappy) { selection = key }
                     } label: {
-                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(
-                            selection == key ? Color.paper : Color.ink
-                        ).padding(.horizontal, 9).frame(height: 38).background {
-                            if selection == key {
-                                Rectangle().fill(Color.ink).matchedGeometryEffect(id: "pick", in: marker)
+                        Text(title).font(.subheadline.weight(selection == key ? .semibold : .regular))
+                            .foregroundStyle(selection == key ? Color.ink : Color.ash)
+                            .padding(.horizontal, 7).frame(minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                if selection == key {
+                                    Capsule().fill(Color.signal).frame(height: 2).matchedGeometryEffect(
+                                        id: "pick", in: marker)
+                                }
                             }
-                        }.frame(minHeight: 44).contentShape(Rectangle())
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selection == key ? .isSelected : [])
                 }
             }
@@ -159,3 +164,56 @@ struct Notice: View {
     }
 }
 extension EnvironmentValues { @Entry var kitReduce = false }
+
+// Keep the scroll viewport and navigation in separate, non-overlapping regions.
+struct StudyNavigation: View {
+    @Binding var selection: Int
+    private let tabs = [
+        ("首页", "house"), ("资料库", "books.vertical"), ("刷题", "pencil.and.list.clipboard"),
+        ("范围墙", "square.grid.2x2"), ("我的", "person"),
+    ]
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs.indices, id: \.self) { i in
+                let active = selection == i
+                Button {
+                    selection = i
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: tabs[i].1).symbolVariant(active ? .fill : .none).font(
+                            .system(size: 21, weight: .medium)
+                        ).frame(height: 24)
+                        Text(tabs[i].0).font(.caption.weight(active ? .semibold : .regular))
+                    }.frame(maxWidth: .infinity, minHeight: 58).contentShape(Rectangle())
+                        .foregroundStyle(active ? Color.spice : Color.ash)
+                }.buttonStyle(.plain).accessibilityLabel(tabs[i].0).accessibilityIdentifier("nav.\(i)")
+                    .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }.padding(.top, 5).padding(.horizontal, 6).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .background(Color.paper.ignoresSafeArea(edges: .bottom)).overlay(alignment: .top) { Rule() }
+    }
+}
+
+struct TouchStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+struct StudyRow<Trailing: View>: View {
+    let title: String, summary: String
+    @ViewBuilder let trailing: () -> Trailing
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(title).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    Text(summary).font(.subheadline).foregroundStyle(Color.ash)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                trailing()
+            }.padding(.vertical, 19)
+            Rule()
+        }.contentShape(Rectangle())
+    }
+}

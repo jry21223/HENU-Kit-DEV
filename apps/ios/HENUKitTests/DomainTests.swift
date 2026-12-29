@@ -17,7 +17,7 @@ import Testing
     #expect(Course.resolve([], local).count == 6)
     #expect(Course.resolve(nil, local).first?.subject == "数据结构")
     #expect(Course.resolve([local[4]], local).map(\.bankName) == ["马克思主义基本原理"])
-    #expect(try bundled([HENUKit.Issue].self, "Issues").first?.issue == "NO.05")
+    #expect(try bundled([HENUKit.Issue].self, "Issues").first?.issue == "NO.07")
 }
 
 @Test(arguments: [
@@ -190,4 +190,29 @@ func preventDisclosure(_ sample: String) {
     #expect(await disk.size() == 8)
     try await disk.clear()
     #expect(await disk.saved(id) == nil)
+}
+
+@Test func strictUnansweredMode() throws {
+    let bank = Bank(
+        bank_id: "b", bank_version_id: "v", name: "测试", available: true, question_count: 18, chapters: [])
+    let strict = Mode.unanswered.sessionFields(bank, chapter: "ignored", count: 10)
+    #expect(strict["unanswered_only"] as? Bool == true)
+    #expect(strict["mode"] as? String == "random")
+    #expect(strict["chapter_id"] == nil)
+    #expect(Mode.unanswered.requiresLogin)
+    #expect(Mode.random.sessionFields(bank, chapter: nil, count: 10)["unanswered_only"] == nil)
+    #expect(Mode.chapter.sessionFields(bank, chapter: "c", count: 2)["chapter_id"] as? String == "c")
+    #expect(Gateway.noUnanswered(409, Data(#"{"error":"no_unanswered_questions"}"#.utf8)))
+    #expect(!Gateway.noUnanswered(409, Data(#"{"error":"version_conflict"}"#.utf8)))
+}
+
+@Test func collegeWallAndSchedule() throws {
+    let courses = try bundled([Course].self, "Scopes")
+    let groups = College.groups(courses)
+    #expect(groups.filter { !$0.courses.isEmpty }.map { $0.courses.count } == [4, 2])
+    #expect(groups.first { $0.id == "人工智能学院" }?.courses.isEmpty == true)
+    let probability = ExamTime.forCourse("probability-statistics-a", term: "2026-winter")
+    #expect(probability.map(\.date) == ["2027-01-10", "2027-01-05"])
+    #expect(probability.map(\.department) == ["软件学院", "数学与统计学院"])
+    #expect(ExamTime.forCourse("data-structures", term: "2027-spring").isEmpty)
 }

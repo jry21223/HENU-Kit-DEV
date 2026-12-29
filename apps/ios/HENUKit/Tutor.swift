@@ -34,7 +34,7 @@ struct Tutor: View {
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }
     var body: some View {
-        Heading("一起拆解这道题", "AI   /   " + question.label)
+        Heading("一起拆解这道题")
         Strip(pairs: prompts, selection: $mode)
         if output.isEmpty && last.isEmpty {
             Text("将附上当前题目和选项，判分后还会附上参考答案与解析。").note()

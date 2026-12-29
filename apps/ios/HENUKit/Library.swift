@@ -20,14 +20,14 @@ struct Library: View {
         @Bindable var kit = kit
         let list = results
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Heading("资料库", "01   /   LIBRARY")
+                    Heading("资料库")
                     Button("贡献榜", systemImage: "trophy") { leaders = true }.font(.subheadline.bold())
-                        .fixedSize().frame(minHeight: 44)
+                        .fixedSize().buttonStyle(TouchStyle())
                 }
-                Rule(heavy: true)
-                Search(text: $kit.query, hint: "搜索课程、资料或知识点")
+                .padding(.bottom, 24)
+                Search(text: $kit.query, hint: "搜索课程、资料或知识点").padding(.bottom, 8)
                 Strip(
                     pairs: [("", "全部")]
                         + ["exam", "note", "slides", "exercise"].map { ($0, Material.types[$0]!) },
@@ -54,13 +54,14 @@ struct Library: View {
                             systemImage: "line.3.horizontal.decrease")
                     }
                     Spacer()
-                    Text("\(list.count) 份").mono().foregroundStyle(Color.ash)
+                    Text("\(list.count) 份").font(.caption).foregroundStyle(Color.ash)
                     Picker("排序", selection: $sort) {
                         Text("默认排序").tag(0)
                         Text("下载最多").tag(1)
                         Text("文件最小").tag(2)
                     }
-                }.font(.subheadline)
+                }.font(.subheadline).frame(minHeight: 54).tint(Color.ash)
+                Rule()
                 if !kit.kind.isEmpty || !kit.subject.isEmpty {
                     Button("清除筛选", systemImage: "xmark.circle") {
                         kit.subject = ""
@@ -82,27 +83,17 @@ struct Library: View {
                     Button {
                         detail = item
                     } label: {
-                        HStack(alignment: .top, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(item.fileFormat?.uppercased() ?? "文档").mono().foregroundStyle(
-                                    Color.spice)
-                                Rectangle().frame(width: 30, height: 1)
-                                Text(String(format: "%03d", i + 1)).mono()
-                            }.padding(10).frame(width: 62, height: 84).background(Color.linen).overlay(
-                                alignment: .leading
-                            ) { Rectangle().fill(Color.signal).frame(width: 3) }
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(item.category + "  /  " + item.subject).font(.caption.bold())
-                                    .foregroundStyle(Color.spice)
-                                Text(item.display).font(.headline).fixedSize(
-                                    horizontal: false, vertical: true)
-                                Text("\(item.size)    ↓ \(item.downloads)").mono().foregroundStyle(Color.ash)
-                            }
-                            Spacer(minLength: 0)
-                        }.tile()
+                        StudyRow(
+                            title: item.display,
+                            summary: "\(item.category) · \(item.size) · \(item.downloads) 下载"
+                        ) {
+                            Text(item.fileFormat?.uppercased() ?? "文档").font(.caption.weight(.medium))
+                                .foregroundStyle(Color.ash).padding(.horizontal, 7).padding(.vertical, 4)
+                                .background(Color.linen, in: RoundedRectangle(cornerRadius: 6))
+                        }
                     }.buttonStyle(.plain).arrive(i)
                 }
-            }.padding(20)
+            }.padding(24).padding(.bottom, 20)
         }.scrollDismissesKeyboard(.interactively).background(Color.paper).refreshable { await kit.refresh() }
             .sheet(item: $detail) { m in SheetFrame("资料详情") { MaterialDetail(material: m) } }
             .sheet(isPresented: $leaders) { SheetFrame("贡献榜") { Contributors() } }
@@ -114,7 +105,7 @@ struct Contributors: View {
     @State var rows = [Board.Row]()
     @State var note = ""
     var body: some View {
-        Heading("共同编写的人", "LIBRARY   /   贡献榜")
+        Heading("共同编写的人")
         Notice(note)
         if rows.isEmpty && note.isEmpty { ProgressView() }
         ForEach(Array(rows.enumerated()), id: \.offset) { i, row in

@@ -10,7 +10,13 @@ struct Material: Decodable, Identifiable {
     let downloadAvailable: Bool
     var pdf: Bool { fileFormat?.lowercased() == "pdf" }
     var size: String { ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file) }
-    var display: String { title.replacingOccurrences(of: "_", with: " · ") }
+    var display: String {
+        var parts = title.components(separatedBy: "_")
+        if parts.count > 2 && [category, "真题", "笔记", "题库", "课件", "讲义", "教材"].contains(parts[1]) {
+            parts.remove(at: 1)
+        }
+        return parts.joined(separator: " · ")
+    }
     static let types = [
         "exam": "往年真题", "note": "复习笔记", "slides": "课件", "exercise": "题库练习", "textbook": "教材", "handout": "讲义",
         "answer": "参考答案",

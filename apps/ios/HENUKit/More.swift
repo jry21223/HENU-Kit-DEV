@@ -11,9 +11,8 @@ struct More: View {
     @State var loggingOut = false
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Heading("我的", "04   /   ACCOUNT")
-                Rule(heavy: true)
+            VStack(alignment: .leading, spacing: 13) {
+                Heading("我的")
                 HStack(spacing: 16) {
                     Image(systemName: "person.crop.circle").font(.system(size: 42)).foregroundStyle(
                         Color.spice)
@@ -43,7 +42,7 @@ struct More: View {
                         }
                     }
                 }.tile()
-                VStack(spacing: 4) {
+                VStack(spacing: 0) {
                     Button {
                         kit.extra = .log
                     } label: {
@@ -73,8 +72,8 @@ struct More: View {
                     Button("清理") { confirm = true }.disabled(bytes == 0).frame(minHeight: 44)
                 }.tile()
                 Notice(status)
-                Text("学生自主运营 · 非河南大学官方项目").note()
-            }.padding(20)
+                OrangeRun().padding(.top, 4)
+            }.padding(.horizontal, 24).padding(.vertical, 16)
         }.background(Color.paper).refreshable {
             await kit.profile()
             bytes = await kit.shelf.size()
@@ -97,7 +96,7 @@ struct More: View {
             Label(title, systemImage: icon)
             Spacer()
             Image(systemName: "arrow.up.right").foregroundStyle(Color.spice)
-        }.frame(minHeight: 46).contentShape(Rectangle())
+        }.frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
@@ -111,7 +110,7 @@ struct Login: View {
     @State var busy = false
     @State var wait = 0
     var body: some View {
-        Heading("欢迎回来", "HENU KIT   /   账号")
+        Heading("欢迎回来")
         Text("学校邮箱验证码登录后，可查看学习统计、错题和收藏。").note()
         HStack {
             TextField("邮箱前缀", text: $email).keyboardType(.emailAddress).textContentType(.username)
@@ -166,7 +165,7 @@ struct Login: View {
 }
 struct Assistant: View {
     var body: some View {
-        Heading("河大助手", "HENU KIT   /   MCP")
+
         Link("打开河大助手 ↗", destination: URL(string: Gateway.origin + "/assistant/")!).buttonStyle(ActionStyle())
         CopyButton(label: "复制助手地址", value: Gateway.origin + "/assistant/")
         Text("在支持 MCP 的客户端添加远程服务器，选择 Streamable HTTP，粘贴下方地址。").note()
@@ -184,19 +183,16 @@ struct Assistant: View {
 struct Changelog: View {
     @Environment(\.kitReduce) var reduce
     let issues = (try? bundled([Issue].self, "Issues")) ?? []
-    @State var selection = "NO.05"
+    @State var selection = "NO.07"
     var body: some View {
-        Heading("版本年表", "HENU KIT   /   EDITIONS")
         Strip(pairs: issues.map { ($0.issue, $0.issue) }, selection: $selection)
-        Rule(heavy: true)
         if let item = issues.first(where: { $0.issue == selection }) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(item.issue).mono(17).foregroundStyle(Color.spice)
+                    Text(String(item.date.prefix(4))).font(.caption).foregroundStyle(Color.ash)
                     Text(String(item.date.suffix(5)).replacingOccurrences(of: "-", with: ".")).mono(18)
-                    Text(item.label).font(.caption)
+                    Text(item.label).font(.caption).foregroundStyle(Color.spice)
                 }.frame(width: 68, alignment: .leading)
-                Divider()
                 VStack(alignment: .leading, spacing: 15) {
                     Text(item.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                     Text(item.summary).note()

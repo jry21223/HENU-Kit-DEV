@@ -53,6 +53,7 @@ Debug 下可通过 Xcode Scheme → Run → Arguments 增加 `-UITestScreen` 和
 ## 接口边界
 
 - 目录使用主站的 `practice/catalog`。组题由 QuizCraft 选题，顺序模式按章节整理本组题目，模拟测验逐题提交后统一展示成绩。错题通过当前可用会话与错题记录匹配，单次候选最多 500 题。题目版本不符时拒绝计分，提交重试沿用原答案和幂等键。
+- 「未刷」需要登录，组题请求传 `mode=random` 和 `unanswered_only=true`。收到 `409 no_unanswered_questions` 后可切换模式，不回填已答题。
 - 网关支持单选、多选、判断、填空。其他类型只允许本次练习暂存。未登录时可匿名练习，个人收藏、错题和统计需登录。
-- 范围墙的内置六科取自 Portal。NO.05 和投稿协议对齐 PR #809 的 `8bb0a8a`。投稿需要明确点击，未收到待审核回执时可复制草稿。缓存只保存公开目录和已打开的 PDF。
-- 首页双击校园跑道可查看祝福。四座建筑插图来自 PR #761，许可见 [OrangeRun-LICENSE.txt](HENUKit/OrangeRun-LICENSE.txt)。
+- 范围墙的内置六科取自 Portal。按学院进入课程与详情。2026 冬考期仅匹配该学期、同一课程标识的主站脱敏排考记录，最终安排以教务系统为准。主站更新日志同步到 NO.07。投稿需要明确点击，未收到待审核回执时可复制草稿。缓存只保存公开目录和已打开的 PDF。
+- 在「我的」底部双击校园跑道可查看祝福。四座建筑插图来自 PR #761，许可见 [OrangeRun-LICENSE.txt](HENUKit/OrangeRun-LICENSE.txt)。

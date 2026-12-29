@@ -107,3 +107,41 @@ struct Events {
 extension String {
     var trim: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
+
+struct College: Identifiable {
+    let id: String
+    let courses: [Course]
+    // Use Portal's submission suggestions for the empty invitations.
+    static func groups(_ courses: [Course]) -> [College] {
+        let grouped = Dictionary(grouping: courses, by: \.college)
+        let known = ["软件学院", "公共基础课", "计算机与信息工程学院", "人工智能学院", "数学与统计学院", "其他学院"]
+        let names = known + grouped.keys.filter { !known.contains($0) }.sorted()
+        return names.map { College(id: $0, courses: grouped[$0] ?? []) }
+    }
+}
+
+struct ExamTime: Decodable {
+    let scopeSlug, date, timeRange, department, status: String
+    let audience, campus: String?
+    let isPrimaryCardBadge: Bool
+    static let schedule = (try? bundled([ExamTime].self, "ExamTimes")) ?? []
+    static func forCourse(_ slug: String, term: String) -> [ExamTime] {
+        guard term == "2026-winter" else { return [] }
+        return schedule.filter { $0.scopeSlug == slug }.sorted {
+            $0.isPrimaryCardBadge && !$1.isPrimaryCardBadge
+        }
+    }
+    var day: String { String(date.suffix(5)).replacingOccurrences(of: "-", with: "/") }
+    var audienceLabel: String {
+        [department, audience, campus, status == "public_pending" ? "公开汇总，待核实" : nil].compactMap { $0 }
+            .joined(separator: " · ")
+    }
+}
+extension Course {
+    var times: [ExamTime] { ExamTime.forCourse(slug, term: term) }
+    var examSummary: String {
+        if times.count > 1 { return times.map(\.day).joined(separator: "、") + " · 分院排考" }
+        guard let t = times.first else { return season + " · 时间待定" }
+        return t.day + "  " + t.timeRange + (t.status == "public_pending" ? " · 待核实" : "")
+    }
+}

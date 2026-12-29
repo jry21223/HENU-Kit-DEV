@@ -8,8 +8,8 @@ private struct Wire {
     var edges = [SIMD2<Int>]()
     static let knot = Wire(sphere: false), globe = Wire(sphere: true)
     init(sphere: Bool) {
-        let n = sphere ? 20 : 112
-        let m = sphere ? 12 : 13
+        let n = sphere ? 12 : 78
+        let m = sphere ? 8 : 9
         func path(_ t: Double) -> Point {
             let r = 1 + 0.5 * cos(3 * t)
             return Point(r * cos(2 * t), r * sin(2 * t), 0.5 * sin(3 * t))
@@ -33,7 +33,7 @@ private struct Wire {
                 edges.append([id, next + j])
                 if !sphere || j < m - 1 {
                     edges.append([id, i * m + (j + 1) % m])
-                    edges.append([id, next + (j + 1) % m])
+
                 }
             }
         }
@@ -55,9 +55,9 @@ private struct Wire {
             lattice.move(to: projected[edge.x])
             lattice.addLine(to: projected[edge.y])
         }
-        context.stroke(lattice, with: .color(.ink.opacity(globe ? 0.45 : 0.40)), lineWidth: 0.5)
+        context.stroke(lattice, with: .color(.ash.opacity(globe ? 0.46 : 0.49)), lineWidth: 0.58)
         if globe {
-            for i in 0...2 {
+            for i in 0..<2 {
                 var orbit = Path()
                 let r = scale * (1.32 + Double(i) * 0.21)
                 orbit.addArc(
@@ -65,30 +65,14 @@ private struct Wire {
                 var c = context
                 c.rotate(by: .radians(Double(i) * 1.04 + spin * 0.28))
                 c.scaleBy(x: 1, y: 0.40 + 0.10 * cos(spin))
-                c.stroke(orbit, with: .color(.spice.opacity(0.65)), lineWidth: 1.5)
+                c.stroke(orbit, with: .color(.spice.opacity(0.44)), lineWidth: 0.9)
                 c.stroke(orbit.trimmedPath(from: 0, to: mastery), with: .color(.signal), lineWidth: 5)
             }
             let r = scale * (0.16 + 0.24 * mastery)
             context.fill(
                 Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)), with: .color(.signal))
         }
-        for i in 0..<4 {
-            let a = Double(i) * 1.57 + spin * 0.8
-            var cube = Path()
-            let k = 0.08 + 0.035 * Double(i)
-            let v = (0..<8).map { j in
-                project(Point(j & 1 == 0 ? -k : k, j & 2 == 0 ? -k : k, j & 4 == 0 ? -k : k))
-            }
-            for j in 0..<8 {
-                for mask in [1, 2, 4] where j & mask == 0 {
-                    cube.move(to: v[j])
-                    cube.addLine(to: v[j | mask])
-                }
-            }
-            var c = context
-            c.translateBy(x: scale * cos(a) * 1.64, y: scale * sin(a) * 1.38)
-            c.stroke(cube, with: .color(.signal), lineWidth: 1.3)
-        }
+
     }
 }
 struct Mesh: View {
@@ -160,11 +144,7 @@ struct OrangeRun: View {
                         Path(ellipseIn: CGRect(x: -3, y: -14, width: 6, height: 8)), with: .color(.success))
                 }
             }
-        }.frame(height: 92).overlay(alignment: .topLeading) {
-            if burst > 0 {
-                Text("祝大家考试顺利！").mono(14).padding(6).foregroundStyle(Color.paper).background(Color.ink)
-            }
-        }.overlay(alignment: .bottom) { Rule() }.contentShape(Rectangle())
+        }.frame(height: 92).overlay(alignment: .bottom) { Rule() }.contentShape(Rectangle())
             .onTapGesture(count: 2) { celebrate() }.accessibilityElement(children: .ignore)
             .accessibilityLabel("橙子跑道，双击查看祝福").accessibilityAddTraits(.isButton).accessibilityAction {
                 celebrate()
@@ -178,6 +158,11 @@ struct OrangeRun: View {
                     } catch {}
                 }
             }
+        Text(burst > 0 ? "祝大家考试顺利！" : "学生自主运营 · 非河南大学官方项目")
+            .font(.caption.weight(burst > 0 ? .semibold : .regular)).foregroundStyle(
+                burst > 0 ? Color.spice : Color.ash
+            )
+            .frame(maxWidth: .infinity).contentTransition(.opacity)
     }
     func celebrate() {
         start = Date()
