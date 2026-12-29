@@ -88,12 +88,110 @@ export const EXAM_SCOPE_COLLEGES: readonly ExamScopeCollege[] = [
     shortLabel: "公共课",
   },
   {
+    id: "computer-info",
+    label: "计算机与信息工程学院",
+    shortLabel: "计算机与信息工程学院",
+    note: "如果你正在学这个学院的课，欢迎一起补充。",
+  },
+  {
+    id: "ai-college",
+    label: "人工智能学院",
+    shortLabel: "人工智能学院",
+    note: "如果你正在学这个学院的课，欢迎一起补充。",
+  },
+  {
+    id: "math-stats",
+    label: "数学与统计学院",
+    shortLabel: "数学与统计学院",
+    note: "如果你正在学这个学院的课，欢迎一起补充。",
+  },
+  {
     id: "other-colleges",
     label: "其他学院（待补充）",
     shortLabel: "其他学院",
-    note: "欢迎各学院同学补充本学期已核实的考试范围。",
+    note: "如果你正在学其他学院的课，欢迎一起补充。",
   },
 ] as const;
+
+export type ExamScopeCollegeWallEntry = {
+  readonly id: string;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly submissionLabel: string;
+  readonly note?: string;
+  readonly courses: readonly ExamScopeCourse[];
+  readonly count: number;
+  readonly verifiedCount: number;
+  readonly pendingCount: number;
+  readonly collectingCount: number;
+  readonly isBlank: boolean;
+};
+
+/**
+ * 将已收录课程与学院目录组织为「学院分块墙」数据：
+ * 已有收录的学院排在前面并按课程数降序（同数保持目录顺序），待补充学院作为柔和留白块排列在后。
+ */
+export function buildExamScopeCollegeWalls(
+  courses: readonly ExamScopeCourse[],
+  colleges: readonly ExamScopeCollege[] = EXAM_SCOPE_COLLEGES
+): ExamScopeCollegeWallEntry[] {
+  const byId = new Map<string, ExamScopeCourse[]>();
+  const metaById = new Map<string, ExamScopeCollege>();
+  const order: string[] = [];
+
+  for (const college of colleges) {
+    metaById.set(college.id, college);
+    order.push(college.id);
+    byId.set(college.id, []);
+  }
+
+  for (const course of courses) {
+    if (!metaById.has(course.collegeId)) {
+      metaById.set(course.collegeId, {
+        id: course.collegeId,
+        label: course.collegeName,
+        shortLabel: course.collegeName,
+      });
+      order.push(course.collegeId);
+      byId.set(course.collegeId, []);
+    }
+    byId.get(course.collegeId)!.push(course);
+  }
+
+  const entries: ExamScopeCollegeWallEntry[] = order.map((id) => {
+    const meta = metaById.get(id)!;
+    const list = byId.get(id) ?? [];
+    let verifiedCount = 0;
+    let pendingCount = 0;
+    let collectingCount = 0;
+    for (const c of list) {
+      if (c.verificationStatus === "verified") verifiedCount += 1;
+      else if (c.verificationStatus === "pending_review") pendingCount += 1;
+      else collectingCount += 1;
+    }
+    const submissionLabel =
+      id === "other-colleges" ? "其他学院" : meta.label;
+    return {
+      id: meta.id,
+      label: meta.label,
+      shortLabel: meta.shortLabel,
+      submissionLabel,
+      note: meta.note,
+      courses: list,
+      count: list.length,
+      verifiedCount,
+      pendingCount,
+      collectingCount,
+      isBlank: list.length === 0,
+    };
+  });
+
+  const filled = entries
+    .filter((item) => !item.isBlank)
+    .sort((a, b) => b.count - a.count);
+  const blank = entries.filter((item) => item.isBlank);
+  return [...filled, ...blank];
+}
 
 export const EXAM_SCOPE_STATUS_META: Record<
   ExamScopeVerificationStatus,

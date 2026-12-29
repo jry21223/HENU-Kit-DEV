@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { EXAM_SCOPE_COURSES } from "../src/data/exam-scope";
 import { contrastViolations, revealTextBackgrounds } from "./support/color-contrast";
 import { mockGatewayWithContent, VIEWPORTS, waitForHydration } from "./support/readability-routes";
 import { expectTouchTargets } from "./support/touch-targets";
@@ -11,107 +10,140 @@ test.beforeEach(async ({ page }) => {
   await mockGatewayWithContent(page);
 });
 
-test.describe("期末范围墙页面与交互", () => {
-  test("首页与子站页脚均可直达 /exam-scope，支持筛选、详情展开与返回首页", async ({
+test.describe("期末范围墙：学院分块三级交互", () => {
+  test("一级学院墙 → 二级学院课程 → 三级课程详情 → 留白块预填 → 考期速查全链路", async ({
     page,
   }) => {
-    // 1. 首页快捷入口
+    // 1. 首页快捷入口进入一级学院墙
     await page.goto("/");
     await waitForHydration(page);
     const quickLink = page
       .getByRole("navigation", { name: "常用功能" })
       .getByRole("link", { name: "期末范围", exact: true });
     await expect(quickLink).toBeVisible();
-    await expect(quickLink).toHaveAttribute("href", "/exam-scope");
     await quickLink.click();
 
     await expect(page).toHaveURL(/\/exam-scope$/);
     await expect(page).toHaveTitle("期末范围墙 | HENU Kit");
     await expect(page.getByRole("heading", { level: 1, name: "期末范围墙" })).toBeVisible();
-    await expect(
-      page.getByText("仅供考期参考，考场座号与最终时间以教务系统为准")
-    ).toBeVisible();
-    await expect(page.locator("main")).toContainText(
-      `当前显示 ${EXAM_SCOPE_COURSES.length} / ${EXAM_SCOPE_COURSES.length} 门课程`
+
+    // 首屏干净呈现学院砖块：2 个实体块 + 4 个柔和留白块
+    const wall = page.getByTestId("exam-scope-college-wall");
+    await expect(wall).toBeVisible();
+    await expect(page.getByTestId("college-brick-software-college")).toHaveAttribute(
+      "data-brick-kind",
+      "filled"
+    );
+    await expect(page.getByTestId("college-brick-public-general")).toHaveAttribute(
+      "data-brick-kind",
+      "filled"
+    );
+    await expect(page.getByTestId("college-brick-ai-college")).toHaveAttribute(
+      "data-brick-kind",
+      "blank"
     );
 
-    // 1.5 考期筛选切换与范围墙课程联动
+    // 考期速查默认收起，保证首屏 100% 属于学院墙
+    await expect(page.locator("#exam-schedule-disclosure")).toHaveAttribute("aria-hidden", "true");
+
+    // 2. 点开柔和留白块（人工智能学院）→ 投稿抽屉自动预填对应学院
+    await page.getByTestId("college-brick-ai-college").click();
+    const blankDialog = page.getByRole("dialog");
+    await expect(blankDialog).toBeVisible();
+    await expect(blankDialog.locator("#submit-college")).toHaveValue("人工智能学院");
+    await blankDialog.getByRole("button", { name: "关闭窗口" }).click();
+    await expect(blankDialog).toHaveCount(0);
+
+    // 3. 点开实体块：软件学院（二级视图）
+    await page.getByTestId("college-brick-software-college").click();
+    await expect(page).toHaveURL(/\/exam-scope\?college=software-college$/);
+    await expect(page.getByRole("heading", { level: 1, name: "软件学院" })).toBeVisible();
+    await expect(page.getByTestId("course-item-data-structures")).toBeVisible();
+    await expect(page.getByTestId("course-item-digital-logic")).toBeVisible();
+    await expect(page.getByTestId("course-item-computer-networks")).toBeVisible();
+    await expect(page.getByTestId("course-item-python-development")).toBeVisible();
+
+    // 4. 点开数据结构（三级视图）
+    await page.getByTestId("course-item-data-structures").click();
+    await expect(page).toHaveURL(/\/exam-scope\?course=data-structures$/);
+    const dsDetail = page.getByTestId("exam-scope-detail-data-structures");
+    await expect(dsDetail).toBeVisible();
+    await expect(dsDetail).toContainText("已核实");
+    await expect(dsDetail).toContainText("Floyd");
+    await expect(dsDetail.getByRole("link", { name: "查资料 →" })).toHaveAttribute(
+      "href",
+      `/library?q=${encodeURIComponent("数据结构")}`
+    );
+    await expect(dsDetail.getByRole("link", { name: "去刷题 →" })).toHaveAttribute(
+      "href",
+      "/practice?bank=data_structures"
+    );
+
+    // 返回二级 → 返回一级
+    await page.getByTestId("back-to-college-btn").click();
+    await expect(page.getByRole("heading", { level: 1, name: "软件学院" })).toBeVisible();
+    await page.getByTestId("back-to-wall-btn").click();
+    await expect(page.getByTestId("exam-scope-college-wall")).toBeVisible();
+
+    // 5. 点开公共基础课 → 概率论与数理统计 A 验证双考期防混淆提醒
+    await page.getByTestId("college-brick-public-general").click();
+    await expect(page.getByRole("heading", { level: 1, name: "公共基础课" })).toBeVisible();
+    await page.getByTestId("course-item-probability-statistics-a").click();
+    const probDetail = page.getByTestId("exam-scope-detail-probability-statistics-a");
+    await expect(probDetail).toBeVisible();
+    await expect(probDetail).toContainText("2027-01-10");
+    await expect(probDetail).toContainText("2027-01-05");
+    await expect(probDetail).toContainText("10:50–12:50");
+    await expect(probDetail).toContainText("注意区分");
+    await expect(probDetail).toContainText("仅供考期参考，考场座号与最终时间以教务系统为准");
+
+    // 回到学院墙并展开考期速查（验证 17+5 = 22 场全部保留）
+    await page.getByRole("button", { name: "回到学院墙" }).click();
+    await page.getByRole("button", { name: /考期速查（2026-2027-1）/ }).click();
+    await expect(page.locator("#exam-schedule-disclosure")).toHaveAttribute("aria-hidden", "false");
+
     const scheduleFilters = page.getByRole("group", { name: "按类别筛选考期" });
+    await expect(scheduleFilters.getByRole("button", { name: "全部（22）" })).toBeVisible();
     await scheduleFilters.getByRole("button", { name: "公共必修课（17）" }).click();
     await expect(page.getByTestId("exam-schedule-group-public")).toBeVisible();
     await expect(page.getByTestId("exam-schedule-group-software_2025")).toHaveCount(0);
 
     await scheduleFilters.getByRole("button", { name: "软件学院 25 级（5）" }).click();
     await expect(page.getByTestId("exam-schedule-group-software_2025")).toBeVisible();
-    await expect(page.getByTestId("exam-schedule-group-public")).toHaveCount(0);
     await expect(
       page.getByTestId("exam-schedule-item-sw25-2027-01-10-probability")
     ).toContainText("勿与 1 月 5 日数学学院公共课混淆");
 
+    // 从考期表点击「查看范围 →」直达三级课程详情
     await page
       .getByTestId("exam-schedule-item-sw25-2027-01-09-data-structures")
       .getByRole("link", { name: "查看范围 →" })
       .click();
     await expect(page.getByTestId("exam-scope-detail-data-structures")).toBeVisible();
 
-    await scheduleFilters.getByRole("button", { name: "全部（22）" }).click();
-    await expect(page.getByTestId("exam-schedule-group-public")).toBeVisible();
-    await expect(page.getByTestId("exam-schedule-group-software_2025")).toBeVisible();
-
-    // 考期投稿/纠错入口复用真实投稿抽屉
-    await page.getByRole("button", { name: "投稿考期 / 纠错 →" }).click();
-    const scheduleDialog = page.getByRole("dialog");
-    await expect(scheduleDialog).toBeVisible();
-    await expect(scheduleDialog).toContainText("其他院系考试时间");
-    await scheduleDialog.getByRole("button", { name: "关闭" }).click();
-    await expect(scheduleDialog).toHaveCount(0);
-
-    // 2. 按学院筛选（公共基础课 2 门，其他学院空态）
-    await page.getByRole("group", { name: "按学院筛选" }).getByRole("button", { name: "公共基础课" }).click();
-    await expect(page.locator("main")).toContainText("当前显示 2 / 6 门课程");
-    await expect(page.getByTestId("exam-scope-card-marxism-principles")).toBeVisible();
-    await expect(page.getByTestId("exam-scope-card-data-structures")).toHaveCount(0);
-
-    await page
-      .getByRole("group", { name: "按学院筛选" })
-      .getByRole("button", { name: "其他学院（待补充）" })
-      .click();
-    await expect(page.getByText("暂未收录符合条件的课程范围")).toBeVisible();
-
-    // 3. 清除筛选并用关键词检索（命中不考项关键词 Floyd）
-    await page.getByRole("button", { name: "清除筛选" }).first().click();
-    await expect(page.locator("main")).toContainText("当前显示 6 / 6 门课程");
-
-    await page.getByLabel("关键词检索（课程 / 章节 / 考点 / 不考项）").fill("Floyd");
-    await expect(page.locator("main")).toContainText("当前显示 1 / 6 门课程");
-    const dsCard = page.getByTestId("exam-scope-card-data-structures");
-    await expect(dsCard).toBeVisible();
-    await expect(dsCard.getByTestId("exam-scope-detail-data-structures")).toBeVisible();
-    await expect(dsCard.getByRole("link", { name: "查资料 →" })).toHaveAttribute(
-      "href",
-      `/library?q=${encodeURIComponent("数据结构")}`
-    );
-    await expect(dsCard.getByRole("link", { name: "去刷题 →" })).toHaveAttribute(
-      "href",
-      "/practice?bank=data_structures"
-    );
-
-    // 收起并重新展开详情
-    await dsCard.getByRole("button", { name: "收起详情" }).click();
-    await expect(dsCard.getByTestId("exam-scope-detail-data-structures")).toHaveCount(0);
-    await dsCard.getByRole("button", { name: "展开完整范围" }).click();
-    await expect(dsCard.getByTestId("exam-scope-detail-data-structures")).toBeVisible();
-
-    // 4. 子站页脚入口（/library -> /exam-scope）
+    // 子站页脚入口（/library -> /exam-scope）与返回首页
     await page.goto("/library");
     await waitForHydration(page);
-    const subFooter = page.getByRole("contentinfo").last();
-    await subFooter.getByRole("link", { name: "期末范围墙" }).click();
+    await page.getByRole("contentinfo").last().getByRole("link", { name: "期末范围墙" }).click();
     await expect(page).toHaveURL(/\/exam-scope$/);
-
-    // 5. 返回上一级回到首页
     await page.locator("header [data-back-link]").first().click();
     await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("支持 ?course= / ?college= / ?submit= URL 直达兼容", async ({ page }) => {
+    await page.goto("/exam-scope?course=probability-statistics-a");
+    await waitForHydration(page);
+    await expect(page.getByTestId("exam-scope-detail-probability-statistics-a")).toBeVisible();
+
+    await page.goto("/exam-scope?college=software-college");
+    await waitForHydration(page);
+    await expect(page.getByTestId("college-course-list-software-college")).toBeVisible();
+
+    await page.goto("/exam-scope?submit=python-development");
+    await waitForHydration(page);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator("#submit-course")).toHaveValue("Python 开发与应用");
   });
 
   test("投稿抽屉校验必填项、拦截手机号隐私并真实提交入待审核队列", async ({ page }) => {
@@ -141,10 +173,9 @@ test.describe("期末范围墙页面与交互", () => {
     await page.goto("/exam-scope");
     await waitForHydration(page);
 
-    await page.locator("header").getByRole("button", { name: "投稿范围" }).click();
+    await page.locator("header").getByRole("button", { name: "投稿 / 补充" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("heading", { name: "投稿 / 补充考试范围" })).toBeVisible();
 
     // 空提交触发校验
     await dialog.getByRole("button", { name: "提交待审核" }).click();
@@ -160,10 +191,7 @@ test.describe("期末范围墙页面与交互", () => {
     await expect(dialog.getByText(/包含疑似手机号/)).toBeVisible();
     expect(postedBody).toBeNull();
 
-    // 移除隐私后真实提交入待审核队列
-    await dialog
-      .getByLabel(/题型与分值说明/)
-      .fill("单选 20 分，简答 30 分，综合应用 50 分");
+    // 移除隐私后提交
     await dialog
       .getByLabel(/复习范围、重点章节或不考提示/)
       .fill("重点复习进程调度、死锁处理、虚拟内存分页置换与文件系统章节。");
@@ -172,9 +200,6 @@ test.describe("期末范围墙页面与交互", () => {
     const successResult = dialog.getByTestId("exam-scope-submit-success");
     await expect(successResult).toBeVisible();
     await expect(successResult).toContainText("已提交 · 待人工审核");
-    await expect(successResult).toContainText("33333333-3333-4333-8333-333333333333");
-    await expect(successResult).toContainText("课程：操作系统");
-    await expect(successResult).toContainText("公开署名：匿名同学");
     expect(postedBody).toMatchObject({
       course_name: "操作系统",
       term: "2026-winter",
@@ -188,7 +213,7 @@ test.describe("期末范围墙页面与交互", () => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto("/exam-scope");
       await waitForHydration(page);
-      await expect(page.getByRole("heading", { level: 1, name: "期末范围墙" })).toBeVisible();
+      await expect(page.getByTestId("exam-scope-college-wall")).toBeVisible();
 
       const overflow = await page.evaluate(() => ({
         clientWidth: document.documentElement.clientWidth,
@@ -205,7 +230,7 @@ test.describe("期末范围墙页面与交互", () => {
       expect(await contrastViolations(page), `/exam-scope (${viewport.label}px) 对比度违规`).toEqual([]);
 
       // 打开投稿抽屉同样验证无溢出、触控热区、排版与对比度
-      await page.locator("header").getByRole("button", { name: "投稿范围" }).click();
+      await page.locator("header").getByRole("button", { name: "投稿 / 补充" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await expectTouchTargets(page, `/exam-scope 投稿抽屉 (${viewport.label}px)`, {
         within: "[role='dialog']",

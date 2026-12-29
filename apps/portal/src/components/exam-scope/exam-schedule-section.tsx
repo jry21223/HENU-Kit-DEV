@@ -157,11 +157,15 @@ export function ExamScheduleSection({
   availableCourseSlugs,
   onJumpToCourse,
   onOpenScheduleSubmit,
+  onBackToWall,
+  className,
 }: {
   items?: readonly ExamScheduleItem[];
   availableCourseSlugs: ReadonlySet<string>;
   onJumpToCourse?: (slug: string) => void;
   onOpenScheduleSubmit: (category: ExamScheduleFilterCategory) => void;
+  onBackToWall?: () => void;
+  className?: string;
 }) {
   const [activeCategory, setActiveCategory] =
     useState<ExamScheduleFilterCategory>("all");
@@ -221,7 +225,7 @@ export function ExamScheduleSection({
     <section
       id="exam-schedule-section"
       aria-labelledby="exam-schedule-title"
-      className="mt-5 border border-ink bg-paper-raised md:mt-8"
+      className={cn("mt-4 border border-ink bg-paper-raised", className)}
     >
       {/* 标题与计数 */}
       <div className="border-b border-ink p-3.5 md:p-6">
@@ -244,12 +248,15 @@ export function ExamScheduleSection({
             </p>
           </div>
 
-          <a
-            href="#exam-scope-filter"
-            className="inline-flex min-h-11 shrink-0 items-center self-start border border-ink/40 bg-paper px-3.5 font-mono text-xs font-medium text-ink transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-ink hover:bg-ink hover:text-paper active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100 lg:self-auto"
-          >
-            跳至课程范围 ↓
-          </a>
+          {onBackToWall ? (
+            <button
+              type="button"
+              onClick={onBackToWall}
+              className="wall-btn inline-flex min-h-11 shrink-0 items-center self-start border border-ink/40 bg-paper px-3.5 font-mono text-xs font-medium text-ink hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100 lg:self-auto"
+            >
+              收起考期 ↑
+            </button>
+          ) : null}
         </div>
 
         {/* 通用免责声明（保持可见但轻盈） */}
