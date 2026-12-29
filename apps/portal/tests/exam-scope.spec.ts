@@ -46,11 +46,26 @@ test.describe("期末范围墙：学院分块三级交互", () => {
     // 考期速查默认收起，保证首屏 100% 属于学院墙
     await expect(page.locator("#exam-schedule-disclosure")).toHaveAttribute("aria-hidden", "true");
 
-    // 2. 点开柔和留白块（人工智能学院）→ 投稿抽屉自动预填对应学院
+    // 2. 点开柔和留白块（人工智能学院）→ 投稿抽屉自动预填对应学院，顶部 Agent 提示词条同步带上学院上下文
     await page.getByTestId("college-brick-ai-college").click();
     const blankDialog = page.getByRole("dialog");
     await expect(blankDialog).toBeVisible();
     await expect(blankDialog.locator("#submit-college")).toHaveValue("人工智能学院");
+    const agentBar = blankDialog.getByTestId("exam-scope-agent-prompt-bar");
+    await expect(agentBar).toBeVisible();
+    await agentBar.getByRole("button", { name: "预览" }).click();
+    await expect(blankDialog.getByTestId("exam-scope-agent-prompt-text")).toContainText(
+      "https://henukit.cn/mcp/library"
+    );
+    await expect(blankDialog.getByTestId("exam-scope-agent-prompt-text")).toContainText(
+      "exam_scope_submit"
+    );
+    await expect(blankDialog.getByTestId("exam-scope-agent-prompt-text")).toContainText(
+      "college：人工智能学院"
+    );
+    const copyAgentBtn = agentBar.getByRole("button", { name: "复制给 Agent 的 MCP 填写提示词" });
+    await copyAgentBtn.click();
+    await expect(copyAgentBtn).toHaveAttribute("data-copy-state", "copied");
     await blankDialog.getByRole("button", { name: "关闭窗口" }).click();
     await expect(blankDialog).toHaveCount(0);
 
@@ -138,6 +153,19 @@ test.describe("期末范围墙：学院分块三级交互", () => {
     await page.goto("/exam-scope?college=software-college");
     await waitForHydration(page);
     await expect(page.getByTestId("college-course-list-software-college")).toBeVisible();
+
+    await page.goto("/exam-scope?submit=data-structures");
+    await waitForHydration(page);
+    const dsDialog = page.getByRole("dialog");
+    await expect(dsDialog).toBeVisible();
+    await expect(dsDialog.locator("#submit-course")).toHaveValue("数据结构");
+    await dsDialog.getByRole("button", { name: "预览" }).click();
+    await expect(dsDialog.getByTestId("exam-scope-agent-prompt-text")).toContainText(
+      "course_name：数据结构"
+    );
+    await expect(dsDialog.getByTestId("exam-scope-agent-prompt-text")).toContainText(
+      "target_slug：data-structures"
+    );
 
     await page.goto("/exam-scope?submit=python-development");
     await waitForHydration(page);

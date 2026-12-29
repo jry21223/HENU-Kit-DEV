@@ -158,6 +158,56 @@ export function termLabelToId(termLabel: string): string {
   return trimmed;
 }
 
+export const EXAM_SCOPE_MCP_ENDPOINT = "https://henukit.cn/mcp/library";
+
+export type ExamScopeAgentPromptInput = {
+  term?: string;
+  termLabel?: string;
+  collegeName?: string;
+  courseName?: string;
+  targetSlug?: string;
+};
+
+/**
+ * 生成给 AI Agent 的精准 MCP 代填提示词。
+ * 严格指向真实可写端点 https://henukit.cn/mcp/library（/mcp/public 为只读），
+ * 且不虚构任何不存在的文件上传工具。
+ */
+export function buildExamScopeAgentPrompt(
+  input: ExamScopeAgentPromptInput = {}
+): string {
+  const term =
+    input.term?.trim() || termLabelToId(input.termLabel?.trim() || "2026 冬");
+  const college = input.collegeName?.trim() || "";
+  const courseName = input.courseName?.trim() || "";
+  const targetSlug = input.targetSlug?.trim() || "";
+
+  const contextLines: string[] = [`- term：${term}`];
+  if (college) contextLines.push(`- college：${college}`);
+  if (courseName) contextLines.push(`- course_name：${courseName}`);
+  if (targetSlug) contextLines.push(`- target_slug：${targetSlug}`);
+
+  return [
+    `请连接 HENU Kit 资料与范围 MCP 端点：${EXAM_SCOPE_MCP_ENDPOINT}`,
+    "（不要使用仅只读的 /mcp/public，该端点不含提交工具。）",
+    "",
+    "当前预填上下文：",
+    ...contextLines,
+    "",
+    "执行步骤：",
+    "1. 先调用 exam_scope_list（及必要时 exam_scope_get）查重并核对已有课程 slug 与范围，避免重复提交。",
+    "2. 向我确认本课的题型分值、重点章节、已确认不考项、教学班差异与信息来源后，调用 exam_scope_submit 提交至待人工审核队列（status 为 pending，不会直接公开）。",
+    "",
+    "exam_scope_submit 字段说明：",
+    "- 必填：course_name、term",
+    "- 选填：college、target_slug、summary、question_types_note、key_chapters、excluded_topics、study_tips、source_note、contributor_label",
+    "",
+    "隐私与边界提醒：",
+    "- 严禁包含姓名、10 位学号、手机号、邮箱、QQ 号或群号、微信号、身份证号、考场座位号或教师个人联系方式。",
+    "- 仅提交公开教学与期末范围信息；资料文件（PDF/DOCX 等）暂无 MCP 上传工具，需在网页端人工上传。",
+  ].join("\n");
+}
+
 export function formatSubmissionDraft(form: ExamScopeSubmissionForm): string {
   const attribution = form.contributorHandle.trim() || "匿名同学";
   const patternLine = form.questionPattern.trim() || "暂未补充";
