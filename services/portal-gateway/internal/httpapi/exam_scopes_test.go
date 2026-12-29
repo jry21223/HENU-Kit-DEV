@@ -64,13 +64,13 @@ func TestPortalExamScopesRoutes(t *testing.T) {
 
 	handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
 
-	// List forwards only allowed filter query params.
+	// List forwards only allowed filter query params (including grade and source_type).
 	listResp := httptest.NewRecorder()
-	handler.Router().ServeHTTP(listResp, httptest.NewRequest(http.MethodGet, "/api/v1/exam-scopes?status=verified&q=Floyd&ignored=1", nil))
+	handler.Router().ServeHTTP(listResp, httptest.NewRequest(http.MethodGet, "/api/v1/exam-scopes?status=inferred&grade=freshman&source_type=past_exam_inferred&q=Floyd&ignored=1", nil))
 	if listResp.Code != http.StatusOK {
 		t.Fatalf("list status = %d body=%s", listResp.Code, listResp.Body.String())
 	}
-	if lastMethod != http.MethodGet || lastURI != "/api/v1/exam-scopes?q=Floyd&status=verified" {
+	if lastMethod != http.MethodGet || lastURI != "/api/v1/exam-scopes?grade=freshman&q=Floyd&source_type=past_exam_inferred&status=inferred" {
 		t.Fatalf("unexpected forwarded list request: %s %s", lastMethod, lastURI)
 	}
 

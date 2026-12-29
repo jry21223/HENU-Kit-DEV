@@ -21,38 +21,58 @@ const (
 	maxExamScopeLimit       = 50
 )
 
-var validExamScopeStatuses = []string{"verified", "needs_review", "updating"}
+var validExamScopeStatuses = []string{"verified", "needs_review", "inferred", "updating"}
+
+var validExamScopeGrades = []string{"freshman", "sophomore", "junior", "senior", "general"}
+
+var validExamScopeSourceTypes = []string{
+	"official_notice",
+	"community_verified",
+	"past_exam_inferred",
+	"mixed_inferred",
+	"collecting",
+}
 
 var examScopeStatusLabels = map[string]string{
 	"verified":     "已核实",
 	"needs_review": "待复核",
+	"inferred":     "往年真题推断",
 	"updating":     "持续补充中",
 }
 
 type examScopeListInput struct {
-	Q       string `json:"q,omitempty" jsonschema:"搜索关键词（可选，匹配课程名、章节、高频考点或不考项）"`
-	Term    string `json:"term,omitempty" jsonschema:"学期筛选（可选，如 2026-winter 或 2026 冬）"`
-	College string `json:"college,omitempty" jsonschema:"学院或归属筛选（可选，如 软件学院 或 公共基础课）"`
-	Status  string `json:"status,omitempty" jsonschema:"核实状态筛选（可选）：verified|needs_review|updating"`
-	Limit   *int   `json:"limit,omitempty" jsonschema:"返回条数上限（可选，1-50，默认 20）"`
+	Q          string `json:"q,omitempty" jsonschema:"搜索关键词（可选，匹配课程名、章节、高频考点或不考项）"`
+	Term       string `json:"term,omitempty" jsonschema:"学期筛选（可选，如 2026-winter 或 2026 冬）"`
+	College    string `json:"college,omitempty" jsonschema:"学院或归属筛选（可选，如 软件学院 或 公共基础课）"`
+	Grade      string `json:"grade,omitempty" jsonschema:"年级筛选（可选）：freshman|sophomore|junior|senior|general"`
+	SourceType string `json:"source_type,omitempty" jsonschema:"来源类型筛选（可选）：official_notice|community_verified|past_exam_inferred|mixed_inferred|collecting"`
+	Status     string `json:"status,omitempty" jsonschema:"核实状态筛选（可选）：verified|needs_review|inferred|updating"`
+	Limit      *int   `json:"limit,omitempty" jsonschema:"返回条数上限（可选，1-50，默认 20）"`
 }
 
 type examScopeListItem struct {
-	Slug                 string                                `json:"slug"`
-	CourseName           string                                `json:"course_name"`
-	Term                 string                                `json:"term"`
-	College              string                                `json:"college"`
-	Status               string                                `json:"status"`
-	Summary              string                                `json:"summary"`
-	KeyChapters          []string                              `json:"key_chapters"`
-	ExcludedTopics       []string                              `json:"excluded_topics"`
-	QuestionTypes        []libraryclient.ExamScopeQuestionType `json:"question_types"`
-	LinkedLibrarySubject string                                `json:"linked_library_subject"`
-	LinkedPracticeBank   string                                `json:"linked_practice_bank"`
-	LibraryURL           string                                `json:"library_url"`
-	PracticeURL          string                                `json:"practice_url"`
-	UpdatedAt            string                                `json:"updated_at"`
-	URL                  string                                `json:"url"`
+	Slug                 string                                 `json:"slug"`
+	CourseName           string                                 `json:"course_name"`
+	Term                 string                                 `json:"term"`
+	College              string                                 `json:"college"`
+	Grade                string                                 `json:"grade,omitempty"`
+	GradeLabel           string                                 `json:"grade_label,omitempty"`
+	RecommendedSemester  string                                 `json:"recommended_semester,omitempty"`
+	Status               string                                 `json:"status"`
+	SourceType           string                                 `json:"source_type,omitempty"`
+	Confidence           string                                 `json:"confidence,omitempty"`
+	InferenceDisclaimer  string                                 `json:"inference_disclaimer,omitempty"`
+	EvidencePapers       []libraryclient.ExamScopeEvidencePaper `json:"evidence_papers"`
+	Summary              string                                 `json:"summary"`
+	KeyChapters          []string                               `json:"key_chapters"`
+	ExcludedTopics       []string                               `json:"excluded_topics"`
+	QuestionTypes        []libraryclient.ExamScopeQuestionType  `json:"question_types"`
+	LinkedLibrarySubject string                                 `json:"linked_library_subject"`
+	LinkedPracticeBank   string                                 `json:"linked_practice_bank"`
+	LibraryURL           string                                 `json:"library_url"`
+	PracticeURL          string                                 `json:"practice_url"`
+	UpdatedAt            string                                 `json:"updated_at"`
+	URL                  string                                 `json:"url"`
 }
 
 type examScopeListOutput struct {
@@ -68,26 +88,33 @@ type examScopeGetInput struct {
 }
 
 type examScopeGetOutput struct {
-	Slug                 string                                `json:"slug"`
-	CourseName           string                                `json:"course_name"`
-	Term                 string                                `json:"term"`
-	College              string                                `json:"college"`
-	Status               string                                `json:"status"`
-	Summary              string                                `json:"summary"`
-	ScoreNote            string                                `json:"score_note,omitempty"`
-	QuestionTypes        []libraryclient.ExamScopeQuestionType `json:"question_types"`
-	KeyChapters          []string                              `json:"key_chapters"`
-	ExcludedTopics       []string                              `json:"excluded_topics"`
-	HighFreqPoints       []string                              `json:"high_freq_points"`
-	StudyTips            []string                              `json:"study_tips"`
-	DiscrepancyNotes     []string                              `json:"discrepancy_notes"`
-	LinkedLibrarySubject string                                `json:"linked_library_subject"`
-	LinkedPracticeBank   string                                `json:"linked_practice_bank"`
-	LibraryURL           string                                `json:"library_url"`
-	PracticeURL          string                                `json:"practice_url"`
-	UpdatedAt            string                                `json:"updated_at"`
-	URL                  string                                `json:"url"`
-	SubmitURL            string                                `json:"submit_url"`
+	Slug                 string                                 `json:"slug"`
+	CourseName           string                                 `json:"course_name"`
+	Term                 string                                 `json:"term"`
+	College              string                                 `json:"college"`
+	Grade                string                                 `json:"grade,omitempty"`
+	GradeLabel           string                                 `json:"grade_label,omitempty"`
+	RecommendedSemester  string                                 `json:"recommended_semester,omitempty"`
+	Status               string                                 `json:"status"`
+	SourceType           string                                 `json:"source_type,omitempty"`
+	Confidence           string                                 `json:"confidence,omitempty"`
+	InferenceDisclaimer  string                                 `json:"inference_disclaimer,omitempty"`
+	EvidencePapers       []libraryclient.ExamScopeEvidencePaper `json:"evidence_papers"`
+	Summary              string                                 `json:"summary"`
+	ScoreNote            string                                 `json:"score_note,omitempty"`
+	QuestionTypes        []libraryclient.ExamScopeQuestionType  `json:"question_types"`
+	KeyChapters          []string                               `json:"key_chapters"`
+	ExcludedTopics       []string                               `json:"excluded_topics"`
+	HighFreqPoints       []string                               `json:"high_freq_points"`
+	StudyTips            []string                               `json:"study_tips"`
+	DiscrepancyNotes     []string                               `json:"discrepancy_notes"`
+	LinkedLibrarySubject string                                 `json:"linked_library_subject"`
+	LinkedPracticeBank   string                                 `json:"linked_practice_bank"`
+	LibraryURL           string                                 `json:"library_url"`
+	PracticeURL          string                                 `json:"practice_url"`
+	UpdatedAt            string                                 `json:"updated_at"`
+	URL                  string                                 `json:"url"`
+	SubmitURL            string                                 `json:"submit_url"`
 }
 
 type examScopeSubmitInput struct {
@@ -124,7 +151,13 @@ func submitAnnotations(title string) *mcpsdk.ToolAnnotations {
 func (h *Handler) registerExamScopeTools(server *mcpsdk.Server) error {
 	listSchema, err := schemaFor[examScopeListInput](func(s *jsonschema.Schema) {
 		if prop, ok := s.Properties["status"]; ok {
-			prop.Enum = []any{"verified", "needs_review", "updating"}
+			prop.Enum = []any{"verified", "needs_review", "inferred", "updating"}
+		}
+		if prop, ok := s.Properties["grade"]; ok {
+			prop.Enum = []any{"freshman", "sophomore", "junior", "senior", "general"}
+		}
+		if prop, ok := s.Properties["source_type"]; ok {
+			prop.Enum = []any{"official_notice", "community_verified", "past_exam_inferred", "mixed_inferred", "collecting"}
 		}
 		if prop, ok := s.Properties["limit"]; ok {
 			prop.Types = nil
@@ -138,7 +171,7 @@ func (h *Handler) registerExamScopeTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "exam_scope_list",
-		Description: "查询河南大学学生共建「期末范围墙」课程列表，支持按关键词、学期、学院与核实状态筛选。每条结果均包含 linked_library_subject、linked_practice_bank、library_url 与 practice_url，便于按「查范围 → 找真题课件 → 刷题」链路衔接。",
+		Description: "查询河南大学学生共建「期末范围墙」课程列表，支持按关键词、学期、学院、年级（grade）、来源类型（source_type）与核实状态（含 inferred 往年真题推断）筛选。转述 status=inferred 或 source_type=past_exam_inferred/mixed_inferred 课程时，必须明确向用户说明系根据往年真题推断且仅供参考，切勿表述为官方通知。",
 		Annotations: readOnlyAnnotations("查询期末范围列表"),
 		InputSchema: listSchema,
 	}, h.examScopeList)
@@ -149,7 +182,7 @@ func (h *Handler) registerExamScopeTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "exam_scope_get",
-		Description: "复习某门课的首选入口：获取单门课程的完整期末考试范围（含题型分值、key_chapters 重点章节、excluded_topics 已确认不考项、高频考点、备考建议、差异提醒，以及 linked_library_subject / linked_practice_bank / library_url / practice_url）。调用后建议用 linked_library_subject 调 search_library_materials 找对应真题讲义（避开不考项），再引导通过 practice_url 直达刷题。支持按 slug 或课程简称精确/模糊匹配。",
+		Description: "复习某门课的首选入口：获取单门课程的完整期末考试范围（含年级归属、题型分值、key_chapters 重点章节、excluded_topics 已确认不考项、高频考点、备考建议、差异提醒、source_type/confidence/inference_disclaimer/evidence_papers 溯源证据，以及资料库/题库直达链接）。若课程含 inference_disclaimer 或 source_type 为往年真题推断，回复用户时必须明确披露「根据往年真题分析推断 · 仅供参考」。支持按 slug 或课程简称精确/模糊匹配。",
 		Annotations: readOnlyAnnotations("获取课程期末范围详情"),
 		InputSchema: getSchema,
 	}, h.examScopeGet)
@@ -171,7 +204,15 @@ func (h *Handler) registerExamScopeTools(server *mcpsdk.Server) error {
 func (h *Handler) examScopeList(ctx context.Context, _ *mcpsdk.CallToolRequest, input examScopeListInput) (*mcpsdk.CallToolResult, examScopeListOutput, error) {
 	status := strings.TrimSpace(input.Status)
 	if status != "" && !slices.Contains(validExamScopeStatuses, status) {
-		return nil, examScopeListOutput{}, errors.New("status 必须是 verified、needs_review 或 updating 之一")
+		return nil, examScopeListOutput{}, errors.New("status 必须是 verified、needs_review、inferred 或 updating 之一")
+	}
+	grade := strings.ToLower(strings.TrimSpace(input.Grade))
+	if grade != "" && !slices.Contains(validExamScopeGrades, grade) {
+		return nil, examScopeListOutput{}, errors.New("grade 必须是 freshman、sophomore、junior、senior 或 general 之一")
+	}
+	sourceType := strings.ToLower(strings.TrimSpace(input.SourceType))
+	if sourceType != "" && !slices.Contains(validExamScopeSourceTypes, sourceType) {
+		return nil, examScopeListOutput{}, errors.New("source_type 参数值无效")
 	}
 	limit := defaultExamScopeLimit
 	if input.Limit != nil {
@@ -189,6 +230,12 @@ func (h *Handler) examScopeList(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 	}
 	if v := strings.TrimSpace(input.College); v != "" {
 		q.Set("college", v)
+	}
+	if grade != "" {
+		q.Set("grade", grade)
+	}
+	if sourceType != "" {
+		q.Set("source_type", sourceType)
 	}
 	if status != "" {
 		q.Set("status", status)
@@ -212,7 +259,21 @@ func (h *Handler) examScopeList(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 		if label == "" {
 			label = item.Status
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s（%s · %s · %s）\n   %s\n   详情：%s", i+1, item.CourseName, item.College, item.Term, label, item.Summary, item.URL))
+		gradeText := item.RecommendedSemester
+		if gradeText == "" {
+			gradeText = item.GradeLabel
+		}
+		metaParts := []string{item.College}
+		if gradeText != "" {
+			metaParts = append(metaParts, gradeText)
+		}
+		metaParts = append(metaParts, item.Term, label)
+		line := fmt.Sprintf("%d. %s（%s）\n   %s", i+1, item.CourseName, strings.Join(metaParts, " · "), item.Summary)
+		if item.InferenceDisclaimer != "" {
+			line += "\n   推断提示：" + item.InferenceDisclaimer
+		}
+		line += "\n   详情：" + item.URL
+		lines = append(lines, line)
 	}
 	out := examScopeListOutput{
 		Total:     list.Total,
@@ -265,9 +326,26 @@ func (h *Handler) examScopeGet(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 	if label == "" {
 		label = out.Status
 	}
+	headerMeta := []string{out.College}
+	if out.RecommendedSemester != "" {
+		headerMeta = append(headerMeta, out.RecommendedSemester)
+	} else if out.GradeLabel != "" {
+		headerMeta = append(headerMeta, out.GradeLabel)
+	}
+	headerMeta = append(headerMeta, out.Term, label)
 	parts := []string{
-		fmt.Sprintf("【%s】期末范围（%s · %s · %s）", out.CourseName, out.College, out.Term, label),
-		out.Summary,
+		fmt.Sprintf("【%s】期末范围（%s）", out.CourseName, strings.Join(headerMeta, " · ")),
+	}
+	if out.InferenceDisclaimer != "" {
+		parts = append(parts, "【往年真题推断声明】"+out.InferenceDisclaimer)
+	}
+	parts = append(parts, out.Summary)
+	if len(out.EvidencePapers) > 0 {
+		evLines := make([]string, 0, len(out.EvidencePapers))
+		for _, ev := range out.EvidencePapers {
+			evLines = append(evLines, fmt.Sprintf("  - %s（%s）", ev.Title, ev.Term))
+		}
+		parts = append(parts, fmt.Sprintf("推断依据（%d 份往年真题）：\n%s", len(out.EvidencePapers), strings.Join(evLines, "\n")))
 	}
 	if len(out.QuestionTypes) > 0 {
 		qLines := make([]string, 0, len(out.QuestionTypes))
@@ -343,12 +421,13 @@ func (h *Handler) examScopeSubmit(ctx context.Context, _ *mcpsdk.CallToolRequest
 }
 
 var slugToPracticeBankKey = map[string]string{
-	"data-structures":          "data_structures",
-	"digital-logic":            "digital_logic",
-	"computer-networks":        "computer_networks",
-	"probability-statistics-a": "probability_statistics_a",
-	"marxism-principles":       "mayuan",
-	"python-development":       "python_development",
+	"data-structures":                 "data_structures",
+	"digital-logic":                   "digital_logic",
+	"computer-networks":               "computer_networks",
+	"probability-statistics-a":        "probability_statistics_a",
+	"probability-statistics-software": "probability_statistics_a",
+	"marxism-principles":              "mayuan",
+	"python-development":              "python_development",
 }
 
 func safeRelativePath(raw string) string {
@@ -386,7 +465,14 @@ func toExamScopeListItem(raw libraryclient.ExamScope, wallURL string) examScopeL
 		CourseName:           raw.CourseName,
 		Term:                 raw.Term,
 		College:              raw.College,
+		Grade:                raw.Grade,
+		GradeLabel:           raw.GradeLabel,
+		RecommendedSemester:  raw.RecommendedSemester,
 		Status:               raw.Status,
+		SourceType:           raw.SourceType,
+		Confidence:           raw.Confidence,
+		InferenceDisclaimer:  raw.InferenceDisclaimer,
+		EvidencePapers:       nonNilEvidenceSlice(raw.EvidencePapers),
 		Summary:              raw.Summary,
 		KeyChapters:          nonNilSlice(raw.KeyChapters),
 		ExcludedTopics:       nonNilSlice(raw.ExcludedTopics),
@@ -415,7 +501,14 @@ func toExamScopeGetOutput(raw libraryclient.ExamScope, wallURL string) examScope
 		CourseName:           raw.CourseName,
 		Term:                 raw.Term,
 		College:              raw.College,
+		Grade:                raw.Grade,
+		GradeLabel:           raw.GradeLabel,
+		RecommendedSemester:  raw.RecommendedSemester,
 		Status:               raw.Status,
+		SourceType:           raw.SourceType,
+		Confidence:           raw.Confidence,
+		InferenceDisclaimer:  raw.InferenceDisclaimer,
+		EvidencePapers:       nonNilEvidenceSlice(raw.EvidencePapers),
 		Summary:              raw.Summary,
 		ScoreNote:            raw.ScoreNote,
 		QuestionTypes:        nonNilQTSlice(raw.QuestionTypes),
@@ -477,6 +570,13 @@ func nonNilSlice(in []string) []string {
 func nonNilQTSlice(in []libraryclient.ExamScopeQuestionType) []libraryclient.ExamScopeQuestionType {
 	if in == nil {
 		return []libraryclient.ExamScopeQuestionType{}
+	}
+	return in
+}
+
+func nonNilEvidenceSlice(in []libraryclient.ExamScopeEvidencePaper) []libraryclient.ExamScopeEvidencePaper {
+	if in == nil {
+		return []libraryclient.ExamScopeEvidencePaper{}
 	}
 	return in
 }

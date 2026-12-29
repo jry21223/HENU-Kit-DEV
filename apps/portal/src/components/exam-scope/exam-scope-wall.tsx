@@ -8,10 +8,14 @@ import SiteShell from "@/components/site-shell";
 import {
   EXAM_SCOPE_COURSES,
   buildExamScopeCollegeWalls,
+  buildExamScopeGradeOptions,
   formatExamScopeDate,
   getExamScopeSummary,
+  groupCoursesByGrade,
+  isValidExamScopeGrade,
   type ExamScopeCollegeWallEntry,
   type ExamScopeCourse,
+  type ExamScopeGrade,
 } from "@/data/exam-scope";
 import {
   EXAM_SCHEDULE_ITEMS,
@@ -23,6 +27,7 @@ import { buildExamScopeInviteText } from "@/lib/share-invite";
 import { CollegeWallGrid } from "./college-wall-grid";
 import { CourseScopeDetail, CourseScopeSummaryRow } from "./course-scope-card";
 import { ExamScheduleSection } from "./exam-schedule-section";
+import { GradeFilterBar } from "./grade-filter-bar";
 import {
   ExamScopeSubmissionDrawer,
   type SubmissionPreset,
@@ -67,12 +72,17 @@ function prefersReducedMotion(): boolean {
 function updateWallHistoryUrl(
   level: WallViewLevel,
   collegeId: string | null,
-  courseId: string | null
+  courseId: string | null,
+  grade: ExamScopeGrade | "all"
 ) {
   if (typeof window === "undefined") return;
   const params = new URLSearchParams(window.location.search);
   params.delete("course");
   params.delete("college");
+  params.delete("grade");
+  if (grade !== "all" && level !== "course") {
+    params.set("grade", grade);
+  }
   if (level === "course" && courseId) {
     params.set("course", courseId);
   } else if (level === "college" && collegeId) {
@@ -100,6 +110,9 @@ export default function ExamScopeWall({
     direction: "none",
     transitionKey: 0,
   });
+  const [selectedGrade, setSelectedGrade] = useState<ExamScopeGrade | "all">(
+    "all"
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerPreset, setDrawerPreset] = useState<SubmissionPreset | null>(
     null
@@ -126,22 +139,66 @@ export default function ExamScopeWall({
     return () => controller.abort();
   }, []);
 
-  const collegeWalls = useMemo(
+  const gradeOptions = useMemo(
+    () => buildExamScopeGradeOptions(courses),
+    [courses]
+  );
+
+  const gradeFilteredCourses = useMemo(
+    () =>
+      selectedGrade === "all"
+        ? courses
+        : courses.filter((course) => course.grade === selectedGrade),
+    [courses, selectedGrade]
+  );
+
+  const allCollegeWalls = useMemo(
     () => buildExamScopeCollegeWalls(courses),
     [courses]
   );
-  const summary = useMemo(() => getExamScopeSummary(courses), [courses]);
+  const collegeWalls = useMemo(
+    () => buildExamScopeCollegeWalls(gradeFilteredCourses),
+    [gradeFilteredCourses]
+  );
+  const summary = useMemo(
+    () => getExamScopeSummary(gradeFilteredCourses),
+    [gradeFilteredCourses]
+  );
+  const fullSummary = useMemo(() => getExamScopeSummary(courses), [courses]);
   const availableCourseSlugs = useMemo(
     () => new Set(courses.map((course) => course.id)),
     [courses]
   );
 
+  const activeCollegeFull = useMemo(
+    () =>
+      nav.collegeId
+        ? allCollegeWalls.find((item) => item.id === nav.collegeId) ?? null
+        : null,
+    [allCollegeWalls, nav.collegeId]
+  );
+
   const activeCollege = useMemo(
     () =>
       nav.collegeId
-        ? collegeWalls.find((item) => item.id === nav.collegeId) ?? null
+        ? collegeWalls.find((item) => item.id === nav.collegeId) ??
+          activeCollegeFull
         : null,
-    [collegeWalls, nav.collegeId]
+    [activeCollegeFull, collegeWalls, nav.collegeId]
+  );
+
+  const activeCollegeGradeOptions = useMemo(
+    () =>
+      activeCollegeFull
+        ? buildExamScopeGradeOptions(activeCollegeFull.courses)
+        : [],
+    [activeCollegeFull]
+  );
+
+  const activeCollegeGradeGroups = useMemo(
+    () =>
+      activeCollege ? groupCoursesByGrade(activeCollege.courses) : [],
+    [activeCollege]
   );
 
   const activeCourse = useMemo(
@@ -165,6 +222,14 @@ export default function ExamScopeWall({
     });
   }, []);
 
+  const handleSelectGrade = useCallback(
+    (grade: ExamScopeGrade | "all") => {
+      setSelectedGrade(grade);
+      updateWallHistoryUrl(nav.level, nav.collegeId, nav.courseId, grade);
+    },
+    [nav.collegeId, nav.courseId, nav.level]
+  );
+
   const goToWall = useCallback(() => {
     setNav((prev) => ({
       level: "wall",
@@ -173,9 +238,9 @@ export default function ExamScopeWall({
       direction: prev.level === "wall" ? "none" : "back",
       transitionKey: prev.transitionKey + 1,
     }));
-    updateWallHistoryUrl("wall", null, null);
+    updateWallHistoryUrl("wall", null, null, selectedGrade);
     scrollToStageTop();
-  }, [scrollToStageTop]);
+  }, [scrollToStageTop, selectedGrade]);
 
   const goToCollege = useCallback(
     (collegeId: string, direction: "forward" | "back" = "forward") => {
@@ -186,10 +251,10 @@ export default function ExamScopeWall({
         direction,
         transitionKey: prev.transitionKey + 1,
       }));
-      updateWallHistoryUrl("college", collegeId, null);
+      updateWallHistoryUrl("college", collegeId, null, selectedGrade);
       scrollToStageTop();
     },
-    [scrollToStageTop]
+    [scrollToStageTop, selectedGrade]
   );
 
   const goToCourse = useCallback(
@@ -201,21 +266,22 @@ export default function ExamScopeWall({
         direction: "forward",
         transitionKey: prev.transitionKey + 1,
       }));
-      updateWallHistoryUrl("course", course.collegeId, course.id);
+      updateWallHistoryUrl("course", course.collegeId, course.id, selectedGrade);
       scrollToStageTop();
     },
-    [scrollToStageTop]
+    [scrollToStageTop, selectedGrade]
   );
 
-  // 支持直达链接：?course=<slug> 直达三级课程详情；?college=<id> 直达二级学院视图；?submit=<slug|collegeId|1> 打开投稿抽屉并预填
+  // 支持直达链接：?grade=<grade> / ?course=<slug> / ?college=<id> / ?submit=<slug|collegeId|1>
   useEffect(() => {
     if (handledUrlParamsRef.current || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const submitParam = params.get("submit")?.trim();
     const courseParam = params.get("course")?.trim();
     const collegeParam = params.get("college")?.trim();
+    const gradeParam = params.get("grade")?.trim().toLowerCase();
 
-    if (!submitParam && !courseParam && !collegeParam) {
+    if (!submitParam && !courseParam && !collegeParam && !gradeParam) {
       handledUrlParamsRef.current = true;
       return;
     }
@@ -223,7 +289,7 @@ export default function ExamScopeWall({
     const matchedCourse = (slug: string) =>
       courses.find((c) => c.id === slug);
     const matchedCollege = (id: string) =>
-      collegeWalls.find(
+      allCollegeWalls.find(
         (item) => item.id === id || item.label === id || item.shortLabel === id
       );
 
@@ -249,6 +315,9 @@ export default function ExamScopeWall({
 
     const timer = window.setTimeout(() => {
       handledUrlParamsRef.current = true;
+      if (gradeParam && isValidExamScopeGrade(gradeParam)) {
+        setSelectedGrade(gradeParam);
+      }
       if (submitParam) {
         if (submitCourse) {
           setNav((prev) => ({
@@ -313,7 +382,7 @@ export default function ExamScopeWall({
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [collegeWalls, courses, coursesLoaded]);
+  }, [allCollegeWalls, courses, coursesLoaded]);
 
   // 键盘 Escape 快速返回上一层级（抽屉关闭且焦点不在输入控件上）
   useEffect(() => {
@@ -411,10 +480,11 @@ export default function ExamScopeWall({
 
   const getWallInviteText = () =>
     buildExamScopeInviteText({
-      total: summary.total,
-      verified: summary.verified,
-      pendingReview: summary.pendingReview,
-      collecting: summary.collecting,
+      total: fullSummary.total,
+      verified: fullSummary.verified,
+      pendingReview: fullSummary.pendingReview,
+      inferred: fullSummary.inferred,
+      collecting: fullSummary.collecting,
       scheduleTotal: EXAM_SCHEDULE_ITEMS.length,
       origin: typeof window !== "undefined" ? window.location.origin : undefined,
     });
@@ -485,11 +555,11 @@ export default function ExamScopeWall({
                       期末范围墙
                     </h1>
                     <p className="mt-1 text-sm leading-6 text-ink/75 md:mt-1.5 md:text-base">
-                      按学院整理题型、重点与考期，轻点砖块即可展开。
+                      按学院与年级整理题型、重点与考期，虚线标注明往年真题推断。
                     </p>
                   </div>
 
-                  <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs tabular-nums text-ink/65 md:shrink-0 md:pb-1">
+                  <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs tabular-nums text-ink/70 md:shrink-0 md:pb-1">
                     <span>{summary.total} 门课程</span>
                     <span aria-hidden="true" className="text-ink/35">
                       ·
@@ -499,11 +569,31 @@ export default function ExamScopeWall({
                       ·
                     </span>
                     <span>{summary.pendingReview} 待复核</span>
-                    <span aria-hidden="true" className="text-ink/35">
-                      ·
-                    </span>
-                    <span>{summary.collecting} 补充中</span>
+                    {summary.inferred > 0 ? (
+                      <>
+                        <span aria-hidden="true" className="text-ink/35">
+                          ·
+                        </span>
+                        <span>{summary.inferred} 往年推断</span>
+                      </>
+                    ) : null}
+                    {summary.collecting > 0 ? (
+                      <>
+                        <span aria-hidden="true" className="text-ink/35">
+                          ·
+                        </span>
+                        <span>{summary.collecting} 补充中</span>
+                      </>
+                    ) : null}
                   </p>
+                </div>
+
+                <div className="mt-3 md:mt-4">
+                  <GradeFilterBar
+                    options={gradeOptions}
+                    selected={selectedGrade}
+                    onSelect={handleSelectGrade}
+                  />
                 </div>
               </section>
 
@@ -554,7 +644,7 @@ export default function ExamScopeWall({
                 <div className="mt-3 space-y-4 border border-line bg-paper-raised p-4 text-xs leading-6 text-ink/75 md:p-5">
                   <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line pb-3">
                     <p className="max-w-3xl">
-                      以下内容由同学根据课堂说明整理汇总，非河南大学及各学院官方考试通知；不同教学班进度可能不同，标有「待复核」的内容请勿作为删减复习范围的依据。
+                      以下内容包含同学根据课堂说明整理汇总的课程范围，以及标有「往年推断」虚线框的往年真题统计推断，均非河南大学及各学院官方考试通知；不同教学班进度与删减可能不同，请以教务系统与任课教师最新通知为准。
                     </p>
                     <span className="shrink-0 font-mono text-xs tabular-nums text-ink/60">
                       更新 {formatExamScopeDate(summary.latestUpdatedAt)}
@@ -654,7 +744,7 @@ export default function ExamScopeWall({
                   >
                     {activeCollege.label}
                   </h1>
-                  <p className="font-mono text-xs tabular-nums text-ink/65">
+                  <p className="font-mono text-xs tabular-nums text-ink/70">
                     {activeCollege.count} 门课程
                     {activeCollege.verifiedCount > 0
                       ? ` · ${activeCollege.verifiedCount} 已核实`
@@ -662,38 +752,97 @@ export default function ExamScopeWall({
                     {activeCollege.pendingCount > 0
                       ? ` · ${activeCollege.pendingCount} 待复核`
                       : ""}
+                    {activeCollege.inferredCount > 0
+                      ? ` · ${activeCollege.inferredCount} 往年推断`
+                      : ""}
                     {activeCollege.collectingCount > 0
                       ? ` · ${activeCollege.collectingCount} 持续补充中`
                       : ""}
                   </p>
                 </div>
+
+                {activeCollegeGradeOptions.length > 2 ? (
+                  <div className="mt-3 md:mt-4">
+                    <GradeFilterBar
+                      options={activeCollegeGradeOptions}
+                      selected={selectedGrade}
+                      onSelect={handleSelectGrade}
+                      ariaLabel={`按年级筛选${activeCollege.shortLabel}课程`}
+                      testId={`college-grade-filter-${activeCollege.id}`}
+                    />
+                  </div>
+                ) : null}
               </div>
 
               {activeCollege.courses.length === 0 ? (
                 <div className="mt-5 border border-dashed border-ink/35 bg-paper-raised p-7 text-center md:p-12">
                   <p className="font-display text-xl font-bold text-ink">
-                    这个学院暂未收录课程范围
+                    {selectedGrade !== "all"
+                      ? "当前年级下该学院暂无收录课程"
+                      : "这个学院暂未收录课程范围"}
                   </p>
                   <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-ink/70">
                     如果你正在学「{activeCollege.shortLabel}
                     」的课，欢迎一起补充题型、重点章节或不考项。
                   </p>
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    {selectedGrade !== "all" ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectGrade("all")}
+                        className="wall-btn inline-flex min-h-11 items-center border border-ink bg-ink px-5 font-mono text-xs font-medium text-paper hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
+                      >
+                        查看该学院全部年级
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => handleSelectBlankCollege(activeCollege)}
-                      className="wall-btn inline-flex min-h-11 items-center border border-ink bg-ink px-5 font-mono text-xs font-medium text-paper hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
+                      className="wall-btn inline-flex min-h-11 items-center border border-ink bg-paper px-5 font-mono text-xs font-medium text-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       去补充范围
                     </button>
                     <button
                       type="button"
                       onClick={goToWall}
-                      className="wall-btn inline-flex min-h-11 items-center border border-ink bg-paper px-5 font-mono text-xs font-medium text-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
+                      className="wall-btn inline-flex min-h-11 items-center border border-line bg-paper px-5 font-mono text-xs font-medium text-ink/80 hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       返回学院墙
                     </button>
                   </div>
+                </div>
+              ) : selectedGrade === "all" && activeCollegeGradeGroups.length > 1 ? (
+                <div
+                  data-testid={`college-course-list-${activeCollege.id}`}
+                  className="mt-4 space-y-6 md:mt-6 md:space-y-7"
+                >
+                  {activeCollegeGradeGroups.map((group) => (
+                    <section
+                      key={group.grade}
+                      aria-label={`${activeCollege.shortLabel}${group.label}课程`}
+                      data-testid={`college-grade-group-${group.grade}`}
+                      className="space-y-3 md:space-y-4"
+                    >
+                      <div className="flex items-baseline justify-between gap-2 border-b border-ink pb-1.5">
+                        <h2 className="font-mono text-xs font-semibold text-ink">
+                          {group.label}
+                        </h2>
+                        <span className="font-mono text-xs tabular-nums text-ink/70">
+                          {group.courses.length} 门
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
+                        {group.courses.map((course, idx) => (
+                          <CourseScopeSummaryRow
+                            key={course.id}
+                            course={course}
+                            index={idx}
+                            onSelectCourse={goToCourse}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  ))}
                 </div>
               ) : (
                 <div

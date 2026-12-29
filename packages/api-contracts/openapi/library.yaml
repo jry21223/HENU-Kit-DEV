@@ -382,10 +382,18 @@ paths:
           in: query
           required: false
           schema: { type: string, maxLength: 120 }
+        - name: grade
+          in: query
+          required: false
+          schema: { type: string, enum: [freshman, sophomore, junior, senior, general] }
+        - name: source_type
+          in: query
+          required: false
+          schema: { type: string, enum: [official_notice, community_verified, past_exam_inferred, mixed_inferred, collecting] }
         - name: status
           in: query
           required: false
-          schema: { type: string, enum: [verified, needs_review, updating] }
+          schema: { type: string, enum: [verified, needs_review, inferred, updating] }
         - name: q
           in: query
           required: false
@@ -2410,7 +2418,18 @@ components:
         detail: { type: string }
         points: { type: integer }
         approximate: { type: boolean }
+        inferred: { type: boolean }
         note: { type: string }
+    ExamScopeEvidencePaper:
+      type: object
+      additionalProperties: false
+      required: [material_id, title]
+      properties:
+        material_id: { type: string }
+        title: { type: string }
+        term: { type: string }
+        paper_type: { type: string }
+        score_summary: { type: string }
     ExamScope:
       type: object
       additionalProperties: false
@@ -2423,7 +2442,14 @@ components:
         term_label: { type: string }
         college: { type: string }
         college_id: { type: string }
-        status: { type: string, enum: [verified, needs_review, updating] }
+        grade: { type: string, enum: [freshman, sophomore, junior, senior, general] }
+        grade_label: { type: string }
+        recommended_semester: { type: string }
+        status: { type: string, enum: [verified, needs_review, inferred, updating] }
+        source_type: { type: string, enum: [official_notice, community_verified, past_exam_inferred, mixed_inferred, collecting] }
+        confidence: { type: string, enum: ["", high, medium, low] }
+        inference_disclaimer: { type: string }
+        evidence_papers: { type: array, items: { $ref: "#/components/schemas/ExamScopeEvidencePaper" } }
         summary: { type: string }
         score_note: { type: string }
         question_types: { type: array, items: { $ref: "#/components/schemas/ExamScopeQuestionType" } }
@@ -2456,6 +2482,7 @@ components:
             total: { type: integer, minimum: 0 }
             verified: { type: integer, minimum: 0 }
             needs_review: { type: integer, minimum: 0 }
+            inferred: { type: integer, minimum: 0 }
             updating: { type: integer, minimum: 0 }
         items: { type: array, items: { $ref: "#/components/schemas/ExamScope" } }
     ExamScopeSubmissionRequest:

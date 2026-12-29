@@ -69,14 +69,27 @@ test.describe("期末范围墙：学院分块三级交互", () => {
     await blankDialog.getByRole("button", { name: "关闭窗口" }).click();
     await expect(blankDialog).toHaveCount(0);
 
-    // 3. 点开实体块：软件学院（二级视图）
+    // 一级单行年级筛选栏：默认全部（17 门），切换到大一后动态更新学院砖块课程数
+    const gradeBar = page.getByTestId("exam-scope-grade-filter");
+    await expect(gradeBar).toBeVisible();
+    await gradeBar.getByTestId("grade-filter-freshman").click();
+    await expect(page).toHaveURL(/\/exam-scope\?grade=freshman$/);
+    await expect(page.getByTestId("college-brick-public-general")).toContainText("5 门课程");
+    await expect(page.getByTestId("college-brick-software-college")).toContainText("3 门课程");
+    await gradeBar.getByTestId("grade-filter-all").click();
+    await expect(page).toHaveURL(/\/exam-scope$/);
+
+    // 3. 点开实体块：软件学院（二级视图按年级分段展示大一 / 大二）
     await page.getByTestId("college-brick-software-college").click();
     await expect(page).toHaveURL(/\/exam-scope\?college=software-college$/);
     await expect(page.getByRole("heading", { level: 1, name: "软件学院" })).toBeVisible();
+    await expect(page.getByTestId("college-grade-group-freshman")).toBeVisible();
+    await expect(page.getByTestId("college-grade-group-sophomore")).toBeVisible();
     await expect(page.getByTestId("course-item-data-structures")).toBeVisible();
     await expect(page.getByTestId("course-item-digital-logic")).toBeVisible();
     await expect(page.getByTestId("course-item-computer-networks")).toBeVisible();
     await expect(page.getByTestId("course-item-python-development")).toBeVisible();
+    await expect(page.getByTestId("course-item-cpp-programming-basics")).toBeVisible();
 
     // 4. 点开数据结构（三级视图）
     await page.getByTestId("course-item-data-structures").click();
@@ -100,12 +113,30 @@ test.describe("期末范围墙：学院分块三级交互", () => {
     await page.getByTestId("back-to-wall-btn").click();
     await expect(page.getByTestId("exam-scope-college-wall")).toBeVisible();
 
-    // 5. 点开公共基础课 → 概率论与数理统计 A 验证双考期防混淆提醒
+    // 5. 点开公共基础课 → 验证按年级分段 + 概率论双考期防混淆与混合推断 + 高数 A(一) 往年推断详情
     await page.getByTestId("college-brick-public-general").click();
     await expect(page.getByRole("heading", { level: 1, name: "公共基础课" })).toBeVisible();
+    await expect(page.getByTestId("college-grade-group-freshman")).toBeVisible();
+    await expect(page.getByTestId("college-grade-group-sophomore")).toBeVisible();
+    await expect(page.getByTestId("college-grade-group-general")).toBeVisible();
+
+    await page.getByTestId("course-item-advanced-math-a1").click();
+    const mathDetail = page.getByTestId("exam-scope-detail-advanced-math-a1");
+    await expect(mathDetail).toBeVisible();
+    await expect(mathDetail.getByTestId("exam-scope-inferred-banner")).toContainText(
+      "往年真题推断 · 仅供参考"
+    );
+    await expect(mathDetail.getByTestId("exam-scope-evidence-list")).toContainText(
+      "推断依据（4 份往年真题）"
+    );
+    await page.getByTestId("back-to-college-btn").click();
+
     await page.getByTestId("course-item-probability-statistics-a").click();
     const probDetail = page.getByTestId("exam-scope-detail-probability-statistics-a");
     await expect(probDetail).toBeVisible();
+    await expect(probDetail.getByTestId("exam-scope-mixed-inferred-badge")).toContainText(
+      "题型据往年真题推断"
+    );
     await expect(probDetail).toContainText("2027-01-10");
     await expect(probDetail).toContainText("2027-01-05");
     await expect(probDetail).toContainText("10:50–12:50");

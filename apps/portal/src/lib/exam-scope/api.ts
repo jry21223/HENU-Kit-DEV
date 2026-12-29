@@ -1,16 +1,34 @@
 import {
   EXAM_SCOPE_COLLEGES,
   EXAM_SCOPE_COURSES,
+  EXAM_SCOPE_GRADE_MAP,
   EXAM_SCOPE_TERMS,
+  isValidExamScopeGrade,
   type ExamScopeCollege,
+  type ExamScopeConfidence,
   type ExamScopeCourse,
+  type ExamScopeEvidencePaper,
+  type ExamScopeGrade,
   type ExamScopeScoreItem,
+  type ExamScopeSourceType,
   type ExamScopeTerm,
   type ExamScopeVerificationStatus,
 } from "@/data/exam-scope";
 import { gatewayUrlRaw } from "@/lib/api/env";
 
-export type ApiExamScopeStatus = "verified" | "needs_review" | "updating";
+export type ApiExamScopeStatus =
+  | "verified"
+  | "needs_review"
+  | "inferred"
+  | "updating";
+
+export type ApiExamScopeEvidencePaper = {
+  material_id: string;
+  title: string;
+  term?: string;
+  paper_type?: string;
+  score_summary?: string;
+};
 
 export type ApiExamScopeItem = {
   slug: string;
@@ -20,7 +38,14 @@ export type ApiExamScopeItem = {
   term_label?: string;
   college: string;
   college_id?: string;
+  grade?: string;
+  grade_label?: string;
+  recommended_semester?: string;
   status: ApiExamScopeStatus;
+  source_type?: string;
+  confidence?: string;
+  inference_disclaimer?: string;
+  evidence_papers?: ApiExamScopeEvidencePaper[];
   summary: string;
   score_note?: string;
   question_types?: ExamScopeScoreItem[];
@@ -48,6 +73,7 @@ export type ApiExamScopeListResponse = {
       total: number;
       verified: number;
       needs_review: number;
+      inferred?: number;
       updating: number;
     };
     items: ApiExamScopeItem[];
@@ -92,8 +118,57 @@ export class ExamScopeApiError extends Error {
 
 export function mapApiStatusToUi(status: ApiExamScopeStatus): ExamScopeVerificationStatus {
   if (status === "verified") return "verified";
+  if (status === "inferred") return "inferred";
   if (status === "updating") return "collecting";
   return "pending_review";
+}
+
+function normalizeGrade(raw?: string): ExamScopeGrade {
+  const trimmed = raw?.trim().toLowerCase() ?? "";
+  return isValidExamScopeGrade(trimmed) ? trimmed : "general";
+}
+
+function normalizeSourceType(
+  raw: string | undefined,
+  status: ApiExamScopeStatus
+): ExamScopeSourceType {
+  const trimmed = raw?.trim().toLowerCase() ?? "";
+  if (
+    trimmed === "official_notice" ||
+    trimmed === "community_verified" ||
+    trimmed === "past_exam_inferred" ||
+    trimmed === "mixed_inferred" ||
+    trimmed === "collecting"
+  ) {
+    return trimmed;
+  }
+  if (status === "inferred") return "past_exam_inferred";
+  if (status === "updating") return "collecting";
+  return "community_verified";
+}
+
+function normalizeConfidence(raw?: string): ExamScopeConfidence | undefined {
+  const trimmed = raw?.trim().toLowerCase() ?? "";
+  if (trimmed === "high" || trimmed === "medium" || trimmed === "low") {
+    return trimmed;
+  }
+  return undefined;
+}
+
+function mapEvidencePapers(
+  raw?: ApiExamScopeEvidencePaper[]
+): ExamScopeEvidencePaper[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => item && typeof item.material_id === "string" && typeof item.title === "string")
+    .map((item) => ({
+      materialId: item.material_id.trim(),
+      title: item.title.trim(),
+      term: item.term?.trim() || undefined,
+      paperType: item.paper_type?.trim() || undefined,
+      scoreSummary: item.score_summary?.trim() || undefined,
+    }))
+    .filter((item) => item.materialId.length > 0 && item.title.length > 0);
 }
 
 function toIsoDate(raw: string): string {
@@ -114,6 +189,7 @@ const SLUG_TO_PRACTICE_BANK_KEY: Readonly<Record<string, string>> = {
   "digital-logic": "digital_logic",
   "computer-networks": "computer_networks",
   "probability-statistics-a": "probability_statistics_a",
+  "probability-statistics-software": "probability_statistics_a",
   "marxism-principles": "mayuan",
   "python-development": "python_development",
 };
@@ -153,6 +229,13 @@ export function mapApiExamScopeToCourse(
     undefined;
   const libraryUrl = safeRelativePath(item.library_url);
   const practiceUrl = safeRelativePath(item.practice_url);
+  const grade = normalizeGrade(item.grade);
+  const gradeLabel = item.grade_label?.trim() || EXAM_SCOPE_GRADE_MAP[grade].label;
+  const recommendedSemester = item.recommended_semester?.trim() || undefined;
+  const sourceType = normalizeSourceType(item.source_type, item.status);
+  const confidence = normalizeConfidence(item.confidence);
+  const inferenceDisclaimer = item.inference_disclaimer?.trim() || undefined;
+  const evidencePapers = mapEvidencePapers(item.evidence_papers);
 
   return {
     id: item.slug,
@@ -161,8 +244,15 @@ export function mapApiExamScopeToCourse(
     termLabel,
     collegeId,
     collegeName,
+    grade,
+    gradeLabel,
+    recommendedSemester,
     courseName: item.course_name,
     verificationStatus: mapApiStatusToUi(item.status),
+    sourceType,
+    confidence,
+    inferenceDisclaimer,
+    evidencePapers,
     updatedAt: toIsoDate(item.updated_at),
     summary: item.summary,
     scoreBreakdown: Array.isArray(item.question_types) ? item.question_types : [],

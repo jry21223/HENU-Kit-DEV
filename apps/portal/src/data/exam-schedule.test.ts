@@ -148,7 +148,7 @@ describe("exam schedule seed data", () => {
     expect(probItems[1].cautionNote).toContain("软件学院");
   });
 
-  it("links valid scope-wall slugs across all 6 existing courses", () => {
+  it("links valid scope-wall slugs across core winter courses", () => {
     const knownSlugs = new Set(EXAM_SCOPE_COURSES.map((course) => course.id));
 
     for (const item of EXAM_SCHEDULE_ITEMS) {
@@ -160,7 +160,16 @@ describe("exam schedule seed data", () => {
       }
     }
 
-    for (const slug of knownSlugs) {
+    const coreWinterSlugs = [
+      "data-structures",
+      "digital-logic",
+      "computer-networks",
+      "probability-statistics-a",
+      "marxism-principles",
+      "python-development",
+      "linear-algebra",
+    ];
+    for (const slug of coreWinterSlugs) {
       const matched = getExamScheduleForCourse(slug);
       expect(matched.length, `${slug} 缺少关联考期`).toBeGreaterThanOrEqual(1);
     }
