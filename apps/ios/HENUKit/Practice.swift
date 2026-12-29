@@ -87,6 +87,7 @@ struct EmptyPractice: LocalizedError { var errorDescription: String? { "暂无�
 
 struct Practice: View {
     @Environment(Kit.self) var kit
+    @Environment(\.kitReduce) var reduce
     @State var board = false
     @State var stats = false
     var mastery: Double? {
@@ -146,19 +147,33 @@ struct Practice: View {
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, bank in
                     Button {
                         mode = .random
-                        kit.selected = bank
+                        withAnimation(reduce ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+                            kit.selected = bank
+                        }
                     } label: {
                         StudyRow(
-                            title: bank.name, summary: "\(bank.question_count) 题 · \(bank.chapters.count) 章"
+                            title: bank.name,
+                            summary: "\(bank.question_count.printed) 题 · \(bank.chapters.count.printed) 章"
                         ) {
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.ash)
+                            if let progress = kit.statistics?.mastery.first(where: { $0.bank_id == bank.id })
+                            {
+                                Gauge(value: min(100, max(0, progress.value)), in: 0...100) { Text("掌握度") }
+                                    .gaugeStyle(.accessoryCircularCapacity).tint(Color.spice).scaleEffect(
+                                        0.43
+                                    ).frame(width: 23, height: 23)
+                            } else {
+                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color.ash.opacity(0.78))
+                            }
                         }
-                    }.buttonStyle(.plain).arrive(i)
+                    }.buttonStyle(PlateStyle(row: true)).arrive(i)
                 }
             }.padding(24)
-        }.background(Color.paper).scrollDismissesKeyboard(.interactively).refreshable { await kit.refresh() }
-            .sheet(isPresented: $board) { SheetFrame("刷题榜") { RankingView() } }
-            .sheet(isPresented: $stats) { SheetFrame("学习统计") { Statistics() } }
+        }.background { Cotton().ignoresSafeArea() }.scrollDismissesKeyboard(.interactively).refreshable {
+            await kit.refresh()
+        }
+        .sheet(isPresented: $board) { SheetFrame("刷题榜") { RankingView() } }
+        .sheet(isPresented: $stats) { SheetFrame("学习统计") { Statistics() } }
     }
     var mode: Mode {
         get { kit.mode }
@@ -179,7 +194,7 @@ struct RankingView: View {
                 Text(String(format: "%02d", row.rank)).mono(16).foregroundStyle(Color.spice)
                 Text(row.nickname)
                 Spacer()
-                Text("答对 \(row.correct_answer_count) 题").note()
+                Text("答对 \(row.correct_answer_count.printed) 题").note()
             }
             Rule()
         }
@@ -200,11 +215,14 @@ struct Statistics: View {
     var body: some View {
         if let s = kit.statistics {
             Heading("\(s.accuracy.formatted())%", "答题正确率")
-            Text("共作答 \(s.total_answers) 题，答对 \(s.correct_answers) 题，连续练习 \(s.streak_days) 天。")
+            Text(
+                "共作答 \(s.total_answers.printed) 题，答对 \(s.correct_answers.printed) 题，连续练习 \(s.streak_days.printed) 天。"
+            )
             Rule(heavy: true)
             Text("掌握度按至少答对过一次的题目占比计算。").note()
             ForEach(s.mastery, id: \.bank_id) { m in
-                LabeledContent(m.label, value: "\(m.correct_questions) / \(m.total_questions)")
+                LabeledContent(
+                    m.label, value: "\(m.correct_questions.printed) / \(m.total_questions.printed)")
                 ProgressView(value: min(max(m.value, 0), 100), total: 100)
             }
         } else {
@@ -230,8 +248,8 @@ struct Setup: View {
     private var current: Bank { kit.banks.first { $0.id == chosen } ?? bank }
     var body: some View {
         @Bindable var kit = kit
-        Heading(current.name, "共 \(current.question_count) 题").accessibilityElement(children: .ignore)
-            .accessibilityLabel(current.name).accessibilityValue("共 \(current.question_count) 题")
+        Heading(current.name, "共 \(current.question_count.printed) 题").accessibilityElement(children: .ignore)
+            .accessibilityLabel(current.name).accessibilityValue("共 \(current.question_count.printed) 题")
             .accessibilityIdentifier("setup.bank")
         if kit.mode.personal {
             Picker("切换题库", selection: $chosen) { ForEach(kit.banks) { Text($0.name).tag($0.id) } }.disabled(
@@ -254,10 +272,11 @@ struct Setup: View {
                         .foregroundStyle(picked ? Color.paper : Color.ink)
                         .background {
                             if picked {
-                                RoundedRectangle(cornerRadius: 13).fill(Color.ink).matchedGeometryEffect(
-                                    id: "mode", in: selectedMode)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.ink)
+                                    .matchedGeometryEffect(
+                                        id: "mode", in: selectedMode)
                             } else {
-                                RoundedRectangle(cornerRadius: 13).fill(Color.linen)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.linen)
                             }
                         }
                 }.buttonStyle(.plain).accessibilityLabel(option.rawValue).accessibilityAddTraits(

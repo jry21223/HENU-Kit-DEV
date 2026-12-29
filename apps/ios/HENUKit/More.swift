@@ -74,7 +74,7 @@ struct More: View {
                 Notice(status)
                 OrangeRun().padding(.top, 4)
             }.padding(.horizontal, 24).padding(.vertical, 16)
-        }.background(Color.paper).refreshable {
+        }.background { Cotton().ignoresSafeArea() }.refreshable {
             await kit.profile()
             bytes = await kit.shelf.size()
         }
@@ -200,7 +200,9 @@ struct Changelog: View {
                         Rule()
                         Text(["new": "新增", "improved": "改进", "fixed": "修正"][entry.kind] ?? "更新").mono()
                             .foregroundStyle(Color.spice)
-                        Text(entry.text).lineSpacing(5).fixedSize(horizontal: false, vertical: true).arrive(i)
+                        Text(entry.text).foregroundStyle(Color.printBody).lineSpacing(5).fixedSize(
+                            horizontal: false, vertical: true
+                        ).arrive(i)
                     }
                 }
             }.id(selection).transition(reduce ? .identity : .opacity.combined(with: .offset(y: 8)))

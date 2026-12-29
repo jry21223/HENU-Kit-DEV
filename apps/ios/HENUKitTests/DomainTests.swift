@@ -216,3 +216,47 @@ func preventDisclosure(_ sample: String) {
     #expect(probability.map(\.department) == ["软件学院", "数学与统计学院"])
     #expect(ExamTime.forCourse("data-structures", term: "2027-spring").isEmpty)
 }
+
+@Test func printCountsGroupEvenFourDigits() {
+    #expect(636.printed == "636")
+    #expect(5465.printed == "5,465")
+    #expect(1_234_567.printed == "1,234,567")
+    #expect(0.printed == "0")
+}
+
+@Test func wireDepthControlsInkAndStroke() {
+    let far = WireDepth(z: -1)
+    let middle = WireDepth(z: 0)
+    let near = WireDepth(z: 1)
+    #expect(far.opacity < middle.opacity && middle.opacity < near.opacity)
+    #expect(far.width < middle.width && middle.width < near.width)
+    #expect(WireDepth(z: 2).opacity <= 1)
+    #expect(WireDepth(z: -2).width > 0)
+}
+
+@Test func paperGrainIsStaticAndBalanced() {
+    let bytes = PaperGrain.makePixels(side: 128)
+    #expect(bytes.count == 128 * 128)
+    #expect(bytes == PaperGrain.makePixels(side: 128))
+    #expect(Set(bytes).count > 180)
+    let mean = bytes.reduce(0) { $0 + Int($1) } / bytes.count
+    #expect((121...134).contains(mean))
+}
+
+@Test func scoreRulerHighlightsLargestShare() {
+    let scale = ScoreScale([10, 50, 20, 20])
+    #expect(scale.share(50) == 0.5)
+    #expect(scale.highlights(50))
+    #expect(!scale.highlights(10))
+    #expect(ScoreScale([0, -1]).share(0) == 0)
+    #expect(!ScoreScale([0]).highlights(0))
+}
+
+@Test func verificationLightsDoNotOverstateCoverage() throws {
+    let courses = try bundled([Course].self, "Scopes")
+    let software = try #require(College.groups(courses).first { $0.id == "软件学院" })
+    #expect(software.verifiedCount == 1)
+    #expect(!software.fullyVerified)
+    #expect(College(id: "全核实", courses: courses.filter { $0.status == "verified" }).fullyVerified)
+    #expect(!College(id: "空", courses: []).fullyVerified)
+}

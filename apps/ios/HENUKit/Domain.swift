@@ -109,6 +109,8 @@ extension String {
 }
 
 struct College: Identifiable {
+    var verifiedCount: Int { courses.filter { $0.status == "verified" }.count }
+    var fullyVerified: Bool { !courses.isEmpty && verifiedCount == courses.count }
     let id: String
     let courses: [Course]
     // Use Portal's submission suggestions for the empty invitations.
@@ -144,4 +146,18 @@ extension Course {
         guard let t = times.first else { return season + " · 时间待定" }
         return t.day + "  " + t.timeRange + (t.status == "public_pending" ? " · 待核实" : "")
     }
+}
+
+extension Int {
+    var printed: String { formatted(.number.grouping(.automatic).locale(Locale(identifier: "en_US"))) }
+}
+
+struct ScoreScale {
+    private let total, peak: Double
+    init(_ points: [Double]) {
+        total = points.reduce(0) { $0 + max(0, $1) }
+        peak = points.max() ?? 0
+    }
+    func share(_ points: Double) -> Double { total > 0 ? max(0, min(points / total, 1)) : 0 }
+    func highlights(_ points: Double) -> Bool { points > 0 && points == peak }
 }

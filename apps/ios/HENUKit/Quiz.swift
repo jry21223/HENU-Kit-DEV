@@ -90,7 +90,8 @@ struct Quiz: View {
                             16)
                         Spacer()
                         Text(q.label).font(.caption.bold()).foregroundStyle(Color.spice).padding(8)
-                            .background(Color.linen)
+                            .background(
+                                Color.linen, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     Text(q.chapter).note()
                     if let repeatNote = play.round.repeat_notice, !repeatNote.isEmpty {
@@ -118,9 +119,7 @@ struct Quiz: View {
                 Button("问 AI", systemImage: "sparkles") {
                     focus = nil
                     ai = true
-                }.font(.headline).padding(13).background(Color.linen, in: Capsule()).overlay {
-                    Capsule().stroke(Color.hair, lineWidth: 0.6)
-                }
+                }.font(.headline).padding(13).background { Surface(radius: 10) }.buttonStyle(PlateStyle())
             }
             HStack {
                 Button("上一题") { move(-1) }.buttonStyle(ActionStyle(primary: false)).disabled(
@@ -137,7 +136,7 @@ struct Quiz: View {
                         .buttonStyle(ActionStyle())
                 }
             }
-        }.padding(.horizontal, 20).padding(.bottom, 10).background(Color.paper)
+        }.padding(.horizontal, 20).padding(.bottom, 10).background { Cotton().ignoresSafeArea() }
             .sensoryFeedback(trigger: play.results.count) { _, _ in
                 guard haptics, let v = play.visible else { return nil }
                 return v.correct ? .success : .error

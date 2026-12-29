@@ -1,15 +1,15 @@
 import SwiftUI
 import simd
 
-// A (2,3) torus knot and a triangulated sphere, projected from model space.
+// A (2,3) torus knot and a latitude-longitude sphere, projected from model space.
 private struct Wire {
     typealias Point = SIMD3<Double>
     var points = [Point]()
     var edges = [SIMD2<Int>]()
     static let knot = Wire(sphere: false), globe = Wire(sphere: true)
     init(sphere: Bool) {
-        let n = sphere ? 12 : 78
-        let m = sphere ? 8 : 9
+        let n = sphere ? 14 : 72
+        let m = sphere ? 9 : 8
         func path(_ t: Double) -> Point {
             let r = 1 + 0.5 * cos(3 * t)
             return Point(r * cos(2 * t), r * sin(2 * t), 0.5 * sin(3 * t))
@@ -40,22 +40,38 @@ private struct Wire {
     }
     func draw(
         _ context: inout GraphicsContext, scale: Double, spin: Double, tilt: Double, globe: Bool,
-        mastery: Double
+        mastery: Double, dark: Bool
     ) {
         let rotation =
             simd_quatd(angle: tilt, axis: [1, 0, 0])
             * simd_quatd(angle: spin, axis: globe ? [0, 0, 1] : simd_normalize(Point(0.35, 0.24, 1)))
-        func project(_ p: Point) -> CGPoint {
-            let q = rotation.act(p)
-            return CGPoint(x: q.x * scale, y: q.y * scale)
+        let rotated = points.map { rotation.act($0) }
+        let projected = rotated.map { p in
+            let perspective = scale * 9 / (9 - p.z)
+            return CGPoint(x: p.x * perspective, y: p.y * perspective)
         }
-        let projected = points.map(project)
-        var lattice = Path()
-        for edge in edges {
-            lattice.move(to: projected[edge.x])
-            lattice.addLine(to: projected[edge.y])
+        // Shade each edge from the midpoint's continuous camera depth.
+        context.withCGContext { cg in
+            cg.setLineCap(.round)
+            for edge in edges {
+                let z = (rotated[edge.x].z + rotated[edge.y].z) * 0.5
+                let tone = WireDepth(z: z)
+                let reflection = pow(max(0, 1 - abs(z - 0.48) * 1.6), 2)
+                if dark {
+                    cg.setStrokeColor(
+                        red: 0.93, green: 0.73 + 0.1 * reflection, blue: 0.5 + 0.22 * reflection,
+                        alpha: tone.opacity)
+                } else {
+                    cg.setStrokeColor(
+                        red: 0.24 + 0.35 * reflection, green: 0.16 + 0.15 * reflection,
+                        blue: 0.09 + 0.06 * reflection, alpha: tone.opacity)
+                }
+                cg.setLineWidth(tone.width)
+                cg.move(to: projected[edge.x])
+                cg.addLine(to: projected[edge.y])
+                cg.strokePath()
+            }
         }
-        context.stroke(lattice, with: .color(.ash.opacity(globe ? 0.46 : 0.49)), lineWidth: 0.58)
         if globe {
             for i in 0..<2 {
                 var orbit = Path()
@@ -68,34 +84,79 @@ private struct Wire {
                 c.stroke(orbit, with: .color(.spice.opacity(0.44)), lineWidth: 0.9)
                 c.stroke(orbit.trimmedPath(from: 0, to: mastery), with: .color(.signal), lineWidth: 5)
             }
-            let r = scale * (0.16 + 0.24 * mastery)
-            context.fill(
-                Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)), with: .color(.signal))
         }
-
+        // Pin the markers to model vertices, so highlights follow the drag.
+        for index in [points.count / 8, points.count * 5 / 8] {
+            let p = projected[index]
+            let z = rotated[index].z
+            let r = (globe ? 2.55 : 3.1) + z * 0.7
+            var dot = context
+            dot.translateBy(x: p.x, y: p.y)
+            dot.opacity = min(1, max(0.38, 0.80 + z * 0.3))
+            let bounds = CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)
+            dot.fill(
+                Path(ellipseIn: bounds.insetBy(dx: -9, dy: -9)),
+                with: .radialGradient(
+                    Gradient(colors: [.signal.opacity(0.44), .clear]), center: .zero, startRadius: 0,
+                    endRadius: 11))
+            dot.fill(Path(ellipseIn: bounds), with: .color(.signal))
+            dot.fill(
+                Path(ellipseIn: CGRect(x: -r * 0.52, y: -r * 0.65, width: r * 0.72, height: r * 0.48)),
+                with: .color(.white.opacity(0.68)))
+        }
     }
 }
-struct Mesh: View {
-    var globe = false, mastery = 0.0
-    @State var tilt = CGSize.zero
-    @Environment(\.kitReduce) var reduce
-    @Environment(\.scenePhase) var phase
+
+private struct Projection: View, Animatable {
+    let globe: Bool, mastery: Double, reduce: Bool
+    nonisolated var tilt: CGSize
+    nonisolated var animatableData: CGSize.AnimatableData {
+        get { tilt.animatableData }
+        set { tilt.animatableData = newValue }
+    }
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 120, paused: reduce || phase != .active)) { time in
             let t = reduce ? 0 : time.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
-                let scale = min(size.width, size.height) / 3.88
-                ctx.translateBy(x: size.width / 2, y: size.height / 2 + 4 * sin(t * 1.4))
-                let spin = 0.3 + t * 0.19 + tilt.width / 135
-                let incline = (globe ? 0.85 : 0.36) + 0.16 * sin(t * 0.55) + tilt.height / 150
+                let scale = min(size.width, size.height) / 4.04
+                let lift = 2.5 * sin(t * 1.18)
+                ctx.translateBy(x: size.width / 2, y: size.height / 2)
+                var shade = ctx
+                shade.translateBy(x: 0, y: size.height * 0.421)
+                shade.scaleBy(x: 1, y: 0.13)
+                let radius = scale * (1.42 + 0.04 * lift)
+                shade.fill(
+                    Path(ellipseIn: CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [Color.black.opacity(scheme == .dark ? 0.55 : 0.15), .clear]),
+                        center: .zero, startRadius: 0, endRadius: radius))
+                ctx.translateBy(x: 0, y: lift - size.height * 0.035)
+                let spin = 0.3 + t * 0.16 + tilt.width / 99
+                let incline = (globe ? 0.85 : 0.47) + 0.12 * sin(t * 0.55) + tilt.height / 115
                 (globe ? Wire.globe : Wire.knot).draw(
-                    &ctx, scale: scale, spin: spin, tilt: incline, globe: globe, mastery: mastery)
+                    &ctx, scale: scale, spin: spin, tilt: incline, globe: globe, mastery: mastery,
+                    dark: scheme == .dark)
             }
-        }.contentShape(Rectangle()).simultaneousGesture(
-            DragGesture().onChanged { if !reduce { tilt = $0.translation } }.onEnded { _ in
-                withAnimation(.smooth(duration: 0.65)) { tilt = .zero }
-            }
-        ).accessibilityHidden(true)
+        }
+    }
+}
+
+struct Mesh: View {
+    var globe = false, mastery = 0.0
+    @Environment(\.kitReduce) var reduce
+    @GestureState(resetTransaction: Transaction(animation: .interpolatingSpring(stiffness: 140, damping: 16)))
+    private var tilt = CGSize.zero
+    var body: some View {
+        Projection(globe: globe, mastery: mastery, reduce: reduce, tilt: reduce ? .zero : tilt)
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture().updating($tilt) { drag, state, _ in
+                    if !reduce { state = drag.translation }
+                }
+            )
+            .accessibilityHidden(true)
     }
 }
 struct OrangeRun: View {
@@ -162,10 +223,21 @@ struct OrangeRun: View {
             .font(.caption.weight(burst > 0 ? .semibold : .regular)).foregroundStyle(
                 burst > 0 ? Color.spice : Color.ash
             )
-            .frame(maxWidth: .infinity).contentTransition(.opacity)
+            .frame(maxWidth: .infinity).contentTransition(reduce ? .identity : .opacity)
     }
     func celebrate() {
         start = Date()
         burst += 1
+    }
+}
+
+struct WireDepth {
+    let opacity: Double
+    let width: Double
+    init(z: Double) {
+        let depth = min(1, max(0, 0.5 + z / 3.3))
+        let intensity = depth * depth * (3 - 2 * depth)
+        opacity = 0.12 + 0.82 * intensity
+        width = 0.32 + 0.62 * intensity
     }
 }

@@ -88,13 +88,15 @@ struct ExamWall: View {
                 }.refreshable { await kit.refresh() }.scrollDismissesKeyboard(.interactively).transition(
                     transition)
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color.paper)
-            .clipped()
-            .sheet(isPresented: $kit.submit) {
-                SheetFrame(preset == nil ? "投稿范围" : "补充本课") {
-                    Submission(course: preset, suggested: suggested)
-                }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background {
+            Cotton().ignoresSafeArea()
+        }
+        .clipped()
+        .sheet(isPresented: $kit.submit) {
+            SheetFrame(preset == nil ? "投稿范围" : "补充本课") {
+                Submission(course: preset, suggested: suggested)
             }
+        }
     }
     func grid(_ colleges: [College]) -> some View {
         LazyVGrid(
@@ -115,20 +117,37 @@ struct ExamWall: View {
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(group.id).font(empty ? .body.weight(.medium) : .title3.bold()).fixedSize(
-                            horizontal: false, vertical: true)
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(group.id).font(empty ? .body.weight(.medium) : .title3.bold()).tracking(-0.4)
+                                .foregroundStyle(empty ? Color.printBody : Color.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            if !empty {
+                                StatusLight(verified: group.fullyVerified).padding(.top, 6)
+                            }
+                        }
                         Spacer(minLength: 0)
-                        HStack {
-                            Text(empty ? "待补充" : "\(group.courses.count) 门课")
+                        HStack(alignment: .lastTextBaseline, spacing: 6) {
+                            if empty {
+                                Text("待补充").font(.subheadline).foregroundStyle(Color.ash)
+                            } else {
+                                Text(group.courses.count.printed).font(
+                                    .system(size: 28, weight: .semibold, design: .serif)
+                                ).monospacedDigit()
+                                Text("门课").font(.subheadline).foregroundStyle(Color.ash)
+                            }
                             Spacer()
-                            Image(systemName: empty ? "plus" : "chevron.right").font(.caption)
-                        }.font(.subheadline).foregroundStyle(empty ? Color.ash : Color.spice)
+                            Image(systemName: empty ? "plus" : "chevron.right").font(
+                                .caption.weight(.semibold)
+                            )
+                            .foregroundStyle(empty ? Color.ash : Color.spice)
+                        }
                     }.padding(18).frame(
                         maxWidth: .infinity, minHeight: empty ? 110 : 132, alignment: .topLeading
                     )
-                    .background(empty ? Color.linen : Color.card, in: RoundedRectangle(cornerRadius: 19))
-                }.buttonStyle(.plain).accessibilityLabel(group.id).accessibilityValue(
-                    empty ? "待补充" : "\(group.courses.count) 门课")
+                    .background { Surface(finish: empty ? .invitation : .card) }
+                }.buttonStyle(PlateStyle()).accessibilityLabel(group.id).accessibilityValue(
+                    empty ? "待补充" : "\(group.courses.count.printed) 门课，\(group.verifiedCount.printed) 门已核实")
             }
         }
     }
@@ -143,7 +162,7 @@ struct ExamWall: View {
                 Text(course.verification).font(.caption.weight(.medium)).foregroundStyle(
                     course.status == "verified" ? Color.success : Color.ash)
             }
-        }.buttonStyle(.plain).accessibilityLabel(course.course_name).accessibilityValue(
+        }.buttonStyle(PlateStyle(row: true)).accessibilityLabel(course.course_name).accessibilityValue(
             course.examSummary + "，" + course.verification)
     }
     func back(_ name: String, _ action: @escaping () -> Void) -> some View {
@@ -179,32 +198,32 @@ private struct ScopeDetail: View {
                 Text(slot.date + "   " + slot.timeRange).font(.headline).monospacedDigit()
             }
             Text("考试时间、考场和座号以教务系统为准。").note()
-        }.tile(.linen)
+        }.tile()
         HStack(spacing: 12) {
             Button("查资料") { kit.openLibrary(c.subject) }.buttonStyle(ActionStyle(primary: false))
             Button("去刷题") { kit.practice(c) }.buttonStyle(ActionStyle())
         }
-        Text(c.summary).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+        Text(c.summary).foregroundStyle(Color.printBody).lineSpacing(5).fixedSize(
+            horizontal: false, vertical: true)
         if let scores = c.question_types, !scores.isEmpty {
-            let total = max(1, scores.reduce(0) { $0 + max(0, $1.points) })
+            let scale = ScoreScale(scores.map(\.points))
             Text("题型与分值").font(.title3.bold())
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(scores.indices, id: \.self) { i in
                     let s = scores[i]
                     HStack {
-                        Text(s.type).font(.subheadline.weight(.medium))
-                        Text(s.detail ?? "").font(.caption).foregroundStyle(Color.ash)
+                        Text(s.type).font(.subheadline.weight(.semibold))
+                        Text(s.detail ?? "").monospacedDigit().font(.caption).foregroundStyle(Color.ash)
                         Spacer()
                         Text((s.approximate == true ? "约 " : "") + s.points.formatted() + " 分").font(
                             .subheadline.weight(.medium)
-                        ).monospacedDigit()
+                        ).monospacedDigit().foregroundStyle(
+                            scale.highlights(s.points) ? Color.spice : Color.ink
+                        )
+                        .frame(minWidth: 50, alignment: .trailing).fixedSize()
                     }
-                    GeometryReader { geo in
-                        Capsule().fill(Color.linen).overlay(alignment: .leading) {
-                            Capsule().fill(Color.ash.opacity(0.65)).frame(
-                                width: geo.size.width * max(0, s.points) / total)
-                        }
-                    }.frame(height: 3)
+                    ProportionRuler(share: scale.share(s.points), highlight: scale.highlights(s.points))
+                        .frame(height: 5).accessibilityHidden(true)
                     if let note = s.note { Text(note).note() }
                 }
             }
@@ -221,7 +240,44 @@ private struct ScopeDetail: View {
             Rule().padding(.top, 6)
             Text(title).font(.title3.bold())
             ForEach(items, id: \.self) {
-                Text($0).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+                Text($0).foregroundStyle(Color.printBody).lineSpacing(5).fixedSize(
+                    horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+private struct StatusLight: View {
+    let verified: Bool
+    var body: some View {
+        let color: Color = verified ? .pair(0x4e805a, 0x86b994) : .pair(0xb58744, 0xd6aa62)
+        Circle().fill(
+            LinearGradient(colors: [color.opacity(0.72), color], startPoint: .top, endPoint: .bottom)
+        )
+        .frame(width: 7, height: 7)
+        .overlay(alignment: .topLeading) {
+            Circle().fill(.white.opacity(0.64)).frame(width: 2, height: 2).padding(1)
+        }
+        .shadow(color: color.opacity(0.5), radius: 3)
+        .padding(2).background(Color.linen, in: Circle()).accessibilityHidden(true)
+    }
+}
+
+private struct ProportionRuler: View {
+    let share: Double, highlight: Bool
+    var body: some View {
+        Canvas { context, size in
+            let y = size.height / 2
+            let width = size.width * share
+            let tone = highlight ? Color.signal : Color.printBody
+            context.fill(
+                Path(CGRect(x: 0, y: y - 0.35, width: size.width, height: 0.7)), with: .color(Color.hair))
+            context.fill(Path(CGRect(x: 0, y: y - 1, width: width, height: 2)), with: .color(tone))
+            for i in 0...20 {
+                let x = Double(i) * size.width / 20
+                let h: CGFloat = i % 5 == 0 ? 5 : 3
+                context.fill(
+                    Path(CGRect(x: x - 0.35, y: y - h / 2, width: 0.7, height: h)),
+                    with: .color(x <= width ? tone : Color.ash.opacity(0.45)))
             }
         }
     }

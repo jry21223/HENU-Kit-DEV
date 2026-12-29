@@ -12,6 +12,20 @@ final class Flows: XCTestCase {
         app.launch()
         return app
     }
+    @MainActor func testAnimatedNavigation() {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-lessMotion", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["nav.0"].waitForExistence(timeout: 10))
+        // Exercise the off-main display link while screens and the tab marker animate.
+        for tab in [1, 2, 3, 4, 0, 2, 3, 0, 4, 2, 3] {
+            app.buttons["nav.\(tab)"].tap()
+            XCTAssertTrue(app.buttons["nav.\(tab)"].isSelected)
+        }
+        XCTAssertTrue(app.buttons["软件学院"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testCampusTrack() {
         let app = open("more")
         let track = app.buttons["橙子跑道，双击查看祝福"]

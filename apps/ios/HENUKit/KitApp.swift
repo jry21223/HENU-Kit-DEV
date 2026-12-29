@@ -3,16 +3,29 @@ import SwiftUI
 @main struct KitApp: App {
     @State private var kit = Kit()
     @AppStorage("appearance") var appearance = 0
-    @AppStorage("lessMotion") var less = false
-    @Environment(\.accessibilityReduceMotion) var reduce
     var body: some Scene {
         WindowGroup {
             Root().environment(kit)
                 .preferredColorScheme(appearance == 0 ? nil : appearance == 1 ? .light : .dark)
-                .environment(\.kitReduce, less || reduce)
-                .transaction { if less || reduce { $0.disablesAnimations = true } }
-                .foregroundStyle(Color.ink).tint(Color.spice)
+                .modifier(MotionPreference())
+                .foregroundStyle(Color.ink).monospacedDigit().tint(Color.spice)
         }
+    }
+}
+
+private struct MotionPreference: ViewModifier {
+    @AppStorage("lessMotion") private var less = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    func body(content: Content) -> some View {
+        // SwiftUI can evaluate a transaction on its asynchronous display link.
+        let disabled = less || reduce
+        return content.environment(\.kitReduce, disabled)
+            .transaction { @Sendable transaction in
+                if disabled {
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            }
     }
 }
 
@@ -180,7 +193,7 @@ struct Root: View {
                     }
                 }
             StudyNavigation(selection: $kit.tab)
-        }.background(Color.paper.ignoresSafeArea())
+        }.background { Cotton().ignoresSafeArea() }
             .onChange(of: kit.tab) { _, t in if (1...3).contains(t) { last = t } }
             .sheet(item: $kit.extra) { e in
                 SheetFrame(e == .log ? "主站更新日志" : "河大助手") {

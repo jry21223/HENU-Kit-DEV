@@ -3,6 +3,7 @@ import SwiftUI
 
 struct Library: View {
     @Environment(Kit.self) var kit
+    @Environment(\.kitReduce) var reduce
     @State var sort = 0
     @State var leaders = false
     @State var detail: Material?
@@ -26,7 +27,7 @@ struct Library: View {
                     Button("贡献榜", systemImage: "trophy") { leaders = true }.font(.subheadline.bold())
                         .fixedSize().buttonStyle(TouchStyle())
                 }
-                .padding(.bottom, 24)
+                .padding(.bottom, 19)
                 Search(text: $kit.query, hint: "搜索课程、资料或知识点").padding(.bottom, 8)
                 Strip(
                     pairs: [("", "全部")]
@@ -54,7 +55,7 @@ struct Library: View {
                             systemImage: "line.3.horizontal.decrease")
                     }
                     Spacer()
-                    Text("\(list.count) 份").font(.caption).foregroundStyle(Color.ash)
+                    Text("\(list.count.printed) 份").font(.caption).foregroundStyle(Color.ash)
                     Picker("排序", selection: $sort) {
                         Text("默认排序").tag(0)
                         Text("下载最多").tag(1)
@@ -81,22 +82,24 @@ struct Library: View {
                 }
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                     Button {
-                        detail = item
+                        withAnimation(reduce ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+                            detail = item
+                        }
                     } label: {
                         StudyRow(
                             title: item.display,
-                            summary: "\(item.category) · \(item.size) · \(item.downloads) 下载"
+                            summary: "\(item.category) · \(item.size) · \(item.downloads.printed) 下载"
                         ) {
-                            Text(item.fileFormat?.uppercased() ?? "文档").font(.caption.weight(.medium))
-                                .foregroundStyle(Color.ash).padding(.horizontal, 7).padding(.vertical, 4)
-                                .background(Color.linen, in: RoundedRectangle(cornerRadius: 6))
+                            FormatBadge(format: item.fileFormat ?? "文档")
                         }
-                    }.buttonStyle(.plain).arrive(i)
+                    }.buttonStyle(PlateStyle(row: true)).arrive(i)
                 }
             }.padding(24).padding(.bottom, 20)
-        }.scrollDismissesKeyboard(.interactively).background(Color.paper).refreshable { await kit.refresh() }
-            .sheet(item: $detail) { m in SheetFrame("资料详情") { MaterialDetail(material: m) } }
-            .sheet(isPresented: $leaders) { SheetFrame("贡献榜") { Contributors() } }
+        }.scrollDismissesKeyboard(.interactively).background { Cotton().ignoresSafeArea() }.refreshable {
+            await kit.refresh()
+        }
+        .sheet(item: $detail) { m in SheetFrame("资料详情") { MaterialDetail(material: m) } }
+        .sheet(isPresented: $leaders) { SheetFrame("贡献榜") { Contributors() } }
     }
 }
 
@@ -113,7 +116,7 @@ struct Contributors: View {
                 Text(String(format: "%02d", i + 1)).mono(16).foregroundStyle(Color.spice)
                 Text(row.name).font(.headline)
                 Spacer()
-                Text("\(row.count) 份").mono(14)
+                Text("\(row.count.printed) 份").mono(14)
             }
             Rule()
         }
@@ -137,11 +140,11 @@ struct MaterialDetail: View {
         Text(m.category + "   /   " + m.subject).mono().foregroundStyle(Color.spice)
         Text(m.display).font(.title2.bold())
         Rule(heavy: true)
-        Text(m.intro).lineSpacing(6)
+        Text(m.intro).foregroundStyle(Color.printBody).lineSpacing(6)
         Text((m.tags ?? []).map { "#" + $0 }.joined(separator: "  ")).note()
         LabeledContent("贡献者", value: m.author)
         LabeledContent("文件", value: (m.fileFormat?.uppercased() ?? "文档") + "  ·  " + m.size)
-        if let pages { LabeledContent("页数", value: "\(pages) 页") }
+        if let pages { LabeledContent("页数", value: "\(pages.printed) 页") }
         if m.pdf && m.downloadAvailable {
             Button("在线预览", systemImage: "doc.text.magnifyingglass") {
                 if m.fileSize > 15_000_000 { confirm = true } else { showing = true }
@@ -217,7 +220,7 @@ struct Reader: View {
                 HStack {
                     Button("上一页", systemImage: "chevron.left") { go(page - 1) }.disabled(page <= 1)
                     Spacer()
-                    Text("\(page) / \(doc.pageCount)").mono(16)
+                    Text("\(page.printed) / \(doc.pageCount.printed)").mono(16)
                     TextField("页码", text: $jump).keyboardType(.numberPad).frame(width: 64).textFieldStyle(
                         .roundedBorder)
                     Button("跳转") {
@@ -241,7 +244,7 @@ struct Reader: View {
                 }
                 Spacer()
             }
-        }.background(Color.paper).task(id: retry) {
+        }.background { Cotton().ignoresSafeArea() }.task(id: retry) {
             error = ""
             do {
                 let id = material.id
@@ -272,4 +275,23 @@ private struct NativePDF: UIViewRepresentable {
         return view
     }
     func updateUIView(_ uiView: PDFView, context: Context) {}
+}
+
+private struct FormatBadge: View {
+    let format: String
+    var body: some View {
+        let tone: Color =
+            switch format.lowercased() {
+            case "pdf": .pair(0x9b401f, 0xf7a17a)
+            case "md", "doc", "docx": .pair(0x385d70, 0x92c7db)
+            default: .pair(0x536251, 0xb8cba6)
+            }
+        Text(format.uppercased()).mono(12).tracking(0.3).foregroundStyle(tone)
+            .padding(.horizontal, 7).padding(.vertical, 5)
+            .background(tone.opacity(0.095), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(
+                    tone.opacity(0.18), lineWidth: 0.5)
+            }
+    }
 }
