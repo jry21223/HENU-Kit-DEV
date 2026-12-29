@@ -19,7 +19,7 @@ import (
 	quizcraft "henukit.dev/quizcraft"
 )
 
-func newFeedbackBoardSignedRequest(t *testing.T, baseURL, path string) *http.Request {
+func newFeedbackBoardSignedRequest(t *testing.T, baseURL, path string, now time.Time) *http.Request {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodGet, baseURL+path, nil)
 	if err != nil {
@@ -30,7 +30,7 @@ func newFeedbackBoardSignedRequest(t *testing.T, baseURL, path string) *http.Req
 		t.Fatal(err)
 	}
 	nonceText := base64.RawURLEncoding.EncodeToString(nonce)
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	timestamp := strconv.FormatInt(now.Unix(), 10)
 	digest := sha256.Sum256(nil)
 	canonical := strings.Join([]string{http.MethodGet, request.URL.RequestURI(), timestamp, nonceText, hex.EncodeToString(digest[:])}, "\n")
 	mac := hmac.New(sha256.New, []byte(portalCatalogSecret))
@@ -68,7 +68,7 @@ func TestPublicFeedbackBoardPrivacySanitizationAndEmptyBoundary(t *testing.T) {
 	defer server.Close()
 
 	// 1. Empty database boundary: returns 200 with zero counts and empty JSON arrays.
-	status, emptyBody := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, "/api/v1/feedback-board"))
+	status, emptyBody := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, "/api/v1/feedback-board", currentTime))
 	if status != http.StatusOK {
 		t.Fatalf("empty feedback board status = %d %s", status, emptyBody)
 	}
@@ -83,7 +83,7 @@ func TestPublicFeedbackBoardPrivacySanitizationAndEmptyBoundary(t *testing.T) {
 		"/api/v1/feedback-board?limit=0",
 		"/api/v1/feedback-board?bank_id=not-a-uuid",
 	} {
-		badStatus, _ := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, badPath))
+		badStatus, _ := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, badPath, currentTime))
 		if badStatus != http.StatusBadRequest {
 			t.Fatalf("query %s status = %d, want 400", badPath, badStatus)
 		}
@@ -141,7 +141,7 @@ func TestPublicFeedbackBoardPrivacySanitizationAndEmptyBoundary(t *testing.T) {
 	// Archived spam/injection entry -> MUST NOT appear in counts or list
 	seedFeedback(secretUserID, secretActorKey, "other", "' or '1'='1 {{7*7}} ARCHIVED_SPAM_PAYLOAD", "archived", currentTime.Add(-1*time.Minute))
 
-	status, body := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, "/api/v1/feedback-board?limit=10"))
+	status, body := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, "/api/v1/feedback-board?limit=10", currentTime))
 	if status != http.StatusOK {
 		t.Fatalf("populated feedback board status = %d %s", status, body)
 	}
@@ -212,7 +212,7 @@ func TestPublicFeedbackBoardPrivacySanitizationAndEmptyBoundary(t *testing.T) {
 	}
 
 	// Querying status=pending must still return zero recent_resolved items and leak no pending text.
-	status, pendingBody := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, "/api/v1/feedback-board?status=pending"))
+	status, pendingBody := sendCatalogRequest(t, newFeedbackBoardSignedRequest(t, server.URL, "/api/v1/feedback-board?status=pending", currentTime))
 	if status != http.StatusOK {
 		t.Fatalf("pending filter status = %d %s", status, pendingBody)
 	}
