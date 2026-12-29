@@ -1380,6 +1380,12 @@ paths:
       responses:
         "200":
           description: Streaming SSE deltas (default) or JSON tutor reply
+          headers:
+            X-Practice-AI-Cache:
+              description: Read-through preset cache outcome for this request
+              schema:
+                type: string
+                enum: [hit, miss, bypass]
           content:
             text/event-stream:
               schema:
@@ -3111,6 +3117,18 @@ components:
         - stem
         - submitted
       properties:
+        bank_id:
+          type: string
+          maxLength: 128
+        bank_version_id:
+          type: string
+          maxLength: 128
+        question_id:
+          type: string
+          maxLength: 128
+        question_version_id:
+          type: string
+          maxLength: 128
         bank_name:
           type: string
           maxLength: 120
@@ -3180,6 +3198,12 @@ components:
         stream:
           type: boolean
           default: true
+        refresh:
+          type: boolean
+          default: false
+        bypass_cache:
+          type: boolean
+          default: false
 
     PracticeAskAIResponse:
       type: object
@@ -3200,6 +3224,8 @@ components:
             mode:
               type: string
               enum: [hint, direct_answer, explain]
+            cached:
+              type: boolean
 
     ExamScopeQuestionType:
       type: object

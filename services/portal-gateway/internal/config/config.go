@@ -22,6 +22,9 @@ type PracticeAIConfig struct {
 	AnonDailyLimit  int
 	IPRPM           int
 	IPDailyLimit    int
+	CacheEnabled    bool
+	PromptVersion   string
+	CacheTTLDays    int
 }
 
 type ServiceAuth struct {
@@ -309,6 +312,17 @@ func practiceAIFromEnv(getenv func(string) string) PracticeAIConfig {
 		enabled = baseURL != "" && apiKey != ""
 	}
 	reasoningEffort := normalizePracticeAIReasoningEffort(getenv("PRACTICE_AI_REASONING_EFFORT"), model)
+	cacheEnabled := true
+	switch strings.ToLower(strings.TrimSpace(getenv("PRACTICE_AI_CACHE_ENABLED"))) {
+	case "0", "false", "off", "no":
+		cacheEnabled = false
+	case "1", "true", "on", "yes":
+		cacheEnabled = true
+	}
+	promptVersion := strings.TrimSpace(getenv("PRACTICE_AI_PROMPT_VERSION"))
+	if promptVersion == "" || len(promptVersion) > 32 {
+		promptVersion = "v1"
+	}
 	return PracticeAIConfig{
 		Enabled:         enabled,
 		BaseURL:         baseURL,
@@ -323,6 +337,9 @@ func practiceAIFromEnv(getenv func(string) string) PracticeAIConfig {
 		AnonDailyLimit:  envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 0, 0, 500),
 		IPRPM:           envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 0, 0, 240),
 		IPDailyLimit:    envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 0, 0, 5000),
+		CacheEnabled:    cacheEnabled,
+		PromptVersion:   promptVersion,
+		CacheTTLDays:    envIntClamped(getenv, "PRACTICE_AI_CACHE_TTL_DAYS", 180, 1, 365),
 	}
 }
 

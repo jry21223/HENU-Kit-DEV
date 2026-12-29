@@ -54,6 +54,7 @@ type Handler struct {
 	assistantKey       string
 	practiceAI         *practiceai.Client
 	practiceAILimiter  *practiceai.Limiter
+	practiceAICache    *practiceai.PresetCache
 	mcp                *henubotmcp.Client
 	mcpPublicLinks     mcpPublicLinks
 	foodPosts          *foodposts.Client
@@ -233,6 +234,13 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		IPRPM:          cfg.PracticeAI.IPRPM,
 		IPDailyLimit:   cfg.PracticeAI.IPDailyLimit,
 	})
+	var practiceAICache *practiceai.PresetCache
+	if cfg.PracticeAI.CacheEnabled && rdb != nil {
+		practiceAICache = practiceai.NewPresetCache(rdb, practiceai.PresetCacheConfig{
+			PromptVersion: cfg.PracticeAI.PromptVersion,
+			TTL:           time.Duration(cfg.PracticeAI.CacheTTLDays) * 24 * time.Hour,
+		})
+	}
 	return &Handler{
 		status:             newStatusMonitor(cfg),
 		sessionCodec:       codec,
@@ -257,6 +265,7 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		assistantKey:       cfg.AssistantGatewayKey,
 		practiceAI:         practiceAIClient,
 		practiceAILimiter:  practiceAILimiter,
+		practiceAICache:    practiceAICache,
 		portalOrigin:       cfg.PortalOrigin,
 		platformCoreURL:    cfg.PlatformCoreURL,
 		publicPlatformURL:  firstNonEmpty(cfg.PlatformCorePublicURL, cfg.PlatformCoreURL),

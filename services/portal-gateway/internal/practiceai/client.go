@@ -110,6 +110,22 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}, nil
 }
 
+// Model returns the effective normalized upstream model name.
+func (c *Client) Model() string {
+	if c == nil {
+		return ""
+	}
+	return c.model
+}
+
+// ReasoningEffort returns the effective normalized reasoning effort tier.
+func (c *Client) ReasoningEffort() string {
+	if c == nil {
+		return ""
+	}
+	return c.reasoningEffort
+}
+
 func resolveCompletionsEndpoint(rawBase string) (string, error) {
 	trimmed := strings.TrimSpace(rawBase)
 	if trimmed == "" {

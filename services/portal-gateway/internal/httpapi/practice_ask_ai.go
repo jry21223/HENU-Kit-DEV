@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,42 @@ import (
 	"henukit.dev/portal-gateway/internal/practice"
 	"henukit.dev/portal-gateway/internal/practiceai"
 )
+
+const practiceAICacheOpTimeout = 2 * time.Second
+
+type practiceAICachePlan struct {
+	cacheKey  string
+	preset    string
+	eligible  bool
+	lookup    bool
+	store     bool
+	overwrite bool
+}
+
+func (h *Handler) planPracticeAICache(req practiceai.AskRequest, mode string) practiceAICachePlan {
+	if h.practiceAICache == nil || h.practiceAI == nil || req.BypassCache {
+		return practiceAICachePlan{}
+	}
+	preset, ok := practiceai.PresetMatch(req, mode)
+	if !ok {
+		return practiceAICachePlan{}
+	}
+	cacheKey, _ := practiceai.BuildCacheKey(
+		req,
+		preset,
+		h.practiceAICache.PromptVersion(),
+		h.practiceAI.Model(),
+		h.practiceAI.ReasoningEffort(),
+	)
+	return practiceAICachePlan{
+		cacheKey:  cacheKey,
+		preset:    preset,
+		eligible:  true,
+		lookup:    !req.Refresh,
+		store:     true,
+		overwrite: req.Refresh,
+	}
+}
 
 func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 	setPrivateResponseHeaders(w)
@@ -83,12 +120,55 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 
 	reqID := requestIDOf(w, r)
 	startedAt := time.Now()
+
+	plan := h.planPracticeAICache(req, mode)
+	cacheHeader := "bypass"
+	if plan.eligible && plan.lookup {
+		lookupCtx, cancelLookup := context.WithTimeout(r.Context(), practiceAICacheOpTimeout)
+		cachedReply, hit, lookupErr := h.practiceAICache.Lookup(lookupCtx, plan.cacheKey)
+		cancelLookup()
+		if lookupErr != nil {
+			logPracticeAICacheDegraded("read", reqID, mode)
+			cacheHeader = "miss"
+		} else if hit {
+			w.Header().Set("X-Practice-AI-Cache", "hit")
+			h.practiceAICache.RecordHitAsync(plan.cacheKey)
+			logPracticeAICompleted(reqID, mode, req.WantStream(), "hit", time.Since(startedAt))
+			if !req.WantStream() {
+				writeJSON(w, http.StatusOK, practiceai.AskResponse{
+					RequestID: reqID,
+					Data: practiceai.AskResponseData{
+						Reply:  cachedReply,
+						Mode:   mode,
+						Cached: true,
+					},
+				})
+				return
+			}
+			writePracticeAICachedSSE(w, mode, reqID, cachedReply)
+			return
+		} else {
+			cacheHeader = "miss"
+		}
+	}
+
+	w.Header().Set("X-Practice-AI-Cache", cacheHeader)
+	upstreamReq := req
+	if plan.eligible {
+		upstreamReq = practiceai.CanonicalizeForPresetCache(req)
+	}
+
 	if !req.WantStream() {
-		reply, meta, err := h.practiceAI.AskJSONWithMeta(r.Context(), req)
+		reply, meta, err := h.practiceAI.AskJSONWithMeta(r.Context(), upstreamReq)
 		if err != nil {
-			h.writePracticeAIFailure(w, r, mode, false, meta, time.Since(startedAt), err)
+			h.writePracticeAIFailure(w, r, mode, false, cacheHeader, meta, time.Since(startedAt), err)
 			return
 		}
+		logCacheState := cacheHeader
+		if h.maybeStorePracticeAICache(r.Context(), plan, req, reqID, mode, meta, reply) {
+			logCacheState = "stored"
+		}
+		logPracticeAICompleted(reqID, mode, false, logCacheState, time.Since(startedAt))
 		writeJSON(w, http.StatusOK, practiceai.AskResponse{
 			RequestID: reqID,
 			Data: practiceai.AskResponseData{
@@ -104,6 +184,8 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 	headersStarted := false
 	metaSent := false
 	var lastKeepalive time.Time
+	var captured strings.Builder
+	captureOverflow := false
 
 	ensureSSEHeaders := func() {
 		if headersStarted {
@@ -142,9 +224,16 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 		return controller.Flush()
 	}
 
-	callMeta, err := h.practiceAI.AskStreamWithHooks(r.Context(), req, practiceai.StreamHooks{
+	callMeta, err := h.practiceAI.AskStreamWithHooks(r.Context(), upstreamReq, practiceai.StreamHooks{
 		OnReasoning: sendThinkingKeepalive,
 		OnDelta: func(delta string) error {
+			if plan.store && !captureOverflow {
+				if captured.Len()+len(delta) <= practiceai.MaxCacheAnswerBytes {
+					captured.WriteString(delta)
+				} else {
+					captureOverflow = true
+				}
+			}
 			startStream()
 			payload, _ := json.Marshal(map[string]string{"content": delta})
 			if _, writeErr := fmt.Fprintf(w, "event: delta\ndata: %s\n\n", payload); writeErr != nil {
@@ -155,11 +244,11 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if !headersStarted {
-			h.writePracticeAIFailure(w, r, mode, true, callMeta, time.Since(startedAt), err)
+			h.writePracticeAIFailure(w, r, mode, true, cacheHeader, callMeta, time.Since(startedAt), err)
 			return
 		}
 		errCode := practiceAIErrorCode(err)
-		logPracticeAIFailure(reqID, mode, true, callMeta, time.Since(startedAt), errCode)
+		logPracticeAIFailure(reqID, mode, true, cacheHeader, callMeta, time.Since(startedAt), errCode)
 		errPayload, _ := json.Marshal(map[string]string{
 			"error":   errCode,
 			"message": practiceAIStreamErrorMessage(errCode),
@@ -171,10 +260,10 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 
 	if !metaSent {
 		if !headersStarted {
-			h.writePracticeAIFailure(w, r, mode, true, callMeta, time.Since(startedAt), practiceai.ErrUpstreamFailed)
+			h.writePracticeAIFailure(w, r, mode, true, cacheHeader, callMeta, time.Since(startedAt), practiceai.ErrUpstreamFailed)
 			return
 		}
-		logPracticeAIFailure(reqID, mode, true, callMeta, time.Since(startedAt), "PRACTICE_AI_UPSTREAM_ERROR")
+		logPracticeAIFailure(reqID, mode, true, cacheHeader, callMeta, time.Since(startedAt), "PRACTICE_AI_UPSTREAM_ERROR")
 		errPayload, _ := json.Marshal(map[string]string{
 			"error":   "PRACTICE_AI_UPSTREAM_ERROR",
 			"message": practiceAIStreamErrorMessage("PRACTICE_AI_UPSTREAM_ERROR"),
@@ -188,8 +277,102 @@ func (h *Handler) practiceAskAI(w http.ResponseWriter, r *http.Request) {
 		finishReason = "stop"
 	}
 	donePayload, _ := json.Marshal(map[string]string{"finish_reason": finishReason})
+	_, doneWriteErr := fmt.Fprintf(w, "event: done\ndata: %s\n\n", donePayload)
+	flushErr := controller.Flush()
+
+	logCacheState := cacheHeader
+	if doneWriteErr == nil && flushErr == nil && !captureOverflow {
+		if h.maybeStorePracticeAICache(r.Context(), plan, req, reqID, mode, callMeta, captured.String()) {
+			logCacheState = "stored"
+		}
+	}
+	logPracticeAICompleted(reqID, mode, true, logCacheState, time.Since(startedAt))
+}
+
+func writePracticeAICachedSSE(w http.ResponseWriter, mode, reqID, reply string) {
+	controller := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	metaPayload, _ := json.Marshal(map[string]any{
+		"mode":       mode,
+		"request_id": reqID,
+		"cached":     true,
+	})
+	_, _ = fmt.Fprintf(w, "event: meta\ndata: %s\n\n", metaPayload)
+	deltaPayload, _ := json.Marshal(map[string]string{"content": reply})
+	_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\n", deltaPayload)
+	donePayload, _ := json.Marshal(map[string]any{
+		"finish_reason": "stop",
+		"cached":        true,
+	})
 	_, _ = fmt.Fprintf(w, "event: done\ndata: %s\n\n", donePayload)
 	_ = controller.Flush()
+}
+
+func (h *Handler) maybeStorePracticeAICache(
+	reqCtx context.Context,
+	plan practiceAICachePlan,
+	req practiceai.AskRequest,
+	reqID string,
+	mode string,
+	meta practiceai.CallMeta,
+	answerText string,
+) bool {
+	if !plan.store || h.practiceAICache == nil || h.practiceAI == nil {
+		return false
+	}
+	if reqCtx.Err() != nil || !meta.Delivered || meta.FinishReason != "stop" {
+		return false
+	}
+	trimmed := strings.TrimSpace(answerText)
+	if trimmed == "" || len(trimmed) > practiceai.MaxCacheAnswerBytes {
+		return false
+	}
+	storeCtx, cancel := context.WithTimeout(context.Background(), practiceAICacheOpTimeout)
+	defer cancel()
+
+	// Concurrent cold misses settle atomically in Redis via EXISTS-guarded Lua
+	// (ON CONFLICT DO NOTHING) unless explicit refresh=true requests overwrite.
+	stored, err := h.practiceAICache.Store(storeCtx, practiceai.CacheEntry{
+		CacheKey:          plan.cacheKey,
+		BankID:            req.Question.BankID,
+		BankVersionID:     req.Question.BankVersionID,
+		QuestionID:        req.Question.QuestionID,
+		QuestionVersionID: req.Question.QuestionVersionID,
+		Mode:              mode,
+		Preset:            plan.preset,
+		PromptVersion:     h.practiceAICache.PromptVersion(),
+		Model:             h.practiceAI.Model(),
+		ReasoningEffort:   h.practiceAI.ReasoningEffort(),
+		AnswerText:        trimmed,
+	}, plan.overwrite)
+	if err != nil {
+		logPracticeAICacheDegraded("write", reqID, mode)
+		return false
+	}
+	return stored
+}
+
+func logPracticeAICompleted(reqID, mode string, stream bool, cacheState string, elapsed time.Duration) {
+	log.Printf(
+		"practice ask-ai completed req_id=%s mode=%s stream=%t cache=%s elapsed_ms=%d",
+		reqID,
+		mode,
+		stream,
+		cacheState,
+		elapsed.Milliseconds(),
+	)
+}
+
+func logPracticeAICacheDegraded(op, reqID, mode string) {
+	log.Printf(
+		"practice ask-ai cache op=%s req_id=%s mode=%s degraded=true",
+		op,
+		reqID,
+		mode,
+	)
 }
 
 func practiceAIStreamErrorMessage(errCode string) string {
@@ -215,16 +398,17 @@ func practiceAIErrorCode(err error) string {
 	}
 }
 
-func logPracticeAIFailure(reqID, mode string, stream bool, meta practiceai.CallMeta, elapsed time.Duration, errCode string) {
+func logPracticeAIFailure(reqID, mode string, stream bool, cacheState string, meta practiceai.CallMeta, elapsed time.Duration, errCode string) {
 	finishReason := meta.FinishReason
 	if finishReason == "" {
 		finishReason = "none"
 	}
 	msg := fmt.Sprintf(
-		"practice ask-ai failed req_id=%s mode=%s stream=%t upstream_status=%d finish_reason=%s saw_reasoning=%t delivered=%t elapsed_ms=%d error_code=%s",
+		"practice ask-ai failed req_id=%s mode=%s stream=%t cache=%s upstream_status=%d finish_reason=%s saw_reasoning=%t delivered=%t elapsed_ms=%d error_code=%s",
 		reqID,
 		mode,
 		stream,
+		cacheState,
 		meta.UpstreamStatus,
 		finishReason,
 		meta.SawReasoning,
@@ -243,12 +427,13 @@ func (h *Handler) writePracticeAIFailure(
 	r *http.Request,
 	mode string,
 	stream bool,
+	cacheState string,
 	meta practiceai.CallMeta,
 	elapsed time.Duration,
 	err error,
 ) {
 	errCode := practiceAIErrorCode(err)
-	logPracticeAIFailure(requestIDOf(w, r), mode, stream, meta, elapsed, errCode)
+	logPracticeAIFailure(requestIDOf(w, r), mode, stream, cacheState, meta, elapsed, errCode)
 
 	var rateErr *practiceai.RateLimitError
 	switch {
