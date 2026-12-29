@@ -8,6 +8,7 @@ import (
 
 const (
 	MaxRequestBodyBytes = 32 << 10 // 32 KiB
+	MaxIdentifierRunes  = 128
 	MaxBankNameRunes    = 120
 	MaxChapterRunes     = 160
 	MaxStemRunes        = 4000
@@ -45,16 +46,20 @@ func (e *RateLimitError) Error() string {
 }
 
 type QuestionContext struct {
-	BankName       string   `json:"bank_name,omitempty"`
-	Chapter        string   `json:"chapter,omitempty"`
-	QuestionType   string   `json:"question_type"`
-	Stem           string   `json:"stem"`
-	Options        []string `json:"options,omitempty"`
-	UserAnswer     string   `json:"user_answer,omitempty"`
-	Submitted      bool     `json:"submitted"`
-	Correct        *bool    `json:"correct,omitempty"`
-	ExpectedAnswer string   `json:"expected_answer,omitempty"`
-	Analysis       string   `json:"analysis,omitempty"`
+	BankID            string   `json:"bank_id,omitempty"`
+	BankVersionID     string   `json:"bank_version_id,omitempty"`
+	QuestionID        string   `json:"question_id,omitempty"`
+	QuestionVersionID string   `json:"question_version_id,omitempty"`
+	BankName          string   `json:"bank_name,omitempty"`
+	Chapter           string   `json:"chapter,omitempty"`
+	QuestionType      string   `json:"question_type"`
+	Stem              string   `json:"stem"`
+	Options           []string `json:"options,omitempty"`
+	UserAnswer        string   `json:"user_answer,omitempty"`
+	Submitted         bool     `json:"submitted"`
+	Correct           *bool    `json:"correct,omitempty"`
+	ExpectedAnswer    string   `json:"expected_answer,omitempty"`
+	Analysis          string   `json:"analysis,omitempty"`
 }
 
 type ChatMessage struct {
@@ -63,15 +68,18 @@ type ChatMessage struct {
 }
 
 type AskRequest struct {
-	Question QuestionContext `json:"question"`
-	Mode     string          `json:"mode,omitempty"`
-	Messages []ChatMessage   `json:"messages"`
-	Stream   *bool           `json:"stream,omitempty"`
+	Question    QuestionContext `json:"question"`
+	Mode        string          `json:"mode,omitempty"`
+	Messages    []ChatMessage   `json:"messages"`
+	Stream      *bool           `json:"stream,omitempty"`
+	Refresh     bool            `json:"refresh,omitempty"`
+	BypassCache bool            `json:"bypass_cache,omitempty"`
 }
 
 type AskResponseData struct {
-	Reply string `json:"reply"`
-	Mode  string `json:"mode"`
+	Reply  string `json:"reply"`
+	Mode   string `json:"mode"`
+	Cached bool   `json:"cached,omitempty"`
 }
 
 type AskResponse struct {
@@ -93,6 +101,10 @@ func ValidateAndNormalize(req *AskRequest) (string, error) {
 		return "", ErrInvalidRequest
 	}
 	q := &req.Question
+	q.BankID = strings.TrimSpace(q.BankID)
+	q.BankVersionID = strings.TrimSpace(q.BankVersionID)
+	q.QuestionID = strings.TrimSpace(q.QuestionID)
+	q.QuestionVersionID = strings.TrimSpace(q.QuestionVersionID)
 	q.BankName = strings.TrimSpace(q.BankName)
 	q.Chapter = strings.TrimSpace(q.Chapter)
 	q.QuestionType = strings.TrimSpace(q.QuestionType)
@@ -110,7 +122,11 @@ func ValidateAndNormalize(req *AskRequest) (string, error) {
 		return "", ErrInvalidRequest
 	}
 
-	if utf8.RuneCountInString(q.BankName) > MaxBankNameRunes ||
+	if utf8.RuneCountInString(q.BankID) > MaxIdentifierRunes ||
+		utf8.RuneCountInString(q.BankVersionID) > MaxIdentifierRunes ||
+		utf8.RuneCountInString(q.QuestionID) > MaxIdentifierRunes ||
+		utf8.RuneCountInString(q.QuestionVersionID) > MaxIdentifierRunes ||
+		utf8.RuneCountInString(q.BankName) > MaxBankNameRunes ||
 		utf8.RuneCountInString(q.Chapter) > MaxChapterRunes ||
 		utf8.RuneCountInString(q.Stem) > MaxStemRunes ||
 		utf8.RuneCountInString(q.UserAnswer) > MaxUserAnswerRunes ||

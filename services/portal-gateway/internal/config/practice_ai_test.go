@@ -97,3 +97,58 @@ func TestPracticeAIReasoningEffortEnvParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestPracticeAICacheConfigDefaultsAndOverrides(t *testing.T) {
+	defaults := practiceAIFromEnv(func(string) string { return "" })
+	if !defaults.CacheEnabled {
+		t.Fatal("expected CacheEnabled to default to true")
+	}
+	if defaults.PromptVersion != "v1" {
+		t.Fatalf("PromptVersion = %q, want v1", defaults.PromptVersion)
+	}
+	if defaults.CacheTTLDays != 180 {
+		t.Fatalf("CacheTTLDays = %d, want 180", defaults.CacheTTLDays)
+	}
+
+	for _, rawOff := range []string{"0", "false", "FALSE", "off", "no"} {
+		cfg := practiceAIFromEnv(func(k string) string {
+			if k == "PRACTICE_AI_CACHE_ENABLED" {
+				return rawOff
+			}
+			return ""
+		})
+		if cfg.CacheEnabled {
+			t.Fatalf("PRACTICE_AI_CACHE_ENABLED=%q should disable cache", rawOff)
+		}
+	}
+
+	custom := practiceAIFromEnv(func(k string) string {
+		switch k {
+		case "PRACTICE_AI_CACHE_ENABLED":
+			return "true"
+		case "PRACTICE_AI_PROMPT_VERSION":
+			return " v2-spring "
+		case "PRACTICE_AI_CACHE_TTL_DAYS":
+			return "90"
+		default:
+			return ""
+		}
+	})
+	if !custom.CacheEnabled || custom.PromptVersion != "v2-spring" || custom.CacheTTLDays != 90 {
+		t.Fatalf("unexpected custom cache config: %+v", custom)
+	}
+
+	clamped := practiceAIFromEnv(func(k string) string {
+		switch k {
+		case "PRACTICE_AI_CACHE_TTL_DAYS":
+			return "9999"
+		case "PRACTICE_AI_PROMPT_VERSION":
+			return "   "
+		default:
+			return ""
+		}
+	})
+	if clamped.CacheTTLDays != 365 || clamped.PromptVersion != "v1" {
+		t.Fatalf("unexpected clamped cache config: %+v", clamped)
+	}
+}
