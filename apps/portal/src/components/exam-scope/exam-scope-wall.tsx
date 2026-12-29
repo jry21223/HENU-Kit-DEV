@@ -247,9 +247,8 @@ export default function ExamScopeWall({
 
     if (needsWait) return;
 
-    handledUrlParamsRef.current = true;
-
     const timer = window.setTimeout(() => {
+      handledUrlParamsRef.current = true;
       if (submitParam) {
         if (submitCourse) {
           setNav((prev) => ({
