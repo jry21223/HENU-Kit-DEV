@@ -589,6 +589,62 @@ export interface PortalPracticeFeedbackStatusResponse {
   data: PracticeFeedbackStatus;
 }
 
+export interface PracticeFeedbackBoardSummary {
+  total_active: number;
+  pending: number;
+  in_progress: number;
+  blocked: number;
+  resolved: number;
+  bank_count: number;
+  updated_at: string;
+}
+
+export interface PracticeFeedbackBoardBank {
+  bank_id: string;
+  bank_key: string;
+  bank_name: string;
+  total: number;
+  pending: number;
+  in_progress: number;
+  blocked: number;
+  resolved: number;
+  last_resolved_at?: string;
+}
+
+export interface PracticeFeedbackBoardCategory {
+  category: string;
+  label: string;
+  count: number;
+  resolved: number;
+  pending: number;
+}
+
+export interface PracticeFeedbackBoardRecentItem {
+  id: string;
+  bank_id: string;
+  bank_key: string;
+  bank_name: string;
+  chapter_name: string;
+  category: string;
+  category_label: string;
+  status: string;
+  updated_at: string;
+  summary: string;
+}
+
+export interface PracticeFeedbackBoardData {
+  bank_id?: string;
+  summary: PracticeFeedbackBoardSummary;
+  by_bank: PracticeFeedbackBoardBank[];
+  by_category: PracticeFeedbackBoardCategory[];
+  recent_resolved: PracticeFeedbackBoardRecentItem[];
+}
+
+export interface PracticeFeedbackBoardResponse {
+  request_id: string;
+  data: PracticeFeedbackBoardData;
+}
+
 export interface FavoriteFolder {
   bank_id: string;
   bank_name: string;

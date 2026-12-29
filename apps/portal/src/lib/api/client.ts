@@ -58,6 +58,7 @@ import type {
 	PortalPracticeFeedbackInput,
 	PortalPracticeFeedbackResponse,
 	PortalPracticeFeedbackStatusResponse,
+	PracticeFeedbackBoardResponse,
 	PortalPracticeSessionInput,
 	PortalPracticeSessionResponse,
 	PracticeBankDifficultyResponse,
@@ -865,6 +866,24 @@ export async function createFavoritesSession(
   return apiFetchRequired<PortalPracticeSessionResponse>(
     `/api/v1/practice/banks/${encodeURIComponent(bankID)}/favorites/practice-sessions`,
     favoriteCommandInit(idempotencyKey, "POST")
+  );
+}
+
+/** Reads the public, sanitized QuizCraft feedback and correction board. */
+export async function fetchPracticeFeedbackBoard(params?: {
+  bankID?: string;
+  status?: "all" | "resolved" | "pending" | "in_progress" | "blocked";
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<PracticeFeedbackBoardResponse> {
+  const qs = new URLSearchParams();
+  if (params?.bankID?.trim()) qs.set("bank_id", params.bankID.trim());
+  if (params?.status && params.status !== "all") qs.set("status", params.status);
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  const query = qs.toString();
+  return apiFetchRequired<PracticeFeedbackBoardResponse>(
+    `/api/v1/practice/feedback-board${query ? `?${query}` : ""}`,
+    { signal: params?.signal }
   );
 }
 

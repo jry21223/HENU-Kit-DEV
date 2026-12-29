@@ -97,6 +97,7 @@ type practiceHTTP struct {
 	nodePrecheck              *NodePrecheckCoordinator
 	nodePrecheckNonceRecorder func(ctx context.Context, client, keyID, nonce string) (bool, error)
 	difficultyLimiter         *difficultyRateLimiter
+	feedbackBoardCache        *feedbackBoardCache
 }
 
 type practiceActor struct {
@@ -293,7 +294,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 			return nil, coordErr
 		}
 	}
-	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret, nodePrecheckClientID: config.NodePrecheckClientID, nodePrecheckKeys: config.NodePrecheckKeys, nodePrecheck: nodeCoordinator, difficultyLimiter: newDifficultyRateLimiter()}
+	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret, nodePrecheckClientID: config.NodePrecheckClientID, nodePrecheckKeys: config.NodePrecheckKeys, nodePrecheck: nodeCoordinator, difficultyLimiter: newDifficultyRateLimiter(), feedbackBoardCache: newFeedbackBoardCache()}
 	if platformCount == len(platformValues) {
 		platform, err := newPlatformClient(config.PlatformCoreURL, config.PlatformClientID, config.PlatformClientSecret, config.PlatformKeyID, client)
 		if err != nil {
@@ -328,6 +329,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		portalRead := router.With(service.authenticatePortalRead)
 		portalRead.Get("/api/v1/banks", service.listBanks)
 		portalRead.Get("/api/v1/banks/{bank_id}/difficulty", service.getPublicBankDifficulty)
+		portalRead.Get("/api/v1/feedback-board", service.publicFeedbackBoard)
 		portalRead.Get("/api/v1/rankings/overall", service.overallRanking)
 		portalRead.Get("/api/v1/banks/{bank_id}/rankings", service.bankRanking)
 		// This is the one read endpoint whose signed identity is an account

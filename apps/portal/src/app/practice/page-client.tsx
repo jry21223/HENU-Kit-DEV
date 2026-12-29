@@ -16,6 +16,7 @@ import {
   findMatchingPracticeBank,
 } from "@/lib/practice/bank-lookup";
 import {
+  fetchPracticeFeedbackBoard,
   fetchQuizCraftCatalog,
   PortalNetworkError,
   portalErrorRequestId,
@@ -114,6 +115,7 @@ export default function PracticeBankPage() {
   const [redirectingBank, setRedirectingBank] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [resolvedFeedbackCount, setResolvedFeedbackCount] = useState<number | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const handledBankParamRef = useRef(false);
 
@@ -167,6 +169,26 @@ export default function PracticeBankPage() {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  useEffect(() => {
+    if (!quizCraftCatalogIsEnabled) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetchPracticeFeedbackBoard({ limit: 1, signal: controller.signal })
+        .then((res) => {
+          if (!controller.signal.aborted && typeof res.data?.summary?.resolved === "number") {
+            setResolvedFeedbackCount(res.data.summary.resolved);
+          }
+        })
+        .catch(() => {
+          // 勘误计数是辅助信息，加载失败时保持静默入口，不干扰刷题主流程。
+        });
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+
   const searching = query.trim().length > 0;
   const filteredQuizCraftBanks = useMemo(() => {
     if (!searching) return quizCraftBanks;
@@ -196,12 +218,27 @@ export default function PracticeBankPage() {
             <span className="mx-2">/</span>
             BROWSE
           </p>
-          <Link
-            href="/exam-scope"
-            className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-          >
-            期末范围墙 · 查范围 / 投稿 →
-          </Link>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Link
+              href="/practice/feedback"
+              data-testid="practice-feedback-board-entry"
+              className="inline-flex min-h-11 items-center gap-1.5 font-mono text-xs font-medium text-ink underline-offset-4 transition-colors hover:text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              <span>勘误看板</span>
+              {resolvedFeedbackCount !== null && resolvedFeedbackCount > 0 ? (
+                <span className="border border-ink/25 bg-paper-raised px-1.5 py-0.5 tabular-nums text-accent-text">
+                  已修 {resolvedFeedbackCount}
+                </span>
+              ) : null}
+              <span aria-hidden="true">→</span>
+            </Link>
+            <Link
+              href="/exam-scope"
+              className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              期末范围墙 · 查范围 / 投稿 →
+            </Link>
+          </div>
         </div>
       </div>
 
