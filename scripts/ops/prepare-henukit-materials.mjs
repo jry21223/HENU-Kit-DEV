@@ -15,12 +15,14 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -35,7 +37,9 @@ function usage() {
   --repository <source-repository> \\
   --ref <refs/heads/name> \\
   --sha <40-lowercase-hex> \\
-  --candidate-dir <new-absolute-directory>
+  --candidate-dir <new-absolute-directory> \\
+  [--mirror-dir <persistent-bare-git-mirror>] \\
+  [--reuse-public-root <previous-public-tree>]
 
 Prepares a detached, validated materials candidate only. It never changes a
 served public tree, the Study catalog, or a production configuration.`);
@@ -51,12 +55,16 @@ function parseOptions(argv) {
     ref: "",
     sha: "",
     candidateDir: "",
+    mirrorDir: process.env.HENUKIT_MATERIALS_MIRROR_DIR?.trim() || "",
+    reusePublicRoot: process.env.HENUKIT_MATERIALS_REUSE_PUBLIC_ROOT?.trim() || "",
   };
   const names = new Map([
     ["--repository", "repository"],
     ["--ref", "ref"],
     ["--sha", "sha"],
     ["--candidate-dir", "candidateDir"],
+    ["--mirror-dir", "mirrorDir"],
+    ["--reuse-public-root", "reusePublicRoot"],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -102,6 +110,67 @@ function servedPublicRoots() {
   return [...new Set(roots.map((root) => resolveThroughExistingAncestor(root)))];
 }
 
+function lstatIfExists(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function validateMirrorDir(mirrorDir, candidate) {
+  if (!mirrorDir) return "";
+  if (!isAbsolute(mirrorDir) || resolve(mirrorDir) === sep || mirrorDir.includes("\0") || mirrorDir.split("/").includes("..")) {
+    fail("--mirror-dir must be a non-root absolute directory");
+  }
+  let cursor = mirrorDir;
+  while (cursor && cursor !== sep) {
+    const meta = lstatIfExists(cursor);
+    if (meta) {
+      if (meta.isSymbolicLink() || !meta.isDirectory()) {
+        fail("--mirror-dir must be a real directory");
+      }
+      if (cursor === mirrorDir && typeof process.getuid === "function" && meta.uid !== process.getuid()) {
+        fail("--mirror-dir must be owned by the preparation user");
+      }
+      if ((meta.mode & 0o022) !== 0) {
+        fail("--mirror-dir must not be writable by group or other");
+      }
+      break;
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  const resolvedMirror = resolveThroughExistingAncestor(mirrorDir);
+  for (const servedRoot of servedPublicRoots()) {
+    if (isWithin(servedRoot, resolvedMirror)) {
+      fail("--mirror-dir must be outside every served public tree");
+    }
+  }
+  if (isWithin(candidate, resolvedMirror) || isWithin(resolvedMirror, candidate)) {
+    fail("--mirror-dir must not overlap --candidate-dir");
+  }
+  return resolvedMirror;
+}
+
+function validateReusePublicRoot(reusePublicRoot) {
+  if (!reusePublicRoot) return "";
+  if (!isAbsolute(reusePublicRoot) || resolve(reusePublicRoot) === sep || reusePublicRoot.includes("\0")) {
+    fail("--reuse-public-root must be a non-root absolute directory");
+  }
+  const metadata = lstatIfExists(reusePublicRoot);
+  if (!metadata) return "";
+  if (metadata.isSymbolicLink() || !metadata.isDirectory()) {
+    fail("--reuse-public-root must be a real directory");
+  }
+  if ((metadata.mode & 0o022) !== 0) {
+    fail("--reuse-public-root must not be writable by group or other");
+  }
+  return realpathSync(reusePublicRoot);
+}
+
 function validateSource(options) {
   if (!options.repository.trim()) fail("--repository is required");
   if (!SHA_PATTERN.test(options.sha)) {
@@ -126,11 +195,14 @@ function validateSource(options) {
       fail("--candidate-dir must be outside every served public tree");
     }
   }
+  options.mirrorDir = validateMirrorDir(options.mirrorDir, candidate);
+  options.reusePublicRoot = validateReusePublicRoot(options.reusePublicRoot);
 }
 
-function run(command, args, { cwd } = {}) {
+function run(command, args, { cwd, env } = {}) {
   const result = spawnSync(command, args, {
     cwd,
+    env,
     encoding: "utf8",
   });
   if (result.error) throw result.error;
@@ -139,6 +211,105 @@ function run(command, args, { cwd } = {}) {
     fail(`${command} ${args.join(" ")} failed${detail ? `: ${detail}` : ""}`);
   }
   return result.stdout.trim();
+}
+
+function isLockStale(lockDir) {
+  const pidPath = join(lockDir, "pid");
+  const lockMeta = lstatIfExists(lockDir);
+  if (!lockMeta) return false;
+  if (existsSync(pidPath)) {
+    const raw = readFileSync(pidPath, "utf8").trim();
+    const pid = Number(raw);
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        if (error?.code === "ESRCH") return true;
+        return false;
+      }
+    }
+  }
+  return Date.now() - lockMeta.mtimeMs > 15 * 60 * 1000;
+}
+
+function withDirectoryLock(lockDir, callback) {
+  const deadline = Date.now() + 30_000;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      writeFileSync(join(lockDir, "pid"), `${process.pid}\n`, { mode: 0o600 });
+      acquired = true;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      if (isLockStale(lockDir)) {
+        rmSync(lockDir, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) fail("timed out waiting for git mirror lock");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    return callback();
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+  }
+}
+
+function fetchSourceIntoCheckout(options, candidate, checkout) {
+  if (!options.mirrorDir) {
+    run("git", ["init", "--quiet", checkout]);
+    run("git", ["-C", checkout, "remote", "add", "origin", options.repository]);
+    run("git", ["-C", checkout, "fetch", "--no-tags", "--depth=1", "origin", options.ref]);
+    const resolvedRefSHA = run("git", ["-C", checkout, "rev-parse", "FETCH_HEAD"]).toLowerCase();
+    if (resolvedRefSHA !== options.sha) {
+      fail(`accepted SHA ${options.sha} does not match resolved ${options.ref} (${resolvedRefSHA})`);
+    }
+    run("git", ["-C", checkout, "checkout", "--quiet", "--detach", options.sha]);
+    const detachedSHA = run("git", ["-C", checkout, "rev-parse", "HEAD"]).toLowerCase();
+    if (detachedSHA !== options.sha) fail("detached checkout did not preserve the accepted SHA");
+    return;
+  }
+
+  mkdirSync(dirname(options.mirrorDir), { recursive: true, mode: 0o700 });
+  withDirectoryLock(`${options.mirrorDir}.lock`, () => {
+    const isBareRepo = existsSync(join(options.mirrorDir, "HEAD")) && existsSync(join(options.mirrorDir, "objects"));
+    if (!isBareRepo) {
+      mkdirSync(options.mirrorDir, { recursive: true, mode: 0o700 });
+      run("git", ["init", "--quiet", "--bare", options.mirrorDir]);
+      run("git", ["--git-dir", options.mirrorDir, "remote", "add", "origin", options.repository]);
+    } else {
+      const remotes = run("git", ["--git-dir", options.mirrorDir, "remote"]).split(/\r?\n/).filter(Boolean);
+      if (remotes.includes("origin")) {
+        run("git", ["--git-dir", options.mirrorDir, "remote", "set-url", "origin", options.repository]);
+      } else {
+        run("git", ["--git-dir", options.mirrorDir, "remote", "add", "origin", options.repository]);
+      }
+    }
+
+    const hasObjects = run("git", ["--git-dir", options.mirrorDir, "rev-list", "-n", "1", "--all"]).length > 0;
+    const fetchArgs = ["--git-dir", options.mirrorDir, "fetch", "--no-tags"];
+    if (!hasObjects) fetchArgs.push("--depth=1");
+    fetchArgs.push("origin", `+${options.ref}:${options.ref}`);
+    run("git", fetchArgs);
+
+    const resolvedRefSHA = run("git", ["--git-dir", options.mirrorDir, "rev-parse", options.ref]).toLowerCase();
+    if (resolvedRefSHA !== options.sha) {
+      fail(`accepted SHA ${options.sha} does not match resolved ${options.ref} (${resolvedRefSHA})`);
+    }
+
+    mkdirSync(checkout, { recursive: true, mode: 0o700 });
+    const indexFile = join(candidate, ".checkout.index");
+    const indexEnv = { ...process.env, GIT_INDEX_FILE: indexFile };
+    try {
+      run("git", ["--git-dir", options.mirrorDir, "read-tree", options.sha], { env: indexEnv });
+      run("git", ["--git-dir", options.mirrorDir, "--work-tree", checkout, "checkout-index", "-a", "-f"], { env: indexEnv });
+    } finally {
+      rmSync(indexFile, { force: true });
+    }
+  });
 }
 
 function hashFile(path) {
@@ -202,7 +373,7 @@ function checkedAsset(checkout, asset, seenPaths, seenHashes) {
 
   seenPaths.add(publicPath);
   seenHashes.add(asset.sha256);
-  return { publicPath, source };
+  return { publicPath, segments, source, bytes: asset.bytes, sha256: asset.sha256 };
 }
 
 function loadReviewedAssets(checkout) {
@@ -242,11 +413,41 @@ function loadReviewedAssets(checkout) {
   };
 }
 
-function copyAssets(assets, publicRoot) {
+function findReusablePublicFile(reusePublicRoot, asset) {
+  if (!reusePublicRoot) return "";
+  let current = reusePublicRoot;
+  for (let index = 0; index < asset.segments.length; index += 1) {
+    current = join(current, asset.segments[index]);
+    const metadata = lstatIfExists(current);
+    if (!metadata || metadata.isSymbolicLink()) return "";
+    if (index < asset.segments.length - 1) {
+      if (!metadata.isDirectory()) return "";
+    } else {
+      if (!metadata.isFile()) return "";
+      if (metadata.size !== asset.bytes) return "";
+      if ((metadata.mode & 0o777) !== 0o444) return "";
+      if (hashFile(current) !== asset.sha256) return "";
+    }
+  }
+  return current;
+}
+
+function copyAssets(assets, publicRoot, reusePublicRoot) {
   mkdirSync(publicRoot, { recursive: true, mode: 0o755 });
   for (const asset of assets) {
-    const target = join(publicRoot, ...asset.publicPath.split("/"));
+    const target = join(publicRoot, ...asset.segments);
     mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
+    const reusable = findReusablePublicFile(reusePublicRoot, asset);
+    if (reusable) {
+      try {
+        linkSync(reusable, target);
+        continue;
+      } catch (error) {
+        if (error?.code !== "EXDEV" && error?.code !== "EPERM" && error?.code !== "EMLINK") {
+          throw error;
+        }
+      }
+    }
     copyFileSync(asset.source, target);
     chmodSync(target, 0o444);
   }
@@ -264,19 +465,10 @@ function main() {
   const publicRoot = join(candidate, "public");
   mkdirSync(candidate, { recursive: false, mode: 0o700 });
 
-  run("git", ["init", "--quiet", checkout]);
-  run("git", ["-C", checkout, "remote", "add", "origin", options.repository]);
-  run("git", ["-C", checkout, "fetch", "--no-tags", "--depth=1", "origin", options.ref]);
-  const resolvedRefSHA = run("git", ["-C", checkout, "rev-parse", "FETCH_HEAD"]).toLowerCase();
-  if (resolvedRefSHA !== options.sha) {
-    fail(`accepted SHA ${options.sha} does not match resolved ${options.ref} (${resolvedRefSHA})`);
-  }
-  run("git", ["-C", checkout, "checkout", "--quiet", "--detach", options.sha]);
-  const detachedSHA = run("git", ["-C", checkout, "rev-parse", "HEAD"]).toLowerCase();
-  if (detachedSHA !== options.sha) fail("detached checkout did not preserve the accepted SHA");
+  fetchSourceIntoCheckout(options, candidate, checkout);
 
   const prepared = loadReviewedAssets(checkout);
-  copyAssets(prepared.assets, publicRoot);
+  copyAssets(prepared.assets, publicRoot, options.reusePublicRoot);
 
   const release = {
     version: 1,

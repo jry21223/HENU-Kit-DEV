@@ -12,7 +12,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type releaseFakeStore struct {
@@ -21,12 +23,36 @@ type releaseFakeStore struct {
 	versions           map[string]string
 	bucketCalls        int
 	puts               int
+	copies             int
 	failGetAt          int
 	gets               int
+	headCalls          int
+	anonymousCalls     int
 	bucketHook         func()
+	putHook            func(key string, attempt int) error
+	copyHook           func(srcKey, dstKey string, attempt int) error
+	headHook           func(key string, attempt int) error
 	getOverride        func([]byte) io.ReadCloser
 	putVersionOverride *string
 	headSHAOverride    *string
+	disableCopy        bool
+	inFlight           atomic.Int64
+	maxInFlight        atomic.Int64
+	opDelay            time.Duration
+}
+
+func (s *releaseFakeStore) trackConcurrency() func() {
+	cur := s.inFlight.Add(1)
+	for {
+		prev := s.maxInFlight.Load()
+		if cur <= prev || s.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	if s.opDelay > 0 {
+		time.Sleep(s.opDelay)
+	}
+	return func() { s.inFlight.Add(-1) }
 }
 
 func (s *releaseFakeStore) BucketState(context.Context) (BucketState, error) {
@@ -39,6 +65,18 @@ func (s *releaseFakeStore) BucketState(context.Context) (BucketState, error) {
 	return validBucket(), nil
 }
 func (s *releaseFakeStore) Head(_ context.Context, key, version string) (ObjectState, bool, error) {
+	done := s.trackConcurrency()
+	defer done()
+	s.mu.Lock()
+	s.headCalls++
+	attempt := s.headCalls
+	hook := s.headHook
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(key, attempt); err != nil {
+			return ObjectState{}, false, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	body, ok := s.objects[key]
@@ -55,14 +93,50 @@ func (s *releaseFakeStore) Head(_ context.Context, key, version string) (ObjectS
 	}
 	return ObjectState{Bytes: int64(len(body)), SHA256: sha, Encryption: "AES256", VersionID: actual}, true, nil
 }
+func (s *releaseFakeStore) Copy(_ context.Context, srcKey, srcVersion, dstKey, _ string) (string, error) {
+	done := s.trackConcurrency()
+	defer done()
+	s.mu.Lock()
+	s.copies++
+	attempt := s.copies
+	hook := s.copyHook
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(srcKey, dstKey, attempt); err != nil {
+			return "", err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	body, ok := s.objects[srcKey]
+	if !ok || (srcVersion != "" && s.versions[srcKey] != srcVersion) {
+		return "", errors.New("operation=copy_object category=service status=404 code=NoSuchKey request_id=req-copy-404")
+	}
+	copied := append([]byte(nil), body...)
+	version := "copy-" + digest(append([]byte(dstKey), copied...))[:16]
+	s.objects[dstKey] = copied
+	s.versions[dstKey] = version
+	return version, nil
+}
 func (s *releaseFakeStore) Put(_ context.Context, key string, body io.Reader, _ int64, _ string) (string, error) {
+	done := s.trackConcurrency()
+	defer done()
+	s.mu.Lock()
+	s.puts++
+	attempt := s.puts
+	hook := s.putHook
+	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(key, attempt); err != nil {
+			return "", err
+		}
+	}
 	b, err := io.ReadAll(body)
 	if err != nil {
 		return "", err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.puts++
 	version := "version-" + digest(b)[:16]
 	if s.putVersionOverride != nil {
 		version = *s.putVersionOverride
@@ -72,6 +146,8 @@ func (s *releaseFakeStore) Put(_ context.Context, key string, body io.Reader, _ 
 	return version, nil
 }
 func (s *releaseFakeStore) Get(_ context.Context, key, version string) (io.ReadCloser, error) {
+	done := s.trackConcurrency()
+	defer done()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gets++
@@ -87,7 +163,12 @@ func (s *releaseFakeStore) Get(_ context.Context, key, version string) (io.ReadC
 	}
 	return io.NopCloser(bytes.NewReader(body)), nil
 }
-func (s *releaseFakeStore) AnonymousDenied(context.Context, string, string) error { return nil }
+func (s *releaseFakeStore) AnonymousDenied(context.Context, string, string) error {
+	s.mu.Lock()
+	s.anonymousCalls++
+	s.mu.Unlock()
+	return nil
+}
 
 type releaseFixtureInput struct {
 	path, role, body                        string
@@ -436,5 +517,249 @@ func TestPublishReleaseReadbackRejectsOversizeAfterOneExtraByte(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cfg.AuditRoot, req.ReleaseID, "release-commit.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("oversized readback produced a complete release commit: %v", err)
+	}
+}
+
+func addSealedReleaseToRoots(t *testing.T, root, sourceSHA string, inputs []releaseFixtureInput) (ReleaseRequest, []asset) {
+	t.Helper()
+	manifestAssets := make([]any, 0, len(inputs))
+	assets := make([]asset, 0, len(inputs))
+	for _, input := range inputs {
+		body := []byte(input.body)
+		a := asset{PublicPath: input.path, Bytes: int64(len(body)), SHA256: digest(body)}
+		assets = append(assets, a)
+		manifestAssets = append(manifestAssets, map[string]any{"role": input.role, "publicPath": input.path, "bytes": len(body), "sha256": a.SHA256})
+	}
+	manifestBytes, _ := json.Marshal(map[string]any{"version": 1, "subjects": []any{map[string]any{"name": "公开资料", "assets": manifestAssets}}})
+	manifestSHA := digest(manifestBytes)
+	releaseID := sourceSHA + "-" + manifestSHA[:16]
+	entries := make([]treeEntry, 0, len(assets))
+	for _, a := range assets {
+		entries = append(entries, treeEntry{Path: "public/" + a.PublicPath, Bytes: a.Bytes, SHA256: a.SHA256})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	treeSHA := digest(canonicalJSON(entries))
+	src := map[string]any{"repository": approvedSourceRepository, "ref": "refs/heads/main", "sha": sourceSHA}
+	inventoryBytes, _ := json.Marshal(map[string]any{"version": 1, "source": src, "manifest_sha256": manifestSHA, "assets": assets, "slides": map[string]any{"status": "disabled", "source_slide_assets": 0}, "tree_sha256": treeSHA})
+	receiptBytes, _ := json.Marshal(map[string]any{"version": 1, "release_id": releaseID, "source": src, "manifest_sha256": manifestSHA, "inventory_sha256": digest(inventoryBytes), "tree_sha256": treeSHA, "reviewed_assets": len(assets), "slides": map[string]any{"status": "disabled", "source_slide_assets": 0}})
+	releaseRoot := filepath.Join(root, releaseID)
+	if err := os.MkdirAll(releaseRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range assets {
+		if err := os.MkdirAll(filepath.Join(releaseRoot, "public", filepath.Dir(filepath.FromSlash(a.PublicPath))), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range map[string][]byte{"manifest.json": manifestBytes, "inventory.json": inventoryBytes, "sealed-release.json": receiptBytes} {
+		if err := os.WriteFile(filepath.Join(releaseRoot, name), data, 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, a := range assets {
+		if err := os.WriteFile(filepath.Join(releaseRoot, "public", filepath.FromSlash(a.PublicPath)), []byte(inputs[i].body), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ReleaseRequest{ReleaseID: releaseID, ReceiptSHA256: digest(receiptBytes)}, assets
+}
+
+func TestPublishReleaseReusesUnchangedObjectsViaServerSideCopyAndResumesWithoutGet(t *testing.T) {
+	sealedRoot, auditRoot := t.TempDir(), t.TempDir()
+	cfg := Config{SealedRoot: sealedRoot, AuditRoot: auditRoot, Bucket: "henukit", Region: "cn-beijing", Prefix: "releases"}
+	baseInputs := []releaseFixtureInput{
+		{path: "软件工程/讲义.pdf", role: "复习讲义", body: "unchanged-material-one\n"},
+		{path: "高等数学/题库.pdf", role: "题库", body: "unchanged-material-two\n"},
+	}
+	req1, _ := addSealedReleaseToRoots(t, sealedRoot, strings.Repeat("1", 40), baseInputs)
+	store := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}}
+	res1, err := PublishRelease(context.Background(), cfg, req1, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.puts != 2 || store.gets != 2 || store.copies != 0 {
+		t.Fatalf("release1 expected puts=2 gets=2 copies=0, got puts=%d gets=%d copies=%d", store.puts, store.gets, store.copies)
+	}
+
+	nextInputs := append(append([]releaseFixtureInput(nil), baseInputs...), releaseFixtureInput{
+		path: "马原/期末复习.pdf", role: "复习讲义", body: "brand-new-politics-pdf\n",
+	})
+	req2, _ := addSealedReleaseToRoots(t, sealedRoot, strings.Repeat("2", 40), nextInputs)
+	res2, err := PublishRelease(context.Background(), cfg, req2, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.AssetCount != 3 || len(res2.Assets) != 3 {
+		t.Fatalf("unexpected res2: %#v", res2)
+	}
+	// Only the 1 new PDF may be Put+Get; the 2 unchanged PDFs must be server-side copied with 0 Put and 0 Get!
+	if store.puts != 3 || store.gets != 3 || store.copies != 2 {
+		t.Fatalf("release2 expected total puts=3 gets=3 copies=2, got puts=%d gets=%d copies=%d", store.puts, store.gets, store.copies)
+	}
+	for _, a := range res2.Assets {
+		wantPrefix := fmt.Sprintf("releases/%s/receipts/%s/objects/%s/", req2.ReleaseID, req2.ReceiptSHA256, a.SHA256)
+		if !strings.HasPrefix(a.ObjectKey, wantPrefix) {
+			t.Fatalf("object key %q does not match release2 contract prefix %q", a.ObjectKey, wantPrefix)
+		}
+		if !safeVersionID(a.ObjectVersionID) {
+			t.Fatalf("invalid version id: %q", a.ObjectVersionID)
+		}
+	}
+	// Replay/resume on release2 must perform 0 additional Put, 0 additional Copy, and 0 additional Get!
+	res2Again, err := PublishRelease(context.Background(), cfg, req2, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2Again.ReleaseCommitSHA256 != res2.ReleaseCommitSHA256 {
+		t.Fatalf("replay commit sha drifted: %s vs %s", res2Again.ReleaseCommitSHA256, res2.ReleaseCommitSHA256)
+	}
+	if store.puts != 3 || store.gets != 3 || store.copies != 2 || res1.AssetCount != 2 {
+		t.Fatalf("replay performed unexpected data transfer: puts=%d gets=%d copies=%d", store.puts, store.gets, store.copies)
+	}
+}
+
+func TestPublishReleaseRetriesTransientTransportAnd5xxErrorsWithBackoff(t *testing.T) {
+	cfg, req, _ := releaseFixture(t)
+	var sleeps []time.Duration
+	cfg.Concurrency = 1
+	cfg.MaxAttempts = 4
+	cfg.RetryBaseDelay = 10 * time.Millisecond
+	cfg.RetrySleep = func(_ context.Context, d time.Duration) error {
+		sleeps = append(sleeps, d)
+		return nil
+	}
+	store := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}}
+	store.putHook = func(_ string, attempt int) error {
+		if attempt == 1 {
+			return errors.New("operation=put_object category=transport")
+		}
+		if attempt == 2 {
+			return errors.New("operation=put_object category=service status=503 code=ServiceUnavailable request_id=req-503")
+		}
+		return nil
+	}
+	res, err := PublishRelease(context.Background(), cfg, req, store)
+	if err != nil {
+		t.Fatalf("expected transient errors to recover via retry, got: %v", err)
+	}
+	if res.AssetCount != 2 || len(sleeps) != 2 || sleeps[0] != 10*time.Millisecond || sleeps[1] != 20*time.Millisecond {
+		t.Fatalf("unexpected retry backoff behavior: assets=%d sleeps=%v", res.AssetCount, sleeps)
+	}
+
+	// Non-retryable 403 must fail fast without backoff and include sanitized diagnostics.
+	cfg2, req2, _ := releaseFixture(t)
+	sleeps = nil
+	cfg2.Concurrency = 1
+	cfg2.MaxAttempts = 4
+	cfg2.RetryBaseDelay = 10 * time.Millisecond
+	cfg2.RetrySleep = func(_ context.Context, d time.Duration) error {
+		sleeps = append(sleeps, d)
+		return nil
+	}
+	store2 := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}}
+	store2.putHook = func(_ string, _ int) error {
+		return errors.New("operation=put_object category=service status=403 code=AccessDenied request_id=req-403")
+	}
+	_, err = PublishRelease(context.Background(), cfg2, req2, store2)
+	if err == nil {
+		t.Fatal("expected 403 failure")
+	}
+	if len(sleeps) != 0 {
+		t.Fatalf("non-retryable 403 was retried: sleeps=%v", sleeps)
+	}
+	for _, token := range []string{"stage=put", "attempt=1", "category=service", "bytes="} {
+		if !strings.Contains(err.Error(), token) {
+			t.Fatalf("missing sanitized diagnostic %q in %q", token, err.Error())
+		}
+	}
+}
+
+func TestPublishReleaseRunsWithBoundedConcurrency(t *testing.T) {
+	inputs := make([]releaseFixtureInput, 16)
+	for i := range inputs {
+		inputs[i] = releaseFixtureInput{path: fmt.Sprintf("concurrent/%02d.pdf", i), role: "复习讲义", body: fmt.Sprintf("payload-%02d", i)}
+	}
+	cfg, req, _ := releaseFixtureWithInputs(t, inputs, false)
+	cfg.Concurrency = 4
+	store := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}, opDelay: 15 * time.Millisecond}
+	res, err := PublishRelease(context.Background(), cfg, req, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.AssetCount != 16 {
+		t.Fatalf("asset_count=%d", res.AssetCount)
+	}
+	maxConc := store.maxInFlight.Load()
+	if maxConc < 2 || maxConc > 4 {
+		t.Fatalf("expected bounded concurrency in [2, 4], got maxInFlight=%d", maxConc)
+	}
+}
+
+func TestPublishReleaseCopyFallsBackOnSourceNotFoundAndFailsClosedOnAccessDenied(t *testing.T) {
+	sealedRoot, auditRoot := t.TempDir(), t.TempDir()
+	cfg := Config{SealedRoot: sealedRoot, AuditRoot: auditRoot, Bucket: "henukit", Region: "cn-beijing", Prefix: "releases", Concurrency: 1}
+	inputs := []releaseFixtureInput{{path: "软件工程/讲义.pdf", role: "复习讲义", body: "reuse-fallback-body\n"}}
+	req1, _ := addSealedReleaseToRoots(t, sealedRoot, strings.Repeat("1", 40), inputs)
+	store := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}}
+	if _, err := PublishRelease(context.Background(), cfg, req1, store); err != nil {
+		t.Fatal(err)
+	}
+
+	// Copy returns 403 AccessDenied -> must fail closed without falling back to Put.
+	req2, _ := addSealedReleaseToRoots(t, sealedRoot, strings.Repeat("2", 40), inputs)
+	store.copyHook = func(_, _ string, _ int) error {
+		return errors.New("operation=copy_object category=service status=403 code=AccessDenied request_id=req-copy-403")
+	}
+	if _, err := PublishRelease(context.Background(), cfg, req2, store); err == nil {
+		t.Fatal("expected 403 on CopyObject to fail closed")
+	}
+	if store.puts != 1 {
+		t.Fatalf("expected 0 fallback Puts on 403, got total puts=%d", store.puts)
+	}
+
+	// Copy returns 404 NoSuchVersion -> must fall back cleanly to Put+Get and commit.
+	store.copyHook = func(_, _ string, _ int) error {
+		return errors.New("operation=copy_object category=service status=404 code=NoSuchVersion request_id=req-copy-404")
+	}
+	res2, err := PublishRelease(context.Background(), cfg, req2, store)
+	if err != nil {
+		t.Fatalf("expected 404 NoSuchVersion on CopyObject to fall back to Put, got: %v", err)
+	}
+	if res2.AssetCount != 1 || store.puts != 2 || store.gets != 2 {
+		t.Fatalf("unexpected fallback counts: assets=%d puts=%d gets=%d", res2.AssetCount, store.puts, store.gets)
+	}
+}
+
+type failingReadCloser struct {
+	err error
+}
+
+func (f *failingReadCloser) Read([]byte) (int, error) { return 0, f.err }
+func (f *failingReadCloser) Close() error             { return nil }
+
+func TestPublishReleaseRetriesMidStreamGetTransportDrop(t *testing.T) {
+	cfg, req, _ := releaseFixture(t)
+	var sleeps []time.Duration
+	cfg.Concurrency = 1
+	cfg.MaxAttempts = 3
+	cfg.RetryBaseDelay = 5 * time.Millisecond
+	cfg.RetrySleep = func(_ context.Context, d time.Duration) error {
+		sleeps = append(sleeps, d)
+		return nil
+	}
+	store := &releaseFakeStore{objects: map[string][]byte{}, versions: map[string]string{}}
+	var readAttempts atomic.Int32
+	store.getOverride = func(body []byte) io.ReadCloser {
+		if readAttempts.Add(1) == 1 {
+			return &failingReadCloser{err: errors.New("connection reset by peer")}
+		}
+		return io.NopCloser(bytes.NewReader(body))
+	}
+	res, err := PublishRelease(context.Background(), cfg, req, store)
+	if err != nil {
+		t.Fatalf("expected mid-stream Get transport drop to retry and succeed, got: %v", err)
+	}
+	if res.AssetCount != 2 || len(sleeps) != 1 {
+		t.Fatalf("unexpected result: assets=%d sleeps=%v", res.AssetCount, sleeps)
 	}
 }

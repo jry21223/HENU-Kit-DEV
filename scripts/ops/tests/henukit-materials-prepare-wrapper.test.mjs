@@ -120,6 +120,9 @@ test("materials preparation wrapper binds candidate inputs to root-owned configu
     const candidateIndex = invocation.argv.indexOf("--candidate-dir");
     assert.notEqual(candidateIndex, -1);
     assert.match(invocation.argv[candidateIndex + 1], new RegExp("/state/candidates/.attempt\\.[A-Za-z0-9]+/candidate$"));
+    const mirrorIndex = invocation.argv.indexOf("--mirror-dir");
+    assert.notEqual(mirrorIndex, -1);
+    assert.equal(invocation.argv[mirrorIndex + 1], join(root, "state", "mirrors", "source.git"));
     assert.deepEqual(readdirSync(join(root, "state", "candidates")), []);
     assert.deepEqual(
       [

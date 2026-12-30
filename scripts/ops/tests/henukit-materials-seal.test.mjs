@@ -553,3 +553,55 @@ test("source slide decks remain raw assets while online preview stays disabled",
     rmSync(setup.root, { recursive: true, force: true });
   }
 });
+
+test("reuses sibling persistent bare git mirror and hardlinks unchanged sealed assets", () => {
+  const setup = fixture();
+  try {
+    const mirrorsParent = join(setup.root, "mirrors");
+    mkdirSync(mirrorsParent, { mode: 0o750 });
+    chmodSync(mirrorsParent, 0o750);
+    const configPath = join(setup.root, "materials-seal.env");
+    writeConfig(configPath, setup);
+
+    const first = runSeal(setup, configPath);
+    assert.equal(first.status, 0, first.stderr);
+    const firstOutput = JSON.parse(first.stdout);
+    const mirrorDir = join(mirrorsParent, "source.git");
+    assert.equal(existsSync(join(mirrorDir, "HEAD")), true);
+    const mirrorHeadInode = lstatSync(join(mirrorDir, "HEAD")).ino;
+
+    const extraBytes = Buffer.from("%PDF-1.4\nsecond sealed asset\n");
+    const extraPath = "materials/second.pdf";
+    writeFileSync(join(setup.repository, extraPath), extraBytes);
+    const manifestPath = join(setup.repository, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    manifest.subjects[0].assets.push({
+      role: "复习笔记",
+      title: "离散数学_复习笔记.pdf",
+      publicPath: extraPath,
+      bytes: extraBytes.length,
+      sha256: sha256(extraBytes),
+    });
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const secondSHA = commit(setup.repository);
+
+    const second = runSeal(setup, configPath, { attempt: ".attempt.K9Lm8N7p6Q", sha: secondSHA });
+    assert.equal(second.status, 0, second.stderr);
+    const secondOutput = JSON.parse(second.stdout);
+    assert.equal(lstatSync(join(mirrorDir, "HEAD")).ino, mirrorHeadInode);
+    assert.equal(git(mirrorDir, ["cat-file", "-t", setup.sha]), "commit");
+    assert.equal(git(mirrorDir, ["cat-file", "-t", secondSHA]), "commit");
+
+    const firstAsset = lstatSync(join(setup.sealedRoot, firstOutput.release_id, "public", "materials", "outline.pdf"));
+    const secondAsset = lstatSync(join(setup.sealedRoot, secondOutput.release_id, "public", "materials", "outline.pdf"));
+    assert.equal(secondAsset.dev, firstAsset.dev);
+    assert.equal(secondAsset.ino, firstAsset.ino);
+    assert.equal(secondAsset.mode & 0o777, 0o400);
+    assert.deepEqual(
+      readFileSync(join(setup.sealedRoot, secondOutput.release_id, "public", extraPath)),
+      extraBytes,
+    );
+  } finally {
+    rmSync(setup.root, { recursive: true, force: true });
+  }
+});
