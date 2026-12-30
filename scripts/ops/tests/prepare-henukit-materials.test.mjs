@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -35,7 +38,7 @@ function gitCommit(repository, message) {
   return git(repository, ["rev-parse", "HEAD"]);
 }
 
-function runPreparation(setup, { sha = setup.commit, candidate = setup.candidate } = {}) {
+function runPreparation(setup, { sha = setup.commit, candidate = setup.candidate, mirrorDir = "", reusePublicRoot = "" } = {}) {
   const args = [
     command,
     "--repository", setup.repository,
@@ -43,6 +46,8 @@ function runPreparation(setup, { sha = setup.commit, candidate = setup.candidate
     "--sha", sha,
     "--candidate-dir", candidate,
   ];
+  if (mirrorDir) args.push("--mirror-dir", mirrorDir);
+  if (reusePublicRoot) args.push("--reuse-public-root", reusePublicRoot);
   return spawnSync(process.execPath, args, {
     encoding: "utf8",
     env: { ...process.env, ...(setup.env || {}) },
@@ -231,6 +236,108 @@ test("refuses a candidate directory below the served public root, including thro
       assert.match(result.stderr, /served public tree/, candidate);
       assert.equal(existsSync(join(candidate, "checkout")), false, candidate);
       assert.equal(existsSync(join(candidate, "READY")), false, candidate);
+    }
+  } finally {
+    rmSync(setup.root, { recursive: true, force: true });
+  }
+});
+
+test("reuses a persistent bare git mirror incrementally and hardlinks verified unchanged assets", () => {
+  const setup = fixture();
+  try {
+    const mirrorDir = join(setup.root, "mirrors", "source.git");
+    const candidate1 = join(setup.root, "candidate-1");
+    const first = runPreparation(setup, { candidate: candidate1, mirrorDir });
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(existsSync(join(mirrorDir, "HEAD")), true);
+    const mirrorHeadInode = statSync(join(mirrorDir, "HEAD")).ino;
+
+    const secondBytes = Buffer.from("%PDF-1.4\nsecond incremental material\n");
+    const secondPath = "materials/notes.pdf";
+    writeFileSync(join(setup.repository, secondPath), secondBytes);
+    const manifestPath = join(setup.repository, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    manifest.subjects[0].assets.push({
+      role: "复习笔记",
+      title: "离散数学_笔记.pdf",
+      publicPath: secondPath,
+      bytes: secondBytes.length,
+      sha256: sha256(secondBytes),
+    });
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const commit2 = gitCommit(setup.repository, "add second material");
+
+    const candidate2 = join(setup.root, "candidate-2");
+    const second = runPreparation(setup, {
+      sha: commit2,
+      candidate: candidate2,
+      mirrorDir,
+      reusePublicRoot: join(candidate1, "public"),
+    });
+    assert.equal(second.status, 0, second.stderr);
+    // Persistent bare mirror was preserved (not recreated) and holds both commits.
+    assert.equal(statSync(join(mirrorDir, "HEAD")).ino, mirrorHeadInode);
+    assert.equal(git(mirrorDir, ["cat-file", "-t", setup.commit]), "commit");
+    assert.equal(git(mirrorDir, ["cat-file", "-t", commit2]), "commit");
+
+    const firstOutlineStat = lstatSync(join(candidate1, "public", "materials", "outline.pdf"));
+    const secondOutlineStat = lstatSync(join(candidate2, "public", "materials", "outline.pdf"));
+    assert.equal(secondOutlineStat.dev, firstOutlineStat.dev);
+    assert.equal(secondOutlineStat.ino, firstOutlineStat.ino);
+    assert.equal(secondOutlineStat.mode & 0o777, 0o444);
+    assert.deepEqual(readFileSync(join(candidate2, "public", secondPath)), secondBytes);
+    assert.equal(lstatSync(join(candidate2, "public", secondPath)).mode & 0o777, 0o444);
+
+    // Tampered or symlinked reuse candidate must fall back to copying verified source bytes.
+    const corruptReuse = join(setup.root, "corrupt-reuse");
+    mkdirSync(join(corruptReuse, "materials"), { recursive: true });
+    writeFileSync(join(corruptReuse, "materials", "outline.pdf"), Buffer.from("X".repeat(setup.bytes.length)), { mode: 0o444 });
+    symlinkSync(join(candidate2, "public", secondPath), join(corruptReuse, secondPath));
+    const candidate3 = join(setup.root, "candidate-3");
+    const third = runPreparation(setup, {
+      sha: commit2,
+      candidate: candidate3,
+      mirrorDir,
+      reusePublicRoot: corruptReuse,
+    });
+    assert.equal(third.status, 0, third.stderr);
+    assert.notEqual(
+      lstatSync(join(candidate3, "public", "materials", "outline.pdf")).ino,
+      lstatSync(join(corruptReuse, "materials", "outline.pdf")).ino,
+    );
+    assert.deepEqual(readFileSync(join(candidate3, "public", "materials", "outline.pdf")), setup.bytes);
+    assert.equal(lstatSync(join(candidate3, "public", secondPath)).isSymbolicLink(), false);
+  } finally {
+    rmSync(setup.root, { recursive: true, force: true });
+  }
+});
+
+test("rejects unsafe mirror directories (symlink, group-writable, or inside served public root)", () => {
+  const setup = fixture();
+  try {
+    const servedRoot = join(setup.root, "served-public");
+    mkdirSync(servedRoot);
+    setup.env = { HENUKIT_MATERIALS_PUBLIC_ROOT: servedRoot };
+
+    const realMirror = join(setup.root, "real-mirror");
+    mkdirSync(realMirror, { mode: 0o700 });
+    const symlinkMirror = join(setup.root, "symlink-mirror");
+    symlinkSync(realMirror, symlinkMirror, "dir");
+
+    const writableMirror = join(setup.root, "writable-mirror");
+    mkdirSync(writableMirror, { mode: 0o700 });
+    chmodSync(writableMirror, 0o770);
+
+    for (const [label, mirrorDir, expected] of [
+      ["symlink", symlinkMirror, /--mirror-dir must be a real directory/],
+      ["writable", writableMirror, /--mirror-dir must not be writable by group or other/],
+      ["inside served root", join(servedRoot, "mirror.git"), /--mirror-dir must be outside every served public tree/],
+    ]) {
+      const candidate = join(setup.root, `candidate-${label.replaceAll(" ", "-")}`);
+      const result = runPreparation(setup, { candidate, mirrorDir });
+      assert.notEqual(result.status, 0, label);
+      assert.match(result.stderr, expected, label);
+      assert.equal(existsSync(join(candidate, "READY")), false, label);
     }
   } finally {
     rmSync(setup.root, { recursive: true, force: true });

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -30,11 +31,15 @@ var (
 const approvedSourceRepository = "https://github.com/jry21223/HENU-Final-Review.git"
 
 type Config struct {
-	SealedRoot string
-	AuditRoot  string
-	Bucket     string
-	Region     string
-	Prefix     string
+	SealedRoot     string
+	AuditRoot      string
+	Bucket         string
+	Region         string
+	Prefix         string
+	Concurrency    int
+	MaxAttempts    int
+	RetryBaseDelay time.Duration
+	RetrySleep     func(context.Context, time.Duration) error
 }
 
 type Request struct {
@@ -60,6 +65,12 @@ type ObjectStore interface {
 	Put(context.Context, string, io.Reader, int64, string) (string, error)
 	Get(context.Context, string, string) (io.ReadCloser, error)
 	AnonymousDenied(context.Context, string, string) error
+}
+
+// ObjectCopier is optionally implemented by stores that support intra-bucket
+// server-side copy without transferring object payloads over the network.
+type ObjectCopier interface {
+	Copy(ctx context.Context, srcKey, srcVersionID, dstKey, sha string) (string, error)
 }
 
 type Result struct {

@@ -58,6 +58,7 @@ configured_branch=""
 state_dir=""
 source_repository=""
 candidate_root=""
+mirror_dir=""
 while IFS= read -r line || [[ -n "$line" ]]; do
   line="${line%$'\r'}"
   [[ -z "$line" || "$line" == \#* ]] && continue
@@ -84,6 +85,10 @@ while IFS= read -r line || [[ -n "$line" ]]; do
       [[ -z "$candidate_root" ]] || fail "configuration contains a duplicate key"
       candidate_root="$value"
       ;;
+    HENUKIT_MATERIALS_MIRROR_DIR)
+      [[ -z "$mirror_dir" ]] || fail "configuration contains a duplicate key"
+      mirror_dir="$value"
+      ;;
     HENUKIT_WEBHOOK_LISTEN_ADDR|HENUKIT_WEBHOOK_PATH|HENUKIT_WEBHOOK_PROCESSED_RETENTION|HENUKIT_WEBHOOK_MAX_BODY_BYTES|HENUKIT_MATERIALS_PREPARATION_TIMEOUT)
       ;;
     *)
@@ -103,6 +108,10 @@ readonly configured_branch
 readonly state_dir="${state_dir%/}"
 readonly source_repository
 readonly candidate_root="${candidate_root%/}"
+if [[ -z "$mirror_dir" ]]; then
+  mirror_dir="$state_dir/mirrors/source.git"
+fi
+readonly mirror_dir="${mirror_dir%/}"
 
 [[ "$event_repository" == "$configured_repository" ]] || fail "event repository does not match configured webhook repository"
 [[ "$configured_branch" =~ ^[A-Za-z0-9._/-]+$ && "$configured_branch" != *..* && "$configured_branch" != *//* ]] || fail "configured webhook branch is invalid"
@@ -110,11 +119,21 @@ readonly candidate_root="${candidate_root%/}"
 [[ "$state_dir" == /* && "$state_dir" != "/" && "$state_dir" != *$'\n'* ]] || fail "configured state directory is invalid"
 [[ "$source_repository" != *[[:space:]]* ]] || fail "configured source repository is invalid"
 [[ "$candidate_root" == "$state_dir/candidates" ]] || fail "candidate root must be the configured state directory candidates path"
+[[ "$mirror_dir" == /* && "$mirror_dir" != "/" && "$mirror_dir" != *[[:space:]]* && "$mirror_dir" != *..* && "$mirror_dir" != *//* ]] || fail "configured mirror directory is invalid"
+mirror_parent="${mirror_dir%/*}"
+[[ -n "$mirror_parent" && "$mirror_parent" != "/" ]] || fail "configured mirror directory parent is invalid"
 [[ ! -L "$state_dir" ]] || fail "state directory must not be a symbolic link"
 
 mkdir -p -- "$candidate_root"
 chmod 0700 "$candidate_root"
 [[ ! -L "$candidate_root" && -d "$candidate_root" ]] || fail "candidate root must be a real directory"
+[[ ! -L "$mirror_parent" ]] || fail "mirror parent must not be a symbolic link"
+if [[ ! -e "$mirror_parent" ]]; then
+  mkdir -p -- "$mirror_parent"
+  chmod 0700 "$mirror_parent"
+fi
+[[ ! -L "$mirror_parent" && -d "$mirror_parent" ]] || fail "mirror parent must be a real directory"
+[[ ! -L "$mirror_dir" ]] || fail "mirror directory must not be a symbolic link"
 [[ ! -L "$rm_bin" && -f "$rm_bin" && -x "$rm_bin" ]] ||
   fail "fixed candidate cleanup command is unavailable; keep the materials runner disabled and reinstall the signed runtime before retrying"
 attempt_dir=""
@@ -167,7 +186,8 @@ done
   --repository "$source_repository" \
   --ref "$event_ref" \
   --sha "$accepted_sha" \
-  --candidate-dir "$candidate_dir"
+  --candidate-dir "$candidate_dir" \
+  --mirror-dir "$mirror_dir"
 attempt_locator="${attempt_dir##*/}"
 release_attempt || cleanup_failed
 preparation_succeeded=1

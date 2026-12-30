@@ -34,8 +34,24 @@ func NewAliyunStore(bucket, region, endpoint, ramRole, keyFile string) (*AliyunS
 	if err != nil {
 		return nil, err
 	}
-	cfg := oss.LoadDefaultConfig().WithCredentialsProvider(provider).WithRegion(region).WithEndpoint(endpoint)
-	return &AliyunStore{client: oss.NewClient(cfg), bucket: bucket, region: region, endpoint: endpoint, httpClient: &http.Client{Timeout: 15 * time.Second}}, nil
+	cfg := oss.LoadDefaultConfig().
+		WithCredentialsProvider(provider).
+		WithRegion(region).
+		WithEndpoint(endpoint).
+		WithConnectTimeout(15 * time.Second).
+		WithReadWriteTimeout(2 * time.Minute)
+	return &AliyunStore{
+		client:   oss.NewClient(cfg),
+		bucket:   bucket,
+		region:   region,
+		endpoint: endpoint,
+		httpClient: &http.Client{
+			Timeout: 15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
 }
 
 func (s *AliyunStore) BucketState(ctx context.Context) (BucketState, error) {
@@ -62,6 +78,27 @@ func (s *AliyunStore) Head(ctx context.Context, key, versionID string) (ObjectSt
 		return ObjectState{}, false, safeOSSFailure("head_object", err)
 	}
 	return ObjectState{Bytes: result.ContentLength, SHA256: result.Metadata["sha256"], Encryption: oss.ToString(result.ServerSideEncryption), VersionID: oss.ToString(result.VersionId)}, true, nil
+}
+
+func (s *AliyunStore) Copy(ctx context.Context, srcKey, srcVersionID, dstKey, sha string) (string, error) {
+	req := &oss.CopyObjectRequest{
+		Bucket:               oss.Ptr(s.bucket),
+		Key:                  oss.Ptr(dstKey),
+		SourceBucket:         oss.Ptr(s.bucket),
+		SourceKey:            oss.Ptr(srcKey),
+		ServerSideEncryption: oss.Ptr("AES256"),
+		StorageClass:         oss.StorageClassStandard,
+		MetadataDirective:    oss.Ptr("REPLACE"),
+		Metadata:             map[string]string{"sha256": sha},
+	}
+	if srcVersionID != "" {
+		req.SourceVersionId = oss.Ptr(srcVersionID)
+	}
+	result, err := s.client.CopyObject(ctx, req)
+	if err != nil {
+		return "", safeOSSFailure("copy_object", err)
+	}
+	return oss.ToString(result.VersionId), nil
 }
 
 func (s *AliyunStore) Put(ctx context.Context, key string, body io.Reader, size int64, sha string) (string, error) {
@@ -91,14 +128,37 @@ func (s *AliyunStore) AnonymousDenied(ctx context.Context, key, versionID string
 	}
 	response, err := s.httpClient.Do(req)
 	if err != nil {
-		return errors.New("anonymous OSS verification request failed")
+		return &ossOpError{operation: "anonymous_get", category: "transport", retryable: true, message: "anonymous OSS verification request failed"}
 	}
 	defer response.Body.Close()
 	_, _ = io.CopyN(io.Discard, response.Body, 4096)
+	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusRequestTimeout || response.StatusCode >= 500 {
+		return &ossOpError{operation: "anonymous_get", category: "service", status: response.StatusCode, retryable: true, message: fmt.Sprintf("anonymous OSS request returned status %d", response.StatusCode)}
+	}
 	if response.StatusCode != http.StatusForbidden {
 		return fmt.Errorf("anonymous OSS request returned status %d", response.StatusCode)
 	}
 	return nil
+}
+
+type ossOpError struct {
+	operation string
+	category  string
+	status    int
+	code      string
+	requestID string
+	retryable bool
+	message   string
+}
+
+func (e *ossOpError) Error() string {
+	if e.message != "" {
+		return e.message
+	}
+	if e.category == "service" {
+		return fmt.Sprintf("operation=%s category=service status=%d code=%s request_id=%s", e.operation, e.status, safeToken(e.code), safeToken(e.requestID))
+	}
+	return fmt.Sprintf("operation=%s category=transport", e.operation)
 }
 
 func isNotFound(err error) bool {
@@ -112,9 +172,21 @@ func isNotFound(err error) bool {
 func safeOSSFailure(operation string, err error) error {
 	var serviceError *oss.ServiceError
 	if errors.As(err, &serviceError) {
-		return fmt.Errorf("operation=%s category=service status=%d code=%s request_id=%s", operation, serviceError.StatusCode, safeToken(serviceError.Code), safeToken(serviceError.RequestID))
+		retryable := serviceError.StatusCode == http.StatusRequestTimeout || serviceError.StatusCode == http.StatusTooManyRequests || serviceError.StatusCode >= 500
+		return &ossOpError{
+			operation: operation,
+			category:  "service",
+			status:    serviceError.StatusCode,
+			code:      serviceError.Code,
+			requestID: serviceError.RequestID,
+			retryable: retryable,
+		}
 	}
-	return fmt.Errorf("operation=%s category=transport", operation)
+	return &ossOpError{
+		operation: operation,
+		category:  "transport",
+		retryable: true,
+	}
 }
 
 func safeToken(value string) string {

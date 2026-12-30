@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -478,6 +479,7 @@ func TestReceiptRejectsTamperingEscapingPathsCandidateDirsAndMismatchedSource(t 
 }
 
 type isolatedObjectStore struct {
+	mu         sync.Mutex
 	objects    map[string][]byte
 	versions   map[string]string
 	failSecond bool
@@ -492,6 +494,8 @@ func (s *isolatedObjectStore) BucketState(context.Context) (materialsoss.BucketS
 }
 
 func (s *isolatedObjectStore) Head(_ context.Context, key, version string) (materialsoss.ObjectState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	data, ok := s.objects[key]
 	if !ok {
 		return materialsoss.ObjectState{}, false, nil
@@ -510,13 +514,15 @@ func (s *isolatedObjectStore) Head(_ context.Context, key, version string) (mate
 }
 
 func (s *isolatedObjectStore) Put(_ context.Context, key string, r io.Reader, _ int64, _ string) (string, error) {
-	s.putCount++
-	if s.failSecond && s.putCount == 2 {
-		return "", errors.New("injected second object upload failure")
-	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.putCount++
+	if s.failSecond && s.putCount == 2 {
+		return "", errors.New("injected second object upload failure")
 	}
 	s.objects[key] = data
 	v := "ver-" + hex.EncodeToString(sha256.New().Sum([]byte(key)))[:8]
@@ -525,10 +531,12 @@ func (s *isolatedObjectStore) Put(_ context.Context, key string, r io.Reader, _ 
 }
 
 func (s *isolatedObjectStore) Get(_ context.Context, key, version string) (io.ReadCloser, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.versions[key] != version {
 		return nil, errors.New("version mismatch")
 	}
-	return io.NopCloser(bytes.NewReader(s.objects[key])), nil
+	return io.NopCloser(bytes.NewReader(append([]byte(nil), s.objects[key]...))), nil
 }
 
 func (s *isolatedObjectStore) AnonymousDenied(context.Context, string, string) error {
