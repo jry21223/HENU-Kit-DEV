@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
+import Img from "@/components/ui/img";
+import {
+  generateNewYearPosterPng,
+  NEW_YEAR_POSTER_COPY,
+  NEW_YEAR_POSTER_FILENAME,
+  NEW_YEAR_SHARE_URL,
+} from "@/lib/new-year-poster";
 
 export const NEW_YEAR_EASTER_EGG_START_MS = Date.parse("2026-12-31T23:30:00+08:00");
 export const NEW_YEAR_EASTER_EGG_END_MS = Date.parse("2027-01-03T23:59:59+08:00");
@@ -55,6 +62,47 @@ function prefersReducedMotion(): boolean {
     return true;
   }
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const objectUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => {
+    window.URL.revokeObjectURL(objectUrl);
+  }, 1500);
+}
+
+async function copyShareUrl(url: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback.
+    }
+  }
+
+  try {
+    const input = document.createElement("textarea");
+    input.value = url;
+    input.setAttribute("readonly", "");
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.select();
+    input.setSelectionRange(0, url.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(input);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function ConfettiBurst({ burstId, onDone }: { burstId: number; onDone: () => void }) {
@@ -167,9 +215,22 @@ export default function NewYearEasterEgg() {
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
   const [burstId, setBurstId] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [posterPreviewUrl, setPosterPreviewUrl] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   const visible = eligible && !dismissed && shouldShowNewYearEasterEggOnPath(pathname);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCloseCard = useCallback(() => {
     setOpen(false);
@@ -184,11 +245,89 @@ export default function NewYearEasterEgg() {
     }
     setOpen(false);
     setBurstId(0);
+    setPosterPreviewUrl(null);
+    setStatusMessage(null);
     setDismissed(true);
   }, []);
 
   const handleConfettiDone = useCallback(() => {
     setBurstId(0);
+  }, []);
+
+  const handleShareOrExportPoster = useCallback(async () => {
+    if (exporting) return;
+    setExporting(true);
+    setStatusMessage(null);
+
+    try {
+      const asset = await generateNewYearPosterPng();
+      const posterFile =
+        typeof File === "function"
+          ? new File([asset.blob], NEW_YEAR_POSTER_FILENAME, { type: "image/png" })
+          : null;
+
+      if (
+        posterFile !== null &&
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function"
+      ) {
+        const fullSharePayload: ShareData = {
+          files: [posterFile],
+          title: NEW_YEAR_POSTER_COPY.shareTitle,
+          text: NEW_YEAR_POSTER_COPY.shareText,
+        };
+        const fileOnlySharePayload: ShareData = { files: [posterFile] };
+        const sharePayload = navigator.canShare(fullSharePayload)
+          ? fullSharePayload
+          : navigator.canShare(fileOnlySharePayload)
+            ? fileOnlySharePayload
+            : null;
+
+        if (sharePayload) {
+          try {
+            await navigator.share(sharePayload);
+            setStatusMessage("已调起系统分享");
+            return;
+          } catch (error) {
+            const isAbort =
+              typeof error === "object" &&
+              error !== null &&
+              "name" in error &&
+              error.name === "AbortError";
+            if (isAbort) {
+              return;
+            }
+            // Fall through to direct download + preview if share fails.
+          }
+        }
+      }
+
+      triggerBlobDownload(asset.blob, asset.filename);
+      setPosterPreviewUrl(asset.dataUrl);
+      setStatusMessage("已导出海报（长按也可保存）");
+    } catch {
+      setStatusMessage("导出失败，请稍后重试或直接截图保存。");
+    } finally {
+      setExporting(false);
+    }
+  }, [exporting]);
+
+  const handleCopyLink = useCallback(async () => {
+    const ok = await copyShareUrl(NEW_YEAR_SHARE_URL);
+    if (!ok) {
+      setStatusMessage("复制失败，请手动复制地址 henukit.cn");
+      return;
+    }
+    setCopied(true);
+    setStatusMessage("已复制链接 henukit.cn");
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false);
+      copyTimerRef.current = null;
+    }, 2200);
   }, []);
 
   useEffect(() => {
@@ -229,15 +368,15 @@ export default function NewYearEasterEgg() {
           <section
             id="henukit-new-year-2027-card"
             aria-label="2027 新年祝福"
-            className="mb-2.5 w-[min(21.5rem,calc(100vw-1.5rem))] rounded-none border border-ink bg-paper-raised text-ink shadow-[5px_5px_0_0_rgba(22,21,19,0.18)]"
+            className="mb-3 max-h-[calc(100svh-5.5rem)] w-[min(420px,calc(100vw-24px))] overflow-y-auto rounded-none border border-ink bg-paper-raised text-ink shadow-[6px_6px_0_0_rgba(22,21,19,0.18)]"
           >
-            <div aria-hidden="true" className="h-[3px] w-full bg-accent" />
+            <div aria-hidden="true" className="h-1 w-full bg-accent" />
             <div className="flex items-center justify-between border-b border-line">
-              <div className="flex items-center gap-2 pl-4 font-mono text-xs text-accent-text">
-                <span aria-hidden="true" className="inline-block size-1.5 shrink-0 bg-accent" />
-                <span className="tracking-widest">NO.2027</span>
+              <div className="flex items-center gap-2 pl-5 font-mono text-xs text-accent-text">
+                <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
+                <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueCode}</span>
                 <span aria-hidden="true" className="text-ink/60">/</span>
-                <span className="tracking-widest">01.01</span>
+                <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueDate}</span>
               </div>
               <button
                 type="button"
@@ -248,13 +387,90 @@ export default function NewYearEasterEgg() {
                 ×
               </button>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-sm leading-relaxed text-ink">
-                <span className="font-mono font-semibold">2027</span> 新年快乐！祝河南大学的你期末顺利、门门高分、万事顺意
+
+            <div className="px-5 py-5 sm:px-6 sm:py-6">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-sm font-bold tracking-tight text-ink">
+                  {NEW_YEAR_POSTER_COPY.brandWordmark}
+                  <span aria-hidden="true" className="ml-0.5 text-accent-text">
+                    {NEW_YEAR_POSTER_COPY.brandReg}
+                  </span>
+                </span>
+                <span className="font-mono text-xs tracking-widest text-ink/60">
+                  {NEW_YEAR_POSTER_COPY.tagline}
+                </span>
+              </div>
+
+              <h2 className="mt-3.5 text-2xl font-bold leading-snug text-ink sm:text-[1.75rem]">
+                <span className="font-mono">{NEW_YEAR_POSTER_COPY.headlineYear}</span>{" "}
+                {NEW_YEAR_POSTER_COPY.headlineTitle}
+              </h2>
+
+              <p className="mt-3 text-base leading-relaxed text-ink/85">
+                {NEW_YEAR_POSTER_COPY.blessing}
               </p>
-              <p className="mt-3 border-t border-line pt-2.5 text-xs text-ink/65">
-                — HENU Kit 学生自主运营
+
+              <p className="mt-4 border-l-2 border-accent bg-paper px-3 py-2 text-xs text-ink/75">
+                {NEW_YEAR_POSTER_COPY.statsLine}
               </p>
+
+              <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-ink/65">
+                <span className="font-mono">{NEW_YEAR_POSTER_COPY.domain}</span>
+                <span className="font-medium">{NEW_YEAR_POSTER_COPY.signature}</span>
+              </div>
+
+              <div className="mt-4 flex items-stretch gap-2">
+                <button
+                  type="button"
+                  onClick={handleShareOrExportPoster}
+                  disabled={exporting}
+                  data-new-year-export-poster=""
+                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-none border border-ink bg-ink px-4 text-xs font-medium text-paper transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60"
+                >
+                  {exporting ? "正在生成海报…" : "分享 / 导出海报"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  data-new-year-copy-link=""
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-none border border-ink bg-paper-raised px-3.5 text-xs font-medium text-ink transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                >
+                  {copied ? "已复制" : "复制链接"}
+                </button>
+              </div>
+
+              <div
+                role="status"
+                className={statusMessage ? "mt-2.5 text-xs text-ink/65" : "sr-only"}
+              >
+                {statusMessage ?? ""}
+              </div>
+
+              {posterPreviewUrl ? (
+                <div
+                  data-new-year-poster-preview=""
+                  className="mt-3 border border-line bg-paper p-3"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink/70">
+                    <span>海报预览</span>
+                    <button
+                      type="button"
+                      onClick={() => setPosterPreviewUrl(null)}
+                      aria-label="收起海报预览"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-xs text-ink underline underline-offset-4 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                    >
+                      收起
+                    </button>
+                  </div>
+                  <Img
+                    src={posterPreviewUrl}
+                    alt="HENU Kit 2027 新年海报预览"
+                    label="POSTER"
+                    loading="eager"
+                    className="mx-auto block aspect-[3/4] w-44 bg-paper object-contain"
+                  />
+                </div>
+              ) : null}
             </div>
           </section>
         ) : null}
