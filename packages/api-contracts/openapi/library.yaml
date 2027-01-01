@@ -1203,6 +1203,63 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-change-requests/dry-run:
+    post:
+      tags: [Library]
+      operationId: dryRunConsoleReleaseChangeRequest
+      summary: Validate a release replacement or restore without writing
+      description: >-
+        Requires library.review in Library product Scope. Checks the exact
+        active release and receipt plus the exact retained release and receipt.
+        A confirmation token is returned only when both identities match the
+        owner database. This endpoint never activates a release.
+      parameters: [{ $ref: "#/components/parameters/ActorUserID" }, { $ref: "#/components/parameters/LibraryConsoleReviewPermission" }, { $ref: "#/components/parameters/ProductScope" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReleaseChangeRequestInput" } } } }
+      responses:
+        "200": { description: Read-only release identity validation, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeDryRun" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-change-requests:
+    post:
+      tags: [Library]
+      operationId: confirmConsoleReleaseChangeRequest
+      summary: Queue a validated release replacement or restore
+      description: >-
+        Requires library.review, Idempotency-Key, a non-expired confirmation
+        token, and both exact release/receipt identities from dry-run. The
+        request is queued for a separately controlled root runner. This API
+        never activates a release or changes the active catalog.
+      parameters: [{ $ref: "#/components/parameters/ActorUserID" }, { $ref: "#/components/parameters/LibraryConsoleReviewPermission" }, { $ref: "#/components/parameters/ProductScope" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReleaseChangeConfirmRequest" } } } }
+      responses:
+        "201": { description: Pending release change request created, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeRequestStatus" } } }] } } } }
+        "200": { description: Idempotent replay of an existing request, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeRequestStatus" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-change-requests/{request_id}:
+    get:
+      tags: [Library]
+      operationId: getConsoleReleaseChangeRequest
+      summary: Read a sanitized release change request status
+      description: >-
+        Requires library.read. Returns the owner-bound release identities and
+        runner state without exposing object keys, credentials, or activation
+        controls. Unknown IDs return an explicit unknown status.
+      parameters:
+        - { name: request_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200": { description: Sanitized release change request status, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeRequestStatus" } } }] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/console/release-evidence:
     get:
       tags: [Library]
@@ -2869,6 +2926,59 @@ components:
         expires_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         items: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/MaterialChangeRequestItemStatus" } }
+    ReleaseChangeRequestInput:
+      type: object
+      additionalProperties: false
+      required: [operation, expected_active_release_id, expected_active_receipt_sha256, expected_retained_release_id, expected_retained_receipt_sha256]
+      properties:
+        operation: { type: string, enum: [replacement, restore] }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+    ReleaseChangeConfirmRequest:
+      allOf:
+        - $ref: "#/components/schemas/ReleaseChangeRequestInput"
+        - type: object
+          additionalProperties: false
+          required: [confirmation_token]
+          properties:
+            confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
+    ReleaseChangeDryRun:
+      type: object
+      additionalProperties: false
+      required: [ready, operation, all_match, expected_active_release_id, expected_active_receipt_sha256, expected_retained_release_id, expected_retained_receipt_sha256, retained_release_present]
+      properties:
+        ready: { type: boolean }
+        operation: { type: string, enum: [replacement, restore] }
+        all_match: { type: boolean }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        current_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        current_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        retained_release_present: { type: boolean }
+        confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
+        confirmation_expires_at: { type: string, format: date-time }
+    ReleaseChangeRequestStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        request_id: { type: string, format: uuid }
+        operation: { type: string, enum: [replacement, restore] }
+        status: { type: string, enum: [pending, claimed, confirmed, conflict, expired, failed, unknown] }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        claimed_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        completion_result: { type: string, enum: [succeeded, failed, conflict, needs_reconcile] }
+        completion_reason: { type: string, maxLength: 500 }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
     ExamScopeSubmissionRecord:
       type: object
       additionalProperties: false

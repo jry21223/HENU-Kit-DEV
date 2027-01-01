@@ -215,6 +215,7 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(contract.ConsoleMaterialAccessStatusRoute, h.getConsoleMaterialAccessStatus)
 		protected.Get(contract.ConsoleAuditRoute, h.listConsoleAudit)
 		h.registerMaterialChangeRoutes(protected)
+		h.registerReleaseChangeRoutes(protected)
 		protected.Get(consoleExamScopeSubmissionsRoute, h.listConsoleExamScopeSubmissions)
 		protected.Post(consoleExamScopeApproveRoute, h.approveConsoleExamScopeSubmission)
 		protected.Post(consoleExamScopeRejectRoute, h.rejectConsoleExamScopeSubmission)
