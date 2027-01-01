@@ -27,6 +27,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LibraryAuditPanel } from "@/components/library/LibraryAuditPanel";
+import { LibraryReleaseChangePanel } from "@/components/library/LibraryReleaseChangePanel";
 import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { ModuleStateView } from "@/components/ModuleStateView";
 import {
@@ -566,6 +567,7 @@ export function LibraryMaterialsReadOnlyPanel() {
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
       <LibraryAuditPanel />
       <MaterialsReleaseEvidencePanel />
+      <LibraryReleaseChangePanel changeRequestsReady={false} />
     </Space>
   );
 

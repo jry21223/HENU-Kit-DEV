@@ -3,6 +3,7 @@ import { Alert, Button, Card, Descriptions, Drawer, Form, Input, List, Result, S
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CoverTasksPanel } from "@/components/library/CoverTasksPanel";
 import { LibraryMaterialsReadOnlyPanel } from "@/components/library/LibraryMaterialsReadOnlyPanel";
+import { LibraryReleaseChangePanel } from "@/components/library/LibraryReleaseChangePanel";
 import { LibrarySubmissionReviewTab } from "@/components/library/LibrarySubmissionReviewTab";
 import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { ModuleStateView } from "@/components/ModuleStateView";
@@ -219,6 +220,9 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
       )} />
       <div style={{ marginTop: 16 }}>
         <MaterialsReleaseEvidencePanel />
+      </div>
+      <div style={{ marginTop: 16 }}>
+        <LibraryReleaseChangePanel changeRequestsReady={false} />
       </div>
     </> },
     {
