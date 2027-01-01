@@ -11,6 +11,23 @@ const BANK_KEY_ALIASES: Readonly<Record<string, readonly string[]>> = {
   python: ["python"],
 };
 
+const POLITICAL_BANK_MARKERS = [
+  "马克思主义",
+  "马原",
+  "毛泽东",
+  "毛概",
+  "习近平新时代中国特色社会主义",
+  "思想道德与法治",
+  "中国近现代史纲要",
+  "形势与政策",
+] as const;
+
+/** Returns whether a published practice bank needs the political-source notice. */
+export function isPoliticalPracticeBank(name: string): boolean {
+  const normalized = name.trim();
+  return normalized.length > 0 && POLITICAL_BANK_MARKERS.some((marker) => normalized.includes(marker));
+}
+
 function normalizeLookup(raw: string): string {
   return raw.trim().toLowerCase().replace(/-/g, "_");
 }
