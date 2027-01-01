@@ -106,9 +106,10 @@ func TestLibraryReleaseChangeRoutesForwardPermissionsReadinessIdempotencyAndStat
 	if response := do(http.MethodPost, "/api/v1/library/release-change-requests", confirmBody, "disabled-1234"); response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "LIBRARY_NOT_READY") {
 		t.Fatalf("disabled confirm = %d %s", response.Code, response.Body.String())
 	}
+	wantConfirmStatuses := []int{http.StatusCreated, http.StatusOK}
 	for attempt := 0; attempt < 2; attempt++ {
 		response := do(http.MethodPost, "/api/v1/library/release-change-requests", confirmBody, idempotency)
-		if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), requestID) {
+		if response.Code != wantConfirmStatuses[attempt] || !strings.Contains(response.Body.String(), requestID) {
 			t.Fatalf("confirm attempt %d = %d %s", attempt+1, response.Code, response.Body.String())
 		}
 	}

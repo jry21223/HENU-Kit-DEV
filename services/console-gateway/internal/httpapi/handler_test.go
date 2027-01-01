@@ -279,9 +279,9 @@ func (f *fakeLibrary) DryRunReleaseChangeRequest(_ context.Context, actor string
 	f.actor = actor
 	return f.result, nil
 }
-func (f *fakeLibrary) ConfirmReleaseChangeRequest(_ context.Context, actor, key string, _ []byte) (json.RawMessage, error) {
+func (f *fakeLibrary) ConfirmReleaseChangeRequest(_ context.Context, actor, key string, _ []byte) (json.RawMessage, int, error) {
 	f.actor, f.key = actor, key
-	return f.result, nil
+	return f.result, http.StatusCreated, nil
 }
 func (f *fakeLibrary) GetReleaseChangeRequest(_ context.Context, actor, _ string) (json.RawMessage, error) {
 	f.actor = actor

@@ -145,8 +145,19 @@ func (c *Client) requestJSONWithStatuses(
 	method, path, actorID, permission, key string,
 	body []byte,
 ) (json.RawMessage, error) {
+	data, _, err := c.requestJSONWithStatusesAndStatus(ctx, httpClient, expectedStatuses, method, path, actorID, permission, key, body)
+	return data, err
+}
+
+func (c *Client) requestJSONWithStatusesAndStatus(
+	ctx context.Context,
+	httpClient *http.Client,
+	expectedStatuses []int,
+	method, path, actorID, permission, key string,
+	body []byte,
+) (json.RawMessage, int, error) {
 	if c == nil || c.signer == nil || httpClient == nil {
-		return nil, errors.New("library client is not configured")
+		return nil, 0, errors.New("library client is not configured")
 	}
 	var reader io.Reader
 	if body != nil {
@@ -154,11 +165,11 @@ func (c *Client) requestJSONWithStatuses(
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if err := c.signer.Sign(request, body); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	request.Header.Set("X-Actor-User-Id", actorID)
 	request.Header.Set("X-Permission-Code", permission)
@@ -173,7 +184,7 @@ func (c *Client) requestJSONWithStatuses(
 
 	response, err := httpClient.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer response.Body.Close()
 
@@ -188,9 +199,9 @@ func (c *Client) requestJSONWithStatuses(
 		errBody, _ := io.ReadAll(io.LimitReader(response.Body, maxSubmissionErrorBodyBytes))
 		switch response.StatusCode {
 		case http.StatusUnauthorized:
-			return nil, ErrUnauthorized
+			return nil, response.StatusCode, ErrUnauthorized
 		case http.StatusForbidden:
-			return nil, ErrForbidden
+			return nil, response.StatusCode, ErrForbidden
 		case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusServiceUnavailable:
 			var parsed struct {
 				Error struct {
@@ -199,19 +210,19 @@ func (c *Client) requestJSONWithStatuses(
 				} `json:"error"`
 			}
 			_ = json.Unmarshal(errBody, &parsed)
-			return nil, &UpstreamError{
+			return nil, response.StatusCode, &UpstreamError{
 				StatusCode: response.StatusCode,
 				Code:       strings.TrimSpace(parsed.Error.Code),
 				Message:    strings.TrimSpace(parsed.Error.Message),
 			}
 		default:
-			return nil, fmt.Errorf("library returned %d", response.StatusCode)
+			return nil, response.StatusCode, fmt.Errorf("library returned %d", response.StatusCode)
 		}
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(response.Body, maxSubmissionResponseBodyBytes+1))
 	if err != nil || len(raw) > maxSubmissionResponseBodyBytes {
-		return nil, errors.New("invalid library response")
+		return nil, response.StatusCode, errors.New("invalid library response")
 	}
 	var envelope struct {
 		Data      json.RawMessage `json:"data"`
@@ -220,15 +231,15 @@ func (c *Client) requestJSONWithStatuses(
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&envelope); err != nil || strings.TrimSpace(envelope.RequestID) == "" {
-		return nil, errors.New("invalid library response")
+		return nil, response.StatusCode, errors.New("invalid library response")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, errors.New("invalid library response")
+		return nil, response.StatusCode, errors.New("invalid library response")
 	}
 	trimmed := bytes.TrimSpace(envelope.Data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || !json.Valid(trimmed) {
-		return nil, errors.New("invalid library response")
+		return nil, response.StatusCode, errors.New("invalid library response")
 	}
-	return json.RawMessage(trimmed), nil
+	return json.RawMessage(trimmed), response.StatusCode, nil
 }

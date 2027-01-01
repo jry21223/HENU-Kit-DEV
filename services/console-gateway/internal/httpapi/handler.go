@@ -97,7 +97,7 @@ type libraryClient interface {
 	ConfirmMaterialChangeRequest(context.Context, string, string, []byte) (json.RawMessage, error)
 	GetMaterialChangeRequest(context.Context, string, string) (json.RawMessage, error)
 	DryRunReleaseChangeRequest(context.Context, string, []byte) (json.RawMessage, error)
-	ConfirmReleaseChangeRequest(context.Context, string, string, []byte) (json.RawMessage, error)
+	ConfirmReleaseChangeRequest(context.Context, string, string, []byte) (json.RawMessage, int, error)
 	GetReleaseChangeRequest(context.Context, string, string) (json.RawMessage, error)
 	ListReleaseEvidence(context.Context, string, int) (json.RawMessage, error)
 	GetReleaseEvidence(context.Context, string, string) (json.RawMessage, error)

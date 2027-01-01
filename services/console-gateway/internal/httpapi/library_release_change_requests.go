@@ -34,8 +34,11 @@ func (h *Handler) confirmLibraryReleaseChangeRequest(writer http.ResponseWriter,
 	if !ok {
 		return
 	}
-	data, err := h.library.ConfirmReleaseChangeRequest(libraryapi.WithRequestID(request.Context(), requestID(request)), value.UserID, key, body)
-	h.writeLibrarySubmissionResult(writer, request, http.StatusCreated, data, err)
+	data, status, err := h.library.ConfirmReleaseChangeRequest(libraryapi.WithRequestID(request.Context(), requestID(request)), value.UserID, key, body)
+	if err == nil && status != http.StatusCreated && status != http.StatusOK {
+		status = http.StatusCreated
+	}
+	h.writeLibrarySubmissionResult(writer, request, status, data, err)
 }
 
 func (h *Handler) getLibraryReleaseChangeRequest(writer http.ResponseWriter, request *http.Request) {

@@ -18,8 +18,8 @@ func (c *Client) DryRunReleaseChangeRequest(ctx context.Context, actorID string,
 	return c.requestJSON(ctx, c.httpClient, http.StatusOK, http.MethodPost, ConsoleReleaseChangeDryRunPath, actorID, "library.review", "", body)
 }
 
-func (c *Client) ConfirmReleaseChangeRequest(ctx context.Context, actorID, key string, body []byte) (json.RawMessage, error) {
-	return c.requestJSONWithStatuses(ctx, c.httpClient, []int{http.StatusCreated, http.StatusOK}, http.MethodPost, ConsoleReleaseChangePath, actorID, "library.review", key, body)
+func (c *Client) ConfirmReleaseChangeRequest(ctx context.Context, actorID, key string, body []byte) (json.RawMessage, int, error) {
+	return c.requestJSONWithStatusesAndStatus(ctx, c.httpClient, []int{http.StatusCreated, http.StatusOK}, http.MethodPost, ConsoleReleaseChangePath, actorID, "library.review", key, body)
 }
 
 func (c *Client) GetReleaseChangeRequest(ctx context.Context, actorID, requestID string) (json.RawMessage, error) {
