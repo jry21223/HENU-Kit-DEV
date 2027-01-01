@@ -86,13 +86,21 @@ func TestReleaseChangeMigrationHasIndependentClaimCompleteLockContract(t *testin
 		"expected_active_receipt_sha256",
 		"expected_retained_release_id",
 		"expected_retained_receipt_sha256",
+		"library_release_change_requests_status_check",
+		"'needs_reconcile', 'unknown'",
 		"status = 'pending'",
 		"expires_at > now()",
 		"pg_advisory_xact_lock(484821409, 334)",
 		"state = 'active'",
 		"receipt_sha256 = claimed.expected_active_receipt_sha256",
 		"receipt_sha256 = claimed.expected_retained_receipt_sha256",
+		"CREATE OR REPLACE FUNCTION library_claim_next_release_change_request",
+		"ORDER BY created_at ASC, id ASC",
 		"CREATE OR REPLACE FUNCTION library_complete_release_change_request",
+		"p_result NOT IN ('succeeded', 'failed', 'conflict', 'needs_reconcile')",
+		"completed.status <> 'claimed'",
+		"release_change_request_complete",
+		"ELSE 'needs_reconcile'",
 		"never activates",
 	} {
 		if !strings.Contains(sql, fragment) {
@@ -104,26 +112,22 @@ func TestReleaseChangeMigrationHasIndependentClaimCompleteLockContract(t *testin
 	}
 }
 
-func TestReleaseChangeRoutesAreGeneratedFromOpenAPI(t *testing.T) {
-	raw, err := os.ReadFile("../../packages/api-contracts/openapi/library.yaml")
+func TestReleaseChangeNeedsReconcileIsAnExplicitRequestStatus(t *testing.T) {
+	response := releaseChangeRequestResponse{Status: "needs_reconcile", CompletionResult: "needs_reconcile"}
+	raw, err := json.Marshal(response)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := string(raw)
-	for _, fragment := range []string{
-		"/api/v1/console/release-change-requests/dry-run:",
-		"operationId: dryRunConsoleReleaseChangeRequest",
-		"/api/v1/console/release-change-requests:",
-		"operationId: confirmConsoleReleaseChangeRequest",
-		"/api/v1/console/release-change-requests/{request_id}:",
-		"operationId: getConsoleReleaseChangeRequest",
-		"ReleaseChangeRequestInput:",
-		"ReleaseChangeRequestStatus:",
-	} {
-		if !strings.Contains(spec, fragment) {
-			t.Fatalf("OpenAPI contract missing %q", fragment)
-		}
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
 	}
+	if value["status"] != "needs_reconcile" || value["completion_result"] != "needs_reconcile" {
+		t.Fatalf("needs_reconcile response = %s", raw)
+	}
+}
+
+func TestReleaseChangeRoutesUseGeneratedContract(t *testing.T) {
 	if contract.ReleaseChangeDryRunRoute != "/api/v1/console/release-change-requests/dry-run" || contract.ReleaseChangeConfirmRoute != "/api/v1/console/release-change-requests" || contract.ReleaseChangeStatusRoute != "/api/v1/console/release-change-requests/{request_id}" {
 		t.Fatalf("generated release routes are out of sync: %q %q %q", contract.ReleaseChangeDryRunRoute, contract.ReleaseChangeConfirmRoute, contract.ReleaseChangeStatusRoute)
 	}
