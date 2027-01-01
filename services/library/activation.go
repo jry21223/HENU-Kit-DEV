@@ -109,6 +109,18 @@ var (
 		"习近平新时代中国特色社会主义思想概论/复习讲义/习近平新时代中国特色社会主义思想概论_复习讲义_2025年冬最新教材重点.pdf":  "9a9b0b52a35fbee614b33e0fb231ef5df982e9cb460d7ece0d09faaf4c266bd7",
 		"习近平新时代中国特色社会主义思想概论/题库练习/习近平新时代中国特色社会主义思想概论_题库练习_2025年冬最新教材习题库.pdf": "b53770144dc0db848f00036d593689ef12339002cc1ab24df856213fe03944ca",
 	}
+	// These four reviewed records were explicitly authorized to carry the
+	// additional public credit. The SHA binding prevents a future replacement
+	// at the same path from inheriting this credit accidentally.
+	approvedXiaoguoerAttribution = map[struct {
+		PublicPath string
+		SHA256     string
+	}]struct{}{
+		{PublicPath: "思想道德与法治/复习讲义/思想道德与法治_复习讲义_2025年冬最新考试重点.pdf", SHA256: "bfda62a15cfefb53c1413a244a4ff9f95e11a9fc959032f4ebff83adc1b8530c"}:  {},
+		{PublicPath: "思想道德与法治/题库练习/思想道德与法治_题库练习_2025年冬最新考试习题库.pdf", SHA256: "863593807fb03560c9fd351faa33176fbe38e5063897d1efe0d2df657bb65aeb"}: {},
+		{PublicPath: "思想道德与法治/复习讲义/思想道德与法治_复习讲义_2026年夏最新考试重点.pdf", SHA256: "62605c70458a8da91a90e38f88fb9a628ba4283233262e3554b9085ab0acee73"}:  {},
+		{PublicPath: "思想道德与法治/题库练习/思想道德与法治_题库练习_2026年夏最新考试习题库.pdf", SHA256: "2202c6481c4e20484d2dee269d40203b3ce297903d81ccfa3b9e30d17ad1df2c"}: {},
+	}
 )
 
 // provenanceViolation reports the first publication-policy violation for one
@@ -365,6 +377,17 @@ func normalizeManifestAttribution(authors, collectors []string) MaterialAttribut
 	}
 }
 
+func normalizeAuthorizedManifestAttribution(publicPath, sha256 string, authors, collectors []string) MaterialAttribution {
+	if _, ok := approvedXiaoguoerAttribution[struct {
+		PublicPath string
+		SHA256     string
+	}{PublicPath: publicPath, SHA256: sha256}]; ok {
+		authors = append(append([]string(nil), authors...), "小过儿")
+		collectors = append(append([]string(nil), collectors...), "小过儿")
+	}
+	return normalizeManifestAttribution(authors, collectors)
+}
+
 type preparedActivation struct {
 	releaseID        string
 	receiptSHA256    string
@@ -572,7 +595,7 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 				SHA256: asset.SHA256, ByteSize: asset.Bytes,
 				Intro:       intro,
 				Tags:        tags,
-				Attribution: normalizeManifestAttribution(asset.Attribution.Authors, asset.Attribution.Collectors),
+				Attribution: normalizeAuthorizedManifestAttribution(asset.PublicPath, asset.SHA256, asset.Attribution.Authors, asset.Attribution.Collectors),
 			}
 			materials = append(materials, material)
 			legacyMaterial := material

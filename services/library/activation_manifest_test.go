@@ -289,6 +289,21 @@ func TestReviewedManifestRejectsUnsupportedYearShapes(t *testing.T) {
 	}
 }
 
+func TestAuthorizedXiaoguoerAttributionIsExactAndPreservesExistingNames(t *testing.T) {
+	for key := range approvedXiaoguoerAttribution {
+		attr := normalizeAuthorizedManifestAttribution(key.PublicPath, key.SHA256, []string{"已有作者"}, []string{"已有整理者"})
+		if got, want := strings.Join(attr.Authors, "、"), "已有作者、小过儿"; got != want {
+			t.Fatalf("authors for %s = %q, want %q", key.PublicPath, got, want)
+		}
+		if got, want := strings.Join(attr.Collectors, "、"), "已有整理者、小过儿"; got != want {
+			t.Fatalf("collectors for %s = %q, want %q", key.PublicPath, got, want)
+		}
+	}
+	if attr := normalizeAuthorizedManifestAttribution("思想道德与法治/复习讲义/other.pdf", strings.Repeat("a", 64), nil, nil); !attr.Empty() {
+		t.Fatalf("unlisted material received attribution: %#v", attr)
+	}
+}
+
 func reviewedManifestWithYear(year string) []byte {
 	return []byte(fmt.Sprintf(`{
   "version": 1,
