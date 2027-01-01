@@ -2937,13 +2937,16 @@ components:
         expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
         expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
     ReleaseChangeConfirmRequest:
-      allOf:
-        - $ref: "#/components/schemas/ReleaseChangeRequestInput"
-        - type: object
-          additionalProperties: false
-          required: [confirmation_token]
-          properties:
-            confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
+      type: object
+      additionalProperties: false
+      required: [operation, expected_active_release_id, expected_active_receipt_sha256, expected_retained_release_id, expected_retained_receipt_sha256, confirmation_token]
+      properties:
+        operation: { type: string, enum: [replacement, restore] }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
     ReleaseChangeDryRun:
       type: object
       additionalProperties: false
