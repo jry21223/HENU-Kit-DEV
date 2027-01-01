@@ -207,6 +207,7 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(consoleReleaseEvidenceDetailRoute, h.getConsoleReleaseEvidence)
 		protected.Get(contract.ConsoleMaterialsRoute, h.listConsoleMaterials)
 		protected.Get(contract.ConsoleMaterialAccessStatusRoute, h.getConsoleMaterialAccessStatus)
+		protected.Get(contract.ConsoleAuditRoute, h.listConsoleAudit)
 		protected.Get(consoleExamScopeSubmissionsRoute, h.listConsoleExamScopeSubmissions)
 		protected.Post(consoleExamScopeApproveRoute, h.approveConsoleExamScopeSubmission)
 		protected.Post(consoleExamScopeRejectRoute, h.rejectConsoleExamScopeSubmission)
@@ -297,6 +298,7 @@ func (h *service) consoleReadiness(w http.ResponseWriter, r *http.Request) {
 			"courses_write":     true,
 			"materials_write":   true,
 			"review":            true,
+			"publish":           true,
 			"releases_read":     true,
 		},
 		"checked_at": h.now(),

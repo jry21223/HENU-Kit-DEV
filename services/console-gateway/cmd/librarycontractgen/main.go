@@ -26,7 +26,7 @@ func main() {
 			routes[operation.OperationID] = path
 		}
 	}
-	for _, id := range []string{"getLibraryConsoleReadiness", "getLibraryWorkspace", "executeLibraryCommand", "getLibraryOperation", "getConsoleMaterials", "getConsoleMaterialAccessStatus"} {
+	for _, id := range []string{"getLibraryConsoleReadiness", "getLibraryWorkspace", "executeLibraryCommand", "getLibraryOperation", "getConsoleMaterials", "getConsoleMaterialAccessStatus", "getConsoleLibraryAudit"} {
 		if routes[id] == "" {
 			fail(fmt.Errorf("required Library operation %s is missing", id))
 		}
@@ -42,8 +42,9 @@ const (
 	OperationPath = %q
 ConsoleMaterialsPath = %q
 ConsoleMaterialAccessStatusPath = %q
+ConsoleAuditPath = %q
 )
-`, digest, routes["getLibraryConsoleReadiness"], routes["getLibraryWorkspace"], routes["executeLibraryCommand"], routes["getLibraryOperation"], routes["getConsoleMaterials"], routes["getConsoleMaterialAccessStatus"])
+`, digest, routes["getLibraryConsoleReadiness"], routes["getLibraryWorkspace"], routes["executeLibraryCommand"], routes["getLibraryOperation"], routes["getConsoleMaterials"], routes["getConsoleMaterialAccessStatus"], routes["getConsoleLibraryAudit"])
 	formatted, err := format.Source([]byte(generated))
 	fail(err)
 	fail(os.MkdirAll("internal/library", 0o755))

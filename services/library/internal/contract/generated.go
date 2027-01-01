@@ -1,4 +1,4 @@
-// Code generated from library.yaml (SHA256 f01e1b463baeb4d99e45992b4b1a2c9e5a12e42246939d154ac1032cb339b7ed); DO NOT EDIT.
+// Code generated from library.yaml (SHA256 c61184898e24bfce88dc63bc43f285ebc4bfc46c0f4a55f45f3db6331c2fe18a); DO NOT EDIT.
 package contract
 
 const (
@@ -10,6 +10,7 @@ const (
 	OperationRoute                   = "/api/v1/operations/{operation}"
 	ConsoleMaterialsRoute            = "/api/v1/console/materials"
 	ConsoleMaterialAccessStatusRoute = "/api/v1/console/materials/{material_id}/access-status"
+	ConsoleAuditRoute                = "/api/v1/console/audit"
 	PublicMaterialCatalogRoute       = "/api/v1/public-materials"
 	PublicMaterialTypeCountsRoute    = "/api/v1/public-materials/type-counts"
 	DownloadStartRoute               = "/api/v1/public-materials/{material_id}/download-starts"
