@@ -135,6 +135,16 @@ func (c *Client) requestJSON(
 	method, path, actorID, permission, key string,
 	body []byte,
 ) (json.RawMessage, error) {
+	return c.requestJSONWithStatuses(ctx, httpClient, []int{expectedStatus}, method, path, actorID, permission, key, body)
+}
+
+func (c *Client) requestJSONWithStatuses(
+	ctx context.Context,
+	httpClient *http.Client,
+	expectedStatuses []int,
+	method, path, actorID, permission, key string,
+	body []byte,
+) (json.RawMessage, error) {
 	if c == nil || c.signer == nil || httpClient == nil {
 		return nil, errors.New("library client is not configured")
 	}
@@ -167,7 +177,14 @@ func (c *Client) requestJSON(
 	}
 	defer response.Body.Close()
 
-	if response.StatusCode != expectedStatus {
+	accepted := false
+	for _, expectedStatus := range expectedStatuses {
+		if response.StatusCode == expectedStatus {
+			accepted = true
+			break
+		}
+	}
+	if !accepted {
 		errBody, _ := io.ReadAll(io.LimitReader(response.Body, maxSubmissionErrorBodyBytes))
 		switch response.StatusCode {
 		case http.StatusUnauthorized:

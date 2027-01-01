@@ -19,7 +19,7 @@ func (c *Client) DryRunMaterialChangeRequest(ctx context.Context, actorID string
 }
 
 func (c *Client) ConfirmMaterialChangeRequest(ctx context.Context, actorID, key string, body []byte) (json.RawMessage, error) {
-	return c.requestJSON(ctx, c.httpClient, http.StatusCreated, http.MethodPost, ConsoleMaterialChangePath, actorID, "library.review", key, body)
+	return c.requestJSONWithStatuses(ctx, c.httpClient, []int{http.StatusCreated, http.StatusOK}, http.MethodPost, ConsoleMaterialChangePath, actorID, "library.review", key, body)
 }
 
 func (c *Client) GetMaterialChangeRequest(ctx context.Context, actorID, requestID string) (json.RawMessage, error) {
