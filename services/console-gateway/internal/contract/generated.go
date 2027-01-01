@@ -49,7 +49,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "3bda1ac8ab36db431ce41096c49916b7788c71d78fd3faa1503a7bbe6fc49928"
+	SourceSHA256                        = "7f9845f25ee30abd4e01d836bfcac8069bdc6c2ccccabcbb5d50f7c7d448ea96"
 )
 
 type ConsoleAccessContext struct {
@@ -873,6 +873,67 @@ type MaterialArchiveCommand struct {
 	Kind            string       `json:"kind"`
 	Payload         EmptyPayload `json:"payload"`
 	ResourceID      string       `json:"resource_id"`
+}
+
+type MaterialChangeCandidateDiff struct {
+	CurrentRevision  *string `json:"current_revision,omitempty"`
+	CurrentSha256    *string `json:"current_sha256,omitempty"`
+	CurrentStatus    *string `json:"current_status,omitempty"`
+	ExpectedRevision string  `json:"expected_revision"`
+	ExpectedSha256   string  `json:"expected_sha256"`
+	MaterialID       string  `json:"material_id"`
+	Reason           *string `json:"reason,omitempty"`
+	Result           string  `json:"result"`
+}
+
+type MaterialChangeConfirmRequest struct {
+	ConfirmationToken     string                      `json:"confirmation_token"`
+	ExpectedReleaseID     string                      `json:"expected_release_id"`
+	ExpectedReleaseSha256 string                      `json:"expected_release_sha256"`
+	Materials             []MaterialChangeRequestItem `json:"materials"`
+	Operation             string                      `json:"operation"`
+}
+
+type MaterialChangeDryRun struct {
+	AllMatch              bool                          `json:"all_match"`
+	AllPresent            bool                          `json:"all_present"`
+	CandidateDiffs        []MaterialChangeCandidateDiff `json:"candidate_diffs"`
+	ConfirmationExpiresAt *time.Time                    `json:"confirmation_expires_at,omitempty"`
+	ConfirmationToken     *string                       `json:"confirmation_token,omitempty"`
+	CurrentReleaseID      *string                       `json:"current_release_id,omitempty"`
+	CurrentReleaseSha256  *string                       `json:"current_release_sha256,omitempty"`
+	ExpectedReleaseID     string                        `json:"expected_release_id"`
+	ExpectedReleaseSha256 string                        `json:"expected_release_sha256"`
+	Operation             string                        `json:"operation"`
+	Ready                 bool                          `json:"ready"`
+}
+
+type MaterialChangeRequestInput struct {
+	ExpectedReleaseID     string                      `json:"expected_release_id"`
+	ExpectedReleaseSha256 string                      `json:"expected_release_sha256"`
+	Materials             []MaterialChangeRequestItem `json:"materials"`
+	Operation             string                      `json:"operation"`
+}
+
+type MaterialChangeRequestItem struct {
+	ExpectedRevision string `json:"expected_revision"`
+	ExpectedSha256   string `json:"expected_sha256"`
+	MaterialID       string `json:"material_id"`
+}
+
+type MaterialChangeRequestItemStatus struct {
+	MaterialID string  `json:"material_id"`
+	Reason     *string `json:"reason,omitempty"`
+	Status     string  `json:"status"`
+}
+
+type MaterialChangeRequestStatus struct {
+	CreatedAt *time.Time                        `json:"created_at,omitempty"`
+	ExpiresAt *time.Time                        `json:"expires_at,omitempty"`
+	Items     []MaterialChangeRequestItemStatus `json:"items"`
+	Operation *string                           `json:"operation,omitempty"`
+	RequestID *string                           `json:"request_id,omitempty"`
+	Status    string                            `json:"status"`
 }
 
 type MaterialCreateCommand struct {
