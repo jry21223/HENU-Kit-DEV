@@ -234,7 +234,7 @@ export default function NewYearEasterEgg() {
 
   const handleCloseCard = useCallback(() => {
     setOpen(false);
-    triggerRef.current?.focus();
+    window.requestAnimationFrame(() => triggerRef.current?.focus());
   }, []);
 
   const handleDismissForWindow = useCallback(() => {
@@ -332,6 +332,12 @@ export default function NewYearEasterEgg() {
 
   useEffect(() => {
     if (!open) return;
+    window.requestAnimationFrame(() => {
+      document.getElementById("henukit-new-year-2027-card")?.scrollIntoView({
+        block: "nearest",
+        behavior: "auto",
+      });
+    });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -345,6 +351,8 @@ export default function NewYearEasterEgg() {
   if (!visible) {
     return null;
   }
+
+  const showTrigger = !open;
 
   const handleToggle = () => {
     if (open) {
@@ -362,7 +370,7 @@ export default function NewYearEasterEgg() {
       {burstId > 0 ? <ConfettiBurst burstId={burstId} onDone={handleConfettiDone} /> : null}
       <div
         data-new-year-easter-egg=""
-        className="fixed right-3 bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-col items-end sm:right-5 sm:bottom-5 print:hidden"
+        className="relative z-30 ml-auto mr-3 mt-3 mb-3 flex w-fit flex-col items-end sm:mr-5 print:hidden"
       >
         {open ? (
           <section
@@ -475,23 +483,23 @@ export default function NewYearEasterEgg() {
           </section>
         ) : null}
 
-        <button
-          ref={triggerRef}
-          type="button"
-          onClick={handleToggle}
-          aria-expanded={open}
-          aria-controls="henukit-new-year-2027-card"
-          aria-label={open ? "收起 2027 新年祝福" : "打开 2027 新年祝福"}
-          className="inline-flex min-h-11 items-center gap-2 rounded-none border border-ink bg-paper-raised px-3.5 text-xs leading-none text-ink shadow-[3px_3px_0_0_rgba(22,21,19,0.16)] transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-        >
-          <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
-          <span className="font-mono font-medium tracking-widest">2027</span>
-          <span aria-hidden="true" className="text-ink/60">·</span>
-          <span className="font-medium">新年快乐</span>
-          <span aria-hidden="true" className="font-mono text-accent-text">
-            {open ? "↓" : "↗"}
-          </span>
-        </button>
+        {showTrigger ? (
+          <button
+            ref={triggerRef}
+            type="button"
+            onClick={handleToggle}
+            aria-expanded={open}
+            aria-controls="henukit-new-year-2027-card"
+            aria-label="打开 2027 新年祝福"
+            className="inline-flex min-h-11 items-center gap-2 rounded-none border border-ink bg-paper-raised px-3.5 text-xs leading-none text-ink shadow-[3px_3px_0_0_rgba(22,21,19,0.16)] transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+          >
+            <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
+            <span className="font-mono font-medium tracking-widest">2027</span>
+            <span aria-hidden="true" className="text-ink/60">·</span>
+            <span className="font-medium">新年快乐</span>
+            <span aria-hidden="true" className="font-mono text-accent-text">↗</span>
+          </button>
+        ) : null}
       </div>
     </>
   );
