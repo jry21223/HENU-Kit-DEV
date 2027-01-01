@@ -107,7 +107,7 @@ func (h *service) listConsoleMaterials(w http.ResponseWriter, r *http.Request) {
 	items := make([]consoleMaterialSnapshot, 0, limit+1)
 	if releaseID != "" {
 		args := []any{releaseID, limit + 1}
-		where := "m.release_id=$1 AND m.status='published' AND m.access_level='public_free'"
+		where := "m.release_id=$1"
 		if cursor != nil {
 			where += " AND m.material_id > $3"
 			args = append(args, uuid.MustParse(cursor.LastMaterialID))
@@ -150,7 +150,7 @@ func (h *service) listConsoleMaterials(w http.ResponseWriter, r *http.Request) {
 	}
 	materials := make([]consoleMaterialProjection, 0, len(items))
 	for _, item := range items {
-		preview, download := h.consoleMaterialCapabilities(ctx, item)
+		preview, download := consoleMaterialMetadataCapabilities(item)
 		materials = append(materials, consoleMaterialProjection{
 			MaterialID: item.MaterialID.String(), ReleaseID: item.ReleaseID, Revision: item.Revision,
 			SHA256: item.SHA256, Status: item.Status, AccessLevel: item.AccessLevel,
@@ -220,6 +220,19 @@ func (h *service) lookupActiveConsoleMaterial(ctx context.Context, materialID uu
 		return consoleMaterialSnapshot{}, false, err
 	}
 	return item, true, nil
+}
+
+// consoleMaterialMetadataCapabilities derives list capabilities from the immutable
+// active snapshot only. List pagination must not issue one OSS Head request per
+// row, while access-status retains the stronger single-material verification.
+func consoleMaterialMetadataCapabilities(item consoleMaterialSnapshot) (preview, download bool) {
+	if item.Status != "published" || item.AccessLevel != "public_free" || !safeObjectVersionID(item.Revision) || !validSnapshotObjectKey(publicMaterialSnapshot{
+		MaterialID: item.MaterialID, ReleaseID: item.ReleaseID, ReceiptSHA256: item.ReceiptSHA256, FileName: item.FileName,
+		ObjectKey: item.ObjectKey, ObjectVersionID: item.Revision, SHA256: item.SHA256, ByteSize: item.ByteSize,
+	}) {
+		return false, false
+	}
+	return isPreviewablePDFFileName(item.FileName) && item.ByteSize > 0 && item.ByteSize <= maxPreviewFileBytes, true
 }
 
 func (h *service) consoleMaterialCapabilities(ctx context.Context, item consoleMaterialSnapshot) (preview, download bool) {

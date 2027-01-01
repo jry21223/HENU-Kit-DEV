@@ -90,3 +90,24 @@ func TestConsoleMaterialCapabilitiesReuseDownloadAndPreviewChecks(t *testing.T) 
 		t.Fatalf("non-public capabilities = preview=%v download=%v, want false/false", preview, download)
 	}
 }
+
+func TestConsoleMaterialMetadataCapabilitiesDoNotCallOSS(t *testing.T) {
+	releaseID := strings.Repeat("a", 40) + "-" + strings.Repeat("b", 16)
+	receiptSHA := strings.Repeat("c", 64)
+	fileSHA := strings.Repeat("d", 64)
+	item := consoleMaterialSnapshot{
+		MaterialID: uuid.MustParse("33333333-3333-4333-8333-333333333333"), ReleaseID: releaseID,
+		ReceiptSHA256: receiptSHA, Revision: "v1", SHA256: fileSHA, Status: "published", AccessLevel: "public_free",
+		FileName: "lecture.pdf", ByteSize: 1024,
+		ObjectKey: "releases/" + releaseID + "/receipts/" + receiptSHA + "/objects/" + fileSHA + "/lecture.pdf",
+	}
+	preview, download := consoleMaterialMetadataCapabilities(item)
+	if !preview || !download {
+		t.Fatalf("metadata capabilities = preview=%v download=%v, want both true", preview, download)
+	}
+	if preview, download := consoleMaterialMetadataCapabilities(consoleMaterialSnapshot{
+		Status: "withdrawn", AccessLevel: "public_free", Revision: "v1", FileName: "lecture.pdf", ByteSize: 1024,
+	}); preview || download {
+		t.Fatalf("withdrawn metadata capabilities = preview=%v download=%v, want false/false", preview, download)
+	}
+}
