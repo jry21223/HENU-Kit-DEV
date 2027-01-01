@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ChangelogFooterLink } from "@/components/changelog-footer-link";
 import { ExamScopeFooterLink } from "@/components/exam-scope-footer-link";
 import { QqGroupTrigger } from "@/components/qq-group-dialog";
+import ThemeToggle from "@/components/theme-toggle";
 import { getLatestChangelogEntry } from "@/data/changelog";
 import { cn } from "@/lib/cn";
 import {
@@ -33,6 +34,7 @@ export default function LegalNotice({ className }: { className?: string }) {
         <ExamScopeFooterLink />
         <ChangelogFooterLink shortDate={latestChangelog.shortDate} />
         <QqGroupTrigger className={cn(LINK_CLASS, "min-w-11 cursor-pointer justify-center")} />
+        <ThemeToggle />
         {LEGAL_LINKS.map((link) => (
           <Link key={link.href} href={link.href} className={LINK_CLASS}>
             {link.label}

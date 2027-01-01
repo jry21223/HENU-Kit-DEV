@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 /* 颜色的唯一来源是 packages/design-tokens（#536，DESIGN_SYSTEM.md §3）。theme.css 由
    scripts/generate-theme.mjs 从 tokens.json 生成，写的是算好的色值：Tailwind 因此能给
    text-ink/60、bg-accent/5 这类透明度写法预先算出回退，不支持 color-mix() 的浏览器
@@ -16,6 +17,22 @@
     var(--font-plex-mono), "PingFang SC", "Microsoft YaHei", monospace;
   --font-sans:
     "PingFang SC", "Microsoft YaHei", var(--font-space-grotesk), sans-serif;
+}
+
+:root {
+  --portal-paper-light: var(--color-paper);
+  --portal-ink-light: var(--color-ink);
+  --portal-line-dark: var(--color-line-dark);
+}
+
+html.dark {
+  color-scheme: dark;
+  --color-paper: var(--portal-ink-light);
+  --color-paper-raised: color-mix(in srgb, var(--portal-ink-light) 85%, var(--portal-paper-light));
+  --color-ink: var(--portal-paper-light);
+  --color-line: var(--portal-line-dark);
+  --color-accent-text: var(--color-accent);
+  --color-focus-ring: var(--color-accent);
 }
 
 /* 注意：不要给 html 加 scroll-behavior: smooth —
