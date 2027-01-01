@@ -181,6 +181,39 @@ async function installMockGateway(page: Page) {
         checked_at: "2026-11-22T04:00:00Z",
       });
     }
+    if (pathname === "/api/v1/library/materials") {
+      return json({
+        release_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb",
+        next_cursor: null,
+        checked_at: "2026-11-22T04:00:00Z",
+        materials: [
+          {
+            material_id: "11111111-1111-4111-8111-111111111111",
+            release_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb",
+            revision: "rev-001",
+            sha256: "1".repeat(64),
+            status: "published",
+            access_level: "public_free",
+            capabilities: { preview: true, download: true },
+          },
+        ],
+      });
+    }
+    if (pathname === "/api/v1/library/release-evidence") {
+      return json({
+        read_only: true,
+        non_blocking: true,
+        projection_status: "ok",
+        projection_note: "只读证据投影正常",
+        checked_at: "2026-11-22T04:00:00Z",
+        versions: {
+          app_version: "v2.6.0",
+          materials_tool_version: "m-1.4.0",
+          active_materials_release_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb",
+        },
+        deliveries: [],
+      });
+    }
     if (pathname === "/api/v1/quizcraft/workshop/catalog") {
       return json({
         banks: [

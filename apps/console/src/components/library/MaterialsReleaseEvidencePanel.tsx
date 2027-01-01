@@ -139,7 +139,7 @@ export function MaterialsReleaseEvidencePanel() {
       render: (id: string, record) => (
         <div>
           <span className="console-code-chip">{id}</span>
-          <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+          <div className="console-secondary-text" style={{ fontSize: 12, marginTop: 2 }}>
             {record.correlation_kind === "admin_request" ? "管理员恢复请求" : "Webhook 交付"} ·{" "}
             {shortDigest(record.source_sha)}
           </div>
@@ -246,7 +246,7 @@ export function MaterialsReleaseEvidencePanel() {
           value={deliveryQuery}
           onChange={(e) => setDeliveryQuery(e.target.value)}
           onPressEnter={() => void handleLookupByDelivery()}
-          style={{ width: 320 }}
+          style={{ width: "100%", maxWidth: 320 }}
         />
         <Button type="primary" loading={lookupBusy} onClick={() => void handleLookupByDelivery()}>
           按交付身份核查
@@ -329,6 +329,7 @@ export function MaterialsReleaseEvidencePanel() {
             <Table
               size="small"
               pagination={false}
+              scroll={{ x: "max-content" }}
               rowKey="key"
               dataSource={RELEASE_STAGE_ORDER.map((item) => ({
                 key: item.key,

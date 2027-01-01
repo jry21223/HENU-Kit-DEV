@@ -2,6 +2,7 @@ import { CompassOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Descriptions, Drawer, Form, Input, List, Result, Select, Space, Tabs, Tag } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CoverTasksPanel } from "@/components/library/CoverTasksPanel";
+import { LibraryMaterialsReadOnlyPanel } from "@/components/library/LibraryMaterialsReadOnlyPanel";
 import { LibrarySubmissionReviewTab } from "@/components/library/LibrarySubmissionReviewTab";
 import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { ModuleStateView } from "@/components/ModuleStateView";
@@ -76,40 +77,43 @@ export function LibraryPage() {
       ) : readiness?.management === "ready" ? (
         <LibraryCatalog readiness={readiness} />
       ) : readiness ? (
-        <Card>
-          <Result
-            status="info"
-            title={
-              readiness.management === "not_ready"
-                ? "资料在线管理功能尚未就绪"
-                : "资料目录暂不可用"
-            }
-            subTitle={
-              readiness.management === "not_ready"
-                ? "资料库后台目前处于只读发布模式，课程与资料上架通过离线审核流水线完成；公开资料目录正常运行。"
-                : "请稍后重新检查。"
-            }
-            extra={
-              <Button
-                type="primary"
-                icon={<CompassOutlined />}
-                href="https://henukit.cn/library"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                打开公开资料目录
-              </Button>
-            }
-          />
-          <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
-            <Descriptions.Item label="管理接口状态">
-              <Tag color="warning">尚未就绪</Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label="检查时间">
-              {localDateTimeSeconds(readiness.checked_at)}
-            </Descriptions.Item>
-          </Descriptions>
-        </Card>
+        <>
+          <Card>
+            <Result
+              status="info"
+              title={
+                readiness.management === "not_ready"
+                  ? "资料在线管理功能尚未就绪"
+                  : "资料目录暂不可用"
+              }
+              subTitle={
+                readiness.management === "not_ready"
+                  ? "资料库后台目前处于只读发布模式，课程与资料上架通过离线审核流水线完成；公开资料目录正常运行。"
+                  : "请稍后重新检查。"
+              }
+              extra={
+                <Button
+                  type="primary"
+                  icon={<CompassOutlined />}
+                  href="https://henukit.cn/library"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  打开公开资料目录
+                </Button>
+              }
+            />
+            <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+              <Descriptions.Item label="管理接口状态">
+                <Tag color="warning">尚未就绪</Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="检查时间">
+                {localDateTimeSeconds(readiness.checked_at)}
+              </Descriptions.Item>
+            </Descriptions>
+          </Card>
+          {readiness.management === "not_ready" && <LibraryMaterialsReadOnlyPanel />}
+        </>
       ) : null}
     </section>
   );
