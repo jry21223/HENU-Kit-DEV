@@ -129,6 +129,31 @@ func TestReleaseChangeRoutesAreGeneratedFromOpenAPI(t *testing.T) {
 	}
 }
 
+func TestReleaseChangeConfirmSchemaIsFlatWithAllRequiredFields(t *testing.T) {
+	raw, err := os.ReadFile("../../packages/api-contracts/openapi/library.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := string(raw)
+	start := strings.Index(spec, "    ReleaseChangeConfirmRequest:\n")
+	if start < 0 {
+		t.Fatal("ReleaseChangeConfirmRequest schema block not found")
+	}
+	end := strings.Index(spec[start:], "    ReleaseChangeDryRun:\n")
+	if end < 0 {
+		t.Fatal("ReleaseChangeDryRun schema boundary not found")
+	}
+	block := spec[start : start+end]
+	if strings.Contains(block, "allOf:") || !strings.Contains(block, "      type: object\n") || !strings.Contains(block, "      additionalProperties: false\n") {
+		t.Fatalf("confirmation schema is not a flat closed object:\n%s", block)
+	}
+	for _, field := range []string{"operation", "expected_active_release_id", "expected_active_receipt_sha256", "expected_retained_release_id", "expected_retained_receipt_sha256", "confirmation_token"} {
+		if !strings.Contains(block, field) {
+			t.Fatalf("confirmation schema missing %q:\n%s", field, block)
+		}
+	}
+}
+
 func TestReleaseChangeUnknownStatusOmitsUnsetFields(t *testing.T) {
 	raw, err := json.Marshal(releaseChangeRequestResponse{Status: "unknown"})
 	if err != nil {
