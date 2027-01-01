@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import type { PortalPracticeAnswerResponse, PortalPracticeQuestion } from "@/lib/api/types";
 import { cn } from "@/lib/cn";
+import { ANSWER_SHEET_RESULT_CLASS } from "@/lib/practice/answer-feedback";
 
 type AnswerResult = PortalPracticeAnswerResponse["data"];
 
@@ -51,8 +52,8 @@ function AnswerSheetGrid({
                 "flex min-h-9 items-center justify-center border font-mono text-xs transition-colors",
                 !itemResult && itemIndex === currentIndex && "border-accent text-accent-text",
                 !itemResult && itemIndex !== currentIndex && "border-line text-ink/60 hover:border-ink/40",
-                itemResult?.correct && "border-ink bg-ink text-paper",
-                itemResult && !itemResult.correct && "border-accent bg-accent text-ink",
+                itemResult?.correct && ANSWER_SHEET_RESULT_CLASS.correct,
+                itemResult && !itemResult.correct && ANSWER_SHEET_RESULT_CLASS.wrong,
                 itemIndex === currentIndex && itemResult && "outline-2 outline-offset-2 outline-ink"
               )}
             >
@@ -64,7 +65,7 @@ function AnswerSheetGrid({
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 font-mono text-xs text-ink/60">
         <p><span className="mr-2 inline-block h-2 w-2 border border-line align-middle" />未答</p>
         <p><span className="mr-2 inline-block h-2 w-2 bg-ink align-middle" />答对</p>
-        <p><span className="mr-2 inline-block h-2 w-2 bg-accent align-middle" />答错</p>
+        <p><span className="mr-2 inline-block h-2 w-2 border-2 border-accent bg-accent/5 align-middle" />答错</p>
       </div>
     </>
   );

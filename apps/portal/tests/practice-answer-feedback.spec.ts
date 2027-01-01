@@ -1,4 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
+import { contrastViolations } from "./support/color-contrast";
+
+async function expectCardContrast(page: Page) {
+  const styleHandle = await page.addStyleTag({
+    content: `
+      *, *::before, *::after { background-image: none !important; }
+      [aria-hidden="true"] { visibility: hidden !important; }
+    `,
+  });
+  try {
+    expect(await contrastViolations(page, "main")).toEqual([]);
+  } finally {
+    await styleHandle.evaluate((el) => el.parentNode?.removeChild(el));
+  }
+}
 
 const bankID = "33333333-3333-4333-8333-333333333333";
 const bankVersionID = "44444444-4444-4444-8444-444444444444";
@@ -114,8 +129,11 @@ test("multi choice: picking only one right option is wrong, shows the missed ans
   await expect(page.getByRole("button", { name: /甲/ })).not.toContainText(/✓|✗|正确答案/);
 
   const cell = page.getByRole("button", { name: "第 1 题，答错" });
-  await expect(cell).toHaveClass(/bg-accent/);
+  await expect(cell).toHaveClass(/border-accent/);
+  await expect(cell).toHaveClass(/bg-accent\/5/);
+  await expect(cell).not.toHaveClass(/(?:^|\s)bg-accent(?:\s|$)/);
   await expect(cell).toHaveAttribute("aria-current", "step");
+  await expectCardContrast(page);
 });
 
 test("multi choice: picking every right option is right", async ({ page }) => {
@@ -149,10 +167,22 @@ test("single choice: a wrong pick shows ✗ and marks the right option as the an
   await page.getByRole("button", { name: /甲/ }).click();
   await page.getByRole("button", { name: "确认", exact: true }).click();
 
-  await expect(page.getByTestId("practice-verdict")).toHaveText(/回答错误/);
-  await expect(page.getByRole("button", { name: /甲/ })).toContainText("✗");
+  const verdictBadge = page.getByTestId("practice-verdict").locator("p").first();
+  await expect(verdictBadge).toHaveText(/回答错误/);
+  await expect(verdictBadge).toHaveClass(/border-accent/);
+  await expect(verdictBadge).toHaveClass(/bg-accent\/5/);
+  await expect(verdictBadge).toHaveClass(/text-accent-text/);
+  await expect(verdictBadge).not.toHaveClass(/(?:^|\s)bg-accent(?:\s|$)/);
+
+  const wrongOption = page.getByRole("button", { name: /甲/ });
+  await expect(wrongOption).toContainText("✗");
+  await expect(wrongOption).toHaveClass(/border-accent/);
+  await expect(wrongOption).toHaveClass(/bg-accent\/5/);
+  await expect(wrongOption).toHaveClass(/text-ink/);
+  await expect(wrongOption).not.toHaveClass(/(?:^|\s)bg-accent(?:\s|$)/);
   await expect(page.getByRole("button", { name: /乙/ })).toContainText("正确答案");
   await expect(page.getByRole("button", { name: /丙/ })).not.toContainText(/✓|✗|正确答案/);
+  await expectCardContrast(page);
 });
 
 test("judge: a wrong pick shows ✗ and marks the other side as the answer", async ({ page }) => {
@@ -162,8 +192,13 @@ test("judge: a wrong pick shows ✗ and marks the other side as the answer", asy
   await page.getByRole("button", { name: "确认", exact: true }).click();
 
   await expect(page.getByTestId("practice-verdict")).toHaveText(/回答错误/);
-  await expect(page.getByRole("button", { name: /^正确/ })).toContainText("✗");
+  const wrongJudge = page.getByRole("button", { name: /^正确/ });
+  await expect(wrongJudge).toContainText("✗");
+  await expect(wrongJudge).toHaveClass(/border-accent/);
+  await expect(wrongJudge).toHaveClass(/bg-accent\/5/);
+  await expect(wrongJudge).not.toHaveClass(/(?:^|\s)bg-accent(?:\s|$)/);
   await expect(page.getByRole("button", { name: /^错误/ })).toContainText("正确答案");
+  await expectCardContrast(page);
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 1366, height: 768 }, { width: 360, height: 800 }]) {

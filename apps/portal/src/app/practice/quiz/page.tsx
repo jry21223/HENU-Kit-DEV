@@ -45,7 +45,13 @@ import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel
 import { PracticeAskAiWidget } from "@/components/practice/practice-ask-ai";
 import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
-import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
+import {
+  choiceOptionState,
+  judgeOptionState,
+  OPTION_FEEDBACK_CLASS,
+  VERDICT_BADGE_CLASS,
+  type OptionFeedbackState,
+} from "@/lib/practice/answer-feedback";
 import {
   formatUserAnswerForAi,
   type PracticeAskAiQuestionContext,
@@ -154,16 +160,7 @@ function hasAnswer(question: PortalPracticeQuestion, value: unknown) {
   return typeof value === "number";
 }
 
-// Post-score look of one option. Colour is never the only signal: every
-// non-neutral state also carries a glyph or text label (see OptionFeedbackMark).
-const OPTION_FEEDBACK_CLASS: Record<OptionFeedbackState, string> = {
-  correct: "border-ink bg-ink text-paper",
-  wrong: "border-accent bg-accent text-ink",
-  // Inset ring doubles the outline without growing the box when the result lands.
-  missed: "border-ink bg-paper text-ink ring-1 ring-inset ring-ink",
-  neutral: "border-line text-ink/60",
-};
-
+// Post-score glyphs paired with OPTION_FEEDBACK_CLASS so colour is never the only signal.
 function OptionFeedbackMark({ state }: { state: OptionFeedbackState }) {
   if (state === "correct") {
     return (
@@ -175,7 +172,7 @@ function OptionFeedbackMark({ state }: { state: OptionFeedbackState }) {
   }
   if (state === "wrong") {
     return (
-      <span className="font-mono text-xs">
+      <span className="font-mono text-xs font-semibold text-accent-text">
         <span aria-hidden="true">✗</span>
         <span className="sr-only">你的选择，错误</span>
       </span>
@@ -848,7 +845,7 @@ export default function QuizPage() {
                   <p
                     className={cn(
                       "inline-flex items-center gap-2 border px-3 py-1 font-mono text-sm",
-                      result.correct ? OPTION_FEEDBACK_CLASS.correct : OPTION_FEEDBACK_CLASS.wrong
+                      result.correct ? VERDICT_BADGE_CLASS.correct : VERDICT_BADGE_CLASS.wrong
                     )}
                   >
                     <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
@@ -890,7 +887,9 @@ export default function QuizPage() {
                       feedback && OPTION_FEEDBACK_CLASS[feedback]
                     )}
                   >
-                    <span className="font-mono text-xs">{OPTION_LABEL[optionIndex] ?? optionIndex + 1}</span>
+                    <span className={cn("font-mono text-xs", feedback === "wrong" && "font-semibold text-accent-text")}>
+                      {OPTION_LABEL[optionIndex] ?? optionIndex + 1}
+                    </span>
                     <QuestionMarkdown option className="flex-1 text-sm md:text-base" content={option} />
                     {feedback && <OptionFeedbackMark state={feedback} />}
                   </button>
