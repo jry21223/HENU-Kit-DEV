@@ -28,6 +28,7 @@ const (
 	LibraryOperationRoute               = "/api/v1/library/operations/{operation}"
 	LibraryMaterialsRoute               = "/api/v1/library/materials"
 	LibraryMaterialAccessStatusRoute    = "/api/v1/library/materials/{material_id}/access-status"
+	LibraryAuditRoute                   = "/api/v1/library/audit"
 	FoodFactsRoute                      = "/api/v1/food/facts"
 	FoodWorkspaceRoute                  = "/api/v1/food"
 	FoodCommandRoute                    = "/api/v1/food/commands"
@@ -48,7 +49,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "4fce575c9dd970a67f4b1fed67cdd2cab5d2d5e25a14857986e83e0bb8d1485f"
+	SourceSHA256                        = "3bda1ac8ab36db431ce41096c49916b7788c71d78fd3faa1503a7bbe6fc49928"
 )
 
 type ConsoleAccessContext struct {
@@ -141,6 +142,57 @@ type ConsoleAccountTicketMessage struct {
 
 type ConsoleAccountTicketQueue struct {
 	Tickets []ConsoleAccountTicket `json:"tickets"`
+}
+
+type ConsoleLibraryAuditActiveRelease struct {
+	ActivatedAt      time.Time                         `json:"activated_at"`
+	ActivationDigest string                            `json:"activation_digest"`
+	MaterialCounts   ConsoleLibraryAuditMaterialCounts `json:"material_counts"`
+	ReceiptSha256    string                            `json:"receipt_sha256"`
+	ReleaseID        string                            `json:"release_id"`
+}
+
+type ConsoleLibraryAuditEvent struct {
+	ActivationDigest  string    `json:"activation_digest"`
+	EventID           string    `json:"event_id"`
+	EventType         string    `json:"event_type"`
+	MaterialCount     int64     `json:"material_count"`
+	OccurredAt        time.Time `json:"occurred_at"`
+	Outcome           string    `json:"outcome"`
+	PreviousReleaseID any       `json:"previous_release_id"`
+	ReleaseID         string    `json:"release_id"`
+	Summary           string    `json:"summary"`
+}
+
+type ConsoleLibraryAuditEvidenceSummary struct {
+	ActiveDeliveryID             *string                            `json:"active_delivery_id,omitempty"`
+	ActiveDeliveryState          *MaterialsReleaseEvidenceState     `json:"active_delivery_state,omitempty"`
+	DeliveryCount                int64                              `json:"delivery_count"`
+	ProjectedAt                  *time.Time                         `json:"projected_at,omitempty"`
+	ProjectionNote               string                             `json:"projection_note"`
+	ProjectionStatus             MaterialsReleaseProjectionStatus   `json:"projection_status"`
+	RecommendedAction            *MaterialsReleaseRecommendedAction `json:"recommended_action,omitempty"`
+	SourceAt                     *time.Time                         `json:"source_at,omitempty"`
+	WebhookSucceededNotPublished bool                               `json:"webhook_succeeded_not_published"`
+}
+
+type ConsoleLibraryAuditMaterialCounts struct {
+	Authenticated int64 `json:"authenticated"`
+	PublicFree    int64 `json:"public_free"`
+	Published     int64 `json:"published"`
+	Restricted    int64 `json:"restricted"`
+	Total         int64 `json:"total"`
+	Withdrawn     int64 `json:"withdrawn"`
+}
+
+type ConsoleLibraryAuditPage struct {
+	ActiveRelease   any                                `json:"active_release"`
+	CheckedAt       time.Time                          `json:"checked_at"`
+	Events          []ConsoleLibraryAuditEvent         `json:"events"`
+	NextCursor      any                                `json:"next_cursor"`
+	ReadOnly        bool                               `json:"read_only"`
+	ReleaseEvidence ConsoleLibraryAuditEvidenceSummary `json:"release_evidence"`
+	ReleaseID       any                                `json:"release_id"`
 }
 
 type ConsoleLibraryContributionSeason struct {
@@ -778,9 +830,14 @@ type LibraryOperationResult struct {
 
 type LibraryReadiness struct {
 	Capabilities struct {
-		Commands         bool `json:"commands"`
-		OperationResults bool `json:"operation_results"`
-		Workspace        bool `json:"workspace"`
+		Commands         bool  `json:"commands"`
+		CoursesWrite     *bool `json:"courses_write,omitempty"`
+		MaterialsWrite   *bool `json:"materials_write,omitempty"`
+		OperationResults bool  `json:"operation_results"`
+		Publish          *bool `json:"publish,omitempty"`
+		ReleasesRead     *bool `json:"releases_read,omitempty"`
+		Review           *bool `json:"review,omitempty"`
+		Workspace        bool  `json:"workspace"`
 	} `json:"capabilities"`
 	CheckedAt  time.Time `json:"checked_at"`
 	Management string    `json:"management"`

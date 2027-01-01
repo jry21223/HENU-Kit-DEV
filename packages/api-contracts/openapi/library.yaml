@@ -1105,6 +1105,45 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/audit:
+    get:
+      tags: [Library]
+      operationId: getConsoleLibraryAudit
+      summary: Read a sanitized, release-bound audit cursor page
+      description: >-
+        Requires library.read in the Library product Scope. Returns read-only
+        active-release switching events, aggregate material snapshot counts, and
+        operator-visible release evidence status. Pagination cursors are signed
+        and bound to the active release; a release change returns 409
+        AUDIT_CURSOR_VERSION_CONFLICT. Never returns object keys, signed URLs,
+        OSS credentials, or unauthorized personal information.
+      parameters:
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        "200":
+          description: One release-bound read-only audit page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ConsoleLibraryAuditPage" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/console/release-evidence:
     get:
       tags: [Library]
@@ -2017,7 +2056,7 @@ components:
       required: [management, reason, capabilities, checked_at]
       properties:
         management: { type: string, enum: [not_ready, ready] }
-        reason: { type: string, enum: [management_migration_pending, none] }
+        reason: { type: string, enum: [management_migration_pending, native_catalog_ready, none] }
         capabilities:
           type: object
           additionalProperties: false
@@ -2026,6 +2065,11 @@ components:
             workspace: { type: boolean }
             commands: { type: boolean }
             operation_results: { type: boolean }
+            courses_write: { type: boolean }
+            materials_write: { type: boolean }
+            review: { type: boolean }
+            releases_read: { type: boolean }
+            publish: { type: boolean }
         checked_at: { type: string, format: date-time }
     LibraryWorkspace:
       type: object
@@ -2618,6 +2662,79 @@ components:
         submitted_at: { type: string, format: date-time }
         wall_url: { type: string, format: uri }
         message: { type: string }
+    ConsoleLibraryAuditMaterialCounts:
+      type: object
+      additionalProperties: false
+      required: [total, published, withdrawn, public_free, authenticated, restricted]
+      properties:
+        total: { type: integer, minimum: 0 }
+        published: { type: integer, minimum: 0 }
+        withdrawn: { type: integer, minimum: 0 }
+        public_free: { type: integer, minimum: 0 }
+        authenticated: { type: integer, minimum: 0 }
+        restricted: { type: integer, minimum: 0 }
+    ConsoleLibraryAuditActiveRelease:
+      type: object
+      additionalProperties: false
+      required: [release_id, receipt_sha256, activation_digest, activated_at, material_counts]
+      properties:
+        release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        activation_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        activated_at: { type: string, format: date-time }
+        material_counts: { $ref: "#/components/schemas/ConsoleLibraryAuditMaterialCounts" }
+    ConsoleLibraryAuditEvidenceSummary:
+      type: object
+      additionalProperties: false
+      required: [projection_status, projection_note, delivery_count, webhook_succeeded_not_published]
+      properties:
+        projection_status: { $ref: "#/components/schemas/MaterialsReleaseProjectionStatus" }
+        projection_note: { type: string, maxLength: 400 }
+        projected_at: { type: string, format: date-time }
+        source_at: { type: string, format: date-time }
+        delivery_count: { type: integer, minimum: 0 }
+        active_delivery_id: { type: string, maxLength: 128 }
+        active_delivery_state: { $ref: "#/components/schemas/MaterialsReleaseEvidenceState" }
+        recommended_action: { $ref: "#/components/schemas/MaterialsReleaseRecommendedAction" }
+        webhook_succeeded_not_published: { type: boolean }
+    ConsoleLibraryAuditEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, event_type, occurred_at, outcome, release_id, previous_release_id, activation_digest, material_count, summary]
+      properties:
+        event_id: { type: string, format: uuid }
+        event_type: { type: string, enum: [release_activated] }
+        occurred_at: { type: string, format: date-time }
+        outcome: { type: string, enum: [succeeded] }
+        release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        previous_release_id:
+          oneOf:
+            - { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+            - { type: "null" }
+        activation_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        material_count: { type: integer, minimum: 0 }
+        summary: { type: string, minLength: 1, maxLength: 240 }
+    ConsoleLibraryAuditPage:
+      type: object
+      additionalProperties: false
+      required: [read_only, release_id, next_cursor, checked_at, active_release, release_evidence, events]
+      properties:
+        read_only: { type: boolean, const: true }
+        release_id:
+          oneOf:
+            - { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+            - { type: "null" }
+        next_cursor:
+          oneOf:
+            - { type: string, minLength: 1, maxLength: 512 }
+            - { type: "null" }
+        checked_at: { type: string, format: date-time }
+        active_release:
+          oneOf:
+            - { $ref: "#/components/schemas/ConsoleLibraryAuditActiveRelease" }
+            - { type: "null" }
+        release_evidence: { $ref: "#/components/schemas/ConsoleLibraryAuditEvidenceSummary" }
+        events: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ConsoleLibraryAuditEvent" } }
     ExamScopeSubmissionRecord:
       type: object
       additionalProperties: false

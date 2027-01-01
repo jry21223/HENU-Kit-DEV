@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 4fce575c9dd970a67f4b1fed67cdd2cab5d2d5e25a14857986e83e0bb8d1485f); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 3bda1ac8ab36db431ce41096c49916b7788c71d78fd3faa1503a7bbe6fc49928); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -91,6 +91,57 @@ export interface ConsoleAccountTicketMessage {
 
 export interface ConsoleAccountTicketQueue {
   tickets: Array<ConsoleAccountTicket>;
+}
+
+export interface ConsoleLibraryAuditActiveRelease {
+  activated_at: string;
+  activation_digest: string;
+  material_counts: ConsoleLibraryAuditMaterialCounts;
+  receipt_sha256: string;
+  release_id: string;
+}
+
+export interface ConsoleLibraryAuditEvent {
+  activation_digest: string;
+  event_id: string;
+  event_type: "release_activated";
+  material_count: number;
+  occurred_at: string;
+  outcome: "succeeded";
+  previous_release_id: string | null;
+  release_id: string;
+  summary: string;
+}
+
+export interface ConsoleLibraryAuditEvidenceSummary {
+  active_delivery_id?: string;
+  active_delivery_state?: MaterialsReleaseEvidenceState;
+  delivery_count: number;
+  projected_at?: string;
+  projection_note: string;
+  projection_status: MaterialsReleaseProjectionStatus;
+  recommended_action?: MaterialsReleaseRecommendedAction;
+  source_at?: string;
+  webhook_succeeded_not_published: boolean;
+}
+
+export interface ConsoleLibraryAuditMaterialCounts {
+  authenticated: number;
+  public_free: number;
+  published: number;
+  restricted: number;
+  total: number;
+  withdrawn: number;
+}
+
+export interface ConsoleLibraryAuditPage {
+  active_release: ConsoleLibraryAuditActiveRelease | null;
+  checked_at: string;
+  events: Array<ConsoleLibraryAuditEvent>;
+  next_cursor: string | null;
+  read_only: boolean;
+  release_evidence: ConsoleLibraryAuditEvidenceSummary;
+  release_id: string | null;
 }
 
 export interface ConsoleLibraryContributionSeason {
@@ -729,12 +780,17 @@ export interface LibraryOperationResult {
 export interface LibraryReadiness {
   capabilities: {
   commands: boolean;
+  courses_write?: boolean;
+  materials_write?: boolean;
   operation_results: boolean;
+  publish?: boolean;
+  releases_read?: boolean;
+  review?: boolean;
   workspace: boolean;
 };
   checked_at: string;
   management: "not_ready" | "ready";
-  reason: "management_migration_pending" | "none";
+  reason: "management_migration_pending" | "native_catalog_ready" | "none";
 }
 
 export type LibrarySubmissionAttributionMode = "named" | "anonymous";
@@ -1205,6 +1261,26 @@ function isConsoleAccountTicketQueue(value: unknown): value is ConsoleAccountTic
   return isRecord(value) && "tickets" in value && Array.isArray(value["tickets"]) && value["tickets"].length <= 500 && value["tickets"].every((item) => isConsoleAccountTicket(item)) && Object.keys(value).every((key) => ["tickets"].includes(key));
 }
 
+function isConsoleLibraryAuditActiveRelease(value: unknown): value is ConsoleLibraryAuditActiveRelease {
+  return isRecord(value) && "activated_at" in value && isDateTime(value["activated_at"]) && "activation_digest" in value && typeof value["activation_digest"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["activation_digest"]) && "material_counts" in value && isConsoleLibraryAuditMaterialCounts(value["material_counts"]) && "receipt_sha256" in value && typeof value["receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["receipt_sha256"]) && "release_id" in value && typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"]) && Object.keys(value).every((key) => ["activated_at","activation_digest","material_counts","receipt_sha256","release_id"].includes(key));
+}
+
+function isConsoleLibraryAuditEvent(value: unknown): value is ConsoleLibraryAuditEvent {
+  return isRecord(value) && "activation_digest" in value && typeof value["activation_digest"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["activation_digest"]) && "event_id" in value && isUUID(value["event_id"]) && "event_type" in value && typeof value["event_type"] === "string" && ["release_activated"].includes(value["event_type"]) && "material_count" in value && typeof value["material_count"] === "number" && Number.isSafeInteger(value["material_count"]) && value["material_count"] >= 0 && "occurred_at" in value && isDateTime(value["occurred_at"]) && "outcome" in value && typeof value["outcome"] === "string" && ["succeeded"].includes(value["outcome"]) && "previous_release_id" in value && true && ([(typeof value["previous_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["previous_release_id"])), (value["previous_release_id"] === null)].filter(Boolean).length === 1) && "release_id" in value && typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"]) && "summary" in value && typeof value["summary"] === "string" && Array.from(value["summary"]).length >= 1 && Array.from(value["summary"]).length <= 240 && Object.keys(value).every((key) => ["activation_digest","event_id","event_type","material_count","occurred_at","outcome","previous_release_id","release_id","summary"].includes(key));
+}
+
+function isConsoleLibraryAuditEvidenceSummary(value: unknown): value is ConsoleLibraryAuditEvidenceSummary {
+  return isRecord(value) && (!("active_delivery_id" in value) || typeof value["active_delivery_id"] === "string" && Array.from(value["active_delivery_id"]).length <= 128) && (!("active_delivery_state" in value) || isMaterialsReleaseEvidenceState(value["active_delivery_state"])) && "delivery_count" in value && typeof value["delivery_count"] === "number" && Number.isSafeInteger(value["delivery_count"]) && value["delivery_count"] >= 0 && (!("projected_at" in value) || isDateTime(value["projected_at"])) && "projection_note" in value && typeof value["projection_note"] === "string" && Array.from(value["projection_note"]).length <= 400 && "projection_status" in value && isMaterialsReleaseProjectionStatus(value["projection_status"]) && (!("recommended_action" in value) || isMaterialsReleaseRecommendedAction(value["recommended_action"])) && (!("source_at" in value) || isDateTime(value["source_at"])) && "webhook_succeeded_not_published" in value && typeof value["webhook_succeeded_not_published"] === "boolean" && Object.keys(value).every((key) => ["active_delivery_id","active_delivery_state","delivery_count","projected_at","projection_note","projection_status","recommended_action","source_at","webhook_succeeded_not_published"].includes(key));
+}
+
+function isConsoleLibraryAuditMaterialCounts(value: unknown): value is ConsoleLibraryAuditMaterialCounts {
+  return isRecord(value) && "authenticated" in value && typeof value["authenticated"] === "number" && Number.isSafeInteger(value["authenticated"]) && value["authenticated"] >= 0 && "public_free" in value && typeof value["public_free"] === "number" && Number.isSafeInteger(value["public_free"]) && value["public_free"] >= 0 && "published" in value && typeof value["published"] === "number" && Number.isSafeInteger(value["published"]) && value["published"] >= 0 && "restricted" in value && typeof value["restricted"] === "number" && Number.isSafeInteger(value["restricted"]) && value["restricted"] >= 0 && "total" in value && typeof value["total"] === "number" && Number.isSafeInteger(value["total"]) && value["total"] >= 0 && "withdrawn" in value && typeof value["withdrawn"] === "number" && Number.isSafeInteger(value["withdrawn"]) && value["withdrawn"] >= 0 && Object.keys(value).every((key) => ["authenticated","public_free","published","restricted","total","withdrawn"].includes(key));
+}
+
+function isConsoleLibraryAuditPage(value: unknown): value is ConsoleLibraryAuditPage {
+  return isRecord(value) && "active_release" in value && true && ([(isConsoleLibraryAuditActiveRelease(value["active_release"])), (value["active_release"] === null)].filter(Boolean).length === 1) && "checked_at" in value && isDateTime(value["checked_at"]) && "events" in value && Array.isArray(value["events"]) && value["events"].length <= 50 && value["events"].every((item) => isConsoleLibraryAuditEvent(item)) && "next_cursor" in value && true && ([(typeof value["next_cursor"] === "string" && Array.from(value["next_cursor"]).length >= 1 && Array.from(value["next_cursor"]).length <= 512), (value["next_cursor"] === null)].filter(Boolean).length === 1) && "read_only" in value && value["read_only"] === true && "release_evidence" in value && isConsoleLibraryAuditEvidenceSummary(value["release_evidence"]) && "release_id" in value && true && ([(typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"])), (value["release_id"] === null)].filter(Boolean).length === 1) && Object.keys(value).every((key) => ["active_release","checked_at","events","next_cursor","read_only","release_evidence","release_id"].includes(key));
+}
+
 function isConsoleLibraryContributionSeason(value: unknown): value is ConsoleLibraryContributionSeason {
   return isRecord(value) && "claim_guidance" in value && typeof value["claim_guidance"] === "string" && Array.from(value["claim_guidance"]).length <= 1000 && "created_at" in value && isDateTime(value["created_at"]) && "ends_at" in value && isDateTime(value["ends_at"]) && "id" in value && isUUID(value["id"]) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && "prize_summary" in value && typeof value["prize_summary"] === "string" && Array.from(value["prize_summary"]).length <= 1000 && "slug" in value && typeof value["slug"] === "string" && Array.from(value["slug"]).length >= 1 && Array.from(value["slug"]).length <= 80 && new RegExp("^[a-z0-9][a-z0-9-]{0,79}$").test(value["slug"]) && "starts_at" in value && isDateTime(value["starts_at"]) && "status" in value && isConsoleLibraryContributionSeasonStatus(value["status"]) && "updated_at" in value && isDateTime(value["updated_at"]) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["claim_guidance","created_at","ends_at","id","name","prize_summary","slug","starts_at","status","updated_at","version"].includes(key));
 }
@@ -1522,7 +1598,7 @@ function isLibraryOperationResult(value: unknown): value is LibraryOperationResu
 }
 
 function isLibraryReadiness(value: unknown): value is LibraryReadiness {
-  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["commands","operation_results","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
+  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && (!("courses_write" in value["capabilities"]) || typeof value["capabilities"]["courses_write"] === "boolean") && (!("materials_write" in value["capabilities"]) || typeof value["capabilities"]["materials_write"] === "boolean") && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && (!("publish" in value["capabilities"]) || typeof value["capabilities"]["publish"] === "boolean") && (!("releases_read" in value["capabilities"]) || typeof value["capabilities"]["releases_read"] === "boolean") && (!("review" in value["capabilities"]) || typeof value["capabilities"]["review"] === "boolean") && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["commands","courses_write","materials_write","operation_results","publish","releases_read","review","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","native_catalog_ready","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
 }
 
 function isLibrarySubmissionAttributionMode(value: unknown): value is LibrarySubmissionAttributionMode {
@@ -2061,6 +2137,49 @@ export async function fetchConsoleMaterialAccessStatus(materialID: string, optio
     const envelope: unknown = await readConsoleJSON(response);
     if (!isSuccessEnvelope(envelope) || !isConsoleMaterialProjection(envelope.data)) return { state: "unavailable" };
     return { state: "authenticated", material: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleLibraryAuditPageResult =
+  | { state: "authenticated"; page: ConsoleLibraryAuditPage }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "unavailable"; code?: string };
+
+export interface ConsoleLibraryAuditPageRequest {
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+export async function fetchConsoleLibraryAudit(options: ConsoleLibraryAuditPageRequest = {}): Promise<ConsoleLibraryAuditPageResult> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 50) return { state: "invalid" };
+    query.set("limit", String(options.limit));
+  }
+  if (options.cursor !== undefined) {
+    const cursorLength = Array.from(options.cursor).length;
+    if (cursorLength < 1 || cursorLength > 512) return { state: "invalid" };
+    query.set("cursor", options.cursor);
+  }
+  const suffix = query.size > 0 ? "?" + query.toString() : "";
+  try {
+    const response = await consoleRequest("/api/v1/library/audit" + suffix, { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 409) {
+      let code: string | undefined;
+      try {
+        code = readSafeErrorCode(await readConsoleJSON(response));
+      } catch {
+        code = undefined;
+      }
+      return { state: "conflict", code };
+    }
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleLibraryAuditPage(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", page: envelope.data };
   } catch { return { state: "unavailable" }; }
 }
 
