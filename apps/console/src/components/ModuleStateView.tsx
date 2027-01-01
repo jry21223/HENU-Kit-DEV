@@ -45,7 +45,7 @@ export function ModuleStateView({
           justifyContent: "center",
           minHeight: 240,
           gap: 12,
-          color: "#64748b",
+          color: "var(--console-text-secondary)",
         }}
       >
         <Spin size="large" />

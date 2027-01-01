@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 00dc332aeb863d87b850b94d407b8697dad9b553fbfc7e34c2faf623d38c47a1); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 4fce575c9dd970a67f4b1fed67cdd2cab5d2d5e25a14857986e83e0bb8d1485f); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -192,6 +192,28 @@ export interface ConsoleLookedUpAccount {
   email: string;
   id: string;
   status: "active" | "suspended" | "deleted";
+}
+
+export interface ConsoleMaterialCapabilities {
+  download: boolean;
+  preview: boolean;
+}
+
+export interface ConsoleMaterialPage {
+  checked_at: string;
+  materials: Array<ConsoleMaterialProjection>;
+  next_cursor: string | null;
+  release_id: string | null;
+}
+
+export interface ConsoleMaterialProjection {
+  access_level: "public_free" | "authenticated" | "restricted";
+  capabilities: ConsoleMaterialCapabilities;
+  material_id: string;
+  release_id: string;
+  revision: string;
+  sha256: string;
+  status: "published" | "withdrawn";
 }
 
 export interface ConsoleMembershipAccountPage {
@@ -1223,6 +1245,18 @@ function isConsoleLookedUpAccount(value: unknown): value is ConsoleLookedUpAccou
   return isRecord(value) && (!("display_name" in value) || typeof value["display_name"] === "string" && Array.from(value["display_name"]).length <= 80) && "email" in value && typeof value["email"] === "string" && Array.from(value["email"]).length <= 320 && "id" in value && isUUID(value["id"]) && "status" in value && typeof value["status"] === "string" && ["active","suspended","deleted"].includes(value["status"]) && Object.keys(value).every((key) => ["display_name","email","id","status"].includes(key));
 }
 
+function isConsoleMaterialCapabilities(value: unknown): value is ConsoleMaterialCapabilities {
+  return isRecord(value) && "download" in value && typeof value["download"] === "boolean" && "preview" in value && typeof value["preview"] === "boolean" && Object.keys(value).every((key) => ["download","preview"].includes(key));
+}
+
+function isConsoleMaterialPage(value: unknown): value is ConsoleMaterialPage {
+  return isRecord(value) && "checked_at" in value && isDateTime(value["checked_at"]) && "materials" in value && Array.isArray(value["materials"]) && value["materials"].length <= 50 && value["materials"].every((item) => isConsoleMaterialProjection(item)) && "next_cursor" in value && true && ([(typeof value["next_cursor"] === "string" && Array.from(value["next_cursor"]).length >= 1 && Array.from(value["next_cursor"]).length <= 512), (value["next_cursor"] === null)].filter(Boolean).length === 1) && "release_id" in value && true && ([(typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"])), (value["release_id"] === null)].filter(Boolean).length === 1) && Object.keys(value).every((key) => ["checked_at","materials","next_cursor","release_id"].includes(key));
+}
+
+function isConsoleMaterialProjection(value: unknown): value is ConsoleMaterialProjection {
+  return isRecord(value) && "access_level" in value && typeof value["access_level"] === "string" && ["public_free","authenticated","restricted"].includes(value["access_level"]) && "capabilities" in value && isConsoleMaterialCapabilities(value["capabilities"]) && "material_id" in value && isUUID(value["material_id"]) && "release_id" in value && typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"]) && "revision" in value && typeof value["revision"] === "string" && Array.from(value["revision"]).length >= 1 && Array.from(value["revision"]).length <= 1024 && "sha256" in value && typeof value["sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["sha256"]) && "status" in value && typeof value["status"] === "string" && ["published","withdrawn"].includes(value["status"]) && Object.keys(value).every((key) => ["access_level","capabilities","material_id","release_id","revision","sha256","status"].includes(key));
+}
+
 function isConsoleMembershipAccountPage(value: unknown): value is ConsoleMembershipAccountPage {
   return isRecord(value) && "accounts" in value && Array.isArray(value["accounts"]) && value["accounts"].length <= 20 && value["accounts"].every((item) => isConsoleMembershipAccountSummary(item)) && "next_page" in value && true && ([(typeof value["next_page"] === "number" && Number.isSafeInteger(value["next_page"]) && value["next_page"] >= 2 && value["next_page"] <= 10000), (value["next_page"] === null)].filter(Boolean).length === 1) && Object.keys(value).every((key) => ["accounts","next_page"].includes(key));
 }
@@ -1959,6 +1993,74 @@ export async function resolveLibraryOperation(operation: LibraryCommandKind, ide
     const envelope: unknown = await readConsoleJSON(response);
     if (!isSuccessEnvelope(envelope) || !isLibraryOperationResult(envelope.data)) return { state: "unavailable" };
     return { state: envelope.data.state, result: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialPageResult =
+  | { state: "authenticated"; page: ConsoleMaterialPage }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "unavailable"; code?: string };
+
+export interface ConsoleMaterialsPageRequest {
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+function readSafeErrorCode(payload: unknown): string | undefined {
+  if (!isRecord(payload) || !isRecord(payload["error"])) return undefined;
+  const code = payload["error"]["code"];
+  return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : undefined;
+}
+
+export async function fetchConsoleMaterials(options: ConsoleMaterialsPageRequest = {}): Promise<ConsoleMaterialPageResult> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 50) return { state: "invalid" };
+    query.set("limit", String(options.limit));
+  }
+  if (options.cursor !== undefined) {
+    const cursorLength = Array.from(options.cursor).length;
+    if (cursorLength < 1 || cursorLength > 512) return { state: "invalid" };
+    query.set("cursor", options.cursor);
+  }
+  const suffix = query.size > 0 ? "?" + query.toString() : "";
+  try {
+    const response = await consoleRequest("/api/v1/library/materials" + suffix, { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 409) {
+      let code: string | undefined;
+      try {
+        code = readSafeErrorCode(await readConsoleJSON(response));
+      } catch {
+        code = undefined;
+      }
+      return { state: "conflict", code };
+    }
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialPage(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", page: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialAccessStatusResult =
+  | { state: "authenticated"; material: ConsoleMaterialProjection }
+  | { state: "signed_out" | "denied" | "invalid" | "not_found" | "unavailable" };
+
+export async function fetchConsoleMaterialAccessStatus(materialID: string, options: { signal?: AbortSignal } = {}): Promise<ConsoleMaterialAccessStatusResult> {
+  if (!isUUID(materialID)) return { state: "invalid" };
+  try {
+    const response = await consoleRequest("/api/v1/library/materials/{material_id}/access-status".replace("{material_id}", encodeURIComponent(materialID)), { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialProjection(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", material: envelope.data };
   } catch { return { state: "unavailable" }; }
 }
 

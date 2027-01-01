@@ -121,7 +121,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
         gap: 10,
         height: 56,
         padding: "0 16px",
-        borderBottom: "1px solid #f0f0f0",
+        borderBottom: "1px solid var(--console-border-subtle)",
         color: "inherit",
         textDecoration: "none",
       }}
@@ -131,8 +131,8 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
           width: 28,
           height: 28,
           borderRadius: 6,
-          background: "#18181b",
-          color: "#ffffff",
+          background: "var(--console-brand-bg)",
+          color: "var(--console-brand-fg)",
           display: "grid",
           placeItems: "center",
           fontWeight: 700,
@@ -148,7 +148,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             fontSize: 14,
             fontWeight: 600,
             lineHeight: 1.2,
-            color: "#0f172a",
+            color: "var(--console-text-primary)",
             whiteSpace: "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -156,7 +156,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
         >
           HENUKit Console
         </div>
-        <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.2 }}>
+        <div style={{ fontSize: 11, color: "var(--console-text-secondary)", lineHeight: 1.2 }}>
           运营管理后台
         </div>
       </div>
@@ -176,7 +176,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             style={{ borderInlineEnd: 0 }}
           />
         ) : (
-          <div style={{ padding: "16px 12px", fontSize: 12, color: "#94a3b8" }}>
+          <div style={{ padding: "16px 12px", fontSize: 12, color: "var(--console-text-faint)" }}>
             {authState === "loading"
               ? "正在加载可用模块…"
               : "登录后显示已授权的运营模块"}
@@ -189,7 +189,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             href="https://henukit.cn"
             target="_blank"
             rel="noopener noreferrer"
-            style={{ color: "#475569", display: "inline-flex", alignItems: "center", gap: 6 }}
+            style={{ color: "var(--console-text-muted)", display: "inline-flex", alignItems: "center", gap: 6 }}
           >
             <CompassOutlined />
             打开 HENU Kit 主站
@@ -255,7 +255,7 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
           width={232}
           theme="light"
           style={{
-            borderRight: "1px solid #e5e7eb",
+            borderRight: "1px solid var(--console-border)",
             position: "sticky",
             top: 0,
             height: "100vh",
@@ -289,8 +289,8 @@ export function ConsoleLayout({ children }: ConsoleLayoutProps) {
             justifyContent: "space-between",
             gap: 12,
             padding: isDesktop ? "0 20px" : "0 12px",
-            borderBottom: "1px solid #e5e7eb",
-            background: "rgba(255, 255, 255, 0.92)",
+            borderBottom: "1px solid var(--console-border)",
+            background: "var(--console-bg-header)",
             backdropFilter: "blur(8px)",
           }}
         >
