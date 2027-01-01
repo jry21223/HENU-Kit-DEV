@@ -2968,7 +2968,7 @@ components:
       properties:
         request_id: { type: string, format: uuid }
         operation: { type: string, enum: [replacement, restore] }
-        status: { type: string, enum: [pending, claimed, confirmed, conflict, expired, failed, unknown] }
+        status: { type: string, enum: [pending, claimed, confirmed, conflict, expired, failed, needs_reconcile, unknown] }
         expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
         expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }

@@ -24,3 +24,6 @@ revalidate the exact active and retained release receipt identities, and append
 the request audit event. Library does not prepare, seal, publish, or activate a
 release. Those steps remain the external owner CLI's responsibility, followed
 by completion with `succeeded`, `failed`, `conflict`, or `needs_reconcile`.
+The `needs_reconcile` completion is persisted and returned as the explicit
+`needs_reconcile` request status so the Console can distinguish reconciliation
+from an unknown request state.
