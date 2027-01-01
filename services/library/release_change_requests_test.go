@@ -86,6 +86,8 @@ func TestReleaseChangeMigrationHasIndependentClaimCompleteLockContract(t *testin
 		"expected_active_receipt_sha256",
 		"expected_retained_release_id",
 		"expected_retained_receipt_sha256",
+		"library_release_change_requests_status_check",
+		"'needs_reconcile', 'unknown'",
 		"status = 'pending'",
 		"expires_at > now()",
 		"pg_advisory_xact_lock(484821409, 334)",
@@ -98,6 +100,7 @@ func TestReleaseChangeMigrationHasIndependentClaimCompleteLockContract(t *testin
 		"p_result NOT IN ('succeeded', 'failed', 'conflict', 'needs_reconcile')",
 		"completed.status <> 'claimed'",
 		"release_change_request_complete",
+		"ELSE 'needs_reconcile'",
 		"never activates",
 	} {
 		if !strings.Contains(sql, fragment) {
@@ -106,6 +109,21 @@ func TestReleaseChangeMigrationHasIndependentClaimCompleteLockContract(t *testin
 	}
 	if strings.Contains(sql, "library_material_change_requests") || strings.Contains(sql, "library_material_change_request_items") {
 		t.Fatal("release migration references material withdrawal tables")
+	}
+}
+
+func TestReleaseChangeNeedsReconcileIsAnExplicitRequestStatus(t *testing.T) {
+	response := releaseChangeRequestResponse{Status: "needs_reconcile", CompletionResult: "needs_reconcile"}
+	raw, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
+	}
+	if value["status"] != "needs_reconcile" || value["completion_result"] != "needs_reconcile" {
+		t.Fatalf("needs_reconcile response = %s", raw)
 	}
 }
 

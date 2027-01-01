@@ -46,11 +46,12 @@ func TestReleaseChangeRootClaimAndCompleteRevalidateAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestID := insertReleaseChangeRequest(t, ctx, pool, activeID, activeReceipt, retainedID, retainedReceipt, "pending", "")
+	reconcileID := insertReleaseChangeRequest(t, ctx, pool, activeID, activeReceipt, retainedID, retainedReceipt, "pending", "")
 	conflictID := insertReleaseChangeRequest(t, ctx, pool, activeID, strings.Repeat("c", 64), retainedID, retainedReceipt, "pending", "")
 	expiredID := insertReleaseChangeRequest(t, ctx, pool, activeID, activeReceipt, retainedID, retainedReceipt, "pending", "-1 second")
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM library_release_change_request_audit_events WHERE request_id IN ($1,$2,$3)`, requestID, conflictID, expiredID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM library_release_change_requests WHERE id IN ($1,$2,$3)`, requestID, conflictID, expiredID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM library_release_change_request_audit_events WHERE request_id IN ($1,$2,$3,$4)`, requestID, reconcileID, conflictID, expiredID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM library_release_change_requests WHERE id IN ($1,$2,$3,$4)`, requestID, reconcileID, conflictID, expiredID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM library_public_releases WHERE release_id=$1`, retainedID)
 		if activeWasCreated {
 			_, _ = pool.Exec(context.Background(), `DELETE FROM library_public_releases WHERE release_id=$1`, activeID)
@@ -84,6 +85,18 @@ func TestReleaseChangeRootClaimAndCompleteRevalidateAndAudit(t *testing.T) {
 	}
 	if auditCount != 1 {
 		t.Fatalf("completion audit count = %d, want 1", auditCount)
+	}
+	if err := pool.QueryRow(ctx, `SELECT status FROM library_claim_release_change_request($1)`, reconcileID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "claimed" {
+		t.Fatalf("needs_reconcile claim status = %q, want claimed", status)
+	}
+	if err := pool.QueryRow(ctx, `SELECT status, completion_result FROM library_complete_release_change_request($1, 'needs_reconcile', 'owner CLI requires receipt reconciliation')`, reconcileID).Scan(&status, &completionResult); err != nil {
+		t.Fatal(err)
+	}
+	if status != "needs_reconcile" || completionResult != "needs_reconcile" {
+		t.Fatalf("needs_reconcile completion = status %q result %q, want needs_reconcile/needs_reconcile", status, completionResult)
 	}
 
 	if err := pool.QueryRow(ctx, `SELECT status FROM library_claim_release_change_request($1)`, conflictID).Scan(&status); err != nil {
