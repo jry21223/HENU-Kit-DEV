@@ -247,6 +247,35 @@ func (f *fakeLibrary) UpdateContributionSeason(_ context.Context, actor, _, key 
 	f.actor, f.key = actor, key
 	return f.result, nil
 }
+func (f *fakeLibrary) ListMaterials(_ context.Context, actor string, _ int, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.workspace, nil
+}
+func (f *fakeLibrary) GetMaterialAccessStatus(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.workspace, nil
+}
+func (f *fakeLibrary) DryRunMaterialChangeRequest(_ context.Context, actor string, _ []byte) (json.RawMessage, error) {
+	f.actor = actor
+	if len(f.result) > 0 {
+		return f.result, nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+func (f *fakeLibrary) ConfirmMaterialChangeRequest(_ context.Context, actor, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	if len(f.result) > 0 {
+		return f.result, nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+func (f *fakeLibrary) GetMaterialChangeRequest(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	if len(f.result) > 0 {
+		return f.result, nil
+	}
+	return json.RawMessage(`{}`), nil
+}
 func (f *fakeLibrary) Audit(_ context.Context, actor string, _ int, _ string) (json.RawMessage, error) {
 	f.actor = actor
 	return f.result, nil
