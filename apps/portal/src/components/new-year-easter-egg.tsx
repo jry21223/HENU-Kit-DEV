@@ -4,7 +4,14 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { usePathname } from "next/navigation";
 import Img from "@/components/ui/img";
 import {
+  getNextFlipStatIndex,
+  NEW_YEAR_FLIP_INTERVAL_MS,
+  NEW_YEAR_FLIP_STATS,
+  NEW_YEAR_STATS_AS_OF_LABEL,
+} from "@/data/new-year-stats";
+import {
   generateNewYearPosterPng,
+  NEW_YEAR_ARTWORK_ASSETS,
   NEW_YEAR_POSTER_COPY,
   NEW_YEAR_POSTER_FILENAME,
   NEW_YEAR_SHARE_URL,
@@ -14,7 +21,7 @@ export const NEW_YEAR_EASTER_EGG_START_MS = Date.parse("2026-12-31T23:30:00+08:0
 export const NEW_YEAR_EASTER_EGG_END_MS = Date.parse("2027-01-03T23:59:59+08:00");
 export const NEW_YEAR_EASTER_EGG_DISMISSED_KEY = "henukit:easter-egg:2027-ny:dismissed";
 
-const CONFETTI_PALETTE = ["#FF4500", "#111111", "#E5B53A", "#EAE8E1"] as const;
+const CONFETTI_PALETTE = ["#FF4D00", "#161513", "#E5B53A", "#EAE8E1"] as const;
 const CONFETTI_DURATION_MS = 1850;
 const CONFETTI_COUNT = 54;
 
@@ -138,7 +145,7 @@ function ConfettiBurst({ burstId, onDone }: { burstId: number; onDone: () => voi
 
     const particles: ConfettiParticle[] = Array.from({ length: CONFETTI_COUNT }, (_, index) => {
       // Fan upward and gently leftward from the bottom-right editorial stamp.
-      const angle = (-Math.PI * 0.86) + Math.random() * (Math.PI * 0.44);
+      const angle = -Math.PI * 0.86 + Math.random() * (Math.PI * 0.44);
       const speed = 5.5 + Math.random() * 8.5;
       return {
         x: originX + (Math.random() - 0.5) * 28,
@@ -205,6 +212,112 @@ function ConfettiBurst({ burstId, onDone }: { burstId: number; onDone: () => voi
       data-new-year-confetti=""
       className="pointer-events-none fixed inset-0 z-50 h-full w-full print:hidden"
     />
+  );
+}
+
+/**
+ * 网页弹窗专属「角落翻牌子」公开统计轮播。
+ * 严格对齐画面左纵轴（left: 8.4%），位于祝福语与河大大礼堂飞檐之间的留白区。
+ * 导出静态海报 PNG 时绝不叠加此模块。
+ */
+function CornerFlipStats({
+  onAnnounce,
+}: {
+  onAnnounce: (message: string) => void;
+}) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  const total = NEW_YEAR_FLIP_STATS.length;
+  const activeStat = NEW_YEAR_FLIP_STATS[activeIndex % total];
+
+  useEffect(() => {
+    if (paused || total <= 1 || prefersReducedMotion()) {
+      return;
+    }
+
+    const timerId = window.setInterval(() => {
+      setActiveIndex((prev) => getNextFlipStatIndex(prev, total));
+    }, NEW_YEAR_FLIP_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timerId);
+    };
+  }, [paused, total]);
+
+  const handleManualNext = () => {
+    const nextIndex = getNextFlipStatIndex(activeIndex, total);
+    setActiveIndex(nextIndex);
+    onAnnounce(NEW_YEAR_FLIP_STATS[nextIndex].ariaText);
+  };
+
+  return (
+    <div
+      data-new-year-flip-stats=""
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      className="absolute top-[54.5%] left-[8.4%] z-10 w-[39%] max-w-[162px] min-w-[132px]"
+    >
+      <p className="mb-1 flex items-center gap-1 font-mono text-xs leading-none text-ink/65 dark:text-paper/65">
+        <span>公开统计</span>
+        <span aria-hidden="true" className="text-ink/35 dark:text-paper/35">·</span>
+        <span className="tracking-wider">{NEW_YEAR_STATS_AS_OF_LABEL}</span>
+      </p>
+
+      <button
+        type="button"
+        onClick={handleManualNext}
+        data-new-year-flip-trigger=""
+        aria-label={`当前${activeStat.ariaText}，点击切换下一条公开统计`}
+        className="group relative block w-full overflow-hidden rounded-none border border-ink/20 bg-paper/92 text-left transition-colors hover:border-ink/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring dark:border-paper/25 dark:bg-ink/88 dark:hover:border-paper/55"
+      >
+        {/* 机械翻牌子中轴折痕（纯装饰） */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px -translate-y-1/2 bg-ink/14 dark:bg-paper/18"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-ink/5 dark:bg-paper/5"
+        />
+
+        <div
+          key={activeStat.id}
+          aria-live="off"
+          className="ny-flap-enter relative z-0 flex min-h-14 flex-col justify-center px-2.5 py-2"
+        >
+          <span className="truncate text-xs leading-none font-medium text-ink/75 dark:text-paper/75">
+            {activeStat.label}
+          </span>
+          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+            <span className="font-mono text-lg leading-none font-bold tabular-nums text-ink dark:text-paper">
+              {activeStat.value}
+            </span>
+            <span className="text-xs leading-none text-ink/70 dark:text-paper/70">
+              {activeStat.unit}
+            </span>
+          </div>
+        </div>
+      </button>
+
+      <div
+        aria-hidden="true"
+        className="mt-1.5 flex items-center gap-1"
+      >
+        {NEW_YEAR_FLIP_STATS.map((item, idx) => (
+          <span
+            key={item.id}
+            className={
+              idx === activeIndex
+                ? "h-0.5 w-3.5 bg-accent transition-all motion-reduce:transition-none"
+                : "h-0.5 w-1.5 bg-ink/20 transition-all motion-reduce:transition-none dark:bg-paper/25"
+            }
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -305,7 +418,7 @@ export default function NewYearEasterEgg() {
 
       triggerBlobDownload(asset.blob, asset.filename);
       setPosterPreviewUrl(asset.dataUrl);
-      setStatusMessage("已导出海报（长按也可保存）");
+      setStatusMessage("已导出纯净版海报（长按也可保存）");
     } catch {
       setStatusMessage("导出失败，请稍后重试或直接截图保存。");
     } finally {
@@ -362,70 +475,56 @@ export default function NewYearEasterEgg() {
       {burstId > 0 ? <ConfettiBurst burstId={burstId} onDone={handleConfettiDone} /> : null}
       <div
         data-new-year-easter-egg=""
-        className="fixed right-3 bottom-[calc(0.875rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-col items-end sm:right-5 sm:bottom-5 print:hidden"
+        className="fixed right-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-30 flex flex-col items-end sm:right-5 sm:bottom-5 print:hidden"
       >
         {open ? (
           <section
             id="henukit-new-year-2027-card"
             aria-label="2027 新年祝福"
-            className="mb-3 max-h-[calc(100svh-5.5rem)] w-[min(420px,calc(100vw-24px))] overflow-y-auto rounded-none border border-ink bg-paper-raised text-ink shadow-[6px_6px_0_0_rgba(22,21,19,0.18)]"
+            className="mb-2.5 max-h-[calc(100svh-5.25rem-env(safe-area-inset-bottom,0px))] w-[min(400px,calc(100vw-24px))] overflow-y-auto rounded-none border border-ink bg-paper text-ink shadow-[6px_6px_0_0_rgba(22,21,19,0.18)] dark:border-paper/35 dark:bg-ink dark:text-paper dark:shadow-[6px_6px_0_0_rgba(0,0,0,0.45)]"
           >
-            <div aria-hidden="true" className="h-1 w-full bg-accent" />
-            <div className="flex items-center justify-between border-b border-line">
-              <div className="flex items-center gap-2 pl-5 font-mono text-xs text-accent-text">
-                <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
-                <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueCode}</span>
-                <span aria-hidden="true" className="text-ink/60">/</span>
-                <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueDate}</span>
-              </div>
+            {/* 视觉主体区：严格 3:4 比例展示暖棉纸铜版画 V2 / 黑曜石鎏金 V2 */}
+            <div className="relative aspect-[3/4] w-full overflow-hidden bg-paper dark:bg-ink">
+              <picture>
+                <source
+                  srcSet={NEW_YEAR_ARTWORK_ASSETS.obsidian}
+                  media="(prefers-color-scheme: dark)"
+                />
+                <img
+                  src={NEW_YEAR_ARTWORK_ASSETS.paper}
+                  alt={NEW_YEAR_POSTER_COPY.artworkAlt}
+                  width={864}
+                  height={1152}
+                  decoding="async"
+                  fetchPriority="high"
+                  data-new-year-artwork=""
+                  className="block h-full w-full select-none object-cover"
+                />
+              </picture>
+
               <button
                 type="button"
                 onClick={handleDismissForWindow}
                 aria-label="关闭并隐藏 2027 新年祝福"
-                className="flex size-11 shrink-0 items-center justify-center rounded-none border-l border-line font-mono text-base leading-none text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
+                data-new-year-dismiss=""
+                className="absolute top-0 right-0 z-20 flex size-11 items-center justify-center rounded-none bg-paper/75 font-mono text-base leading-none text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring dark:bg-ink/70 dark:text-paper dark:hover:bg-paper dark:hover:text-ink"
               >
                 ×
               </button>
+
+              {/* 网页端专属角落翻牌子轮播（静态导出海报不包含此动态层） */}
+              <CornerFlipStats onAnnounce={setStatusMessage} />
             </div>
 
-            <div className="px-5 py-5 sm:px-6 sm:py-6">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-sm font-bold tracking-tight text-ink">
-                  {NEW_YEAR_POSTER_COPY.brandWordmark}
-                  <span aria-hidden="true" className="ml-0.5 text-accent-text">
-                    {NEW_YEAR_POSTER_COPY.brandReg}
-                  </span>
-                </span>
-                <span className="font-mono text-xs tracking-widest text-ink/60">
-                  {NEW_YEAR_POSTER_COPY.tagline}
-                </span>
-              </div>
-
-              <h2 className="mt-3.5 text-2xl font-bold leading-snug text-ink sm:text-[1.75rem]">
-                <span className="font-mono">{NEW_YEAR_POSTER_COPY.headlineYear}</span>{" "}
-                {NEW_YEAR_POSTER_COPY.headlineTitle}
-              </h2>
-
-              <p className="mt-3 text-base leading-relaxed text-ink/85">
-                {NEW_YEAR_POSTER_COPY.blessing}
-              </p>
-
-              <p className="mt-4 border-l-2 border-accent bg-paper px-3 py-2 text-xs text-ink/75">
-                {NEW_YEAR_POSTER_COPY.statsLine}
-              </p>
-
-              <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-ink/65">
-                <span className="font-mono">{NEW_YEAR_POSTER_COPY.domain}</span>
-                <span className="font-medium">{NEW_YEAR_POSTER_COPY.signature}</span>
-              </div>
-
-              <div className="mt-4 flex items-stretch gap-2">
+            {/* 极简底部操作条 */}
+            <div className="border-t border-line bg-paper-raised p-2.5 dark:border-line-dark dark:bg-ink">
+              <div className="flex items-stretch gap-2">
                 <button
                   type="button"
                   onClick={handleShareOrExportPoster}
                   disabled={exporting}
                   data-new-year-export-poster=""
-                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-none border border-ink bg-ink px-4 text-xs font-medium text-paper transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60"
+                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-none border border-ink bg-ink px-3.5 text-xs font-medium text-paper transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60 dark:border-paper/40 dark:bg-paper dark:text-ink dark:hover:bg-accent dark:hover:text-ink"
                 >
                   {exporting ? "正在生成海报…" : "分享 / 导出海报"}
                 </button>
@@ -433,7 +532,7 @@ export default function NewYearEasterEgg() {
                   type="button"
                   onClick={handleCopyLink}
                   data-new-year-copy-link=""
-                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-none border border-ink bg-paper-raised px-3.5 text-xs font-medium text-ink transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-none border border-ink bg-paper-raised px-3.5 text-xs font-medium text-ink transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring dark:border-paper/35 dark:bg-ink dark:text-paper dark:hover:bg-paper/10"
                 >
                   {copied ? "已复制" : "复制链接"}
                 </button>
@@ -441,7 +540,11 @@ export default function NewYearEasterEgg() {
 
               <div
                 role="status"
-                className={statusMessage ? "mt-2.5 text-xs text-ink/65" : "sr-only"}
+                className={
+                  statusMessage
+                    ? "mt-2 text-xs text-ink/65 dark:text-paper/65"
+                    : "sr-only"
+                }
               >
                 {statusMessage ?? ""}
               </div>
@@ -449,15 +552,15 @@ export default function NewYearEasterEgg() {
               {posterPreviewUrl ? (
                 <div
                   data-new-year-poster-preview=""
-                  className="mt-3 border border-line bg-paper p-3"
+                  className="mt-2.5 border border-line bg-paper p-2.5 dark:border-line-dark dark:bg-ink"
                 >
-                  <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink/70">
-                    <span>海报预览</span>
+                  <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink/70 dark:text-paper/70">
+                    <span>纯净版海报预览</span>
                     <button
                       type="button"
                       onClick={() => setPosterPreviewUrl(null)}
                       aria-label="收起海报预览"
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-xs text-ink underline underline-offset-4 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-xs text-ink underline underline-offset-4 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring dark:text-paper dark:hover:text-accent"
                     >
                       收起
                     </button>
@@ -467,7 +570,7 @@ export default function NewYearEasterEgg() {
                     alt="HENU Kit 2027 新年海报预览"
                     label="POSTER"
                     loading="eager"
-                    className="mx-auto block aspect-[3/4] w-44 bg-paper object-contain"
+                    className="mx-auto block aspect-[3/4] w-40 bg-paper object-contain dark:bg-ink"
                   />
                 </div>
               ) : null}
@@ -482,13 +585,13 @@ export default function NewYearEasterEgg() {
           aria-expanded={open}
           aria-controls="henukit-new-year-2027-card"
           aria-label={open ? "收起 2027 新年祝福" : "打开 2027 新年祝福"}
-          className="inline-flex min-h-11 items-center gap-2 rounded-none border border-ink bg-paper-raised px-3.5 text-xs leading-none text-ink shadow-[3px_3px_0_0_rgba(22,21,19,0.16)] transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+          className="inline-flex min-h-11 items-center gap-2 rounded-none border border-ink bg-paper-raised px-3.5 text-xs leading-none text-ink shadow-[3px_3px_0_0_rgba(22,21,19,0.16)] transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring dark:border-paper/35 dark:bg-ink dark:text-paper dark:hover:bg-paper/10"
         >
           <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
           <span className="font-mono font-medium tracking-widest">2027</span>
-          <span aria-hidden="true" className="text-ink/60">·</span>
+          <span aria-hidden="true" className="text-ink/60 dark:text-paper/60">·</span>
           <span className="font-medium">新年快乐</span>
-          <span aria-hidden="true" className="font-mono text-accent-text">
+          <span aria-hidden="true" className="font-mono text-accent-text dark:text-accent">
             {open ? "↓" : "↗"}
           </span>
         </button>

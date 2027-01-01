@@ -1,14 +1,25 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
-  drawNewYearPoster,
+  getNextFlipStatIndex,
+  NEW_YEAR_FLIP_INTERVAL_MS,
+  NEW_YEAR_FLIP_STATS,
+  NEW_YEAR_STATS_AS_OF,
+  NEW_YEAR_STATS_AS_OF_LABEL,
+  NEW_YEAR_STATS_SOURCE,
+} from "../data/new-year-stats";
+import {
+  drawNewYearPosterArtwork,
+  NEW_YEAR_ARTWORK_ASSETS,
   NEW_YEAR_POSTER_COPY,
   NEW_YEAR_POSTER_FILENAME,
   NEW_YEAR_POSTER_HEIGHT,
   NEW_YEAR_POSTER_PALETTE,
   NEW_YEAR_POSTER_WIDTH,
   NEW_YEAR_SHARE_URL,
+  resolveNewYearArtworkSrc,
+  resolveNewYearArtworkTheme,
 } from "../lib/new-year-poster";
 import {
   isNewYearEasterEggActive,
@@ -49,73 +60,120 @@ describe("2027 New Year easter egg time window", () => {
   });
 });
 
-describe("2027 New Year poster export contract", () => {
-  it("uses 1080x1440 Swiss/Braun print dimensions, filename, URL, and palette", () => {
+describe("2027 New Year V2 artwork and clean poster export contract", () => {
+  it("bundles both paper V2 and obsidian V2 artworks inside repo public images", () => {
+    expect(NEW_YEAR_ARTWORK_ASSETS.paper).toBe("/images/new-year-2027/paper-v2.jpg");
+    expect(NEW_YEAR_ARTWORK_ASSETS.obsidian).toBe("/images/new-year-2027/obsidian-v2.jpg");
+
+    const publicDir = path.resolve(__dirname, "../../public");
+    expect(existsSync(path.join(publicDir, NEW_YEAR_ARTWORK_ASSETS.paper))).toBe(true);
+    expect(existsSync(path.join(publicDir, NEW_YEAR_ARTWORK_ASSETS.obsidian))).toBe(true);
+
+    expect(resolveNewYearArtworkTheme(false)).toBe("paper");
+    expect(resolveNewYearArtworkTheme(true)).toBe("obsidian");
+    expect(resolveNewYearArtworkSrc(false)).toBe(NEW_YEAR_ARTWORK_ASSETS.paper);
+    expect(resolveNewYearArtworkSrc(true)).toBe(NEW_YEAR_ARTWORK_ASSETS.obsidian);
+  });
+
+  it("uses 1080x1440 export dimensions, filename, URL, and palette", () => {
     expect(NEW_YEAR_POSTER_WIDTH).toBe(1080);
     expect(NEW_YEAR_POSTER_HEIGHT).toBe(1440);
     expect(NEW_YEAR_POSTER_FILENAME).toBe("henukit-2027-poster.png");
     expect(NEW_YEAR_SHARE_URL).toBe("https://henukit.cn/");
-    expect(NEW_YEAR_POSTER_PALETTE.paper).toBe("#F2F0EA");
-    expect(NEW_YEAR_POSTER_PALETTE.surface).toBe("#FFFFFF");
+    expect(NEW_YEAR_POSTER_PALETTE.paper).toBe("#F7F3EA");
+    expect(NEW_YEAR_POSTER_PALETTE.obsidian).toBe("#0F0F0E");
     expect(NEW_YEAR_POSTER_PALETTE.ink).toBe("#161513");
-    expect(NEW_YEAR_POSTER_PALETTE.accent).toBe("#FF4500");
+    expect(NEW_YEAR_POSTER_PALETTE.accent).toBe("#FF4D00");
   });
 
-  it("omits 学生自主运营 from both the postcard component and exported poster copy", () => {
-    expect(NEW_YEAR_POSTER_COPY.signature).toBe("— HENU Kit");
-    expect(Object.values(NEW_YEAR_POSTER_COPY).join("\n")).not.toContain("学生自主运营");
-
-    const componentSource = readFileSync(
-      path.resolve(__dirname, "new-year-easter-egg.tsx"),
-      "utf8"
-    );
-    const posterSource = readFileSync(
-      path.resolve(__dirname, "../lib/new-year-poster.ts"),
-      "utf8"
-    );
-    expect(componentSource).not.toContain("学生自主运营");
-    expect(posterSource).not.toContain("学生自主运营");
-  });
-
-  it("draws all key poster copy onto a 2D canvas context without throwing", () => {
-    const drawnTexts: string[] = [];
+  it("draws only the clean 3:4 artwork onto the export canvas without stamping flip stats", () => {
     const mockCtx = {
       fillStyle: "",
-      strokeStyle: "",
-      lineWidth: 1,
-      font: "",
-      textAlign: "left" as CanvasTextAlign,
-      textBaseline: "alphabetic" as CanvasTextBaseline,
       save: vi.fn(),
       restore: vi.fn(),
       fillRect: vi.fn(),
-      strokeRect: vi.fn(),
-      beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      arc: vi.fn(),
-      rect: vi.fn(),
-      clip: vi.fn(),
-      fill: vi.fn(),
-      stroke: vi.fn(),
-      setLineDash: vi.fn(),
-      measureText: vi.fn((text: string) => ({ width: text.length * 16 })),
-      fillText: vi.fn((text: string) => {
-        drawnTexts.push(text);
-      }),
+      drawImage: vi.fn(),
+      fillText: vi.fn(),
     } as unknown as CanvasRenderingContext2D;
 
-    drawNewYearPoster(mockCtx);
+    const fakeArtwork = { width: 864, height: 1152 } as unknown as CanvasImageSource & {
+      width: number;
+      height: number;
+    };
 
-    const rendered = drawnTexts.join("");
-    expect(rendered).toContain("henukit");
-    expect(rendered).toContain("KEEP IN TOUCH");
-    expect(rendered).toContain("2027");
-    expect(rendered).toContain("新年快乐！");
-    expect(rendered).toContain("祝河南大学的你期末顺利、门门高分、万事顺意");
-    expect(rendered).toContain("642 份资料 · 62 学科 · 22 套题库 · 5,592 题");
-    expect(rendered).toContain("henukit.cn");
-    expect(rendered).toContain("— HENU Kit");
-    expect(rendered).not.toContain("学生自主运营");
+    drawNewYearPosterArtwork(mockCtx, fakeArtwork, "paper");
+
+    expect(mockCtx.fillRect).toHaveBeenCalledWith(0, 0, 1080, 1440);
+    expect(mockCtx.drawImage).toHaveBeenCalledWith(fakeArtwork, 0, 0, 1080, 1440);
+    expect(mockCtx.fillText).not.toHaveBeenCalled();
+
+    drawNewYearPosterArtwork(mockCtx, fakeArtwork, "obsidian");
+    expect(mockCtx.fillStyle).toBe(NEW_YEAR_POSTER_PALETTE.obsidian);
+  });
+
+  it("omits 学生自主运营 and temp session paths across modal, poster, and stats files", () => {
+    expect(NEW_YEAR_POSTER_COPY.signature).toBe("— HENU Kit");
+    expect(Object.values(NEW_YEAR_POSTER_COPY).join("\n")).not.toContain("学生自主运营");
+
+    const files = [
+      path.resolve(__dirname, "new-year-easter-egg.tsx"),
+      path.resolve(__dirname, "../lib/new-year-poster.ts"),
+      path.resolve(__dirname, "../data/new-year-stats.ts"),
+    ];
+
+    for (const file of files) {
+      const source = readFileSync(file, "utf8");
+      expect(source).not.toContain("学生自主运营");
+      expect(source).not.toContain("/Users/");
+      expect(source).not.toContain("agy-sessions");
+      expect(source).not.toContain("master_paper_v2");
+      expect(source).not.toContain("master_obsidian_v2");
+    }
+  });
+});
+
+describe("2027 New Year web-only corner flip stats snapshot", () => {
+  it("documents exact snapshot date/source and includes all required verified public metrics", () => {
+    expect(NEW_YEAR_STATS_AS_OF).toBe("2027-01-01T11:02:00+08:00");
+    expect(NEW_YEAR_STATS_AS_OF_LABEL).toBe("01.01");
+    expect(NEW_YEAR_STATS_SOURCE).toContain("annual-report-2026.json");
+    expect(NEW_YEAR_FLIP_INTERVAL_MS).toBeGreaterThanOrEqual(2500);
+
+    const byId = Object.fromEntries(NEW_YEAR_FLIP_STATS.map((item) => [item.id, item]));
+    expect(byId.users).toMatchObject({ label: "累计用户", value: "99", unit: "人" });
+    expect(byId.attempts).toMatchObject({ label: "累计答题", value: "26,056", unit: "次" });
+    expect(byId.materials).toMatchObject({ label: "公开资料", value: "642", unit: "份" });
+    expect(byId.banks).toMatchObject({
+      label: "公开题库",
+      value: "5,592",
+      unit: "题",
+      detail: "22 套公开题库",
+    });
+    expect(byId.feedbacks).toMatchObject({ label: "已闭环勘误", value: "199", unit: "条" });
+    expect(byId.downloads).toMatchObject({ label: "累计下载", value: "5,290", unit: "次" });
+
+    const serialized = JSON.stringify(NEW_YEAR_FLIP_STATS);
+    expect(serialized).not.toMatch(/\b(PV|UV)\b/i);
+    expect(serialized).not.toMatch(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    expect(serialized).not.toMatch(/(?<!\d)1[3-9]\d{9}(?!\d)/);
+  });
+
+  it("cycles flip indices cleanly and guards invalid inputs", () => {
+    expect(getNextFlipStatIndex(0, 6)).toBe(1);
+    expect(getNextFlipStatIndex(5, 6)).toBe(0);
+    expect(getNextFlipStatIndex(-1, 6)).toBe(0);
+    expect(getNextFlipStatIndex(Number.NaN, 6)).toBe(1);
+    expect(getNextFlipStatIndex(2, 0)).toBe(0);
+  });
+
+  it("keeps reduced-motion, keyboard/focus, and aria-live safeguards in the component", () => {
+    const source = readFileSync(path.resolve(__dirname, "new-year-easter-egg.tsx"), "utf8");
+    expect(source).toContain("prefers-reduced-motion: reduce");
+    expect(source).toContain('aria-live="off"');
+    expect(source).toContain('role="status"');
+    expect(source).toContain('event.key === "Escape"');
+    expect(source).toContain('media="(prefers-color-scheme: dark)"');
+    expect(source).toContain("focus-visible:outline-focus-ring");
+    expect(source).not.toContain("focus-visible:outline-accent");
   });
 });

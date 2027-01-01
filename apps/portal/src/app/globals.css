@@ -221,6 +221,18 @@ body {
   }
 }
 
+/* 2027 新年弹窗角落翻牌子机械翻页动效（仅 transform / opacity） */
+@keyframes ny-flap-enter {
+  from {
+    opacity: 0;
+    transform: perspective(420px) rotateX(-68deg);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(420px) rotateX(0deg);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .enter-flip {
     animation: enter-flip 0.9s cubic-bezier(0.25, 1, 0.5, 1) backwards;
@@ -304,6 +316,11 @@ body {
     transition-duration: 85ms;
     transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
+
+  .ny-flap-enter {
+    animation: ny-flap-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    transform-origin: center top;
+  }
 }
 
 /* reduced-motion：01 资料卡轨道回退为手动横向滚动 */
@@ -319,7 +336,8 @@ body {
   .wall-stage-back,
   .wall-brick-in,
   .wall-brick,
-  .wall-btn {
+  .wall-btn,
+  .ny-flap-enter {
     animation: none;
     transition: none;
     transform: none;
