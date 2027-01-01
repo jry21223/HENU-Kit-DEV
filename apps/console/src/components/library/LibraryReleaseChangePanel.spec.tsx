@@ -73,7 +73,7 @@ describe("LibraryReleaseChangePanel", () => {
     const queueButton = screen.getByRole("button", { name: "队列未启用" });
     expect((queueButton as HTMLButtonElement).disabled).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/console/release-change-requests/dry-run");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/library/release-change-requests/dry-run");
   });
 
   it("keeps the public wording explicit that no activation occurs", () => {

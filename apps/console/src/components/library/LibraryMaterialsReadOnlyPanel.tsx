@@ -59,7 +59,11 @@ type AccessStatusDrawerState =
   | { kind: "signed_out"; materialId: string }
   | { kind: "unavailable"; materialId: string };
 
-export function LibraryMaterialsReadOnlyPanel() {
+export interface LibraryMaterialsReadOnlyPanelProps {
+  changeRequestsReady?: boolean;
+}
+
+export function LibraryMaterialsReadOnlyPanel({ changeRequestsReady = false }: LibraryMaterialsReadOnlyPanelProps) {
   const screens = Grid.useBreakpoint();
   const isCompact = !(screens.md ?? true);
 
@@ -567,7 +571,7 @@ export function LibraryMaterialsReadOnlyPanel() {
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
       <LibraryAuditPanel />
       <MaterialsReleaseEvidencePanel />
-      <LibraryReleaseChangePanel changeRequestsReady={false} />
+      <LibraryReleaseChangePanel changeRequestsReady={changeRequestsReady} />
     </Space>
   );
 

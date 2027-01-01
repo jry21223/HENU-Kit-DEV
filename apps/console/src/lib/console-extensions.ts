@@ -44,6 +44,8 @@ export interface CatalogReadiness {
   management: "ready" | "not_ready";
   reason: string;
   checked_at: string;
+  /** Optional Stage 4C gate until the Gateway readiness contract is regenerated. */
+  change_requests_ready?: boolean;
   capabilities: {
     workspace: boolean;
     commands: boolean;

@@ -113,7 +113,7 @@ export function LibraryPage() {
               </Descriptions.Item>
             </Descriptions>
           </Card>
-          {readiness.management === "not_ready" && <LibraryMaterialsReadOnlyPanel />}
+          {readiness.management === "not_ready" && <LibraryMaterialsReadOnlyPanel changeRequestsReady={readiness.change_requests_ready === true} />}
         </>
       ) : null}
     </section>
@@ -222,7 +222,7 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
         <MaterialsReleaseEvidencePanel />
       </div>
       <div style={{ marginTop: 16 }}>
-        <LibraryReleaseChangePanel changeRequestsReady={false} />
+        <LibraryReleaseChangePanel changeRequestsReady={readiness.change_requests_ready === true} />
       </div>
     </> },
     {
