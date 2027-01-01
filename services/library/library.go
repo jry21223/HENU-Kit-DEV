@@ -205,6 +205,8 @@ func New(config Config) (http.Handler, error) {
 		protected.Post(coverTaskRetryRoute, h.retryCoverTask)
 		protected.Get(consoleReleaseEvidenceRoute, h.listConsoleReleaseEvidence)
 		protected.Get(consoleReleaseEvidenceDetailRoute, h.getConsoleReleaseEvidence)
+		protected.Get(contract.ConsoleMaterialsRoute, h.listConsoleMaterials)
+		protected.Get(contract.ConsoleMaterialAccessStatusRoute, h.getConsoleMaterialAccessStatus)
 		protected.Get(consoleExamScopeSubmissionsRoute, h.listConsoleExamScopeSubmissions)
 		protected.Post(consoleExamScopeApproveRoute, h.approveConsoleExamScopeSubmission)
 		protected.Post(consoleExamScopeRejectRoute, h.rejectConsoleExamScopeSubmission)
