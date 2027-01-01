@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import TransitionLink from "@/components/practice/transition/transition-link";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel";
+import { PoliticalQuizAttributionDialog } from "@/components/practice/political-quiz-attribution-dialog";
 import { fetchQuizCraftCatalog, redirectToLogin } from "@/lib/api/client";
 import { authStore } from "@/lib/auth/store";
 import type {
@@ -17,6 +18,7 @@ import {
   MAX_QUESTION_COUNT,
   MIN_QUESTION_COUNT,
 } from "@/lib/practice/question-count";
+import { isPoliticalPracticeBank } from "@/lib/practice/bank-lookup";
 
 export type SessionMode = "random" | "difficult" | "chapter";
 type SetupMode = SessionMode | "unanswered";
@@ -71,6 +73,7 @@ export default function SessionSetup({
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
   const [unansweredExhausted, setUnansweredExhausted] = useState(false);
+  const [sourceNoticeDismissed, setSourceNoticeDismissed] = useState(false);
   const [chaptersRetry, setChaptersRetry] = useState(0);
   const [chaptersState, setChaptersState] = useState<ChaptersState>({ kind: "loading" });
 
@@ -131,6 +134,10 @@ export default function SessionSetup({
     countValid &&
     !unansweredBlocked &&
     (mode !== "chapter" || (chapterID !== "" && chaptersReady));
+  const politicalBankName =
+    chaptersState.kind === "ready" && chaptersState.bankName && isPoliticalPracticeBank(chaptersState.bankName)
+      ? chaptersState.bankName
+      : "";
 
   const retryCatalog = () => {
     setChaptersState({ kind: "loading" });
@@ -232,12 +239,13 @@ export default function SessionSetup({
   );
 
   return (
-    // 与页头同一个内容框，左缘与返回链接对齐；表单仍限在 max-w-3xl。
-    <main
-      data-testid="practice-session-setup"
-      aria-busy={chaptersState.kind === "loading"}
-      className="mx-auto max-w-site px-5 py-16 md:px-8"
-    >
+    <>
+      {/* 与页头同一个内容框，左缘与返回链接对齐；表单仍限在 max-w-3xl。 */}
+      <main
+        data-testid="practice-session-setup"
+        aria-busy={chaptersState.kind === "loading"}
+        className="mx-auto max-w-site px-5 py-16 md:px-8"
+      >
       <div className="max-w-3xl">
         <p data-enter className="font-mono text-xs text-ink/60">
           <span className="tracking-[0.3em] text-accent-text">SETUP</span>
@@ -458,6 +466,16 @@ export default function SessionSetup({
           />
         )}
       </div>
-    </main>
+      </main>
+      {politicalBankName ? (
+        <PoliticalQuizAttributionDialog
+          bankName={politicalBankName}
+          open={!sourceNoticeDismissed}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setSourceNoticeDismissed(true);
+          }}
+        />
+      ) : null}
+    </>
   );
 }

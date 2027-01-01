@@ -4,6 +4,7 @@ import {
   buildPracticeQuizHref,
   fallbackLabelForBankParam,
   findMatchingPracticeBank,
+  isPoliticalPracticeBank,
 } from "./bank-lookup";
 
 const SAMPLE_BANKS: QuizCraftCatalogBank[] = [
@@ -88,5 +89,15 @@ describe("findMatchingPracticeBank", () => {
     );
     expect(fallbackLabelForBankParam("data_structures")).toBe("数据结构");
     expect(fallbackLabelForBankParam("操作系统")).toBe("操作系统");
+  });
+
+  it("identifies political banks without broadening the notice to unrelated courses", () => {
+    expect(isPoliticalPracticeBank("马克思主义基本原理")).toBe(true);
+    expect(isPoliticalPracticeBank("毛概")).toBe(true);
+    expect(isPoliticalPracticeBank("习近平新时代中国特色社会主义思想概论")).toBe(true);
+    expect(isPoliticalPracticeBank("中国近现代史纲要")).toBe(true);
+    expect(isPoliticalPracticeBank("思想道德与法治")).toBe(true);
+    expect(isPoliticalPracticeBank("高等数学")).toBe(false);
+    expect(isPoliticalPracticeBank("数据结构")).toBe(false);
   });
 });
