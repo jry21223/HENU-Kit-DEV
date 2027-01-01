@@ -1996,6 +1996,74 @@ export async function resolveLibraryOperation(operation: LibraryCommandKind, ide
   } catch { return { state: "unavailable" }; }
 }
 
+export type ConsoleMaterialPageResult =
+  | { state: "authenticated"; page: ConsoleMaterialPage }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "unavailable"; code?: string };
+
+export interface ConsoleMaterialsPageRequest {
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+function readSafeErrorCode(payload: unknown): string | undefined {
+  if (!isRecord(payload) || !isRecord(payload["error"])) return undefined;
+  const code = payload["error"]["code"];
+  return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : undefined;
+}
+
+export async function fetchConsoleMaterials(options: ConsoleMaterialsPageRequest = {}): Promise<ConsoleMaterialPageResult> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 50) return { state: "invalid" };
+    query.set("limit", String(options.limit));
+  }
+  if (options.cursor !== undefined) {
+    const cursorLength = Array.from(options.cursor).length;
+    if (cursorLength < 1 || cursorLength > 512) return { state: "invalid" };
+    query.set("cursor", options.cursor);
+  }
+  const suffix = query.size > 0 ? "?" + query.toString() : "";
+  try {
+    const response = await consoleRequest("/api/v1/library/materials" + suffix, { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 409) {
+      let code: string | undefined;
+      try {
+        code = readSafeErrorCode(await readConsoleJSON(response));
+      } catch {
+        code = undefined;
+      }
+      return { state: "conflict", code };
+    }
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialPage(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", page: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialAccessStatusResult =
+  | { state: "authenticated"; material: ConsoleMaterialProjection }
+  | { state: "signed_out" | "denied" | "invalid" | "not_found" | "unavailable" };
+
+export async function fetchConsoleMaterialAccessStatus(materialID: string, options: { signal?: AbortSignal } = {}): Promise<ConsoleMaterialAccessStatusResult> {
+  if (!isUUID(materialID)) return { state: "invalid" };
+  try {
+    const response = await consoleRequest("/api/v1/library/materials/{material_id}/access-status".replace("{material_id}", encodeURIComponent(materialID)), { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialProjection(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", material: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
 export type FoodFactsResult = { state: "authenticated"; facts: FoodFacts } | { state: "signed_out" | "denied" | "unavailable" };
 export type AccountTicketFactsResult = { state: "authenticated"; facts: ConsoleAccountTicketFacts } | { state: "signed_out" | "denied" | "unavailable" };
 
