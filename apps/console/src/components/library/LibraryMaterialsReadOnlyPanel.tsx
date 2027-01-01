@@ -11,11 +11,13 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Descriptions,
   Drawer,
   Empty,
   Grid,
   Input,
+  Modal,
   Select,
   Space,
   Spin,
@@ -30,10 +32,17 @@ import { LibraryAuditPanel } from "@/components/library/LibraryAuditPanel";
 import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { ModuleStateView } from "@/components/ModuleStateView";
 import {
+  confirmConsoleLibraryMaterialChangeRequest,
+  dryRunConsoleLibraryMaterialChangeRequest,
   fetchConsoleMaterialAccessStatus,
+  fetchConsoleLibraryMaterialChangeRequest,
+  fetchConsoleLibraryAudit,
   fetchConsoleMaterials,
+  type ConsoleLibraryAuditPage,
   type ConsoleMaterialPage,
   type ConsoleMaterialProjection,
+  type MaterialChangeDryRun,
+  type MaterialChangeRequestStatus,
 } from "@/lib/console-gateway";
 import { localDateTimeSeconds } from "@/lib/format";
 import {
@@ -58,9 +67,52 @@ type AccessStatusDrawerState =
   | { kind: "signed_out"; materialId: string }
   | { kind: "unavailable"; materialId: string };
 
-export function LibraryMaterialsReadOnlyPanel() {
+type WithdrawalState = "idle" | "loading" | "ready" | "error";
+
+interface LibraryMaterialsReadOnlyPanelProps {
+  changeRequestsReady?: boolean;
+  canReview?: boolean;
+}
+
+const withdrawalErrorMessage: Record<string, string> = {
+  signed_out: "登录已过期，请重新登录。",
+  denied: "你的账号没有资料撤回审核权限。",
+  invalid: "撤回校验内容无效，请重新选择资料后再试。",
+  unavailable: "暂时无法读取撤回校验结果，请稍后重试。",
+  conflict: "活动版本或资料修订已变化，请重新选择并校验。",
+  expired: "确认令牌已过期，请重新执行校验。",
+  rejected: "撤回请求未被接受，请查看逐资料结果后重新选择。",
+  error: "暂时无法确认撤回请求状态，请稍后查看请求状态。",
+};
+
+function createIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `material-withdraw-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function secondsUntil(value?: string, now = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return undefined;
+  return Math.max(0, Math.ceil((timestamp - now) / 1000));
+}
+
+function formatCountdown(seconds?: number): string {
+  if (seconds === undefined) return "—";
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+export function LibraryMaterialsReadOnlyPanel({
+  changeRequestsReady = false,
+  canReview = false,
+}: LibraryMaterialsReadOnlyPanelProps) {
   const screens = Grid.useBreakpoint();
   const isCompact = !(screens.md ?? true);
+  const canWithdraw = changeRequestsReady && canReview;
 
   const [limit, setLimit] = useState<MaterialPageSize>(20);
   const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([undefined]);
@@ -72,11 +124,22 @@ export function LibraryMaterialsReadOnlyPanel() {
   const [lookupInput, setLookupInput] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [drawerState, setDrawerState] = useState<AccessStatusDrawerState>({ kind: "closed" });
+  const [selectedMaterials, setSelectedMaterials] = useState<Record<string, ConsoleMaterialProjection>>({});
+  const [auditPage, setAuditPage] = useState<ConsoleLibraryAuditPage | undefined>(undefined);
+  const [withdrawalState, setWithdrawalState] = useState<WithdrawalState>("idle");
+  const [withdrawalError, setWithdrawalError] = useState<string | undefined>(undefined);
+  const [dryRun, setDryRun] = useState<MaterialChangeDryRun | undefined>(undefined);
+  const [withdrawalModalOpen, setWithdrawalModalOpen] = useState(false);
+  const [requestStatus, setRequestStatus] = useState<MaterialChangeRequestStatus | undefined>(undefined);
+  const [requestError, setRequestError] = useState<string | undefined>(undefined);
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
 
   const mountedRef = useRef(true);
   const listSeqRef = useRef(0);
   const drawerSeqRef = useRef(0);
   const drawerControllerRef = useRef<AbortController | undefined>(undefined);
+  const withdrawalSeqRef = useRef(0);
+  const requestControllerRef = useRef<AbortController | undefined>(undefined);
 
   const currentCursor = cursorHistory[cursorHistory.length - 1];
   const currentPageNumber = cursorHistory.length;
@@ -86,6 +149,7 @@ export function LibraryMaterialsReadOnlyPanel() {
     return () => {
       mountedRef.current = false;
       drawerControllerRef.current?.abort();
+      requestControllerRef.current?.abort();
     };
   }, []);
 
@@ -114,6 +178,50 @@ export function LibraryMaterialsReadOnlyPanel() {
 
     return () => controller.abort();
   }, [limit, currentCursor, reloadTick]);
+
+  useEffect(() => {
+    if (!canWithdraw) {
+      setAuditPage(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchConsoleLibraryAudit({ limit: 1, signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted || !mountedRef.current) return;
+      if (result.state === "authenticated") setAuditPage(result.page);
+      else setAuditPage(undefined);
+    });
+    return () => controller.abort();
+  }, [canWithdraw, reloadTick]);
+
+  useEffect(() => {
+    const hasExpiringState = Boolean(dryRun?.confirmation_expires_at || requestStatus?.expires_at);
+    if (!hasExpiringState) return;
+    const timer = window.setInterval(() => setCountdownNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [dryRun?.confirmation_expires_at, requestStatus?.expires_at]);
+
+  useEffect(() => {
+    if (!requestStatus?.request_id || requestStatus.status !== "pending") return;
+    const requestID = requestStatus.request_id;
+    const controller = new AbortController();
+    requestControllerRef.current?.abort();
+    requestControllerRef.current = controller;
+    const poll = async () => {
+      const result = await fetchConsoleLibraryMaterialChangeRequest(requestID, { signal: controller.signal });
+      if (controller.signal.aborted || !mountedRef.current) return;
+      if (result.state === "authenticated") {
+        setRequestStatus(result.request);
+        if (result.request.status === "pending") window.setTimeout(() => void poll(), 5000);
+      } else if (result.state === "error") {
+        setRequestError(withdrawalErrorMessage.error);
+      }
+    };
+    const timer = window.setTimeout(() => void poll(), 5000);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [requestStatus?.request_id, requestStatus?.status]);
 
   const restartFromFirstPage = useCallback(() => {
     setPage(undefined);
@@ -180,6 +288,143 @@ export function LibraryMaterialsReadOnlyPanel() {
     drawerSeqRef.current += 1;
     setDrawerState({ kind: "closed" });
   }, []);
+
+  const selectedMaterialList = Object.values(selectedMaterials);
+  const activeReleaseID = page?.release_id ?? undefined;
+  const activeReleaseSHA =
+    activeReleaseID && auditPage?.active_release?.release_id === activeReleaseID
+      ? auditPage.active_release.receipt_sha256
+      : undefined;
+  const confirmationSeconds = secondsUntil(dryRun?.confirmation_expires_at, countdownNow);
+  const requestSeconds = secondsUntil(requestStatus?.expires_at, countdownNow);
+
+  const toggleMaterial = useCallback((material: ConsoleMaterialProjection, checked: boolean) => {
+    if (!canWithdraw || material.status !== "published") return;
+    setSelectedMaterials((current) => {
+      if (checked) return { ...current, [material.material_id]: material };
+      const next = { ...current };
+      delete next[material.material_id];
+      return next;
+    });
+    setDryRun(undefined);
+    setWithdrawalState("idle");
+    setWithdrawalError(undefined);
+  }, [canWithdraw]);
+
+  const clearSelection = useCallback(() => {
+    setSelectedMaterials({});
+    setDryRun(undefined);
+    setWithdrawalState("idle");
+    setWithdrawalError(undefined);
+  }, []);
+
+  const runDryRun = useCallback(async () => {
+    if (!canWithdraw || !activeReleaseID || !activeReleaseSHA || selectedMaterialList.length === 0) return;
+    const sequence = ++withdrawalSeqRef.current;
+    setWithdrawalState("loading");
+    setWithdrawalError(undefined);
+    setDryRun(undefined);
+    const result = await dryRunConsoleLibraryMaterialChangeRequest({
+      operation: "withdraw",
+      expected_release_id: activeReleaseID,
+      expected_release_sha256: activeReleaseSHA,
+      materials: selectedMaterialList.map((material) => ({
+        material_id: material.material_id,
+        expected_sha256: material.sha256,
+        expected_revision: material.revision,
+      })),
+    });
+    if (!mountedRef.current || sequence !== withdrawalSeqRef.current) return;
+    if (result.state === "authenticated") {
+      setDryRun(result.dryRun);
+      setWithdrawalState(result.dryRun.ready && result.dryRun.all_present && result.dryRun.all_match ? "ready" : "error");
+      if (!result.dryRun.ready || !result.dryRun.all_present || !result.dryRun.all_match) {
+        setWithdrawalError("活动版本或所选资料已变化，整批请求不会提交。请重新选择并执行校验。");
+      }
+      setWithdrawalModalOpen(true);
+    } else {
+      setWithdrawalState("error");
+      setWithdrawalError(withdrawalErrorMessage[result.state] ?? withdrawalErrorMessage.unavailable);
+    }
+  }, [activeReleaseID, activeReleaseSHA, canWithdraw, selectedMaterialList]);
+
+  const confirmWithdrawal = useCallback(async () => {
+    if (!dryRun?.confirmation_token || !dryRun?.confirmation_expires_at || confirmationSeconds === 0 || !activeReleaseID || !activeReleaseSHA || selectedMaterialList.length === 0) return;
+    setWithdrawalState("loading");
+    setRequestError(undefined);
+    const result = await confirmConsoleLibraryMaterialChangeRequest({
+      operation: "withdraw",
+      confirmation_token: dryRun.confirmation_token,
+      expected_release_id: activeReleaseID,
+      expected_release_sha256: activeReleaseSHA,
+      materials: selectedMaterialList.map((material) => ({
+        material_id: material.material_id,
+        expected_sha256: material.sha256,
+        expected_revision: material.revision,
+      })),
+    }, createIdempotencyKey());
+    if (!mountedRef.current) return;
+    if (result.request) setRequestStatus(result.request);
+    if (result.state === "authenticated") {
+      setWithdrawalState("ready");
+      setWithdrawalModalOpen(false);
+      setDryRun(undefined);
+      return;
+    }
+    setWithdrawalState("error");
+    setRequestError(withdrawalErrorMessage[result.state] ?? withdrawalErrorMessage.error);
+  }, [activeReleaseID, activeReleaseSHA, confirmationSeconds, dryRun, selectedMaterialList]);
+
+  const renderRequestStatus = () => {
+    if (!requestStatus && !requestError) return null;
+    const status = requestStatus?.status;
+    const statusMeta: Record<string, { color: string; label: string }> = {
+      pending: { color: "processing", label: "待处理" },
+      confirmed: { color: "success", label: "已确认" },
+      expired: { color: "warning", label: "已过期" },
+      rejected: { color: "error", label: "已拒绝" },
+      conflict: { color: "error", label: "发生冲突" },
+      unknown: { color: "default", label: "状态未知" },
+    };
+    const meta = status ? statusMeta[status] ?? statusMeta.unknown : undefined;
+    return (
+      <Card size="small" title="撤回请求状态" style={{ marginTop: 14 }}>
+        {requestError && <Alert type="error" showIcon title={requestError} style={{ marginBottom: 12 }} />}
+        {meta && (
+          <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+            <Space wrap>
+              <Tag color={meta.color}>{meta.label}</Tag>
+              {requestStatus?.request_id && <span className="console-code-chip">{requestStatus.request_id}</span>}
+              {status === "pending" && requestSeconds !== undefined && <Tag color="blue">剩余 {formatCountdown(requestSeconds)}</Tag>}
+            </Space>
+            <Typography.Text>
+              {status === "pending"
+                ? "请求已提交，待 root runner 处理。当前活动资料快照未改变，也不会直接激活新的 release。"
+                : status === "confirmed"
+                  ? "root runner 已确认这份请求。活动资料快照仍由后续发布流程处理，本页面不会直接激活 release。"
+                  : status === "expired"
+                    ? "请求已过期，未执行撤回。请重新选择当前活动快照中的资料并校验。"
+                    : status === "rejected"
+                      ? "root runner 拒绝了这份请求，活动资料快照保持不变。请查看逐资料原因。"
+                      : status === "conflict"
+                        ? "活动 release 或资料修订已变化，整批请求未执行。请刷新当前活动快照。"
+                        : "暂时无法确认这份请求的最终状态，请稍后重试。"}
+            </Typography.Text>
+            {requestStatus?.items.length ? (
+              <Space wrap size={[6, 6]}>
+                {requestStatus.items.map((item) => (
+                  <Tag key={item.material_id}>
+                    {shortMaterialDigest(item.material_id, 8, 6)} · {item.status}
+                    {item.reason ? ` · ${item.reason}` : ""}
+                  </Tag>
+                ))}
+              </Space>
+            ) : null}
+          </Space>
+        )}
+      </Card>
+    );
+  };
 
   const renderCapabilityTags = (record: ConsoleMaterialProjection) => {
     const previewMeta = materialCapabilityMeta("preview", record.capabilities.preview);
@@ -282,6 +527,56 @@ export function LibraryMaterialsReadOnlyPanel() {
     },
   ];
 
+  const withdrawalControls = canWithdraw ? (
+    <Card size="small" title="申请撤回当前活动资料" style={{ marginBottom: 14 }}>
+      <Space orientation="vertical" size={10} style={{ width: "100%" }}>
+        <Alert
+          type="warning"
+          showIcon
+          title="这是提交给 root runner 的待处理请求"
+          description="提交后不会立即下架资料，也不会直接激活新的 release。系统会先校验整批资料的活动 release、SHA-256 和版本修订。"
+        />
+        <Space wrap>
+          <Tag color={activeReleaseSHA ? "blue" : "warning"}>
+            {activeReleaseSHA ? "已读取活动 release SHA" : "正在读取活动 release SHA"}
+          </Tag>
+          <Typography.Text type="secondary">
+            已选 {selectedMaterialList.length} 份资料
+          </Typography.Text>
+          <Button
+            type="primary"
+            disabled={!activeReleaseID || !activeReleaseSHA || selectedMaterialList.length === 0 || withdrawalState === "loading"}
+            loading={withdrawalState === "loading"}
+            onClick={() => void runDryRun()}
+          >
+            校验并预览撤回请求
+          </Button>
+          <Button disabled={selectedMaterialList.length === 0 || withdrawalState === "loading"} onClick={clearSelection}>
+            清空选择
+          </Button>
+        </Space>
+        {withdrawalError && <Alert type="error" showIcon title={withdrawalError} />}
+        {dryRun && (
+          <Alert
+            type={dryRun.ready && dryRun.all_present && dryRun.all_match ? "success" : "error"}
+            showIcon
+            title={
+              dryRun.ready && dryRun.all_present && dryRun.all_match
+                ? `整批校验通过 · 全部 ${dryRun.candidate_diffs.length} 份资料匹配`
+                : "整批校验未通过 · 不会提交部分资料"
+            }
+            description={
+              dryRun.confirmation_expires_at
+                ? `确认令牌剩余 ${formatCountdown(confirmationSeconds)}。请在有效期内打开确认窗口并提交。`
+                : "请重新选择当前活动快照中的资料并执行校验。"
+            }
+          />
+        )}
+        {renderRequestStatus()}
+      </Space>
+    </Card>
+  ) : null;
+
   const activeReleaseContent = (
     <Card
       size="small"
@@ -340,6 +635,8 @@ export function LibraryMaterialsReadOnlyPanel() {
         title="只读目录投影"
         description="仅展示当前已激活快照中的公开修订、SHA-256、状态、访问级别与预览/下载能力，不展示对象存储路径或签名链接。"
       />
+
+      {withdrawalControls}
 
       <div
         style={{
@@ -466,6 +763,15 @@ export function LibraryMaterialsReadOnlyPanel() {
                     className="console-material-mobile-card"
                     aria-label={`资料 ${item.material_id}`}
                   >
+                    {canWithdraw && (
+                      <Checkbox
+                        checked={Boolean(selectedMaterials[item.material_id])}
+                        disabled={item.status !== "published"}
+                        onChange={(event) => toggleMaterial(item, event.target.checked)}
+                      >
+                        选择撤回
+                      </Checkbox>
+                    )}
                     <Space size={[6, 6]} wrap>
                       <Tag color={statusMeta.color} style={{ marginInlineEnd: 0 }}>
                         {statusMeta.label}
@@ -514,6 +820,25 @@ export function LibraryMaterialsReadOnlyPanel() {
               dataSource={page.materials}
               loading={listState === "loading"}
               pagination={false}
+              rowSelection={
+                canWithdraw
+                  ? {
+                      selectedRowKeys: selectedMaterialList.map((material) => material.material_id),
+                      getCheckboxProps: (record) => ({ disabled: record.status !== "published" }),
+                      onChange: (_keys, rows) => {
+                        const currentPageIDs = new Set(page.materials.map((material) => material.material_id));
+                        const next = Object.fromEntries(
+                          Object.entries(selectedMaterials).filter(([materialID]) => !currentPageIDs.has(materialID)),
+                        );
+                        for (const row of rows) next[row.material_id] = row;
+                        setSelectedMaterials(next);
+                        setDryRun(undefined);
+                        setWithdrawalState("idle");
+                        setWithdrawalError(undefined);
+                      },
+                    }
+                  : undefined
+              }
               scroll={{ x: "max-content" }}
             />
           )}
@@ -589,6 +914,77 @@ export function LibraryMaterialsReadOnlyPanel() {
           ]}
         />
       </Card>
+
+      <Modal
+        open={withdrawalModalOpen}
+        title="确认提交资料撤回请求"
+        onCancel={() => {
+          if (withdrawalState !== "loading") setWithdrawalModalOpen(false);
+        }}
+        okText="提交撤回请求"
+        cancelText="返回修改"
+        onOk={() => void confirmWithdrawal()}
+        okButtonProps={{
+          disabled:
+            withdrawalState === "loading" ||
+            !dryRun?.ready ||
+            !dryRun.all_present ||
+            !dryRun.all_match ||
+            !dryRun.confirmation_token ||
+            confirmationSeconds === 0,
+          loading: withdrawalState === "loading",
+        }}
+        centered
+        width={isCompact ? "calc(100vw - 24px)" : 620}
+        styles={{ body: { maxHeight: "min(62vh, 560px)", overflowY: "auto", overflowX: "hidden" } }}
+      >
+        {dryRun && (
+          <Space orientation="vertical" size={12} style={{ width: "100%" }}>
+            <Alert
+              type="warning"
+              showIcon
+              title="提交后仍需 root runner 处理"
+              description="这一步只会创建待处理请求，不代表资料已经下架，也不会直接激活 release。"
+            />
+            <Descriptions bordered size="small" column={1}>
+              <Descriptions.Item label="Expected release">
+                <span className="console-code-chip" style={{ overflowWrap: "anywhere" }}>{dryRun.expected_release_id}</span>
+              </Descriptions.Item>
+              <Descriptions.Item label="Expected release SHA-256">
+                <span className="console-code-chip" style={{ overflowWrap: "anywhere" }}>{dryRun.expected_release_sha256}</span>
+              </Descriptions.Item>
+              <Descriptions.Item label="确认令牌有效期">
+                <Tag color={confirmationSeconds === 0 ? "error" : "blue"}>
+                  {confirmationSeconds === 0 ? "已过期" : `剩余 ${formatCountdown(confirmationSeconds)}`}
+                </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="批量校验结果">
+                <Tag color={dryRun.all_present && dryRun.all_match ? "success" : "error"}>
+                  {dryRun.all_present && dryRun.all_match ? "全有且全部匹配" : "全批未通过，不提交部分资料"}
+                </Tag>
+              </Descriptions.Item>
+            </Descriptions>
+            <Space orientation="vertical" size={8} style={{ width: "100%" }}>
+              {dryRun.candidate_diffs.map((candidate) => (
+                <Card key={candidate.material_id} size="small" styles={{ body: { padding: 10 } }}>
+                  <Space orientation="vertical" size={4} style={{ width: "100%" }}>
+                    <Typography.Text strong>{shortMaterialDigest(candidate.material_id, 12, 10)}</Typography.Text>
+                    <Typography.Text type="secondary" style={{ overflowWrap: "anywhere" }}>
+                      expected revision · {candidate.expected_revision}
+                    </Typography.Text>
+                    <Typography.Text type="secondary" style={{ overflowWrap: "anywhere" }}>
+                      expected SHA-256 · {shortMaterialDigest(candidate.expected_sha256, 12, 10)}
+                    </Typography.Text>
+                    <Tag color={candidate.result === "match" ? "success" : "error"}>
+                      {candidate.result === "match" ? "匹配" : candidate.reason ?? candidate.result}
+                    </Tag>
+                  </Space>
+                </Card>
+              ))}
+            </Space>
+          </Space>
+        )}
+      </Modal>
 
       <Drawer
         open={drawerState.kind !== "closed"}

@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 7f9845f25ee30abd4e01d836bfcac8069bdc6c2ccccabcbb5d50f7c7d448ea96); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 c3b095e2e2586d83d6ec68a04855b58a47b68404ab90df602f46dbccdae507d7); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -779,6 +779,7 @@ export interface LibraryOperationResult {
 
 export interface LibraryReadiness {
   capabilities: {
+  change_requests_ready?: boolean;
   commands: boolean;
   courses_write?: boolean;
   materials_write?: boolean;
@@ -1659,7 +1660,7 @@ function isLibraryOperationResult(value: unknown): value is LibraryOperationResu
 }
 
 function isLibraryReadiness(value: unknown): value is LibraryReadiness {
-  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && (!("courses_write" in value["capabilities"]) || typeof value["capabilities"]["courses_write"] === "boolean") && (!("materials_write" in value["capabilities"]) || typeof value["capabilities"]["materials_write"] === "boolean") && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && (!("publish" in value["capabilities"]) || typeof value["capabilities"]["publish"] === "boolean") && (!("releases_read" in value["capabilities"]) || typeof value["capabilities"]["releases_read"] === "boolean") && (!("review" in value["capabilities"]) || typeof value["capabilities"]["review"] === "boolean") && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["commands","courses_write","materials_write","operation_results","publish","releases_read","review","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","native_catalog_ready","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
+  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && (!("change_requests_ready" in value["capabilities"]) || typeof value["capabilities"]["change_requests_ready"] === "boolean") && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && (!("courses_write" in value["capabilities"]) || typeof value["capabilities"]["courses_write"] === "boolean") && (!("materials_write" in value["capabilities"]) || typeof value["capabilities"]["materials_write"] === "boolean") && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && (!("publish" in value["capabilities"]) || typeof value["capabilities"]["publish"] === "boolean") && (!("releases_read" in value["capabilities"]) || typeof value["capabilities"]["releases_read"] === "boolean") && (!("review" in value["capabilities"]) || typeof value["capabilities"]["review"] === "boolean") && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["change_requests_ready","commands","courses_write","materials_write","operation_results","publish","releases_read","review","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","native_catalog_ready","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
 }
 
 function isLibrarySubmissionAttributionMode(value: unknown): value is LibrarySubmissionAttributionMode {
@@ -2227,6 +2228,96 @@ export async function fetchConsoleMaterialAccessStatus(materialID: string, optio
     if (!isSuccessEnvelope(envelope) || !isConsoleMaterialProjection(envelope.data)) return { state: "unavailable" };
     return { state: "authenticated", material: envelope.data };
   } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialChangeDryRunResult =
+  | { state: "authenticated"; dryRun: MaterialChangeDryRun }
+  | { state: "signed_out" | "denied" | "invalid" | "unavailable"; code?: string };
+
+export async function dryRunConsoleLibraryMaterialChangeRequest(
+  input: MaterialChangeRequestInput,
+  options: { signal?: AbortSignal } = {},
+): Promise<ConsoleMaterialChangeDryRunResult> {
+  try {
+    const response = await consoleRequest("/api/v1/library/material-change-requests/dry-run", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: options.signal,
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid", code: readSafeErrorCode(await readConsoleJSON(response)) };
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isMaterialChangeDryRun(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", dryRun: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialChangeConfirmResult =
+  | { state: "authenticated"; request: MaterialChangeRequestStatus }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "expired" | "rejected" | "error"; request?: MaterialChangeRequestStatus; code?: string };
+
+function materialChangeConfirmState(request: MaterialChangeRequestStatus): ConsoleMaterialChangeConfirmResult["state"] {
+  switch (request.status) {
+    case "pending":
+    case "confirmed":
+      return "authenticated";
+    case "expired":
+      return "expired";
+    case "rejected":
+      return "rejected";
+    case "conflict":
+      return "conflict";
+    default:
+      return "error";
+  }
+}
+
+export async function confirmConsoleLibraryMaterialChangeRequest(input: MaterialChangeConfirmRequest, idempotencyKey: string): Promise<ConsoleMaterialChangeConfirmResult> {
+  try {
+    const response = await consoleRequest("/api/v1/library/material-change-requests", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid", code: readSafeErrorCode(await readConsoleJSON(response)) };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (isSuccessEnvelope(envelope) && isMaterialChangeRequestStatus(envelope.data)) {
+      const request = envelope.data;
+      const state = materialChangeConfirmState(request);
+      return state === "authenticated" ? { state, request } : { state, request };
+    }
+    if (response.status === 409) return { state: "conflict", code: readSafeErrorCode(envelope) };
+    if (!response.ok) return { state: "error", code: readSafeErrorCode(envelope) };
+    return { state: "error" };
+  } catch { return { state: "error" }; }
+}
+
+export type ConsoleMaterialChangeStatusResult =
+  | { state: "authenticated"; request: MaterialChangeRequestStatus }
+  | { state: "signed_out" | "denied" | "error" };
+
+export async function fetchConsoleLibraryMaterialChangeRequest(requestID: string, options: { signal?: AbortSignal } = {}): Promise<ConsoleMaterialChangeStatusResult> {
+  if (!isUUID(requestID)) return { state: "error" };
+  try {
+    const response = await consoleRequest("/api/v1/library/material-change-requests/{request_id}".replace("{request_id}", encodeURIComponent(requestID)), {
+      credentials: "same-origin",
+      signal: options.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (!response.ok) return { state: "error" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isMaterialChangeRequestStatus(envelope.data)) return { state: "error" };
+    return { state: "authenticated", request: envelope.data };
+  } catch { return { state: "error" }; }
 }
 
 export type ConsoleLibraryAuditPageResult =

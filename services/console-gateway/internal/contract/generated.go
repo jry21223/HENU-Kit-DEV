@@ -49,7 +49,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "7f9845f25ee30abd4e01d836bfcac8069bdc6c2ccccabcbb5d50f7c7d448ea96"
+	SourceSHA256                        = "c3b095e2e2586d83d6ec68a04855b58a47b68404ab90df602f46dbccdae507d7"
 )
 
 type ConsoleAccessContext struct {
@@ -830,14 +830,15 @@ type LibraryOperationResult struct {
 
 type LibraryReadiness struct {
 	Capabilities struct {
-		Commands         bool  `json:"commands"`
-		CoursesWrite     *bool `json:"courses_write,omitempty"`
-		MaterialsWrite   *bool `json:"materials_write,omitempty"`
-		OperationResults bool  `json:"operation_results"`
-		Publish          *bool `json:"publish,omitempty"`
-		ReleasesRead     *bool `json:"releases_read,omitempty"`
-		Review           *bool `json:"review,omitempty"`
-		Workspace        bool  `json:"workspace"`
+		ChangeRequestsReady *bool `json:"change_requests_ready,omitempty"`
+		Commands            bool  `json:"commands"`
+		CoursesWrite        *bool `json:"courses_write,omitempty"`
+		MaterialsWrite      *bool `json:"materials_write,omitempty"`
+		OperationResults    bool  `json:"operation_results"`
+		Publish             *bool `json:"publish,omitempty"`
+		ReleasesRead        *bool `json:"releases_read,omitempty"`
+		Review              *bool `json:"review,omitempty"`
+		Workspace           bool  `json:"workspace"`
 	} `json:"capabilities"`
 	CheckedAt  time.Time `json:"checked_at"`
 	Management string    `json:"management"`

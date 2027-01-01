@@ -312,14 +312,15 @@ func (h *service) consoleReadiness(w http.ResponseWriter, r *http.Request) {
 	writeData(w, r, http.StatusOK, map[string]any{
 		"management": management, "reason": reason,
 		"capabilities": map[string]bool{
-			"workspace":         h.managementReady,
-			"commands":          h.managementReady,
-			"operation_results": h.managementReady,
-			"courses_write":     h.managementReady,
-			"materials_write":   h.managementReady,
-			"review":            h.managementReady,
-			"publish":           h.managementReady && h.changeRequestReady,
-			"releases_read":     h.managementReady,
+			"workspace":             h.managementReady,
+			"commands":              h.managementReady,
+			"operation_results":     h.managementReady,
+			"change_requests_ready": h.changeRequestsReady(),
+			"courses_write":         h.managementReady,
+			"materials_write":       h.managementReady,
+			"review":                h.managementReady,
+			"publish":               h.managementReady && h.changeRequestReady,
+			"releases_read":         h.managementReady,
 		},
 		"checked_at": h.now(),
 	})

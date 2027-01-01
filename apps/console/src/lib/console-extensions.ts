@@ -48,6 +48,7 @@ export interface CatalogReadiness {
     workspace: boolean;
     commands: boolean;
     operation_results: boolean;
+    change_requests_ready?: boolean;
     courses_write?: boolean;
     materials_write?: boolean;
     review?: boolean;

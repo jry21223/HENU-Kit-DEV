@@ -75,7 +75,13 @@ export function LibraryPage() {
           onRetry={() => void refresh()}
         />
       ) : readiness?.management === "ready" ? (
-        <LibraryCatalog readiness={readiness} />
+        <>
+          <LibraryCatalog readiness={readiness} />
+          {(readiness.capabilities.change_requests_ready === true || readiness.capabilities.publish === true) &&
+            hasConsoleAccess(permissions, scopes, "library.review", "library") && (
+              <LibraryMaterialsReadOnlyPanel changeRequestsReady canReview />
+            )}
+        </>
       ) : readiness ? (
         <>
           <Card>
