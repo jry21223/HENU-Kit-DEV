@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 00dc332aeb863d87b850b94d407b8697dad9b553fbfc7e34c2faf623d38c47a1); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 4fce575c9dd970a67f4b1fed67cdd2cab5d2d5e25a14857986e83e0bb8d1485f); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -192,6 +192,28 @@ export interface ConsoleLookedUpAccount {
   email: string;
   id: string;
   status: "active" | "suspended" | "deleted";
+}
+
+export interface ConsoleMaterialCapabilities {
+  download: boolean;
+  preview: boolean;
+}
+
+export interface ConsoleMaterialPage {
+  checked_at: string;
+  materials: Array<ConsoleMaterialProjection>;
+  next_cursor: string | null;
+  release_id: string | null;
+}
+
+export interface ConsoleMaterialProjection {
+  access_level: "public_free" | "authenticated" | "restricted";
+  capabilities: ConsoleMaterialCapabilities;
+  material_id: string;
+  release_id: string;
+  revision: string;
+  sha256: string;
+  status: "published" | "withdrawn";
 }
 
 export interface ConsoleMembershipAccountPage {
@@ -1221,6 +1243,18 @@ function isConsoleLibrarySubmissionRetryPRRequest(value: unknown): value is Cons
 
 function isConsoleLookedUpAccount(value: unknown): value is ConsoleLookedUpAccount {
   return isRecord(value) && (!("display_name" in value) || typeof value["display_name"] === "string" && Array.from(value["display_name"]).length <= 80) && "email" in value && typeof value["email"] === "string" && Array.from(value["email"]).length <= 320 && "id" in value && isUUID(value["id"]) && "status" in value && typeof value["status"] === "string" && ["active","suspended","deleted"].includes(value["status"]) && Object.keys(value).every((key) => ["display_name","email","id","status"].includes(key));
+}
+
+function isConsoleMaterialCapabilities(value: unknown): value is ConsoleMaterialCapabilities {
+  return isRecord(value) && "download" in value && typeof value["download"] === "boolean" && "preview" in value && typeof value["preview"] === "boolean" && Object.keys(value).every((key) => ["download","preview"].includes(key));
+}
+
+function isConsoleMaterialPage(value: unknown): value is ConsoleMaterialPage {
+  return isRecord(value) && "checked_at" in value && isDateTime(value["checked_at"]) && "materials" in value && Array.isArray(value["materials"]) && value["materials"].length <= 50 && value["materials"].every((item) => isConsoleMaterialProjection(item)) && "next_cursor" in value && true && ([(typeof value["next_cursor"] === "string" && Array.from(value["next_cursor"]).length >= 1 && Array.from(value["next_cursor"]).length <= 512), (value["next_cursor"] === null)].filter(Boolean).length === 1) && "release_id" in value && true && ([(typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"])), (value["release_id"] === null)].filter(Boolean).length === 1) && Object.keys(value).every((key) => ["checked_at","materials","next_cursor","release_id"].includes(key));
+}
+
+function isConsoleMaterialProjection(value: unknown): value is ConsoleMaterialProjection {
+  return isRecord(value) && "access_level" in value && typeof value["access_level"] === "string" && ["public_free","authenticated","restricted"].includes(value["access_level"]) && "capabilities" in value && isConsoleMaterialCapabilities(value["capabilities"]) && "material_id" in value && isUUID(value["material_id"]) && "release_id" in value && typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"]) && "revision" in value && typeof value["revision"] === "string" && Array.from(value["revision"]).length >= 1 && Array.from(value["revision"]).length <= 1024 && "sha256" in value && typeof value["sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["sha256"]) && "status" in value && typeof value["status"] === "string" && ["published","withdrawn"].includes(value["status"]) && Object.keys(value).every((key) => ["access_level","capabilities","material_id","release_id","revision","sha256","status"].includes(key));
 }
 
 function isConsoleMembershipAccountPage(value: unknown): value is ConsoleMembershipAccountPage {
