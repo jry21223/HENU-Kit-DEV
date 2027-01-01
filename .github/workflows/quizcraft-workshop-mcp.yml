@@ -1,0 +1,37 @@
+name: QuizCraft Workshop MCP
+
+on:
+  pull_request:
+    paths:
+      - services/quizcraft-workshop-mcp/**
+      - .github/workflows/quizcraft-workshop-mcp.yml
+  push:
+    branches: [main]
+    paths:
+      - services/quizcraft-workshop-mcp/**
+      - .github/workflows/quizcraft-workshop-mcp.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/quizcraft-workshop-mcp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: services/quizcraft-workshop-mcp/go.mod
+          cache-dependency-path: services/quizcraft-workshop-mcp/go.sum
+      - name: Build loopback adapter
+        run: go build ./...
+      - name: Vet QuizCraft Workshop MCP
+        run: go vet ./...
+      - name: Test QuizCraft Workshop MCP with race detection
+        run: CGO_ENABLED=1 go test -race -count=1 ./...
+      - name: Verify isolated operator image
+        run: docker build --tag workshop-local:test .

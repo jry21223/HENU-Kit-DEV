@@ -1,0 +1,24 @@
+[Unit]
+Description=HENU Kit WSL Automatic Cover Rendering Worker (cover.render)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jerry
+Group=jerry
+EnvironmentFile=/etc/henukit-cover-worker/worker.env
+ExecStart=/usr/local/bin/henukit-cover-worker
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/tmp/henukit-cover-worker
+MemoryMax=512M
+CPUQuota=150%
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

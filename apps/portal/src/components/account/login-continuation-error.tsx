@@ -1,5 +1,6 @@
 "use client";
 
+import { ErrorTicketLink } from "@/components/data-state";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -65,6 +66,7 @@ export default function LoginContinuationError({
             <a href="/api/v1/auth/login?return_to=%2Faccount">重新开始登录</a>
           </Button>
         )}
+        <ErrorTicketLink requestId={displayedRequestID} className="mt-3 w-full" />
         <Link
           href="/"
           className="mt-1 flex min-h-11 items-center justify-center font-mono text-xs text-ink/60 hover:text-accent-text"

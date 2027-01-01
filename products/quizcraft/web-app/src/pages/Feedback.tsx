@@ -46,15 +46,21 @@ const statusClass = (status: FeedbackStatus['status']) => {
 const categoryLabel = (category: FeedbackStatus['category']) => {
   switch (category) {
     case 'wrong_answer':
-      return '答案或解析错误';
+      return '答案有误';
+    case 'explanation_issue':
+      return '修改 / 补充解析';
+    case 'question_issue':
+      return '题干 / 选项有误';
+    case 'media_or_formula':
+      return '缺图 / 公式异常';
     case 'ambiguous':
-      return '题意或选项歧义';
+      return '表述歧义';
     case 'typo':
-      return '错别字或排版问题';
+      return '错别字';
     case 'outdated':
-      return '内容已过时';
+      return '内容过时';
     case 'other':
-      return '其他建议';
+      return '其他 / 内容过时';
   }
 };
 

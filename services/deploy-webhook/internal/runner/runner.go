@@ -20,6 +20,37 @@ type Runner struct {
 	timeout        time.Duration
 	logger         *slog.Logger
 	inheritedFiles []*os.File
+	projectionHook func(context.Context)
+}
+
+// SetProjectionHook registers an optional, best-effort post-claim/post-complete
+// read-only evidence projection callback. The hook runs with a short bounded
+// timeout and panics or slow execution never block or fail deployment runs.
+func (r *Runner) SetProjectionHook(hook func(context.Context)) {
+	r.projectionHook = hook
+}
+
+func (r *Runner) emitProjectionBestEffort() {
+	if r.projectionHook == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				r.logger.Warn("projection_hook_panicked", "panic", recovered)
+			}
+			close(done)
+		}()
+		r.projectionHook(ctx)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		r.logger.Warn("projection_hook_timed_out")
+	}
 }
 
 func New(store *state.Store, command string, timeout time.Duration, logger *slog.Logger, inheritedFiles ...*os.File) (*Runner, error) {
@@ -57,8 +88,10 @@ func (r *Runner) RunAll(parent context.Context) error {
 			return err
 		}
 		if event == nil {
+			r.emitProjectionBestEffort()
 			return firstFailure
 		}
+		r.emitProjectionBestEffort()
 
 		startedAt := time.Now().UTC()
 		ctx, cancel := context.WithTimeout(parent, r.timeout)
@@ -78,6 +111,7 @@ func (r *Runner) RunAll(parent context.Context) error {
 		if completeErr := r.store.Complete(attempt); completeErr != nil {
 			return fmt.Errorf("record deployment result: %w", completeErr)
 		}
+		r.emitProjectionBestEffort()
 		if runErr != nil {
 			r.logger.Error(
 				"deployment_failed",

@@ -164,7 +164,8 @@ function validateCatalogBudget(manifestBytes, objects) {
     for (const asset of subject.assets) {
       if (!remainingPaths.delete(asset?.publicPath)) continue;
       const fields = [subject.name, asset.title, posix.basename(asset.publicPath),
-        asset.attribution?.authors, asset.attribution?.collectors];
+        asset.attribution?.authors, asset.attribution?.collectors,
+        asset.intro, asset.tags];
       // Go's JSON encoder escapes these characters as six ASCII bytes.
       const escaped = JSON.stringify(fields).replace(/[&<>\u2028\u2029]/gu, "\\u0000");
       bytes += 512 + Buffer.byteLength(escaped, "utf8");

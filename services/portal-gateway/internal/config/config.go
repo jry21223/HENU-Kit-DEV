@@ -4,8 +4,28 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 )
+
+type PracticeAIConfig struct {
+	Enabled         bool
+	BaseURL         string
+	APIKey          string
+	Model           string
+	ReasoningEffort string
+	TimeoutSeconds  int
+	MaxTokens       int
+	UserRPM         int
+	UserDailyLimit  int
+	AnonRPM         int
+	AnonDailyLimit  int
+	IPRPM           int
+	IPDailyLimit    int
+	CacheEnabled    bool
+	PromptVersion   string
+	CacheTTLDays    int
+}
 
 type ServiceAuth struct {
 	ClientID     string
@@ -30,6 +50,9 @@ type Config struct {
 	LibraryDownloadURL  string
 	LibraryDownloadAuth ServiceAuth
 
+	AssistantUpstreamURL    string
+	AssistantGatewayKey     string
+	PracticeAI              PracticeAIConfig
 	HenuBotPortalMCPURL     string
 	HenuBotPortalMCPSecret  string
 	LibraryCompanionEnabled bool
@@ -111,6 +134,9 @@ func FromEnv() (Config, error) {
 		LibraryDownloadURL:    strings.TrimSpace(os.Getenv("LIBRARY_DOWNLOAD_URL")),
 		PracticeURL:           mustEnv("PRACTICE_SERVICE_URL"),
 
+		AssistantUpstreamURL:    strings.TrimSpace(os.Getenv("ASSISTANT_UPSTREAM_URL")),
+		AssistantGatewayKey:     os.Getenv("ASSISTANT_GATEWAY_KEY"),
+		PracticeAI:              practiceAIFromEnv(os.Getenv),
 		HenuBotPortalMCPURL:     strings.TrimSpace(os.Getenv("HENUBOT_PORTAL_MCP_URL")),
 		HenuBotPortalMCPSecret:  os.Getenv("HENUBOT_PORTAL_MCP_SECRET"),
 		LibraryCompanionEnabled: os.Getenv("PORTAL_LIBRARY_COMPANION_ENABLED") == "1",
@@ -268,4 +294,80 @@ func splitNonEmpty(value string) []string {
 		}
 	}
 	return values
+}
+
+func practiceAIFromEnv(getenv func(string) string) PracticeAIConfig {
+	baseURL := strings.TrimSpace(getenv("PRACTICE_AI_BASE_URL"))
+	apiKey := strings.TrimSpace(getenv("PRACTICE_AI_API_KEY"))
+	model := strings.TrimSpace(getenv("PRACTICE_AI_MODEL"))
+	if model == "" {
+		model = "deepseek-flash"
+	}
+	rawEnabled := strings.ToLower(strings.TrimSpace(getenv("PRACTICE_AI_ENABLED")))
+	enabled := baseURL != "" && apiKey != ""
+	switch rawEnabled {
+	case "0", "false", "off", "no":
+		enabled = false
+	case "1", "true", "on", "yes":
+		enabled = baseURL != "" && apiKey != ""
+	}
+	reasoningEffort := normalizePracticeAIReasoningEffort(getenv("PRACTICE_AI_REASONING_EFFORT"), model)
+	cacheEnabled := true
+	switch strings.ToLower(strings.TrimSpace(getenv("PRACTICE_AI_CACHE_ENABLED"))) {
+	case "0", "false", "off", "no":
+		cacheEnabled = false
+	case "1", "true", "on", "yes":
+		cacheEnabled = true
+	}
+	promptVersion := strings.TrimSpace(getenv("PRACTICE_AI_PROMPT_VERSION"))
+	if promptVersion == "" || len(promptVersion) > 32 {
+		promptVersion = "v1"
+	}
+	return PracticeAIConfig{
+		Enabled:         enabled,
+		BaseURL:         baseURL,
+		APIKey:          apiKey,
+		Model:           model,
+		ReasoningEffort: reasoningEffort,
+		TimeoutSeconds:  envIntClamped(getenv, "PRACTICE_AI_TIMEOUT_SECONDS", 120, 5, 180),
+		MaxTokens:       envIntClamped(getenv, "PRACTICE_AI_MAX_TOKENS", 65536, 128, 65536),
+		UserRPM:         envIntClamped(getenv, "PRACTICE_AI_RPM_USER", 0, 0, 120),
+		UserDailyLimit:  envIntClamped(getenv, "PRACTICE_AI_DAILY_USER", 0, 0, 2000),
+		AnonRPM:         envIntClamped(getenv, "PRACTICE_AI_RPM_ANON", 0, 0, 60),
+		AnonDailyLimit:  envIntClamped(getenv, "PRACTICE_AI_DAILY_ANON", 0, 0, 500),
+		IPRPM:           envIntClamped(getenv, "PRACTICE_AI_RPM_IP", 0, 0, 240),
+		IPDailyLimit:    envIntClamped(getenv, "PRACTICE_AI_DAILY_IP", 0, 0, 5000),
+		CacheEnabled:    cacheEnabled,
+		PromptVersion:   promptVersion,
+		CacheTTLDays:    envIntClamped(getenv, "PRACTICE_AI_CACHE_TTL_DAYS", 180, 1, 365),
+	}
+}
+
+func normalizePracticeAIReasoningEffort(raw, model string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "none", "low", "medium", "high", "max":
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+	if strings.Contains(strings.ToLower(model), "deepseek") {
+		return "medium"
+	}
+	return ""
+}
+
+func envIntClamped(getenv func(string) string, key string, fallback, minVal, maxVal int) int {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	if parsed < minVal {
+		return minVal
+	}
+	if parsed > maxVal {
+		return maxVal
+	}
+	return parsed
 }

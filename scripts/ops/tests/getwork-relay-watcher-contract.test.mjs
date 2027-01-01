@@ -10,11 +10,16 @@ const watcher = readFileSync(
   new URL("../watch-henukit-actions.sh", import.meta.url),
   "utf8",
 );
+const expectedRefStart = watcher.indexOf("release_expected_image_ref() {");
+const expectedRefEnd = watcher.indexOf("active_release_matches() {");
+assert.notEqual(expectedRefStart, -1);
+assert.notEqual(expectedRefEnd, -1);
+const expectedRefFn = watcher.slice(expectedRefStart, expectedRefEnd);
 const start = watcher.indexOf("getwork_relay_matches() {");
 const end = watcher.indexOf("release_uses_account_portfolio() {");
 assert.notEqual(start, -1);
 assert.notEqual(end, -1);
-const functions = watcher.slice(start, end);
+const functions = `${expectedRefFn}\n${watcher.slice(start, end)}`;
 
 function executable(path, body) {
   writeFileSync(path, `#!/usr/bin/env bash\nset -Eeuo pipefail\n${body}`);
@@ -112,6 +117,7 @@ getwork_relay_contract_is_live "$TEST_SHA"
       ...process.env,
       PATH: `${root}:${process.env.PATH}`,
       state_root: root,
+      release_root: root,
       TEST_SHA: "a".repeat(40),
       ...overrides,
     },

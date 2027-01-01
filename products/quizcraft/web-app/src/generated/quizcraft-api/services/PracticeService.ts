@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AnswerResultEnvelope } from '../models/AnswerResultEnvelope';
 import type { AnswerSubmission } from '../models/AnswerSubmission';
+import type { BankDifficultyEnvelope } from '../models/BankDifficultyEnvelope';
 import type { BankListEnvelope } from '../models/BankListEnvelope';
 import type { CreatePracticeSession } from '../models/CreatePracticeSession';
 import type { CutoverEvidenceEnvelope } from '../models/CutoverEvidenceEnvelope';
@@ -14,6 +15,7 @@ import type { OperationKind } from '../models/OperationKind';
 import type { PersonalPracticeStatsEnvelope } from '../models/PersonalPracticeStatsEnvelope';
 import type { PracticeSessionEnvelope } from '../models/PracticeSessionEnvelope';
 import type { ReadinessEnvelope } from '../models/ReadinessEnvelope';
+import type { UpsertBankDifficultyRating } from '../models/UpsertBankDifficultyRating';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -85,6 +87,68 @@ export class PracticeService {
                 401: `Missing or invalid actor credentials`,
                 403: `Permission code or product Scope denied`,
                 409: `Dedicated service request nonce was already used`,
+                503: `PostgreSQL or a required service is unavailable`,
+            },
+        });
+    }
+    /**
+     * Read one published bank's objective and community difficulty aggregates through the internal Portal read contract
+     * @returns BankDifficultyEnvelope Bank difficulty aggregate
+     * @throws ApiError
+     */
+    public static getBankDifficulty({
+        bankId,
+    }: {
+        bankId: string,
+    }): CancelablePromise<BankDifficultyEnvelope> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/banks/{bank_id}/difficulty',
+            path: {
+                'bank_id': bankId,
+            },
+            errors: {
+                400: `Invalid request`,
+                401: `Missing or invalid actor credentials`,
+                403: `Permission code or product Scope denied`,
+                404: `Resource or operation is unknown to this actor`,
+                409: `Dedicated service request nonce was already used`,
+                503: `PostgreSQL or a required service is unavailable`,
+            },
+        });
+    }
+    /**
+     * Create or update the signed-in learner's subjective difficulty rating for a published bank
+     * @returns BankDifficultyEnvelope Updated bank difficulty aggregates and caller rating
+     * @throws ApiError
+     */
+    public static upsertBankDifficultyRating({
+        bankId,
+        idempotencyKey,
+        requestBody,
+    }: {
+        bankId: string,
+        idempotencyKey: string,
+        requestBody: UpsertBankDifficultyRating,
+    }): CancelablePromise<BankDifficultyEnvelope> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/banks/{bank_id}/difficulty-rating',
+            path: {
+                'bank_id': bankId,
+            },
+            headers: {
+                'Idempotency-Key': idempotencyKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `Invalid request`,
+                401: `Missing or invalid actor credentials`,
+                403: `Permission code or product Scope denied`,
+                404: `Resource or operation is unknown to this actor`,
+                409: `Idempotency payload or optimistic version conflict`,
+                429: `Too many rating updates`,
                 503: `PostgreSQL or a required service is unavailable`,
             },
         });
@@ -215,6 +279,77 @@ export class PracticeService {
                 403: `Permission code or product Scope denied`,
                 404: `Resource or operation is unknown to this actor`,
                 409: `Idempotency payload or optimistic version conflict`,
+                503: `PostgreSQL or a required service is unavailable`,
+            },
+        });
+    }
+    /**
+     * Read one bank's difficulty aggregates and signed-in learner rating eligibility for Portal
+     * The trusted Portal actor header is bound as the sixth line of the signed service request.
+     * @returns BankDifficultyEnvelope Bank difficulty aggregates with caller eligibility and rating
+     * @throws ApiError
+     */
+    public static getPortalBankDifficulty({
+        bankId,
+        xActorUserId,
+    }: {
+        bankId: string,
+        /**
+         * UUID of the Portal Session subject; it is the sixth line of the HMAC canonical request.
+         */
+        xActorUserId: string,
+    }): CancelablePromise<BankDifficultyEnvelope> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/portal/practice/banks/{bank_id}/difficulty',
+            path: {
+                'bank_id': bankId,
+            },
+            headers: {
+                'X-Actor-User-Id': xActorUserId,
+            },
+            errors: {
+                400: `Invalid request`,
+                401: `Missing or invalid actor credentials`,
+                403: `Permission code or product Scope denied`,
+                404: `Resource or operation is unknown to this actor`,
+                409: `Dedicated service request nonce was already used`,
+                503: `PostgreSQL or a required service is unavailable`,
+            },
+        });
+    }
+    /**
+     * Create or update one signed-in learner's subjective difficulty rating through the Portal Gateway command boundary
+     * @returns BankDifficultyEnvelope Updated bank difficulty aggregates and caller rating
+     * @throws ApiError
+     */
+    public static upsertPortalBankDifficultyRating({
+        bankId,
+        idempotencyKey,
+        requestBody,
+    }: {
+        bankId: string,
+        idempotencyKey: string,
+        requestBody: UpsertBankDifficultyRating,
+    }): CancelablePromise<BankDifficultyEnvelope> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/api/v1/portal/practice/banks/{bank_id}/difficulty-rating',
+            path: {
+                'bank_id': bankId,
+            },
+            headers: {
+                'Idempotency-Key': idempotencyKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `Invalid request`,
+                401: `Missing or invalid actor credentials`,
+                403: `Permission code or product Scope denied`,
+                404: `Resource or operation is unknown to this actor`,
+                409: `Idempotency payload or optimistic version conflict`,
+                429: `Too many rating updates`,
                 503: `PostgreSQL or a required service is unavailable`,
             },
         });

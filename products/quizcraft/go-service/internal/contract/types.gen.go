@@ -110,13 +110,40 @@ func (e DifficultPracticeSelectionMode) Valid() bool {
 	}
 }
 
+// Defines values for DifficultyLevel.
+const (
+	Easy             DifficultyLevel = "easy"
+	Hard             DifficultyLevel = "hard"
+	InsufficientData DifficultyLevel = "insufficient_data"
+	Medium           DifficultyLevel = "medium"
+)
+
+// Valid indicates whether the value is a known member of the DifficultyLevel enum.
+func (e DifficultyLevel) Valid() bool {
+	switch e {
+	case Easy:
+		return true
+	case Hard:
+		return true
+	case InsufficientData:
+		return true
+	case Medium:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FeedbackStatusCategory.
 const (
-	FeedbackStatusCategoryAmbiguous   FeedbackStatusCategory = "ambiguous"
-	FeedbackStatusCategoryOther       FeedbackStatusCategory = "other"
-	FeedbackStatusCategoryOutdated    FeedbackStatusCategory = "outdated"
-	FeedbackStatusCategoryTypo        FeedbackStatusCategory = "typo"
-	FeedbackStatusCategoryWrongAnswer FeedbackStatusCategory = "wrong_answer"
+	FeedbackStatusCategoryAmbiguous        FeedbackStatusCategory = "ambiguous"
+	FeedbackStatusCategoryExplanationIssue FeedbackStatusCategory = "explanation_issue"
+	FeedbackStatusCategoryMediaOrFormula   FeedbackStatusCategory = "media_or_formula"
+	FeedbackStatusCategoryOther            FeedbackStatusCategory = "other"
+	FeedbackStatusCategoryOutdated         FeedbackStatusCategory = "outdated"
+	FeedbackStatusCategoryQuestionIssue    FeedbackStatusCategory = "question_issue"
+	FeedbackStatusCategoryTypo             FeedbackStatusCategory = "typo"
+	FeedbackStatusCategoryWrongAnswer      FeedbackStatusCategory = "wrong_answer"
 )
 
 // Valid indicates whether the value is a known member of the FeedbackStatusCategory enum.
@@ -124,9 +151,15 @@ func (e FeedbackStatusCategory) Valid() bool {
 	switch e {
 	case FeedbackStatusCategoryAmbiguous:
 		return true
+	case FeedbackStatusCategoryExplanationIssue:
+		return true
+	case FeedbackStatusCategoryMediaOrFormula:
+		return true
 	case FeedbackStatusCategoryOther:
 		return true
 	case FeedbackStatusCategoryOutdated:
+		return true
+	case FeedbackStatusCategoryQuestionIssue:
 		return true
 	case FeedbackStatusCategoryTypo:
 		return true
@@ -179,6 +212,24 @@ func (e HealthEnvelopeDataStatus) Valid() bool {
 	}
 }
 
+// Defines values for NonChoicePracticeQuestionBlankInputMode.
+const (
+	Code NonChoicePracticeQuestionBlankInputMode = "code"
+	Text NonChoicePracticeQuestionBlankInputMode = "text"
+)
+
+// Valid indicates whether the value is a known member of the NonChoicePracticeQuestionBlankInputMode enum.
+func (e NonChoicePracticeQuestionBlankInputMode) Valid() bool {
+	switch e {
+	case Code:
+		return true
+	case Text:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NonChoicePracticeQuestionType.
 const (
 	NonChoicePracticeQuestionTypeBlank NonChoicePracticeQuestionType = "blank"
@@ -223,19 +274,20 @@ func (e OperationState) Valid() bool {
 
 // Defines values for OperationKind.
 const (
-	OperationKindCreateBankVersion      OperationKind = "create_bank_version"
-	OperationKindCreateFavoritesSession OperationKind = "create_favorites_session"
-	OperationKindCreateFeedback         OperationKind = "create_feedback"
-	OperationKindCreatePracticeSession  OperationKind = "create_practice_session"
-	OperationKindCreateWorkshopBank     OperationKind = "create_workshop_bank"
-	OperationKindFavoriteQuestion       OperationKind = "favorite_question"
-	OperationKindImportBank             OperationKind = "import_bank"
-	OperationKindPublishVersion         OperationKind = "publish_version"
-	OperationKindRollbackBank           OperationKind = "rollback_bank"
-	OperationKindSubmitPracticeAnswer   OperationKind = "submit_practice_answer"
-	OperationKindUnfavoriteQuestion     OperationKind = "unfavorite_question"
-	OperationKindUnpublishVersion       OperationKind = "unpublish_version"
-	OperationKindValidateVersion        OperationKind = "validate_version"
+	OperationKindCreateBankVersion          OperationKind = "create_bank_version"
+	OperationKindCreateFavoritesSession     OperationKind = "create_favorites_session"
+	OperationKindCreateFeedback             OperationKind = "create_feedback"
+	OperationKindCreatePracticeSession      OperationKind = "create_practice_session"
+	OperationKindCreateWorkshopBank         OperationKind = "create_workshop_bank"
+	OperationKindFavoriteQuestion           OperationKind = "favorite_question"
+	OperationKindImportBank                 OperationKind = "import_bank"
+	OperationKindPublishVersion             OperationKind = "publish_version"
+	OperationKindRollbackBank               OperationKind = "rollback_bank"
+	OperationKindSubmitPracticeAnswer       OperationKind = "submit_practice_answer"
+	OperationKindUnfavoriteQuestion         OperationKind = "unfavorite_question"
+	OperationKindUnpublishVersion           OperationKind = "unpublish_version"
+	OperationKindUpsertBankDifficultyRating OperationKind = "upsert_bank_difficulty_rating"
+	OperationKindValidateVersion            OperationKind = "validate_version"
 )
 
 // Valid indicates whether the value is a known member of the OperationKind enum.
@@ -264,6 +316,8 @@ func (e OperationKind) Valid() bool {
 	case OperationKindUnfavoriteQuestion:
 		return true
 	case OperationKindUnpublishVersion:
+		return true
+	case OperationKindUpsertBankDifficultyRating:
 		return true
 	case OperationKindValidateVersion:
 		return true
@@ -298,11 +352,14 @@ func (e PracticeSessionMode) Valid() bool {
 
 // Defines values for QuestionFeedbackCategory.
 const (
-	QuestionFeedbackCategoryAmbiguous   QuestionFeedbackCategory = "ambiguous"
-	QuestionFeedbackCategoryOther       QuestionFeedbackCategory = "other"
-	QuestionFeedbackCategoryOutdated    QuestionFeedbackCategory = "outdated"
-	QuestionFeedbackCategoryTypo        QuestionFeedbackCategory = "typo"
-	QuestionFeedbackCategoryWrongAnswer QuestionFeedbackCategory = "wrong_answer"
+	QuestionFeedbackCategoryAmbiguous        QuestionFeedbackCategory = "ambiguous"
+	QuestionFeedbackCategoryExplanationIssue QuestionFeedbackCategory = "explanation_issue"
+	QuestionFeedbackCategoryMediaOrFormula   QuestionFeedbackCategory = "media_or_formula"
+	QuestionFeedbackCategoryOther            QuestionFeedbackCategory = "other"
+	QuestionFeedbackCategoryOutdated         QuestionFeedbackCategory = "outdated"
+	QuestionFeedbackCategoryQuestionIssue    QuestionFeedbackCategory = "question_issue"
+	QuestionFeedbackCategoryTypo             QuestionFeedbackCategory = "typo"
+	QuestionFeedbackCategoryWrongAnswer      QuestionFeedbackCategory = "wrong_answer"
 )
 
 // Valid indicates whether the value is a known member of the QuestionFeedbackCategory enum.
@@ -310,9 +367,15 @@ func (e QuestionFeedbackCategory) Valid() bool {
 	switch e {
 	case QuestionFeedbackCategoryAmbiguous:
 		return true
+	case QuestionFeedbackCategoryExplanationIssue:
+		return true
+	case QuestionFeedbackCategoryMediaOrFormula:
+		return true
 	case QuestionFeedbackCategoryOther:
 		return true
 	case QuestionFeedbackCategoryOutdated:
+		return true
+	case QuestionFeedbackCategoryQuestionIssue:
 		return true
 	case QuestionFeedbackCategoryTypo:
 		return true
@@ -451,11 +514,14 @@ func (e WorkshopBankVersionState) Valid() bool {
 
 // Defines values for WorkshopFeedbackCategory.
 const (
-	WorkshopFeedbackCategoryAmbiguous   WorkshopFeedbackCategory = "ambiguous"
-	WorkshopFeedbackCategoryOther       WorkshopFeedbackCategory = "other"
-	WorkshopFeedbackCategoryOutdated    WorkshopFeedbackCategory = "outdated"
-	WorkshopFeedbackCategoryTypo        WorkshopFeedbackCategory = "typo"
-	WorkshopFeedbackCategoryWrongAnswer WorkshopFeedbackCategory = "wrong_answer"
+	WorkshopFeedbackCategoryAmbiguous        WorkshopFeedbackCategory = "ambiguous"
+	WorkshopFeedbackCategoryExplanationIssue WorkshopFeedbackCategory = "explanation_issue"
+	WorkshopFeedbackCategoryMediaOrFormula   WorkshopFeedbackCategory = "media_or_formula"
+	WorkshopFeedbackCategoryOther            WorkshopFeedbackCategory = "other"
+	WorkshopFeedbackCategoryOutdated         WorkshopFeedbackCategory = "outdated"
+	WorkshopFeedbackCategoryQuestionIssue    WorkshopFeedbackCategory = "question_issue"
+	WorkshopFeedbackCategoryTypo             WorkshopFeedbackCategory = "typo"
+	WorkshopFeedbackCategoryWrongAnswer      WorkshopFeedbackCategory = "wrong_answer"
 )
 
 // Valid indicates whether the value is a known member of the WorkshopFeedbackCategory enum.
@@ -463,9 +529,15 @@ func (e WorkshopFeedbackCategory) Valid() bool {
 	switch e {
 	case WorkshopFeedbackCategoryAmbiguous:
 		return true
+	case WorkshopFeedbackCategoryExplanationIssue:
+		return true
+	case WorkshopFeedbackCategoryMediaOrFormula:
+		return true
 	case WorkshopFeedbackCategoryOther:
 		return true
 	case WorkshopFeedbackCategoryOutdated:
+		return true
+	case WorkshopFeedbackCategoryQuestionIssue:
 		return true
 	case WorkshopFeedbackCategoryTypo:
 		return true
@@ -550,12 +622,15 @@ func (e GetOverallRankingParamsPeriod) Valid() bool {
 
 // AnswerResult defines model for AnswerResult.
 type AnswerResult struct {
-	Analysis          *string            `json:"analysis,omitempty"`
-	Correct           bool               `json:"correct"`
-	ExpectedAnswer    interface{}        `json:"expected_answer,omitempty"`
-	QuestionId        openapi_types.UUID `json:"question_id"`
-	QuestionVersionId openapi_types.UUID `json:"question_version_id"`
-	Replayed          bool               `json:"replayed"`
+	Analysis *string `json:"analysis,omitempty"`
+
+	// BlankResults Per-blank scoring breakdown returned after submitting a blank question.
+	BlankResults      *[]BlankAnswerResult `json:"blank_results,omitempty"`
+	Correct           bool                 `json:"correct"`
+	ExpectedAnswer    interface{}          `json:"expected_answer,omitempty"`
+	QuestionId        openapi_types.UUID   `json:"question_id"`
+	QuestionVersionId openapi_types.UUID   `json:"question_version_id"`
+	Replayed          bool                 `json:"replayed"`
 }
 
 // AnswerResultEnvelope defines model for AnswerResultEnvelope.
@@ -569,6 +644,28 @@ type AnswerSubmission struct {
 	Answer            interface{}        `json:"answer"`
 	QuestionId        openapi_types.UUID `json:"question_id"`
 	QuestionVersionId openapi_types.UUID `json:"question_version_id"`
+}
+
+// BankDifficultyDetail defines model for BankDifficultyDetail.
+type BankDifficultyDetail struct {
+	AnsweredCount         int64                      `json:"answered_count"`
+	BankId                openapi_types.UUID         `json:"bank_id"`
+	CanRate               bool                       `json:"can_rate"`
+	CommunityDifficulty   CommunityDifficultySummary `json:"community_difficulty"`
+	CompletedSessionCount int64                      `json:"completed_session_count"`
+	MyRating              *int                       `json:"my_rating"`
+
+	// MyRatingUpdatedAt RFC3339 UTC timestamp of the caller's latest subjective difficulty rating; omitted or null when anonymous or not yet rated.
+	MyRatingUpdatedAt   *time.Time                 `json:"my_rating_updated_at,omitempty"`
+	ObjectiveDifficulty ObjectiveDifficultySummary `json:"objective_difficulty"`
+	RequiredCount       int64                      `json:"required_count"`
+	RequiredSessions    int64                      `json:"required_sessions"`
+}
+
+// BankDifficultyEnvelope defines model for BankDifficultyEnvelope.
+type BankDifficultyEnvelope struct {
+	Data      BankDifficultyDetail `json:"data"`
+	RequestId RequestID            `json:"request_id"`
 }
 
 // BankImportRequest defines model for BankImportRequest.
@@ -592,11 +689,23 @@ type BankVersion struct {
 	BankKey string             `json:"bank_key"`
 
 	// BankVersionId Immutable identifier for exact bank content.
-	BankVersionId openapi_types.UUID `json:"bank_version_id"`
-	Chapters      []Chapter          `json:"chapters"`
-	ContentSha256 string             `json:"content_sha256"`
-	Name          string             `json:"name"`
-	QuestionCount int                `json:"question_count"`
+	BankVersionId       openapi_types.UUID          `json:"bank_version_id"`
+	Chapters            []Chapter                   `json:"chapters"`
+	CommunityDifficulty *CommunityDifficultySummary `json:"community_difficulty,omitempty"`
+	ContentSha256       string                      `json:"content_sha256"`
+	Name                string                      `json:"name"`
+	ObjectiveDifficulty *ObjectiveDifficultySummary `json:"objective_difficulty,omitempty"`
+	QuestionCount       int                         `json:"question_count"`
+}
+
+// BlankAnswerResult defines model for BlankAnswerResult.
+type BlankAnswerResult struct {
+	Correct       bool   `json:"correct"`
+	ExpectedValue string `json:"expected_value"`
+
+	// Index 1-based blank slot index matching [填空1], [填空2], etc.
+	Index     int    `json:"index"`
+	UserValue string `json:"user_value"`
 }
 
 // Chapter defines model for Chapter.
@@ -612,6 +721,9 @@ type ChapterPracticeSelection struct {
 	ChapterId     string                       `json:"chapter_id"`
 	Mode          ChapterPracticeSelectionMode `json:"mode"`
 	QuestionCount *int                         `json:"question_count,omitempty"`
+
+	// UnansweredOnly When true, draw only questions this learner has never answered in any mode or version of this bank within the selected chapter. Returns 409 no_unanswered_questions when none remain.
+	UnansweredOnly *bool `json:"unanswered_only,omitempty"`
 }
 
 // ChapterPracticeSelectionMode defines model for ChapterPracticeSelection.Mode.
@@ -630,6 +742,14 @@ type ChoicePracticeQuestion struct {
 
 // ChoicePracticeQuestionType defines model for ChoicePracticeQuestion.Type.
 type ChoicePracticeQuestionType string
+
+// CommunityDifficultySummary defines model for CommunityDifficultySummary.
+type CommunityDifficultySummary struct {
+	AverageScore *float32               `json:"average_score,omitempty"`
+	Distribution DifficultyDistribution `json:"distribution"`
+	RatingCount  int64                  `json:"rating_count"`
+	SummaryLevel DifficultyLevel        `json:"summary_level"`
+}
 
 // ConsoleSummaryEnvelope defines model for ConsoleSummaryEnvelope.
 type ConsoleSummaryEnvelope struct {
@@ -691,10 +811,23 @@ type DifficultPracticeSelection struct {
 	BankVersionId openapi_types.UUID             `json:"bank_version_id"`
 	Mode          DifficultPracticeSelectionMode `json:"mode"`
 	QuestionCount *int                           `json:"question_count,omitempty"`
+
+	// UnansweredOnly When true, draw only questions this learner has never answered in any mode or version of this bank. Returns 409 no_unanswered_questions when none remain.
+	UnansweredOnly *bool `json:"unanswered_only,omitempty"`
 }
 
 // DifficultPracticeSelectionMode defines model for DifficultPracticeSelection.Mode.
 type DifficultPracticeSelectionMode string
+
+// DifficultyDistribution defines model for DifficultyDistribution.
+type DifficultyDistribution struct {
+	Easy   int64 `json:"easy"`
+	Hard   int64 `json:"hard"`
+	Medium int64 `json:"medium"`
+}
+
+// DifficultyLevel defines model for DifficultyLevel.
+type DifficultyLevel string
 
 // Error defines model for Error.
 type Error struct {
@@ -794,11 +927,15 @@ type ImportReport struct {
 		Message string `json:"message"`
 		Path    string `json:"path"`
 	} `json:"errors"`
-	QuestionCount   int                      `json:"question_count"`
-	Questions       []ImportedQuestionReport `json:"questions"`
-	SourceSha256    string                   `json:"source_sha256"`
-	TypeCounts      map[string]int           `json:"type_counts"`
-	UnansweredCount int                      `json:"unanswered_count"`
+	QuestionCount int                      `json:"question_count"`
+	Questions     []ImportedQuestionReport `json:"questions"`
+	RulesVersion  string                   `json:"rules_version"`
+
+	// Safe True only when the read-only precheck found no import-rule errors.
+	Safe            bool           `json:"safe"`
+	SourceSha256    string         `json:"source_sha256"`
+	TypeCounts      map[string]int `json:"type_counts"`
+	UnansweredCount int            `json:"unanswered_count"`
 }
 
 // ImportReportEnvelope defines model for ImportReportEnvelope.
@@ -823,6 +960,7 @@ type ImportedQuestionInput struct {
 type ImportedQuestionReport struct {
 	AnswerSha256  string `json:"answer_sha256"`
 	ContentSha256 string `json:"content_sha256"`
+	Position      int    `json:"position"`
 
 	// QuestionId Stable identity independent of edits.
 	QuestionId openapi_types.UUID `json:"question_id"`
@@ -884,16 +1022,31 @@ type MasterySubject struct {
 
 // NonChoicePracticeQuestion defines model for NonChoicePracticeQuestion.
 type NonChoicePracticeQuestion struct {
-	Chapter           string                        `json:"chapter"`
-	ChapterId         string                        `json:"chapter_id"`
-	Content           string                        `json:"content"`
-	QuestionId        openapi_types.UUID            `json:"question_id"`
-	QuestionVersionId openapi_types.UUID            `json:"question_version_id"`
-	Type              NonChoicePracticeQuestionType `json:"type"`
+	// BlankCount Number of blank input slots (present only for blank questions; 1 for single-blank, N for multi-blank). Never exposes answer text.
+	BlankCount *int `json:"blank_count,omitempty"`
+
+	// BlankInputMode Optional input-mode hint for blank questions (present only for blank questions).
+	BlankInputMode    *NonChoicePracticeQuestionBlankInputMode `json:"blank_input_mode,omitempty"`
+	Chapter           string                                   `json:"chapter"`
+	ChapterId         string                                   `json:"chapter_id"`
+	Content           string                                   `json:"content"`
+	QuestionId        openapi_types.UUID                       `json:"question_id"`
+	QuestionVersionId openapi_types.UUID                       `json:"question_version_id"`
+	Type              NonChoicePracticeQuestionType            `json:"type"`
 }
+
+// NonChoicePracticeQuestionBlankInputMode Optional input-mode hint for blank questions (present only for blank questions).
+type NonChoicePracticeQuestionBlankInputMode string
 
 // NonChoicePracticeQuestionType defines model for NonChoicePracticeQuestion.Type.
 type NonChoicePracticeQuestionType string
+
+// ObjectiveDifficultySummary defines model for ObjectiveDifficultySummary.
+type ObjectiveDifficultySummary struct {
+	CorrectRate *float32        `json:"correct_rate,omitempty"`
+	Level       DifficultyLevel `json:"level"`
+	SampleCount int64           `json:"sample_count"`
+}
 
 // Operation defines model for Operation.
 type Operation struct {
@@ -950,7 +1103,10 @@ type PracticeSession struct {
 	ExcludedUnavailableCount int                 `json:"excluded_unavailable_count"`
 	Mode                     PracticeSessionMode `json:"mode"`
 	Questions                []PracticeQuestion  `json:"questions"`
-	SessionId                openapi_types.UUID  `json:"session_id"`
+
+	// RepeatNotice Shown only for a chapter or random group that cannot be filled with questions this student has not answered yet.
+	RepeatNotice *string            `json:"repeat_notice,omitempty"`
+	SessionId    openapi_types.UUID `json:"session_id"`
 }
 
 // PracticeSessionEnvelope defines model for PracticeSessionEnvelope.
@@ -992,6 +1148,9 @@ type RandomPracticeSelection struct {
 	BankVersionId openapi_types.UUID          `json:"bank_version_id"`
 	Mode          RandomPracticeSelectionMode `json:"mode"`
 	QuestionCount *int                        `json:"question_count,omitempty"`
+
+	// UnansweredOnly When true, draw only questions this learner has never answered in any mode or version of this bank. Returns 409 no_unanswered_questions when none remain.
+	UnansweredOnly *bool `json:"unanswered_only,omitempty"`
 }
 
 // RandomPracticeSelectionMode defines model for RandomPracticeSelection.Mode.
@@ -1007,7 +1166,9 @@ type RankingEnvelope struct {
 type RankingPage struct {
 	BankId  *openapi_types.UUID `json:"bank_id,omitempty"`
 	Entries []struct {
-		CorrectAnswerCount int `json:"correct_answer_count"`
+		// Accuracy Rounded percent correct across scored attempts for this identity, period and scope. Does not affect rank.
+		Accuracy           *int `json:"accuracy,omitempty"`
+		CorrectAnswerCount int  `json:"correct_answer_count"`
 
 		// GuestKey Internal-only stable anonymous identity key (the session's immutable actor_key text) for guest learners; null for signed-in learners. Portal Gateway uses it only to derive a stable 游客x display label and MUST never expose it before any external response (ADR-0038).
 		GuestKey *string `json:"guest_key,omitempty"`
@@ -1049,6 +1210,11 @@ type RollbackCommand struct {
 	ExpectedVersion     int                `json:"expected_version"`
 	Note                *string            `json:"note,omitempty"`
 	TargetBankVersionId openapi_types.UUID `json:"target_bank_version_id"`
+}
+
+// UpsertBankDifficultyRating defines model for UpsertBankDifficultyRating.
+type UpsertBankDifficultyRating struct {
+	Rating int `json:"rating"`
 }
 
 // VersionCommand defines model for VersionCommand.
@@ -1154,6 +1320,9 @@ type OperationKindParam = OperationKind
 // QuestionID defines model for QuestionID.
 type QuestionID = openapi_types.UUID
 
+// RankingAccuracyParam defines model for RankingAccuracyParam.
+type RankingAccuracyParam = bool
+
 // RankingPeriodParam defines model for RankingPeriodParam.
 type RankingPeriodParam string
 
@@ -1181,6 +1350,11 @@ type ServiceUnavailable = ErrorEnvelope
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = ErrorEnvelope
 
+// UpsertBankDifficultyRatingParams defines parameters for UpsertBankDifficultyRating.
+type UpsertBankDifficultyRatingParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // CreateFavoritesPracticeSessionParams defines parameters for CreateFavoritesPracticeSession.
 type CreateFavoritesPracticeSessionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -1199,6 +1373,9 @@ type FavoriteQuestionParams struct {
 // GetBankRankingParams defines parameters for GetBankRanking.
 type GetBankRankingParams struct {
 	Period *GetBankRankingParamsPeriod `form:"period,omitempty" json:"period,omitempty"`
+
+	// IncludeAccuracy Opt in to accuracy on Gateways that understand the optional field.
+	IncludeAccuracy *RankingAccuracyParam `form:"include_accuracy,omitempty" json:"include_accuracy,omitempty"`
 }
 
 // GetBankRankingParamsPeriod defines parameters for GetBankRanking.
@@ -1217,6 +1394,17 @@ type CreateQuestionFeedbackParams struct {
 
 // GetQuizCraftOperationParams defines parameters for GetQuizCraftOperation.
 type GetQuizCraftOperationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// GetPortalBankDifficultyParams defines parameters for GetPortalBankDifficulty.
+type GetPortalBankDifficultyParams struct {
+	// XActorUserId UUID of the Portal Session subject; it is the sixth line of the HMAC canonical request.
+	XActorUserId openapi_types.UUID `json:"X-Actor-User-Id"`
+}
+
+// UpsertPortalBankDifficultyRatingParams defines parameters for UpsertPortalBankDifficultyRating.
+type UpsertPortalBankDifficultyRatingParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -1281,6 +1469,9 @@ type SubmitPracticeAnswerParams struct {
 // GetOverallRankingParams defines parameters for GetOverallRanking.
 type GetOverallRankingParams struct {
 	Period *GetOverallRankingParamsPeriod `form:"period,omitempty" json:"period,omitempty"`
+
+	// IncludeAccuracy Opt in to accuracy on Gateways that understand the optional field.
+	IncludeAccuracy *RankingAccuracyParam `form:"include_accuracy,omitempty" json:"include_accuracy,omitempty"`
 }
 
 // GetOverallRankingParamsPeriod defines parameters for GetOverallRanking.
@@ -1327,8 +1518,14 @@ type ValidateWorkshopBankVersionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// UpsertBankDifficultyRatingJSONRequestBody defines body for UpsertBankDifficultyRating for application/json ContentType.
+type UpsertBankDifficultyRatingJSONRequestBody = UpsertBankDifficultyRating
+
 // CreateQuestionFeedbackJSONRequestBody defines body for CreateQuestionFeedback for application/json ContentType.
 type CreateQuestionFeedbackJSONRequestBody = QuestionFeedback
+
+// UpsertPortalBankDifficultyRatingJSONRequestBody defines body for UpsertPortalBankDifficultyRating for application/json ContentType.
+type UpsertPortalBankDifficultyRatingJSONRequestBody = UpsertBankDifficultyRating
 
 // CreatePortalPracticeFeedbackJSONRequestBody defines body for CreatePortalPracticeFeedback for application/json ContentType.
 type CreatePortalPracticeFeedbackJSONRequestBody = QuestionFeedback

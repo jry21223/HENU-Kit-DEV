@@ -26,6 +26,7 @@ export interface Material {
   title: string;
   author: string; // 上传学长
   intro: string;
+  tags?: string[];
   toc: string[];
   pages: string[][]; // OSS-only contract: always empty
   price: number; // 0 = 免费（积分）
@@ -36,6 +37,10 @@ export interface Material {
   /** 是否展示 owner 下载入口；静态 mock 不构造下载地址或授权 */
   downloadAvailable: boolean;
   fileSize?: number;
+  fileFormat?: string;
+  coverUrl?: string;
+  pageCount?: number;
+  updatedAt?: string;
   attribution?: MaterialAttribution;
   /** OSS-only contract: absent/empty */
   slides?: Slide[];

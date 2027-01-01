@@ -26,10 +26,11 @@ func TestPresignSubmissionPutPreservesCanonicalHeadersWithoutDuplicates(t *testi
 		WithSignatureVersion(oss.SignatureVersionV4).
 		WithEndpoint("https://oss-cn-beijing.aliyuncs.com")
 
-	store := &AliyunDownloadStore{
+	client := &AliyunDownloadStore{
 		publicClient: oss.NewClient(cfg),
 		bucket:       "henukit",
 	}
+	store := &AliyunWriteStore{AliyunDownloadStore: client, source: client}
 
 	upload, err := store.PresignSubmissionPut(
 		context.Background(),

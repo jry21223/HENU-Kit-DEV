@@ -1,6 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { PortalHttpError } from "./client";
+import {
+  CAMPUS_BIND_DETAIL_REASONS,
+  CAMPUS_BIND_HOST_LABELS,
+  CAMPUS_BIND_REDIRECT_REASONS,
+  CAMPUS_BIND_STAGES,
+  campusBindFeedback,
+} from "./mcp-access";
 import {
   BINDING_USER_MESSAGE_CODES,
   BINDING_WITHHELD_CODES,
@@ -62,6 +70,41 @@ describe("Gateway error code allowlist", () => {
     ).toEqual([]);
   });
 
+  it("keeps local campus binding hints aligned with the Gateway allowlist", () => {
+    const source = readFileSync(join(repoRoot, "services/portal-gateway/internal/httpapi/mcp_access.go"), "utf8");
+    const table = source.split("var campusBindCatalog = map[string]campusBindErrorSpec{")[1].split("\n}\n")[0];
+    const entries = [
+      ...table.matchAll(
+        /"([A-Z_]+)":\s*\{\s*DefaultStage:\s*"([^"]+)",\s*DefaultReason:\s*"([^"]+)",\s*Retryable:\s*(true|false),\s*Message:\s*"([^"]+)",\s*ActionHint:\s*"([^"]+)",\s*\}/g
+      ),
+    ];
+    expect(entries.length).toBe(36);
+    for (const [, code, stage, reason, retryableRaw, text, actionHint] of entries) {
+      const retryable = retryableRaw === "true";
+      const status = code === "RATE_LIMITED" ? 429 : 400;
+      const error = new PortalHttpError("/campus-account/bind", status, "unsafe", undefined, code, "unsafe");
+      expect(campusBindFeedback(error)).toEqual({
+        code,
+        text,
+        actionHint,
+        stage,
+        reason,
+        detailCode: reason,
+        retryable,
+        httpStatus: status,
+      });
+    }
+
+    const extractGoKeys = (varName: string) => {
+      const block = source.split(`var ${varName} = map[string]struct{}{`)[1].split("\n}\n")[0];
+      return [...block.matchAll(/"([a-z0-9_]+)":/g)].map((m) => m[1]).sort();
+    };
+    expect([...CAMPUS_BIND_STAGES].sort()).toEqual(extractGoKeys("campusBindStages"));
+    expect([...CAMPUS_BIND_DETAIL_REASONS].sort()).toEqual(extractGoKeys("campusBindDetailReasons"));
+    expect([...CAMPUS_BIND_REDIRECT_REASONS].sort()).toEqual(extractGoKeys("campusBindRedirectReasons"));
+    expect([...CAMPUS_BIND_HOST_LABELS].sort()).toEqual(extractGoKeys("campusBindHostLabels"));
+  });
+
   it("decides on every QQ binding error code Platform Core returns", () => {
     expect(bindingCodes.size).toBeGreaterThan(5);
     expect(
@@ -82,8 +125,8 @@ describe("Gateway error code allowlist", () => {
 
 describe("gatewayUserMessage", () => {
   it("shows the Gateway's own message for an allowlisted code", () => {
-    expect(gatewayUserMessage("practice access denied", " 暂无练习权限。如有疑问，请到账户中心提交工单。 ")).toBe(
-      "暂无练习权限。如有疑问，请到账户中心提交工单。"
+    expect(gatewayUserMessage("practice_session_forbidden", " 暂无练习权限，请重新发起练习。 ")).toBe(
+      "暂无练习权限，请重新发起练习。"
     );
   });
 

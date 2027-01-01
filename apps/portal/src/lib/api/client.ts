@@ -35,6 +35,8 @@ import type {
   FavoritesOverviewResponse,
   FavoriteListResponse,
   FavoriteWriteResponse,
+  PracticeReviewQuestionsResponse,
+  PracticeReviewSource,
   FoodPostDetailResponse,
   FoodPostListResponse,
   LibraryCoursesResponse,
@@ -56,11 +58,14 @@ import type {
 	PortalPracticeFeedbackInput,
 	PortalPracticeFeedbackResponse,
 	PortalPracticeFeedbackStatusResponse,
+	PracticeFeedbackBoardResponse,
 	PortalPracticeSessionInput,
 	PortalPracticeSessionResponse,
+	PracticeBankDifficultyResponse,
 	QuizCraftCatalogResponse,
   QuizCraftRankingPeriod,
   QuizCraftRankingResponse,
+  SubjectiveDifficultyRating,
   CareerProfileInput,
   CareerProfileResponse,
   CareerResumeExtractionResponse,
@@ -121,6 +126,8 @@ export class PortalHttpError extends PortalApiError {
   readonly serverMessage?: string;
   /** Optional Retry-After header value (seconds or HTTP-date), e.g. on 429 rate limits. */
   readonly retryAfter?: string;
+  /** Raw parsed JSON error body when available, for callers with closed-set structured schemas. */
+  readonly body?: unknown;
 
   constructor(
     path: string,
@@ -129,7 +136,8 @@ export class PortalHttpError extends PortalApiError {
     requestId?: string,
     errorCode?: string,
     serverMessage?: string,
-    retryAfter?: string
+    retryAfter?: string,
+    body?: unknown
   ) {
     super(message, {
       code: "PORTAL_HTTP_ERROR",
@@ -141,6 +149,7 @@ export class PortalHttpError extends PortalApiError {
     this.errorCode = errorCode;
     this.serverMessage = serverMessage;
     this.retryAfter = retryAfter;
+    this.body = body;
   }
 }
 
@@ -164,9 +173,10 @@ export class PortalForbiddenError extends PortalHttpError {
     message: string,
     requestId?: string,
     errorCode?: string,
-    serverMessage?: string
+    serverMessage?: string,
+    body?: unknown
   ) {
-    super(path, 403, message, requestId, undefined, serverMessage);
+    super(path, 403, message, requestId, undefined, serverMessage, undefined, body);
     this.name = "PortalForbiddenError";
     this.errorCode = errorCode;
     (this as { code: string }).code = "PORTAL_FORBIDDEN";
@@ -204,28 +214,39 @@ async function parseErrorBody(
   errorCode?: string;
   serverMessage?: string;
   retryAfter?: string;
+  body?: unknown;
 }> {
   const headerRequestId = res.headers.get("X-Request-Id")?.trim() || undefined;
   const retryAfter = res.headers.get("Retry-After")?.trim() || undefined;
   try {
-    const body = (await res.json()) as ErrorEnvelope;
+    const parsed = (await res.json()) as ErrorEnvelope & { req_id?: unknown; error_code?: unknown };
     // Gateway errors are a flat string; Career upstream errors are forwarded
     // verbatim as {code, message}. Both carry the stable code the caller
     // branches on (lifetime_required, AI_UNCONFIGURED, EXTRACT_RATE_LIMITED…).
-    const raw = body.error;
-    const errorCode = typeof raw === "string" ? raw : raw?.code;
+    const raw = parsed.error;
+    const errorCode =
+      typeof raw === "string"
+        ? raw
+        : (raw?.code ?? (typeof parsed.error_code === "string" ? parsed.error_code : undefined));
     const message =
       typeof raw === "string" ? raw : (raw?.message ?? res.statusText) || `HTTP ${res.status}`;
+    const bodyRequestId =
+      typeof parsed.request_id === "string" && parsed.request_id.trim()
+        ? parsed.request_id
+        : typeof parsed.req_id === "string" && parsed.req_id.trim()
+          ? parsed.req_id
+          : undefined;
     return {
       message,
-      requestId: body.request_id || headerRequestId,
+      requestId: bodyRequestId || headerRequestId,
       errorCode,
       // Only a flat envelope can carry a message written for users. The
       // Gateway writes its own errors flat and the allowlist names only its
       // codes, so portal-api's flat not_found stays withheld; a nested
       // {code, message} is an upstream body passed through.
-      serverMessage: typeof raw === "string" ? body.message : undefined,
+      serverMessage: typeof raw === "string" ? parsed.message : undefined,
       retryAfter,
+      body: parsed,
     };
   } catch {
     return { message: res.statusText || `HTTP ${res.status}`, requestId: headerRequestId, retryAfter };
@@ -277,13 +298,13 @@ async function apiFetch<T>(
   }
 
   if (res.status === 403) {
-    const { message, requestId, errorCode, serverMessage } = await parseErrorBody(res);
-    throw new PortalForbiddenError(path, message, requestId, errorCode, serverMessage);
+    const { message, requestId, errorCode, serverMessage, body } = await parseErrorBody(res);
+    throw new PortalForbiddenError(path, message, requestId, errorCode, serverMessage, body);
   }
 
   if (!res.ok) {
-    const { message, requestId, errorCode, serverMessage, retryAfter } = await parseErrorBody(res);
-    throw new PortalHttpError(path, res.status, message, requestId, errorCode, serverMessage, retryAfter);
+    const { message, requestId, errorCode, serverMessage, retryAfter, body } = await parseErrorBody(res);
+    throw new PortalHttpError(path, res.status, message, requestId, errorCode, serverMessage, retryAfter, body);
   }
 
   try {
@@ -566,7 +587,13 @@ export function libraryMaterialDownloadURL(id: string): string {
   return `${gatewayUrlRaw()}/api/v1/library/materials/${encodeURIComponent(id)}/download`;
 }
 
-/** Public seasonal & all-time contributor leaderboard; forwards session cookie when present. */
+/** Returns only the same-origin PDF preview stream; signed OSS URLs never enter state. */
+export function libraryMaterialPreviewURL(id: string): string {
+  assertGatewayConfigured();
+  return `${gatewayUrlRaw()}/api/v1/library/materials/${encodeURIComponent(id)}/preview`;
+}
+
+/** Public all-time contributor leaderboard and acknowledgements; forwards session cookie when present. */
 export async function fetchLibraryLeaderboard(): Promise<PublicLibraryLeaderboardResponse> {
   return apiFetchRequired<PublicLibraryLeaderboardResponse>("/api/v1/library/leaderboard", {
     cache: "no-store",
@@ -654,7 +681,44 @@ export async function fetchQuizCraftCatalog(): Promise<QuizCraftCatalogResponse>
   return apiFetchRequired<QuizCraftCatalogResponse>("/api/v1/practice/catalog");
 }
 
-/** Reads the public ranking derived by Core from immutable scored attempts. */
+/** 读取题库客观难度与同学体感评价聚合（已登录时一并返回个人评价资格与记录）。 */
+export async function fetchPracticeBankDifficulty(
+  bankID: string
+): Promise<PracticeBankDifficultyResponse> {
+  return apiFetchRequired<PracticeBankDifficultyResponse>(
+    `/api/v1/practice/banks/${encodeURIComponent(bankID)}/difficulty`,
+    { cache: "no-store" }
+  );
+}
+
+/** 提交或修改当前登录用户在指定题库的体感难度评价（1=偏易，2=适中，3=偏难）。 */
+export async function upsertPracticeBankDifficultyRating(
+  bankID: string,
+  rating: SubjectiveDifficultyRating,
+  idempotencyKey: string
+): Promise<PracticeBankDifficultyResponse> {
+  const key = idempotencyKey.trim();
+  if (key.length < 16 || key.length > 160) {
+    throw new PortalApiError("Invalid Practice idempotency key", {
+      code: "PORTAL_INVALID_PRACTICE_IDEMPOTENCY_KEY",
+    });
+  }
+  return apiFetchRequired<PracticeBankDifficultyResponse>(
+    `/api/v1/practice/banks/${encodeURIComponent(bankID)}/difficulty-rating`,
+    {
+      method: "PUT",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": key,
+      },
+      body: JSON.stringify({ rating }),
+    }
+  );
+}
+
+/** Read the public ranking as supplied, preserving missing accuracy on older gateways. */
 export async function fetchQuizCraftOverallRanking(
   period: QuizCraftRankingPeriod
 ): Promise<QuizCraftRankingResponse> {
@@ -818,6 +882,42 @@ export async function createFavoritesSession(
   return apiFetchRequired<PortalPracticeSessionResponse>(
     `/api/v1/practice/banks/${encodeURIComponent(bankID)}/favorites/practice-sessions`,
     favoriteCommandInit(idempotencyKey, "POST")
+  );
+}
+
+/** Reads the public, sanitized QuizCraft feedback and correction board. */
+export async function fetchPracticeFeedbackBoard(params?: {
+  bankID?: string;
+  status?: "all" | "resolved" | "pending" | "in_progress" | "blocked";
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<PracticeFeedbackBoardResponse> {
+  const qs = new URLSearchParams();
+  if (params?.bankID?.trim()) qs.set("bank_id", params.bankID.trim());
+  if (params?.status && params.status !== "all") qs.set("status", params.status);
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  const query = qs.toString();
+  return apiFetchRequired<PracticeFeedbackBoardResponse>(
+    `/api/v1/practice/feedback-board${query ? `?${query}` : ""}`,
+    { signal: params?.signal }
+  );
+}
+
+/** Reads one paginated page of the signed-in user's wrong or favorited questions. */
+export async function fetchPracticeReviewQuestions(params: {
+  source: PracticeReviewSource;
+  bankID?: string;
+  limit?: number;
+  offset?: number;
+  signal?: AbortSignal;
+}): Promise<PracticeReviewQuestionsResponse> {
+  const qs = new URLSearchParams({ source: params.source });
+  if (params.bankID?.trim()) qs.set("bank_id", params.bankID.trim());
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  return apiFetchRequired<PracticeReviewQuestionsResponse>(
+    `/api/v1/practice/review-questions?${qs.toString()}`,
+    { cache: "no-store", signal: params.signal }
   );
 }
 

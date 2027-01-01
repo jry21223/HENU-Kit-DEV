@@ -3,7 +3,7 @@ package contract
 
 import "time"
 
-const PortalSessionSourceSHA256 = "b36d721c8469d2136e0a24776a5391451f4b14e1e136c648f4bde1b2c154c5ab"
+const PortalSessionSourceSHA256 = "0086e6bcf2b34fa2129329b0a86cf0e7f05689d77ad586b30a9e393f88fa36b2"
 const LibraryDownloadRoute = "/api/v1/library/materials/{material_id}/download"
 
 type PortalSession struct {
@@ -38,13 +38,34 @@ type QuizCraftCatalogChapter struct {
 	Name string `json:"name"`
 }
 
+type PracticeObjectiveDifficulty struct {
+	Level       string   `json:"level"`
+	CorrectRate *float64 `json:"correct_rate"`
+	SampleCount int64    `json:"sample_count"`
+}
+
+type PracticeDifficultyDistribution struct {
+	Easy   int64 `json:"easy"`
+	Medium int64 `json:"medium"`
+	Hard   int64 `json:"hard"`
+}
+
+type PracticeCommunityDifficulty struct {
+	SummaryLevel string                         `json:"summary_level"`
+	AverageScore *float64                       `json:"average_score"`
+	RatingCount  int64                          `json:"rating_count"`
+	Distribution PracticeDifficultyDistribution `json:"distribution"`
+}
+
 type QuizCraftCatalogBank struct {
-	BankID        string                    `json:"bank_id"`
-	BankVersionID string                    `json:"bank_version_id"`
-	Name          string                    `json:"name"`
-	QuestionCount int                       `json:"question_count"`
-	Available     bool                      `json:"available"`
-	Chapters      []QuizCraftCatalogChapter `json:"chapters"`
+	BankID              string                       `json:"bank_id"`
+	BankVersionID       string                       `json:"bank_version_id"`
+	Name                string                       `json:"name"`
+	QuestionCount       int                          `json:"question_count"`
+	Available           bool                         `json:"available"`
+	Chapters            []QuizCraftCatalogChapter    `json:"chapters"`
+	ObjectiveDifficulty *PracticeObjectiveDifficulty `json:"objective_difficulty,omitempty"`
+	CommunityDifficulty *PracticeCommunityDifficulty `json:"community_difficulty,omitempty"`
 }
 
 type QuizCraftCatalogResponse struct {

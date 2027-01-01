@@ -125,14 +125,17 @@ export default function LeaderboardPage() {
               {state.data.entries.map((entry, index) => (
                 <li
                   key={`${entry.rank}:${index}`}
-                  className="grid grid-cols-[3rem_1fr_auto] items-center gap-3 px-4 py-4 md:px-6"
+                  className="grid grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-4 md:px-6"
                 >
                   <span className="font-display text-2xl font-bold tabular-nums">
                     {String(entry.rank).padStart(2, "0")}
                   </span>
                   <span className="min-w-0 truncate font-medium">{entry.nickname}</span>
-                  <span className="font-mono text-xs tabular-nums text-ink/65">
-                    {entry.correct_answer_count} 题
+                  <span className="flex flex-col items-end gap-1 text-xs tabular-nums text-ink/65 md:flex-row md:items-center md:gap-6">
+                    <span className="font-mono">{entry.correct_answer_count} 题</span>
+                    {entry.accuracy != null && (
+                      <span className="md:w-24 md:text-right">正确率 {entry.accuracy}%</span>
+                    )}
                   </span>
                 </li>
               ))}

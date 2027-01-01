@@ -35,6 +35,7 @@ export default function RecoverPage() {
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [csrf, setCsrf] = useState("");
   const csrfBootstrap = useRef<Promise<string> | null>(null);
+  const sendingCode = useRef(false);
   const [returnTo] = useState(() => portalOAuthStartUrl("/account"));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -73,12 +74,13 @@ export default function RecoverPage() {
   };
 
   const onSend = async () => {
-    if (pending || (step === 1 && cd > 0)) return;
+    if (pending || cd > 0 || sendingCode.current) return;
     setError("");
     if (!isValidHenuLocalPart(localPart)) {
       setError("请输入邮箱前缀（自动补全 @henu.edu.cn）");
       return;
     }
+    sendingCode.current = true;
     setPending(true);
     try {
       const token = await ensureCsrf();
@@ -93,12 +95,22 @@ export default function RecoverPage() {
       if (e instanceof AccountCenterError && e.code === "CSRF") {
         setCsrf("");
       }
+      if (
+        e instanceof AccountCenterError &&
+        e.code === "RATE_LIMITED" &&
+        e.retryAfterSeconds !== undefined &&
+        e.retryAfterSeconds <= 120
+      ) {
+        const retryAfter = e.retryAfterSeconds;
+        setCd((current) => Math.max(current, retryAfter));
+      }
       setError(
         e instanceof AccountCenterError
           ? e.message
           : "验证码暂时发不出去，请稍后再试；仍不行请联系管理员"
       );
     } finally {
+      sendingCode.current = false;
       setPending(false);
     }
   };
@@ -196,7 +208,10 @@ export default function RecoverPage() {
               <HenuEmailField
                 id="recover-email"
                 value={localPart}
-                onChange={setLocalPart}
+                onChange={(value) => {
+                  setLocalPart(value);
+                  if (cd > 0) setCd(0);
+                }}
                 showSendHint
                 autoFocus
               />
@@ -206,9 +221,9 @@ export default function RecoverPage() {
               <Button
                 type="submit"
                 className="w-full"
-                disabled={pending}
+                disabled={pending || cd > 0}
               >
-                {pending ? "发送中…" : "发送验证码"}
+                {cd > 0 ? `${cd}s 后重发` : pending ? "发送中…" : "发送验证码"}
               </Button>
             </>
           )}

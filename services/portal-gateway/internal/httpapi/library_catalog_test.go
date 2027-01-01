@@ -322,3 +322,118 @@ func TestLibraryCatalogRejectsInvalidOwnerAttribution(t *testing.T) {
 		t.Fatalf("invalid attribution status = %d, want 503: %s", resp.Code, resp.Body.String())
 	}
 }
+
+func TestLibraryCatalogAndMaterialPassThroughOptionalIntroAndTags(t *testing.T) {
+	const enrichedID = "11111111-1111-4111-8111-111111111111"
+	const legacyID = "22222222-2222-4222-8222-222222222222"
+	owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"release_id": "0123456789abcdef0123456789abcdef01234567-0123456789abcdef",
+				"materials": []map[string]any{
+					{
+						"id": enrichedID, "type": "note", "subject": "离散数学",
+						"title": "离散数学期末总结", "role": "笔记总结", "file_name": "离散数学期末总结.pdf",
+						"file_size": 1024, "downloads": 7, "download_available": true,
+						"intro": "梳理命题逻辑、集合论与图论核心考点，适合期末快速复习。",
+						"tags":  []string{"命题逻辑", "集合论", "图论"},
+					},
+					{
+						"id": legacyID, "type": "exam", "subject": "线性代数",
+						"title": "线代真题", "role": "往年真题", "file_name": "线代真题.pdf",
+						"file_size": 2048, "downloads": 5, "download_available": true,
+					},
+				},
+				"material_count": 2, "download_starts": 12,
+				"counting_since": "2026-08-11T00:00:00Z", "as_of": "2026-08-11T01:00:00Z",
+			},
+			"request_id": "req_intro_tags_owner",
+		})
+	}))
+	defer owner.Close()
+
+	handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
+
+	listResp := httptest.NewRecorder()
+	handler.Router().ServeHTTP(listResp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
+	if listResp.Code != http.StatusOK {
+		t.Fatalf("catalog status = %d: %s", listResp.Code, listResp.Body.String())
+	}
+	var listBody struct {
+		Materials []struct {
+			ID    string   `json:"id"`
+			Intro string   `json:"intro"`
+			Tags  []string `json:"tags"`
+		} `json:"materials"`
+	}
+	if err := json.Unmarshal(listResp.Body.Bytes(), &listBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(listBody.Materials) != 2 {
+		t.Fatalf("materials len = %d", len(listBody.Materials))
+	}
+	if listBody.Materials[0].Intro != "梳理命题逻辑、集合论与图论核心考点，适合期末快速复习。" || len(listBody.Materials[0].Tags) != 3 || listBody.Materials[0].Tags[0] != "命题逻辑" {
+		t.Fatalf("enriched material = %#v", listBody.Materials[0])
+	}
+	if listBody.Materials[1].Intro != "" || len(listBody.Materials[1].Tags) != 0 {
+		t.Fatalf("legacy material = %#v", listBody.Materials[1])
+	}
+
+	detailResp := httptest.NewRecorder()
+	handler.Router().ServeHTTP(detailResp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials/"+enrichedID, nil))
+	if detailResp.Code != http.StatusOK || !strings.Contains(detailResp.Body.String(), `"命题逻辑"`) || !strings.Contains(detailResp.Body.String(), `"梳理命题逻辑、集合论与图论核心考点，适合期末快速复习。"`) {
+		t.Fatalf("detail missing intro/tags: status=%d body=%s", detailResp.Code, detailResp.Body.String())
+	}
+
+	legacyDetailResp := httptest.NewRecorder()
+	handler.Router().ServeHTTP(legacyDetailResp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials/"+legacyID, nil))
+	if legacyDetailResp.Code != http.StatusOK || strings.Contains(legacyDetailResp.Body.String(), `"tags"`) {
+		t.Fatalf("legacy detail should omit empty tags: status=%d body=%s", legacyDetailResp.Code, legacyDetailResp.Body.String())
+	}
+}
+
+func TestLibraryCatalogRejectsInvalidOwnerIntroOrTags(t *testing.T) {
+	cases := []struct {
+		name  string
+		extra map[string]any
+	}{
+		{name: "intro control char", extra: map[string]any{"intro": "含换行\n简介"}},
+		{name: "intro too long", extra: map[string]any{"intro": strings.Repeat("介", 301)}},
+		{name: "too many tags", extra: map[string]any{"tags": []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"}}},
+		{name: "empty tag", extra: map[string]any{"tags": []string{"合法", ""}}},
+		{name: "tag control char", extra: map[string]any{"tags": []string{"坏\n标签"}}},
+		{name: "tag too long", extra: map[string]any{"tags": []string{strings.Repeat("标", 25)}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mat := map[string]any{
+				"id": "11111111-1111-4111-8111-111111111111", "type": "note", "subject": "高等数学",
+				"title": "高数笔记", "role": "笔记总结", "file_name": "高数笔记.pdf",
+				"file_size": 1024, "downloads": 0, "download_available": true,
+			}
+			for k, v := range tc.extra {
+				mat[k] = v
+			}
+			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"release_id":     "0123456789abcdef0123456789abcdef01234567-0123456789abcdef",
+						"materials":      []map[string]any{mat},
+						"material_count": 1, "download_starts": 0,
+						"counting_since": "2026-08-11T00:00:00Z", "as_of": "2026-08-11T01:00:00Z",
+					},
+					"request_id": "req_bad_meta",
+				})
+			}))
+			defer owner.Close()
+
+			handler := newLibraryDownloadHandler(t, owner.URL, "http://portal-api.invalid")
+			resp := httptest.NewRecorder()
+			handler.Router().ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/api/v1/library/materials", nil))
+			if resp.Code != http.StatusServiceUnavailable {
+				t.Fatalf("%s: status = %d, want 503: %s", tc.name, resp.Code, resp.Body.String())
+			}
+		})
+	}
+}

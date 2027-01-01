@@ -32,6 +32,7 @@ func TestDisabledJobSourceRetainsHistoryAndFailsQueuedScanWithoutDigest(t *testi
 	service, err := career.New(career.Config{
 		Database: pool, Redis: redisClient, ClientID: careerClientID, Keys: map[string]string{"active": careerSecret},
 		JobSourceDisabled: true, DigestSender: digests, DigestResultURL: "https://henukit.cn/career",
+		Extract: career.NewMockExtractor(),
 		Work: func(context.Context, any) (career.WorkResult, error) {
 			invoked.Store(true)
 			return career.WorkResult{}, nil
@@ -63,6 +64,15 @@ func TestDisabledJobSourceRetainsHistoryAndFailsQueuedScanWithoutDigest(t *testi
 		t.Fatalf("disabled source made profile unavailable: %d %s", profile.StatusCode, readBody(t, profile))
 	}
 	_ = readBody(t, profile)
+	resume := sendMultipart(t, disabled.URL, actorA, "/api/v1/career/profile/extractions", "resume.txt", resumeTXT())
+	if resume.StatusCode != http.StatusOK {
+		t.Fatalf("disabled source blocked Career resume extraction: %d %s", resume.StatusCode, readBody(t, resume))
+	}
+	resumeID := decodeData(t, readBody(t, resume))["extraction"].(map[string]any)["id"].(string)
+	otherActor := send(t, disabled.URL, actorB, http.MethodGet, "/api/v1/career/profile/extractions/"+resumeID, nil, "")
+	if otherActor.StatusCode != http.StatusNotFound {
+		t.Fatalf("resume extraction crossed actor boundary: %d %s", otherActor.StatusCode, readBody(t, otherActor))
+	}
 	claimed, err := service.Claims().Step(ctx)
 	if err != nil || !claimed {
 		t.Fatalf("queued scan claim=%t err=%v", claimed, err)

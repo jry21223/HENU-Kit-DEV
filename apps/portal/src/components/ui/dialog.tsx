@@ -30,10 +30,15 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+export interface DialogContentProps
+  extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
+  bodyClassName?: string;
+}
+
 const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, onEscapeKeyDown, ...props }, ref) => {
+  DialogContentProps
+>(({ className, bodyClassName, children, onEscapeKeyDown, ...props }, ref) => {
   const [popoverHost, setPopoverHost] = React.useState<HTMLDivElement | null>(null);
 
   return (
@@ -61,7 +66,7 @@ const DialogContent = React.forwardRef<
         <DialogPopoverHostContext.Provider value={popoverHost}>
           <div
             data-dialog-scroll-body="true"
-            className="relative min-h-0 flex-1 overflow-y-auto p-5 sm:p-6"
+            className={cn("relative min-h-0 flex-1 overflow-y-auto p-5 sm:p-6", bodyClassName)}
           >
             {children}
             <DialogPrimitive.Close

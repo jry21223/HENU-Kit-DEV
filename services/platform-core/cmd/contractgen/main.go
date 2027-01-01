@@ -96,16 +96,31 @@ func main() {
 	createInboxPath, createInbox := findOperation(spec.Paths, "createOperationsInboxItem")
 	updateInboxPath, updateInbox := findOperation(spec.Paths, "updateOperationsInboxItem")
 	operationStatusPath, operationStatus := findOperation(spec.Paths, "getOperationsInboxOperationStatus")
+	eligibilityPath, eligibility := findOperation(spec.Paths, "getPlatformNodeEligibility")
+	if eligibility == nil || spec.Paths[strings.TrimPrefix(eligibilityPath, "/api/v1")].Get != eligibility || len(eligibility.Security) != 1 || len(eligibility.Security[0]) != 1 || spec.Components.SecuritySchemes["nodeEligibility"].Scheme != "bearer" {
+		fail(fmt.Errorf("expected GET node eligibility with dedicated bearer authentication"))
+	}
+	if _, ok := eligibility.Security[0]["nodeEligibility"]; !ok {
+		fail(fmt.Errorf("invalid node eligibility security"))
+	}
+	internalHeartbeatPath, internalHeartbeat := findOperation(spec.Paths, "recordInternalPlatformNodeHeartbeat")
+	if internalHeartbeat == nil || spec.Paths[strings.TrimPrefix(internalHeartbeatPath, "/api/v1")].Post != internalHeartbeat || len(internalHeartbeat.Security) != 1 || len(internalHeartbeat.Security[0]) != 1 || spec.Components.SecuritySchemes["nodeHeartbeat"].Scheme != "bearer" {
+		fail(fmt.Errorf("expected POST internal node heartbeat with dedicated bearer authentication"))
+	}
+	if _, ok := internalHeartbeat.Security[0]["nodeHeartbeat"]; !ok {
+		fail(fmt.Errorf("invalid internal node heartbeat security"))
+	}
 	platformOperationsPath, platformOperations := findOperation(spec.Paths, "getPlatformOperations")
 	revokePlatformSessionPath, revokePlatformSession := findOperation(spec.Paths, "revokePlatformOperationSession")
 	updatePlatformAccessPath, updatePlatformAccess := findOperation(spec.Paths, "updatePlatformOperationAccess")
+	controlPlatformWorkerPath, controlPlatformWorker := findOperation(spec.Paths, "controlPlatformOperationWorker")
 	platformOperationStatusPath, platformOperationStatus := findOperation(spec.Paths, "getPlatformOperationStatus")
 	accountLookupPath, accountLookup := findOperation(spec.Paths, "lookupPlatformOperationAccount")
 	accountSearchPath, accountSearch := findOperation(spec.Paths, "searchPlatformOperationAccounts")
 	consoleIdentityResolutionPath, consoleIdentityResolution := findOperation(spec.Paths, "resolveConsoleUserIdentities")
 	membershipAccountsPath, membershipAccounts := findOperation(spec.Paths, "listPlatformOperationMembershipAccounts")
 	displayNamesPath, displayNames := findOperation(spec.Paths, "resolveUserDisplayNames")
-	if authorize == nil || token == nil || authorizationCheck == nil || requestVerification == nil || verifyVerification == nil || recordDelivery == nil || listInbox == nil || getInbox == nil || createInbox == nil || updateInbox == nil || operationStatus == nil || platformOperations == nil || revokePlatformSession == nil || updatePlatformAccess == nil || platformOperationStatus == nil || accountLookup == nil || accountSearch == nil || consoleIdentityResolution == nil || membershipAccounts == nil || displayNames == nil {
+	if authorize == nil || token == nil || authorizationCheck == nil || requestVerification == nil || verifyVerification == nil || recordDelivery == nil || listInbox == nil || getInbox == nil || createInbox == nil || updateInbox == nil || operationStatus == nil || platformOperations == nil || revokePlatformSession == nil || updatePlatformAccess == nil || controlPlatformWorker == nil || platformOperationStatus == nil || accountLookup == nil || accountSearch == nil || consoleIdentityResolution == nil || membershipAccounts == nil || displayNames == nil {
 		fail(fmt.Errorf("required authorization operations are missing"))
 	}
 	validateTokenOperation(token, spec.Components.Parameters, spec.Components.SecuritySchemes)
@@ -121,6 +136,7 @@ func main() {
 	validateInboxOperation(platformOperations, spec.Components.Parameters, false, false)
 	validateInboxOperation(revokePlatformSession, spec.Components.Parameters, true, true)
 	validateInboxOperation(updatePlatformAccess, spec.Components.Parameters, true, true)
+	validateInboxOperation(controlPlatformWorker, spec.Components.Parameters, true, true)
 	validateInboxOperation(platformOperationStatus, spec.Components.Parameters, true, false)
 	validateInboxOperation(accountLookup, spec.Components.Parameters, false, true)
 	validateInboxOperation(accountSearch, spec.Components.Parameters, false, true)
@@ -197,9 +213,12 @@ const (
 	CreateOperationsInboxRoute = %q
 	UpdateOperationsInboxRoute = %q
 	OperationsInboxOperationStatusRoute = %q
-	PlatformOperationsRoute = %q
+	PlatformNodeEligibilityRoute = %q
+	PlatformNodeInternalHeartbeatRoute = %q
+ PlatformOperationsRoute = %q
 	RevokePlatformOperationSessionRoute = %q
 	UpdatePlatformOperationAccessRoute = %q
+	ControlPlatformOperationWorkerRoute = %q
 	PlatformOperationStatusRoute = %q
 		PlatformOperationsAccountLookupRoute = %q
 		PlatformOperationsAccountSearchRoute = %q
@@ -260,7 +279,7 @@ const SessionExchangeTokenHeader = "X-Session-Exchange-Token"
 %s
 `, authorizePath, tokenPath, authorizationCheckPath, requestVerificationPath, verifyVerificationPath, recordDeliveryPath,
 		listInboxPath, getInboxPath, createInboxPath, updateInboxPath, operationStatusPath,
-		platformOperationsPath, revokePlatformSessionPath, updatePlatformAccessPath, platformOperationStatusPath, accountLookupPath, accountSearchPath, consoleIdentityResolutionPath, membershipAccountsPath, displayNamesPath, fmt.Sprintf("%x", digest),
+		eligibilityPath, internalHeartbeatPath, platformOperationsPath, revokePlatformSessionPath, updatePlatformAccessPath, controlPlatformWorkerPath, platformOperationStatusPath, accountLookupPath, accountSearchPath, consoleIdentityResolutionPath, membershipAccountsPath, displayNamesPath, fmt.Sprintf("%x", digest),
 		headerSupport,
 		renderQuery("AuthorizeOAuthClientQuery", authorize.Parameters),
 		renderStruct("ExchangeAuthorizationCodeRequest", requestSchema),

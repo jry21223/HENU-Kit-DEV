@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,4 +81,88 @@ if [[ "$*" == *"up -d --remove-orphans"* ]]; then printf '%s|%s\\n' "$PORTAL_VER
     readFileSync(materialsLog, "utf8"),
     `--release-sha ${releaseSha}\n--release-sha ${releaseSha}\n`,
   );
+});
+
+test("artifact deployment applies immutable ACR digest Compose override and rejects non-digest or build overrides", () => {
+  const root = mkdtempSync(join(tmpdir(), "henukit-deploy-digest-"));
+  const runtime = join(root, "runtime");
+  const bin = join(root, "bin");
+  const composeLog = join(root, "compose.log");
+  mkdirSync(runtime);
+  mkdirSync(bin);
+  mkdirSync(join(runtime, "materials-runtime"));
+  for (const owner of ["platform-core", "notice", "food", "library", "portal"]) {
+    mkdirSync(join(runtime, "migrations", owner), { recursive: true });
+  }
+  const releaseSha = "c".repeat(40);
+  writeFileSync(join(runtime, "RELEASE_SHA"), `${releaseSha}\n`);
+  writeFileSync(join(runtime, "docker-compose.henukit.release.yml"), "services: {}\n");
+  writeFileSync(
+    join(runtime, "docker-compose.henukit.digests.yml"),
+    `services:\n  portal:\n    image: registry.cn-shanghai.aliyuncs.com/henukit/henukit-portal@sha256:${"a".repeat(64)}\n    pull_policy: never\n`,
+    { mode: 0o400 },
+  );
+  writeFileSync(
+    join(runtime, "materials-runtime", "install.sh"),
+    "#!/usr/bin/env bash\nexit 0\n",
+    { mode: 0o755 },
+  );
+  const environment = join(root, "henukit.env");
+  writeFileSync(environment, "PORTAL_VERSION=old\n");
+  writeFileSync(
+    join(bin, "docker"),
+    `#!/usr/bin/env bash
+set -Eeuo pipefail
+printf '%s\\n' "$*" >> "$FAKE_COMPOSE_LOG"
+if [[ "$*" == *"exec -T postgres"* ]]; then printf '1\\n'; fi
+`,
+    { mode: 0o755 },
+  );
+  chmodSync(join(bin, "docker"), 0o755);
+
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    FAKE_COMPOSE_LOG: composeLog,
+  };
+  const ok = spawnSync(scriptPath, [runtime, environment], { env, encoding: "utf8" });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /immutable ACR digest incremental mode/);
+  assert.match(
+    readFileSync(composeLog, "utf8"),
+    /-f .*docker-compose\.henukit\.release\.yml -f .*docker-compose\.henukit\.digests\.yml up -d --remove-orphans/,
+  );
+
+  // Mutable tag (missing @sha256:) must fail closed before running Compose
+  chmodSync(join(runtime, "docker-compose.henukit.digests.yml"), 0o600);
+  writeFileSync(
+    join(runtime, "docker-compose.henukit.digests.yml"),
+    "services:\n  portal:\n    image: registry.cn-shanghai.aliyuncs.com/henukit/henukit-portal:latest\n",
+    { mode: 0o600 },
+  );
+  const mutable = spawnSync(scriptPath, [runtime, environment], { env, encoding: "utf8" });
+  assert.notEqual(mutable.status, 0);
+  assert.match(mutable.stderr, /non-immutable image reference/);
+
+  // Source build in override must fail closed
+  writeFileSync(
+    join(runtime, "docker-compose.henukit.digests.yml"),
+    "services:\n  portal:\n    build: .\n",
+    { mode: 0o600 },
+  );
+  const withBuild = spawnSync(scriptPath, [runtime, environment], { env, encoding: "utf8" });
+  assert.notEqual(withBuild.status, 0);
+  assert.match(withBuild.stderr, /must never declare source builds/);
+
+  // Symlink override must fail closed
+  writeFileSync(join(root, "target.yml"), "services: {}\n");
+  const symRuntime = join(root, "sym-runtime");
+  mkdirSync(join(symRuntime, "materials-runtime"), { recursive: true });
+  writeFileSync(join(symRuntime, "RELEASE_SHA"), `${releaseSha}\n`);
+  writeFileSync(join(symRuntime, "docker-compose.henukit.release.yml"), "services: {}\n");
+  writeFileSync(join(symRuntime, "materials-runtime", "install.sh"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+  symlinkSync(join(root, "target.yml"), join(symRuntime, "docker-compose.henukit.digests.yml"));
+  const symRes = spawnSync(scriptPath, [symRuntime, environment], { env, encoding: "utf8" });
+  assert.notEqual(symRes.status, 0);
+  assert.match(symRes.stderr, /regular non-symlink file/);
 });

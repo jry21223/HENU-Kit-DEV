@@ -98,8 +98,12 @@ for (const width of [360, 1440]) {
         retained_image_positions: [1],
         dishes: snapshot.dishes,
       });
-      expect(input.images).toHaveLength(1);
+      expect(input.images).toHaveLength(2);
       expect(input.images[0].content_type).toBe("image/png");
+      expect(input.images[1]).toEqual({
+        content_type: "image/jpeg",
+        data: expect.stringMatching(/^\/9j\//),
+      });
       expect(input).not.toHaveProperty("author_user_id");
       await saved;
       await route.fulfill({
@@ -125,6 +129,8 @@ for (const width of [360, 1440]) {
     await expect(
       page.getByRole("button", { name: "保存修改 →" }),
     ).toBeEnabled();
+    await page.locator('input[type="file"]').setInputFiles("tests/fixtures/food.heic");
+    await expect(page.getByRole("button", { name: "删除图 3" })).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
       path: testInfo.outputPath(`food-edit-${width}.png`),

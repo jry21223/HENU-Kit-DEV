@@ -26,7 +26,7 @@ import {
   foodPostDailyCapMessage,
   foodPostPlaceholderMessage,
   foodPostImageFromFile,
-  foodPostImagePreview,
+  prepareFoodPhoto,
   isFoodPostDailyCapError,
   isFoodPostPlaceholderError,
   type FoodPostCampus,
@@ -224,8 +224,8 @@ export default function FoodPostForm({
     imageReadingRef.current = true;
     setImageReading(true);
     try {
-      const preview = await foodPostImagePreview(file);
-      setImages((current) => [...current, { file, preview }]);
+      const photo = await prepareFoodPhoto(file);
+      setImages((current) => [...current, photo]);
       noteEdit();
       setError("");
     } catch (err) {

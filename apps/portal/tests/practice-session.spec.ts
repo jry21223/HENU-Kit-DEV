@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { mockSignedInGateway } from "./support/gateway";
 
 const bankID = "33333333-3333-4333-8333-333333333333";
 const bankVersionID = "44444444-4444-4444-8444-444444444444";
@@ -105,6 +106,8 @@ test("Practice quiz submits to Gateway and retries the same server-owned answer 
   await page.getByRole("button", { name: /甲/ }).click();
   await page.getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.locator("p[role='alert']")).toContainText("服务暂时不可用，请稍后再试。");
+  await expect(page.getByTestId("practice-verdict")).toContainText("本题尚未确认，成绩未记录");
+  await expect(page.getByTestId("practice-verdict")).not.toContainText("回答正确");
   await expect(page.getByRole("button", { name: /甲/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: /乙/ })).toBeDisabled();
   await page.getByRole("button", { name: "重试提交", exact: true }).click();
@@ -119,8 +122,100 @@ test("Practice quiz submits to Gateway and retries the same server-owned answer 
     { question_id: questionID, question_version_id: questionVersionID, answer: 0 },
   ]);
 
+  await page.getByRole("button", { name: "查看结算 →", exact: true }).click();
+  await expect(page.getByText("本组结算")).toBeVisible();
+  await expect(page.getByText("0/1")).toBeVisible();
+  await expect(page.getByText("真实章节")).toBeVisible();
+
   const widths = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1);
+});
+
+test("Practice quiz recovers from a truncated answer receipt and matches completion summary to server verdict", async ({ page }) => {
+  const answerKeys: string[] = [];
+  const answerBodies: unknown[] = [];
+  let answerCalls = 0;
+
+  await page.route("**/api/v1/practice/catalog", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        banks: [{
+          bank_id: bankID,
+          bank_version_id: bankVersionID,
+          name: "计算机基础",
+          question_count: 42,
+          available: true,
+          chapters: [{ id: "chapter-1", name: "真实章节" }],
+        }],
+        request_id: "req_truncated_receipt_catalog",
+      }),
+    });
+  });
+  await page.route("**/api/v1/practice/sessions", async (route) => {
+    await route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(realSessionResponse()) });
+  });
+  await page.route(`**/api/v1/practice/sessions/${sessionID}/answers`, async (route) => {
+    answerCalls += 1;
+    answerKeys.push((await route.request().headerValue("idempotency-key")) ?? "");
+    answerBodies.push(route.request().postDataJSON());
+    if (answerCalls === 1) {
+      await route.fulfill({
+        status: 502,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: "practice_command_invalid_response",
+          message: "服务暂时不可用，请稍后再来",
+          request_id: "req_truncated_receipt",
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        request_id: "req_committed_receipt",
+        data: {
+          question_id: questionID,
+          question_version_id: questionVersionID,
+          correct: true,
+          replayed: false,
+          expected_answer: 1,
+          analysis: "重放返回原已落库判题结果。",
+        },
+      }),
+    });
+  });
+
+  await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
+  await page.getByLabel("题数 / COUNT").fill("1");
+  await page.getByRole("button", { name: "开始练习 →" }).click();
+  await expect(page.getByRole("heading", { name: "服务端选择的题目，不含标准答案。" })).toBeVisible();
+
+  await page.getByRole("button", { name: /乙/ }).click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator("p[role='alert']")).toContainText("服务暂时不可用，请稍后再来");
+  await expect(page.getByTestId("practice-verdict")).not.toContainText("回答正确");
+  await expect(page.getByRole("button", { name: /甲/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /乙/ })).toBeDisabled();
+
+  await page.getByRole("button", { name: "重试提交", exact: true }).click();
+  await expect(page.getByTestId("practice-verdict")).toContainText("回答正确");
+  await expect(page.getByText("重放返回原已落库判题结果。")).toBeVisible();
+  expect(answerCalls).toBe(2);
+  expect(answerKeys[0]).toBeTruthy();
+  expect(answerKeys[1]).toBe(answerKeys[0]);
+  expect(answerBodies).toEqual([
+    { question_id: questionID, question_version_id: questionVersionID, answer: 1 },
+    { question_id: questionID, question_version_id: questionVersionID, answer: 1 },
+  ]);
+
+  await page.getByRole("button", { name: "查看结算 →", exact: true }).click();
+  await expect(page.getByText("本组结算")).toBeVisible();
+  await expect(page.getByText("100%").first()).toBeVisible();
+  await expect(page.getByText("1/1")).toBeVisible();
+  await expect(page.getByText("当前没有错误题目。")).toBeVisible();
 });
 
 test("Practice commits all setup modes, ignores stale URL settings, and retries one failed start", async ({ page }) => {
@@ -347,4 +442,100 @@ test("Practice quiz without a real bank selection remains an honest empty state"
   await expect(page.getByRole("heading", { name: "请先选择题库" })).toBeVisible();
   await expect(page.getByText("请先从题库目录选择一组练习后开始。")).toBeVisible();
   expect(commandRequests).toBe(0);
+});
+
+test("Favorites practice hands off questions, submits an answer and shows the result", async ({ page }) => {
+  await mockSignedInGateway(page);
+  const folder = `**/api/v1/practice/banks/${bankID}/favorites`;
+  await page.route(folder, (route) => route.fulfill({
+    json: {
+      request_id: "req_folder",
+      data: [{ bank_id: bankID, question_id: questionID, question_version_id: questionVersionID, available: true }],
+    },
+  }));
+  await page.route(`${folder}/practice-sessions`, async (route) => {
+    expect(route.request().method()).toBe("POST");
+    const session = realSessionResponse();
+    session.data.mode = "favorites";
+    await route.fulfill({ status: 201, json: session });
+  });
+  await page.route(`**/api/v1/practice/sessions/${sessionID}/answers`, async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      question_id: questionID, question_version_id: questionVersionID, answer: 0,
+    });
+    await route.fulfill({
+      json: {
+        request_id: "req_favorite_answer",
+        data: {
+          question_id: questionID, question_version_id: questionVersionID,
+          correct: false, replayed: false, expected_answer: 1, analysis: "收藏题解析",
+        },
+      },
+    });
+  });
+
+  await page.goto(`/practice/favorites/${bankID}`);
+  await page.getByRole("button", { name: "发起收藏练习 →" }).click();
+  await expect(page).toHaveURL(`/practice/quiz?session_id=${sessionID}`);
+  await expect(page.getByRole("heading", { name: "服务端选择的题目，不含标准答案。" })).toBeVisible();
+  await page.getByRole("button", { name: /甲/ }).click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.getByText("收藏题解析")).toBeVisible();
+  await page.getByRole("button", { name: "查看结算 →" }).click();
+  await expect(page.getByText("0/1", { exact: true })).toBeVisible();
+  await expect(page.getByText("真实章节", { exact: true })).toBeVisible();
+});
+
+test("practice math uses local fonts and scrolls within the mobile question", async ({ page }) => {
+  await mockSignedInGateway(page);
+  await page.route(`**/api/v1/practice/banks/${bankID}/favorites`, route =>
+    route.fulfill({ json: { request_id: "req_math_favorites", data: [] } }));
+  await page.route(`**/api/v1/practice/sessions/${sessionID}/answers`, route =>
+    route.fulfill({ json: {
+      request_id: "req_math_answer",
+      data: { question_id: questionID, question_version_id: questionVersionID,
+        correct: true, replayed: false, expected_answer: 0, analysis: "化简得 $x$" },
+    } }));
+  const session = realSessionResponse();
+  const question = session.data.questions[0];
+  question.content = `计算 $\\overline{x}$\n$$${"x+".repeat(40)}1$$`;
+  question.options = ["$\\frac{1}{2}$", "$0$"];
+  const fonts: string[] = [];
+  const failures: string[] = [];
+  page.on("response", response => {
+    if (/KaTeX.*\.woff2/i.test(response.url())) {
+      fonts.push(response.url());
+      if (!response.ok()) failures.push(response.url());
+    }
+    if (response.status() === 404) failures.push(response.url());
+  });
+  page.on("pageerror", error => failures.push(error.message));
+  page.on("console", message => {
+    if (/Content Security Policy|Content-Security-Policy/i.test(message.text())) failures.push(message.text());
+  });
+  await page.route("**/api/v1/practice/catalog", route => route.fulfill({ json: {
+    banks: [{ bank_id: bankID, bank_version_id: bankVersionID, name: "数学", question_count: 1,
+      available: true, chapters: [{ id: "chapter-1", name: question.chapter }] }],
+    request_id: "req_math_catalog",
+  } }));
+  await page.route("**/api/v1/practice/sessions", route => route.fulfill({ status: 201, json: session }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}&mode=random&question_count=1`);
+  await page.getByLabel("题数 / COUNT").fill("1");
+  await page.getByRole("button", { name: "开始练习 →" }).click();
+  await expect(page.locator("[data-question-stem] .katex")).toHaveCount(2);
+  await expect(page.locator("button .mfrac")).toBeVisible();
+  const display = page.locator(".question-display");
+  await expect(display).toHaveCSS("overflow-x", "auto");
+  expect(await display.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect(page.locator(".katex-mathml").first()).toHaveCSS("position", "absolute");
+  expect(fonts.length).toBeGreaterThan(0);
+  expect(fonts.every(url => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
+  await page.locator("button .mfrac").click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator(".question-markdown").filter({ hasText: "参考答案" }).locator(".mfrac")).toBeVisible();
+  await expect(page.locator(".question-markdown").filter({ hasText: "化简得" }).locator(".katex")).toBeVisible();
+  expect(failures).toEqual([]);
 });

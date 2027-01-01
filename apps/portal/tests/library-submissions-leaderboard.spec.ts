@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { PortalLibrarySubmission } from "../src/lib/api/types";
+import { contrastViolations } from "./support/color-contrast";
 
 const SESSION = {
   user_id: "11111111-1111-4111-8111-111111111111",
@@ -63,6 +64,8 @@ const LEADERBOARD_RESPONSE = {
     my_rank: { rank: 3, display_name: "河大同学", is_anonymous: false, count: 3, last_credited_at: "2026-11-22T08:00:00Z" },
     all_time_rankings: [
       { rank: 1, display_name: "陈同学", is_anonymous: false, count: 12, last_credited_at: "2026-11-20T08:00:00Z" },
+      { rank: 2, display_name: "匿名同学 #a1b2", is_anonymous: true, count: 4, last_credited_at: "2026-11-21T08:00:00Z" },
+      { rank: 3, display_name: "河大同学", is_anonymous: false, count: 3, last_credited_at: "2026-11-22T08:00:00Z" },
     ],
     historical_acknowledgements: [
       { name: "河大高数学习小组", role: "collector", count: 8 },
@@ -92,7 +95,7 @@ async function mockCatalog(page: Page) {
   );
 }
 
-test("compact contributor strip & leaderboard drawer render cleanly on desktop and 390px mobile", async ({ page }) => {
+test("compact contributor strip & unified leaderboard drawer deduplicate contributors cleanly on desktop and 390px mobile", async ({ page }) => {
   await mockCatalog(page);
   await page.route("**/api/v1/session", (route) =>
     route.fulfill({ contentType: "application/json", body: JSON.stringify(SESSION) })
@@ -103,21 +106,26 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
 
   await page.goto("/library");
   const strip = page.locator("[data-library-contributor-strip]");
-  await expect(strip).toContainText("2026 秋季资料共创赛");
+  await expect(strip).toContainText("资料库贡献榜");
   await expect(strip).toContainText("#1");
   await expect(strip).toContainText("陈同学");
+  await expect(strip).toContainText("12份");
+  await expect(strip).toContainText("河大高数学习小组");
   await expect(strip).toContainText("匿名同学 #a1b2");
 
-  await strip.getByRole("button", { name: "查看榜单与规则" }).click();
+  await strip.getByRole("button", { name: "查看完整榜单" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("[data-library-my-rank]")).toContainText("#3");
-  await expect(dialog).toContainText("前三名获河大定制纪念周边与学习礼盒");
-  await expect(dialog).toContainText("赛季结算后通过站内系统通知联系领奖");
-
-  await dialog.getByRole("tab", { name: "总榜与历史致谢" }).click();
+  await expect(dialog.getByRole("tab")).toHaveCount(0);
+  await expect(dialog).not.toContainText(/赛季|共创赛|领奖|本期排名|学习礼盒/);
+  await expect(dialog).not.toContainText("历史贡献总榜");
+  await expect(dialog).not.toContainText("贡献者致谢");
+  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 4 位同学 · 27 份资料");
+  // 陈同学 appears ONCE with deduplicated count 12 (never 17 and never duplicated)
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "陈同学" })).toHaveCount(1);
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "陈同学" })).toContainText("12");
   await expect(dialog).toContainText("河大高数学习小组");
-  await expect(dialog).toContainText("12 份");
+  await expect(dialog).toContainText("投稿");
   await dialog.getByRole("button", { name: "关闭窗口" }).click();
 
   // 390px mobile: zero horizontal overflow and search/filter controls stay visible
@@ -130,6 +138,120 @@ test("compact contributor strip & leaderboard drawer render cleanly on desktop a
     client: document.documentElement.clientWidth,
   }));
   expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
+});
+
+test("merged leaderboard deduplicates overlapping online & manifest contributors, passes axe contrast, and stays unclipped across viewports", async ({
+  page,
+}) => {
+  await mockCatalog(page);
+  await page.route("**/api/v1/session", (route) =>
+    route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "not authenticated" }) })
+  );
+  await page.route("**/api/v1/library/leaderboard", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: {
+          season: null,
+          season_rankings: [],
+          my_rank: null,
+          all_time_rankings: [
+            { rank: 1, display_name: "chen", is_anonymous: false, count: 11, last_credited_at: "2026-12-20T08:00:00Z" },
+            { rank: 2, display_name: "流沙", is_anonymous: false, count: 3, last_credited_at: "2026-12-21T08:00:00Z" },
+            { rank: 3, display_name: "失联奇男子", is_anonymous: false, count: 1, last_credited_at: "2026-12-22T08:00:00Z" },
+          ],
+          historical_acknowledgements: [
+            { name: "李浩宇", role: "collector", count: 185 },
+            { name: "Les Mains négatives", role: "collector", count: 83 },
+            { name: "程芷嘉", role: "collector", count: 23 },
+            { name: "郭麟阁（Floatend）", role: "author", count: 14 },
+            { name: "chen", role: "collector", count: 11 },
+            { name: "陈梓俊（Coder-Taylor）", role: "collector", count: 9 },
+            { name: "于子倬", role: "collector", count: 5 },
+            { name: "🌟", role: "collector", count: 4 },
+            { name: "流沙", role: "author", count: 3 },
+            { name: "沙仁如麻薯", role: "collector", count: 3 },
+            { name: "陈梓俊", role: "collector", count: 2 },
+            { name: "折木柯南", role: "author", count: 1 },
+          ],
+          as_of: "2026-12-26T00:00:00Z",
+        },
+        request_id: "req_lb_merged",
+      }),
+    })
+  );
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/library");
+  const strip = page.locator("[data-library-contributor-strip]");
+  await expect(strip).toContainText("资料库贡献榜");
+  await expect(strip).toContainText("李浩宇");
+  await expect(strip).toContainText("185份");
+  await expect(strip).toContainText("Les Mains négatives");
+  await expect(strip).toContainText("程芷嘉");
+  await expect(strip).toContainText("34份");
+  await expect(strip).not.toContainText("虚位以待");
+
+  await strip.getByRole("button", { name: "查看完整榜单" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("tab")).toHaveCount(0);
+  await expect(dialog).not.toContainText("历史贡献总榜");
+  await expect(dialog).not.toContainText("贡献者致谢");
+  await expect(dialog.locator("[data-library-leaderboard-summary]")).toContainText("已署名贡献 · 11 位同学 · 344 份资料");
+  // 程芷嘉 merges 陈梓俊（Coder-Taylor）(9) + 陈梓俊(2) -> 34 份; 陈梓俊/Coder-Taylor never appear separately
+  const chengRows = dialog.locator("[data-leaderboard-entry]").filter({ hasText: "程芷嘉" });
+  await expect(chengRows).toHaveCount(1);
+  await expect(chengRows).toContainText("34");
+  await expect(dialog).not.toContainText(/陈梓俊|Coder-Taylor/i);
+  // 郭麟阁（Floatend） displays nickname-only "Floatend" without real-name prefix
+  const floatendRows = dialog.locator("[data-leaderboard-entry]").filter({ hasText: "Floatend" });
+  await expect(floatendRows).toHaveCount(1);
+  await expect(floatendRows).toContainText("14 份");
+  await expect(dialog).not.toContainText("郭麟阁");
+  // chen and 流沙 appear ONCE each with deduplicated counts (11 and 3, never 22 or 6)
+  const chenRows = dialog.locator("[data-leaderboard-entry]").filter({ hasText: "chen" });
+  await expect(chenRows).toHaveCount(1);
+  await expect(chenRows).toContainText("11 份");
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "流沙" })).toHaveCount(1);
+  await expect(dialog.locator("[data-leaderboard-entry]").filter({ hasText: "失联奇男子" })).toHaveCount(1);
+  await expect(dialog).toContainText("折木柯南");
+
+  // Axe color-contrast audit on desktop 1440x900 with merged leaderboard dialog open
+  expect(await contrastViolations(page, '[role="dialog"]')).toEqual([]);
+
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 800 },
+    { width: 1180, height: 720 },
+    { width: 1024, height: 768 },
+    { width: 844, height: 390 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const dialogBox = await dialog.boundingBox();
+    expect(dialogBox).not.toBeNull();
+    expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
+    expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(dialogBox!.y).toBeGreaterThanOrEqual(0);
+    expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(viewport.height + 0.5);
+
+    const submitButton = dialog.getByRole("button", { name: "我要投稿 +" });
+    await expect(submitButton).toBeInViewport({ ratio: 1 });
+    const submitBox = await submitButton.boundingBox();
+    expect(submitBox).not.toBeNull();
+    expect(submitBox!.x + submitBox!.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(submitBox!.y + submitBox!.height).toBeLessThanOrEqual(viewport.height + 0.5);
+
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);
+  }
+
+  // Axe color-contrast audit on 390x844 mobile with merged leaderboard dialog open
+  expect(await contrastViolations(page, '[role="dialog"]')).toEqual([]);
 });
 
 test("375x812 mobile first screen keeps 2nd material card heading above the fold and top-3 entries unclipped across all states", async ({
@@ -239,14 +361,15 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
     route.fulfill({ contentType: "application/json", body: JSON.stringify(LEADERBOARD_RESPONSE) })
   );
   await page.goto("/library");
-  await assertTop3VisibleWithoutClipping(
-    LEADERBOARD_RESPONSE.data.season.name,
-    LEADERBOARD_RESPONSE.data.season_rankings
-  );
+  await assertTop3VisibleWithoutClipping("资料库贡献榜", [
+    { rank: 1, display_name: "陈同学", count: 12 },
+    { rank: 2, display_name: "河大高数学习小组", count: 8 },
+    { rank: 3, display_name: "匿名同学 #a1b2", count: 4 },
+  ]);
   const readyHeight = await assertFirstScreenInvariants(3);
 
-  // 2) Ready state — long season name + long contributor display names at 375px and 360px
-  const longSeasonResponse = {
+  // 2) Ready state — long contributor display names at 375px and 360px
+  const longNameResponse = {
     ...LEADERBOARD_RESPONSE,
     data: {
       ...LEADERBOARD_RESPONSE.data,
@@ -254,7 +377,7 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
         ...LEADERBOARD_RESPONSE.data.season,
         name: "2026—2027 学年秋季学期公开学习资料共创赛",
       },
-      season_rankings: [
+      all_time_rankings: [
         { rank: 1, display_name: "河南大学计算机学院资料整理同学", is_anonymous: false, count: 16, last_credited_at: "2026-11-20T08:00:00Z" },
         { rank: 2, display_name: "匿名同学 #a1b2c3d4", is_anonymous: true, count: 12, last_credited_at: "2026-11-21T08:00:00Z" },
         { rank: 3, display_name: "河大软件工程真题志愿整理员", is_anonymous: false, count: 9, last_credited_at: "2026-11-22T08:00:00Z" },
@@ -263,12 +386,12 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
   };
   await page.unroute("**/api/v1/library/leaderboard");
   await page.route("**/api/v1/library/leaderboard", (route) =>
-    route.fulfill({ contentType: "application/json", body: JSON.stringify(longSeasonResponse) })
+    route.fulfill({ contentType: "application/json", body: JSON.stringify(longNameResponse) })
   );
   await page.goto("/library");
   await assertTop3VisibleWithoutClipping(
-    longSeasonResponse.data.season.name,
-    longSeasonResponse.data.season_rankings
+    "资料库贡献榜",
+    longNameResponse.data.all_time_rankings
   );
   const longReadyHeight = await assertFirstScreenInvariants(3);
   expect(longReadyHeight).toBe(readyHeight);
@@ -277,8 +400,8 @@ test("375x812 mobile first screen keeps 2nd material card heading above the fold
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/library");
   await assertTop3VisibleWithoutClipping(
-    longSeasonResponse.data.season.name,
-    longSeasonResponse.data.season_rankings
+    "资料库贡献榜",
+    longNameResponse.data.all_time_rankings
   );
   const overflow360 = await page.evaluate(() => ({
     scroll: document.documentElement.scrollWidth,
@@ -650,7 +773,7 @@ test("account notifications renders safe internal action_href and rejects off-si
             {
               id: "55555555-5555-4555-8555-555555555555",
               title: "你的资料投稿已上架",
-              body: "《极限与连续整理笔记》已正式上架并计入本期贡献榜。",
+              body: "《极限与连续整理笔记》已正式上架并计入历史贡献总榜。",
               kind: "submission_published",
               action_href: `/library/item/${ATTRIBUTED_MATERIAL.id}`,
               created_at: "2026-11-28T08:00:00Z",

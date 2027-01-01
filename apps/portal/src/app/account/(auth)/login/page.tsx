@@ -174,6 +174,7 @@ function LoginForm() {
       : null
   );
   const csrfBootstrap = useRef<Promise<string> | null>(null);
+  const sendingCode = useRef(false);
   const continuationBootstrap = useRef<{
     handle: string;
     request: ReturnType<typeof bootstrapAccountLogin>;
@@ -312,12 +313,14 @@ function LoginForm() {
   };
 
   const sendCode = async () => {
+    if (pending || cd > 0 || sendingCode.current) return;
     setErrors({});
     setInfo("");
     if (!isValidHenuLocalPart(localPart)) {
       setErrors({ email: "请输入邮箱前缀（自动补全 @henu.edu.cn）" });
       return;
     }
+    sendingCode.current = true;
     setPending(true);
     try {
       const token = await ensureCsrf();
@@ -341,6 +344,15 @@ function LoginForm() {
       if (e instanceof AccountCenterError && e.code === "CSRF") {
         setCsrf("");
       }
+      if (
+        e instanceof AccountCenterError &&
+        e.code === "RATE_LIMITED" &&
+        e.retryAfterSeconds !== undefined &&
+        e.retryAfterSeconds <= 120
+      ) {
+        const retryAfter = e.retryAfterSeconds;
+        setCd((current) => Math.max(current, retryAfter));
+      }
       setErrors({
         email:
           e instanceof AccountCenterError
@@ -348,6 +360,7 @@ function LoginForm() {
             : "验证码暂时发不出去，请稍后再试；仍不行请联系管理员",
       });
     } finally {
+      sendingCode.current = false;
       setPending(false);
     }
   };

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearPendingAccountTicketOperation, clearPendingFoodOperation, clearPendingNoticeOperation, clearPendingPlatformOperation, readPendingAccountTicketOperation, readPendingFoodOperation, readPendingNoticeOperation, readPendingPlatformOperation, writePendingAccountTicketOperation, writePendingFoodOperation, writePendingNoticeOperation, writePendingPlatformOperation } from "./pending-operations";
+import { clearPendingAccountTicketOperation, clearPendingCoverTaskRetryOperation, clearPendingFoodOperation, clearPendingNoticeOperation, clearPendingPlatformOperation, readPendingAccountTicketOperation, readPendingCoverTaskRetryOperation, readPendingFoodOperation, readPendingNoticeOperation, readPendingPlatformOperation, writePendingAccountTicketOperation, writePendingCoverTaskRetryOperation, writePendingFoodOperation, writePendingNoticeOperation, writePendingPlatformOperation } from "./pending-operations";
 
 const operatorID = "171f1c6f-7b10-4c92-91a2-b39bf5af5302";
 const otherOperatorID = "271f1c6f-7b10-4c92-91a2-b39bf5af5302";
@@ -12,6 +12,20 @@ describe("pending Console operations", () => {
   it("restores only the Platform command owned by the current operator", () => {
     writePendingPlatformOperation({ version: 1, operator_id: operatorID, operation: "access_update", idempotency_key: "idem_console_access_11111111-1111-4111-8111-111111111111", resource_id: "371f1c6f-7b10-4c92-91a2-b39bf5af5302" });
     expect(readPendingPlatformOperation(operatorID)?.operation).toBe("access_update");
+    expect(readPendingPlatformOperation(otherOperatorID)).toBeUndefined();
+    expect(readPendingPlatformOperation(operatorID)).toBeUndefined();
+  });
+
+  it("binds pending worker_control recovery to the original operator and blocks cross-operator replay", () => {
+    const command = {
+      version: 1 as const,
+      operator_id: operatorID,
+      operation: "worker_control" as const,
+      idempotency_key: "idem_console_worker_11111111-1111-4111-8111-111111111111",
+      resource_id: "371f1c6f-7b10-4c92-91a2-b39bf5af5302",
+    };
+    expect(writePendingPlatformOperation(command)).toBe(true);
+    expect(readPendingPlatformOperation(operatorID)).toEqual(command);
     expect(readPendingPlatformOperation(otherOperatorID)).toBeUndefined();
     expect(readPendingPlatformOperation(operatorID)).toBeUndefined();
   });
@@ -78,5 +92,23 @@ describe("pending Console operations", () => {
     expect(readPendingAccountTicketOperation(otherOperatorID)).toBeUndefined();
     expect(readPendingFoodOperation(operatorID)?.operation).toBe("post_edit");
     expect(readPendingAccountTicketOperation(operatorID)).toBeUndefined();
+  });
+
+  it("binds pending cover_task_retry recovery to the original operator and clears cleanly", () => {
+    const command = {
+      version: 1 as const,
+      operator_id: operatorID,
+      operation: "cover_task_retry" as const,
+      idempotency_key: "idem_cover_retry_11111111-1111-4111-8111-111111111111",
+      resource_id: "571f1c6f-7b10-4c92-91a2-b39bf5af5302",
+      expected_version: 3,
+    };
+    expect(writePendingCoverTaskRetryOperation(command)).toBe(true);
+    expect(readPendingCoverTaskRetryOperation(operatorID)).toEqual(command);
+    expect(readPendingCoverTaskRetryOperation(otherOperatorID)).toBeUndefined();
+    expect(readPendingCoverTaskRetryOperation(operatorID)).toBeUndefined();
+    expect(writePendingCoverTaskRetryOperation(command)).toBe(true);
+    clearPendingCoverTaskRetryOperation();
+    expect(readPendingCoverTaskRetryOperation(operatorID)).toBeUndefined();
   });
 });

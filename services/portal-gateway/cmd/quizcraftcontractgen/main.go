@@ -145,7 +145,11 @@ func main() {
 	favoritePortalQuestionPath, favoritePortalQuestionMethod, favoritePortalQuestionOperation := requireOperation(spec.Paths, "favoritePortalQuestion")
 	unfavoritePortalQuestionPath, unfavoritePortalQuestionMethod, unfavoritePortalQuestionOperation := requireOperation(spec.Paths, "unfavoritePortalQuestion")
 	createPortalFavoritesSessionPath, createPortalFavoritesSessionMethod, createPortalFavoritesSessionOperation := requireOperation(spec.Paths, "createPortalFavoritesSession")
+	getBankDifficultyPath, getBankDifficultyMethod, getBankDifficultyOperation := requireOperation(spec.Paths, "getBankDifficulty")
+	getPortalBankDifficultyPath, getPortalBankDifficultyMethod, getPortalBankDifficultyOperation := requireOperation(spec.Paths, "getPortalBankDifficulty")
+	upsertPortalBankDifficultyRatingPath, upsertPortalBankDifficultyRatingMethod, upsertPortalBankDifficultyRatingOperation := requireOperation(spec.Paths, "upsertPortalBankDifficultyRating")
 	validatePortalReadOperation("listPracticeBanks", catalogMethod, catalogOperation, "BankListEnvelope", catalogSecurityRequirements)
+	validatePortalReadOperation("getBankDifficulty", getBankDifficultyMethod, getBankDifficultyOperation, "BankDifficultyEnvelope", catalogSecurityRequirements)
 	validatePortalReadOperation("getPersonalPracticeStats", statsMethod, statsOperation, "PersonalPracticeStatsEnvelope", personalStatsSecurityRequirements)
 	validatePersonalStatsActorBinding(statsOperation)
 	validatePortalReadOperation("getOverallRanking", overallRankingMethod, overallRankingOperation, "RankingEnvelope", catalogSecurityRequirements)
@@ -159,18 +163,22 @@ func main() {
 	validatePersonalStatsActorBinding(getPortalFavoritesOverviewOperation)
 	validatePortalReadOperation("listPortalFavoriteQuestions", listPortalFavoriteQuestionsMethod, listPortalFavoriteQuestionsOperation, "FavoriteListEnvelope", personalStatsSecurityRequirements)
 	validatePersonalStatsActorBinding(listPortalFavoriteQuestionsOperation)
+	validatePortalReadOperation("getPortalBankDifficulty", getPortalBankDifficultyMethod, getPortalBankDifficultyOperation, "BankDifficultyEnvelope", personalStatsSecurityRequirements)
+	validatePersonalStatsActorBinding(getPortalBankDifficultyOperation)
 	validatePortalPracticeCommandOperation("favoritePortalQuestion", favoritePortalQuestionPath, favoritePortalQuestionMethod, favoritePortalQuestionOperation, "200", "OperationEnvelope")
 	validatePortalPracticeCommandOperation("unfavoritePortalQuestion", unfavoritePortalQuestionPath, unfavoritePortalQuestionMethod, unfavoritePortalQuestionOperation, "200", "OperationEnvelope")
 	validatePortalPracticeCommandOperation("createPortalFavoritesSession", createPortalFavoritesSessionPath, createPortalFavoritesSessionMethod, createPortalFavoritesSessionOperation, "201", "PracticeSessionEnvelope")
+	validatePortalPracticeCommandOperation("upsertPortalBankDifficultyRating", upsertPortalBankDifficultyRatingPath, upsertPortalBankDifficultyRatingMethod, upsertPortalBankDifficultyRatingOperation, "200", "BankDifficultyEnvelope")
 	validateCatalogSecurity(spec.Components.SecuritySchemes, personalStatsSecurityRequirements)
 	validatePortalPracticeCommandSecurity(spec.Components.SecuritySchemes)
 	validateCatalogSchema(spec.Components.Schemas)
 	validateRankingSchema(spec.Components.Schemas)
 	validatePersonalStatsSchema(spec.Components.Schemas)
 	validateFeedbackStatusSchema(spec.Components.Schemas)
+	validateBankDifficultySchema(spec.Components.Schemas)
 
 	digest := fmt.Sprintf("%x", sha256.Sum256(source))
-	generated, err := format.Source([]byte(render(catalogPath, statsPath, overallRankingPath, bankRankingPath, createPortalPracticeSessionPath, submitPortalPracticeAnswerPath, createPortalPracticeFeedbackPath, getPortalPracticeFeedbackStatusPath, getPortalFavoritesOverviewPath, listPortalFavoriteQuestionsPath, favoritePortalQuestionPath, unfavoritePortalQuestionPath, createPortalFavoritesSessionPath, digest)))
+	generated, err := format.Source([]byte(render(catalogPath, statsPath, overallRankingPath, bankRankingPath, createPortalPracticeSessionPath, submitPortalPracticeAnswerPath, createPortalPracticeFeedbackPath, getPortalPracticeFeedbackStatusPath, getPortalFavoritesOverviewPath, listPortalFavoriteQuestionsPath, favoritePortalQuestionPath, unfavoritePortalQuestionPath, createPortalFavoritesSessionPath, getBankDifficultyPath, getPortalBankDifficultyPath, upsertPortalBankDifficultyRatingPath, digest)))
 	fail(err)
 	fail(os.WriteFile(*outputPath, generated, 0o644))
 }
@@ -345,6 +353,7 @@ func validateRankingSchema(schemas map[string]schema) {
 		fail(fmt.Errorf("RankingPage.entries[].guest_key must be a nullable string"))
 	}
 	requireProperty(*entries.Items, "correct_answer_count", "integer")
+	requireProperty(*entries.Items, "accuracy", "integer")
 
 	period, ok := schemas["RankingPeriod"]
 	if !ok || period.Type != "string" || !contains(period.Enum, "weekly") || !contains(period.Enum, "lifetime") {
@@ -392,12 +401,36 @@ func validateFeedbackStatusSchema(schemas map[string]schema) {
 	for _, property := range []string{"feedback_id", "bank_id", "question_id", "question_version_id", "category", "status"} {
 		requireProperty(feedback, property, "string")
 	}
-	if category, ok := feedback.Properties["category"]; !ok || !contains(category.Enum, "wrong_answer") || !contains(category.Enum, "ambiguous") || !contains(category.Enum, "typo") || !contains(category.Enum, "outdated") || !contains(category.Enum, "other") {
+	if category, ok := feedback.Properties["category"]; !ok || !contains(category.Enum, "wrong_answer") || !contains(category.Enum, "explanation_issue") || !contains(category.Enum, "question_issue") || !contains(category.Enum, "media_or_formula") || !contains(category.Enum, "ambiguous") || !contains(category.Enum, "typo") || !contains(category.Enum, "outdated") || !contains(category.Enum, "other") {
 		fail(fmt.Errorf("FeedbackStatus.category must be the QuestionFeedback category enum"))
 	}
 	if status, ok := feedback.Properties["status"]; !ok || !contains(status.Enum, "pending") || !contains(status.Enum, "in_progress") || !contains(status.Enum, "blocked") || !contains(status.Enum, "resolved") || !contains(status.Enum, "archived") {
 		fail(fmt.Errorf("FeedbackStatus.status must be the processing status enum"))
 	}
+}
+
+func validateBankDifficultySchema(schemas map[string]schema) {
+	requireObject(schemas, "BankDifficultyEnvelope", []string{"request_id", "data"})
+	envelope := schemas["BankDifficultyEnvelope"]
+	requireClosedObject(envelope, "BankDifficultyEnvelope")
+	if data := envelope.Properties["data"]; data.Ref != "#/components/schemas/BankDifficultyDetail" {
+		fail(fmt.Errorf("BankDifficultyEnvelope.data must reference BankDifficultyDetail"))
+	}
+	requireObject(schemas, "BankDifficultyDetail", []string{"bank_id", "objective_difficulty", "community_difficulty", "my_rating", "can_rate", "answered_count", "required_count", "completed_session_count", "required_sessions"})
+	detail := schemas["BankDifficultyDetail"]
+	requireClosedObject(detail, "BankDifficultyDetail")
+	if updatedAt, ok := detail.Properties["my_rating_updated_at"]; !ok || (updatedAt.Type != "string|null" && updatedAt.Type != "string") || updatedAt.Format != "date-time" {
+		fail(fmt.Errorf("BankDifficultyDetail.my_rating_updated_at must be a nullable date-time string"))
+	}
+	if contains(detail.Required, "my_rating_updated_at") {
+		fail(fmt.Errorf("BankDifficultyDetail.my_rating_updated_at must remain optional for backward compatibility"))
+	}
+	requireObject(schemas, "ObjectiveDifficultySummary", []string{"level", "sample_count"})
+	requireClosedObject(schemas["ObjectiveDifficultySummary"], "ObjectiveDifficultySummary")
+	requireObject(schemas, "DifficultyDistribution", []string{"easy", "medium", "hard"})
+	requireClosedObject(schemas["DifficultyDistribution"], "DifficultyDistribution")
+	requireObject(schemas, "CommunityDifficultySummary", []string{"summary_level", "rating_count", "distribution"})
+	requireClosedObject(schemas["CommunityDifficultySummary"], "CommunityDifficultySummary")
 }
 
 func requireObject(schemas map[string]schema, name string, required []string) {
@@ -441,7 +474,7 @@ func contains(values []string, want string) bool {
 	return false
 }
 
-func render(catalogPath, statsPath, overallRankingPath, bankRankingPath, createPortalPracticeSessionPath, submitPortalPracticeAnswerPath, createPortalPracticeFeedbackPath, getPortalPracticeFeedbackStatusPath, getPortalFavoritesOverviewPath, listPortalFavoriteQuestionsPath, favoritePortalQuestionPath, unfavoritePortalQuestionPath, createPortalFavoritesSessionPath, digest string) string {
+func render(catalogPath, statsPath, overallRankingPath, bankRankingPath, createPortalPracticeSessionPath, submitPortalPracticeAnswerPath, createPortalPracticeFeedbackPath, getPortalPracticeFeedbackStatusPath, getPortalFavoritesOverviewPath, listPortalFavoriteQuestionsPath, favoritePortalQuestionPath, unfavoritePortalQuestionPath, createPortalFavoritesSessionPath, getBankDifficultyPath, getPortalBankDifficultyPath, upsertPortalBankDifficultyRatingPath, digest string) string {
 	return fmt.Sprintf(`// Code generated by cmd/quizcraftcontractgen from quizcraft.yaml; DO NOT EDIT.
 package practice
 
@@ -460,6 +493,9 @@ const ListPortalFavoriteQuestionsPath = %q
 const FavoritePortalQuestionPath = %q
 const UnfavoritePortalQuestionPath = %q
 const CreatePortalFavoritesSessionPath = %q
+const GetBankDifficultyPath = %q
+const GetPortalBankDifficultyPath = %q
+const UpsertPortalBankDifficultyRatingPath = %q
 
 // BankListEnvelope is the generated read-only QuizCraft catalog response.
 // Its data members are the published, and therefore available, bank versions.
@@ -468,15 +504,54 @@ type BankListEnvelope struct {
 	Data      []BankVersion `+"`json:\"data\"`"+`
 }
 
+type ObjectiveDifficulty struct {
+	Level       string   `+"`json:\"level\"`"+`
+	CorrectRate *float64 `+"`json:\"correct_rate,omitempty\"`"+`
+	SampleCount int64    `+"`json:\"sample_count\"`"+`
+}
+
+type DifficultyDistribution struct {
+	Easy   int64 `+"`json:\"easy\"`"+`
+	Medium int64 `+"`json:\"medium\"`"+`
+	Hard   int64 `+"`json:\"hard\"`"+`
+}
+
+type CommunityDifficulty struct {
+	SummaryLevel string                 `+"`json:\"summary_level\"`"+`
+	AverageScore *float64               `+"`json:\"average_score,omitempty\"`"+`
+	RatingCount  int64                  `+"`json:\"rating_count\"`"+`
+	Distribution DifficultyDistribution `+"`json:\"distribution\"`"+`
+}
+
+type BankDifficultyDetail struct {
+	BankID                string              `+"`json:\"bank_id\"`"+`
+	ObjectiveDifficulty   ObjectiveDifficulty `+"`json:\"objective_difficulty\"`"+`
+	CommunityDifficulty   CommunityDifficulty `+"`json:\"community_difficulty\"`"+`
+	MyRating              *int                `+"`json:\"my_rating\"`"+`
+	MyRatingUpdatedAt     *string             `+"`json:\"my_rating_updated_at,omitempty\"`"+`
+	CanRate               bool                `+"`json:\"can_rate\"`"+`
+	AnsweredCount         int64               `+"`json:\"answered_count\"`"+`
+	RequiredCount         int64               `+"`json:\"required_count\"`"+`
+	CompletedSessionCount int64               `+"`json:\"completed_session_count\"`"+`
+	RequiredSessions      int64               `+"`json:\"required_sessions\"`"+`
+}
+
+type BankDifficultyEnvelope struct {
+	RequestID string               `+"`json:\"request_id\"`"+`
+	Data      BankDifficultyDetail `+"`json:\"data\"`"+`
+}
+
 // BankVersion is the stable published version of one QuizCraft bank.
 type BankVersion struct {
-	BankID        string    `+"`json:\"bank_id\"`"+`
-	BankVersionID string    `+"`json:\"bank_version_id\"`"+`
-	BankKey       string    `+"`json:\"bank_key\"`"+`
-	Name          string    `+"`json:\"name\"`"+`
-	ContentSHA256 string    `+"`json:\"content_sha256\"`"+`
-	QuestionCount int       `+"`json:\"question_count\"`"+`
-	Chapters      []Chapter `+"`json:\"chapters\"`"+`
+	BankID              string               `+"`json:\"bank_id\"`"+`
+	BankVersionID       string               `+"`json:\"bank_version_id\"`"+`
+	BankKey             string               `+"`json:\"bank_key\"`"+`
+	Name                string               `+"`json:\"name\"`"+`
+	ContentSHA256       string               `+"`json:\"content_sha256\"`"+`
+	QuestionCount       int                  `+"`json:\"question_count\"`"+`
+	Chapters            []Chapter            `+"`json:\"chapters\"`"+`
+	ObjectiveDifficulty *ObjectiveDifficulty `+"`json:\"objective_difficulty,omitempty\"`"+`
+	CommunityDifficulty *CommunityDifficulty `+"`json:\"community_difficulty,omitempty\"`"+`
 }
 
 // Chapter is a published QuizCraft bank chapter.
@@ -515,6 +590,7 @@ type RankingEntry struct {
 	UserID             *string `+"`json:\"user_id\"`"+`
 	GuestKey           *string `+"`json:\"guest_key\"`"+`
 	CorrectAnswerCount int64   `+"`json:\"correct_answer_count\"`"+`
+	Accuracy *int `+"`json:\"accuracy,omitempty\"`"+`
 }
 // PersonalPracticeStatsEnvelope is one authenticated Portal user's
 // fact-derived QuizCraft statistics. It never represents a mock response.
@@ -585,7 +661,7 @@ type FavoriteQuestion struct {
 	Available         bool   `+"`json:\"available\"`"+`
 	QuestionVersionID string `+"`json:\"question_version_id,omitempty\"`"+`
 }
-`, digest, catalogPath, statsPath, overallRankingPath, bankRankingPath, createPortalPracticeSessionPath, submitPortalPracticeAnswerPath, createPortalPracticeFeedbackPath, getPortalPracticeFeedbackStatusPath, getPortalFavoritesOverviewPath, listPortalFavoriteQuestionsPath, favoritePortalQuestionPath, unfavoritePortalQuestionPath, createPortalFavoritesSessionPath)
+`, digest, catalogPath, statsPath, overallRankingPath, bankRankingPath, createPortalPracticeSessionPath, submitPortalPracticeAnswerPath, createPortalPracticeFeedbackPath, getPortalPracticeFeedbackStatusPath, getPortalFavoritesOverviewPath, listPortalFavoriteQuestionsPath, favoritePortalQuestionPath, unfavoritePortalQuestionPath, createPortalFavoritesSessionPath, getBankDifficultyPath, getPortalBankDifficultyPath, upsertPortalBankDifficultyRatingPath)
 }
 
 func fail(err error) {

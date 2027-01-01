@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DisclosurePanel } from "@/components/disclosure-panel";
+import { AgentPromptBar } from "@/components/exam-scope/agent-prompt-bar";
+import { InviteCopyButton } from "@/components/invite-copy-button";
 import { Combobox } from "@/components/ui/combobox";
 import {
   Dialog,
@@ -32,6 +35,7 @@ import type {
 import { formatTimestamp } from "@/lib/format-date";
 import { commandKey } from "@/lib/idempotency";
 import { MATERIAL_TYPES } from "@/lib/library/material-types";
+import { buildLibraryInviteText } from "@/lib/share-invite";
 import {
   computeFileSha256Hex,
   containsContactInfo,
@@ -122,6 +126,7 @@ export default function SubmissionModal({
   const [publicDisplayNameInput, setPublicDisplayNameInput] = useState<string | null>(null);
   const [noPiiConfirmed, setNoPiiConfirmed] = useState(false);
   const [copyrightConfirmed, setCopyrightConfirmed] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   const publicDisplayName = publicDisplayNameInput ?? session?.display_name ?? "";
 
@@ -401,6 +406,11 @@ export default function SubmissionModal({
   const isBusy =
     step === "hashing" || step === "intent" || step === "uploading" || step === "finalizing";
 
+  const getLibraryInviteText = () =>
+    buildLibraryInviteText({
+      origin: typeof window !== "undefined" ? window.location.origin : undefined,
+    });
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[min(94vw,42rem)] p-5 sm:p-6">
@@ -410,9 +420,39 @@ export default function SubmissionModal({
           </p>
           <DialogTitle className="mt-1">向资料库投递公开学习资料</DialogTitle>
           <DialogDescription>
-            支持最大 100 MB 的 pdf、pptx、ppt、docx、md、txt、zip 文件；审核通过并上架后自动计入贡献榜。
+            审核通过并上架后自动署名致谢并计入贡献榜。
           </DialogDescription>
         </DialogHeader>
+
+        <div className="mt-3 border-l-2 border-accent bg-paper-raised px-3 py-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs leading-5 text-ink/75">
+              上限 100 MB · 常见文档与压缩包
+            </p>
+            <button
+              type="button"
+              aria-expanded={rulesOpen}
+              aria-controls="library-submission-rules"
+              onClick={() => setRulesOpen((prev) => !prev)}
+              className="inline-flex min-h-11 shrink-0 items-center gap-1 px-1 font-mono text-xs text-accent-text transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              <span>{rulesOpen ? "收起" : "格式与规则"}</span>
+              <span aria-hidden="true">{rulesOpen ? "▴" : "▾"}</span>
+            </button>
+          </div>
+          <DisclosurePanel id="library-submission-rules" open={rulesOpen}>
+            <p className="border-t border-line py-2 text-xs leading-5 text-ink/75">
+              支持最大 100 MB 的 pdf、pptx、ppt、docx、md、txt、zip 文件；请确保不含姓名、学号、联系方式与未授权教材内容，审核通过后公开免费供全校同学查阅。
+            </p>
+          </DisclosurePanel>
+        </div>
+
+        <AgentPromptBar
+          variant="library"
+          promptContext={college.trim() ? { collegeName: college.trim() } : undefined}
+          onNavigateAway={() => onOpenChange(false)}
+          className="mt-2.5"
+        />
 
         {session === undefined ? (
           <div className="mt-5 border border-line px-4 py-8 text-center font-mono text-xs text-ink/60">
@@ -426,21 +466,27 @@ export default function SubmissionModal({
             <p className="mt-2 text-sm leading-6 text-ink/70">
               为确保投稿来源可追溯、便于发送审核进度通知与私密发奖，资料投稿需验证河南大学校园邮箱账户。登录后将自动返回资料库继续投稿。
             </p>
-            <div className="mt-5 flex flex-wrap gap-3">
+            <div className="mt-5 flex flex-wrap gap-2.5">
               <button
                 type="button"
-                onClick={() => redirectToLogin("/library")}
-                className="inline-flex min-h-11 items-center border border-ink bg-ink px-5 font-mono text-xs text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                onClick={() => redirectToLogin("/library?submit=1")}
+                className="inline-flex min-h-11 items-center border border-ink bg-ink px-5 font-mono text-xs text-paper transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-accent hover:bg-accent hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
               >
                 去登录（登录后返回资料库）
               </button>
               <Link
                 href="/account"
                 onClick={() => onOpenChange(false)}
-                className="inline-flex min-h-11 items-center border border-ink px-4 font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-focus-ring"
+                className="inline-flex min-h-11 items-center border border-ink px-4 font-mono text-xs text-ink transition-[transform,color,background-color] duration-150 ease-out hover:bg-ink hover:text-paper active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
               >
                 前往账户中心
               </Link>
+              <InviteCopyButton
+                getText={getLibraryInviteText}
+                idleLabel="叫有资料的同学来投"
+                copiedLabel="已复制投稿链接"
+                variant="subtle"
+              />
             </div>
           </div>
         ) : (
@@ -458,29 +504,59 @@ export default function SubmissionModal({
               {step === "done" && submittedRecord ? (
                 <div
                   data-library-submit-success
-                  className="border border-ink bg-accent/5 p-5 text-sm"
+                  className="enter-drop border border-ink bg-accent/5 p-5 text-sm"
                 >
-                  <p className="font-display text-lg font-bold text-ink">
-                    投稿已提交，等待审核
-                  </p>
-                  <p className="mt-2 leading-6 text-ink/75">
-                    《{submittedRecord.title}》（{submittedRecord.subject}）已通过完整性校验并进入审核队列。审核结果与上架通知会发送到你的「账户中心 → 系统通知」。
-                  </p>
-                  <div className="mt-4 flex flex-wrap gap-3">
+                  <div className="flex items-start gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="feedback-pop mt-0.5 inline-flex size-8 shrink-0 items-center justify-center border border-ink bg-ink text-accent"
+                    >
+                      <svg
+                        viewBox="0 0 16 16"
+                        className="size-4"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="square"
+                        strokeLinejoin="miter"
+                      >
+                        <path d="M2.5 8.5L6.2 12L13.5 4.5" />
+                      </svg>
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-flex items-center gap-1.5 border border-ink bg-ink px-2 py-0.5 font-mono text-xs text-paper">
+                        <span aria-hidden="true" className="size-1.5 bg-accent" />
+                        已提交 · 等待审核
+                      </span>
+                      <p className="mt-2 font-display text-lg font-bold text-ink">
+                        投稿已提交，等待审核
+                      </p>
+                      <p className="mt-1.5 leading-6 text-ink/75">
+                        《{submittedRecord.title}》（{submittedRecord.subject}）已通过完整性校验并进入审核队列。审核结果与上架通知会发送到你的「账户中心 → 系统通知」。
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2.5">
                     <button
                       type="button"
                       onClick={() => onTabChange("mine")}
-                      className="inline-flex min-h-11 items-center border border-ink bg-ink px-4 font-mono text-xs text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                      className="inline-flex min-h-11 items-center border border-ink bg-ink px-4 font-mono text-xs text-paper transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-accent hover:bg-accent hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       查看我的投稿
                     </button>
                     <button
                       type="button"
                       onClick={resetFormForNext}
-                      className="inline-flex min-h-11 items-center border border-ink px-4 font-mono text-xs text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-focus-ring"
+                      className="inline-flex min-h-11 items-center border border-ink bg-paper-raised px-4 font-mono text-xs text-ink transition-[transform,color,background-color] duration-150 ease-out hover:bg-ink hover:text-paper active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-focus-ring motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       继续投递下一份
                     </button>
+                    <InviteCopyButton
+                      getText={getLibraryInviteText}
+                      idleLabel="邀请同学一起投"
+                      copiedLabel="已复制邀请文案"
+                      variant="subtle"
+                    />
                   </div>
                 </div>
               ) : (
@@ -784,7 +860,7 @@ export default function SubmissionModal({
                       </div>
                     ) : (
                       <p className="font-mono text-xs text-ink/60">
-                        匿名投稿不会在资料详情页显示署名，排行榜以「匿名同学 #xxxx」展示；如进入赛季前三，仍会通过站内通知私密联系领奖。
+                        匿名投稿不会在资料详情页显示署名，排行榜以「匿名同学 #xxxx」展示。
                       </p>
                     )}
                   </fieldset>
@@ -866,7 +942,7 @@ export default function SubmissionModal({
                     <button
                       type="submit"
                       disabled={isBusy}
-                      className="inline-flex min-h-11 items-center border border-ink bg-ink px-5 font-mono text-xs text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60"
+                      className="inline-flex min-h-11 items-center border border-ink bg-ink px-5 font-mono text-xs text-paper transition-[transform,color,background-color,border-color] duration-150 ease-out hover:border-accent hover:bg-accent hover:text-ink active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60 motion-reduce:transform-none motion-reduce:transition-none motion-reduce:active:scale-100"
                     >
                       {isBusy ? "正在上传并校验…" : "提交资料审核"}
                     </button>

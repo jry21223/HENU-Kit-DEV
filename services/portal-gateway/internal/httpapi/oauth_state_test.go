@@ -91,3 +91,42 @@ func TestOAuthCallbackConsumesStateCreatedByLogin(t *testing.T) {
 		t.Fatalf("error = %q", envelope.Error)
 	}
 }
+
+func TestOAuthLoginFailsClosedWhenRedisIsUnavailable(t *testing.T) {
+	redisServer := miniredis.RunT(t)
+	redisClient := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	t.Cleanup(func() { _ = redisClient.Close() })
+	redisServer.Close()
+
+	handler, err := New(config.Config{
+		PlatformCoreURL:       "https://platform.internal",
+		PlatformCorePublicURL: "https://accounts.example",
+		PlatformClientID:      "portal-gateway",
+		PlatformSecret:        "portal-client-secret-with-enough-entropy",
+		PlatformKeyID:         "active-key",
+		PortalRedirectURI:     "https://portal.example/api/v1/auth/callback",
+		SessionKey:            []byte("0123456789abcdef0123456789abcdef"),
+	}, redisClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "https://portal.example/api/v1/auth/login?return_to=/account", nil)
+	req.TLS = &tls.ConnectionState{}
+	rec := httptest.NewRecorder()
+	handler.Router().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("login status when Redis is down = %d (Location=%q), want 503", rec.Code, rec.Header().Get("Location"))
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("login set cookies despite Redis outage: %+v", rec.Result().Cookies())
+	}
+	var envelope contract.ErrorEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode error envelope: %v body=%s", err, rec.Body.String())
+	}
+	if envelope.Error != "STATE_UNAVAILABLE" || envelope.RequestID == "" {
+		t.Fatalf("unexpected error envelope: %+v", envelope)
+	}
+}

@@ -234,6 +234,14 @@ retire_root_file "/etc/henukit-deploy/materials-postgresql.conf" "Study PostgreS
 retire_root_file "/etc/henukit-deploy/materials-legacy-inventory.json" "Study legacy inventory" "600"
 
 install -d -o root -g root -m 0755 /usr/local/bin /usr/local/libexec/henukit /etc/systemd/system
+# Dedicated bind source for atomic, sanitized projections only.
+evidence_dir="$materials_root/evidence"
+[[ ! -L "$evidence_dir" ]] || die "projection directory must not be a symlink"
+if [[ -e "$evidence_dir" ]]; then
+  [[ -d "$evidence_dir" && "$(file_owner "$evidence_dir")" == 0:0 && "$(file_mode "$evidence_dir")" == 755 ]] || die "untrusted projection directory"
+else
+  install -d -o root -g root -m 0755 "$evidence_dir"
+fi
 
 declare -a install_records=(
   "bin/henukit-deploy-webhook|/usr/local/bin/henukit-deploy-webhook|0755"

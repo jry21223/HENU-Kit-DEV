@@ -15,14 +15,20 @@ export class RankingService {
      */
     public static getOverallRanking({
         period = 'weekly',
+        includeAccuracy = false,
     }: {
         period?: 'weekly' | 'lifetime',
+        /**
+         * Opt in to accuracy on Gateways that understand the optional field.
+         */
+        includeAccuracy?: boolean,
     }): CancelablePromise<RankingEnvelope> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/rankings/overall',
             query: {
                 'period': period,
+                'include_accuracy': includeAccuracy,
             },
             errors: {
                 400: `Invalid request`,
@@ -55,9 +61,14 @@ export class RankingService {
     public static getBankRanking({
         bankId,
         period = 'weekly',
+        includeAccuracy = false,
     }: {
         bankId: string,
         period?: 'weekly' | 'lifetime',
+        /**
+         * Opt in to accuracy on Gateways that understand the optional field.
+         */
+        includeAccuracy?: boolean,
     }): CancelablePromise<RankingEnvelope> {
         return __request(OpenAPI, {
             method: 'GET',
@@ -67,6 +78,7 @@ export class RankingService {
             },
             query: {
                 'period': period,
+                'include_accuracy': includeAccuracy,
             },
             errors: {
                 400: `Invalid request`,

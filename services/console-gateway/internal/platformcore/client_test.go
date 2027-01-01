@@ -126,6 +126,39 @@ func TestPlatformOperationsForwardSessionOnlyInHeaderAndSignExactPath(t *testing
 	}
 }
 
+func TestControlWorkerAndWorkerOperationStatusForwardSignedHeaders(t *testing.T) {
+	const secret = "test-console-client-secret-with-entropy"
+	const sessionToken = "exchange_token_with_at_least_32_characters"
+	const workerID = "22222222-2222-4222-8222-222222222222"
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		paths = append(paths, request.Method+" "+request.URL.Path)
+		if request.Header.Get("X-Session-Exchange-Token") != sessionToken || request.Header.Get("Idempotency-Key") != "idem_worker_ctrl_1" {
+			t.Errorf("missing expected headers: token=%q key=%q", request.Header.Get("X-Session-Exchange-Token"), request.Header.Get("Idempotency-Key"))
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"data": map[string]any{"operation": "worker_control", "status": "succeeded", "resource_id": workerID, "resource_version": 2}})
+	}))
+	defer server.Close()
+	client, _ := New(server.URL, "console-gateway", secret, "active-key", server.Client())
+	if _, err := client.ControlWorker(t.Context(), sessionToken, "not-a-uuid", "idem_worker_ctrl_1", []byte(`{}`)); err != ErrInvalid {
+		t.Fatalf("invalid worker id error = %v, want ErrInvalid", err)
+	}
+	res, err := client.ControlWorker(t.Context(), sessionToken, workerID, "idem_worker_ctrl_1", []byte(`{"action":"pause","expected_revision":1,"reason":"maintenance"}`))
+	if err != nil || !strings.Contains(string(res), `"worker_control"`) {
+		t.Fatalf("ControlWorker = %s err=%v", res, err)
+	}
+	statusRes, err := client.OperationStatus(t.Context(), sessionToken, "worker_control", "idem_worker_ctrl_1")
+	if err != nil || !strings.Contains(string(statusRes), `"worker_control"`) {
+		t.Fatalf("OperationStatus(worker_control) = %s err=%v", statusRes, err)
+	}
+	if _, err := client.OperationStatus(t.Context(), sessionToken, "arbitrary_op", "idem_worker_ctrl_1"); err != ErrInvalid {
+		t.Fatalf("OperationStatus(arbitrary_op) = %v, want ErrInvalid", err)
+	}
+	if len(paths) != 2 || paths[0] != "POST /api/v1/platform-operations/workers/"+workerID+"/controls" || paths[1] != "GET /api/v1/platform-operations/operations/worker_control" {
+		t.Fatalf("forwarded paths = %v", paths)
+	}
+}
+
 func TestClientRejectsPlaintextRemotePlatformCore(t *testing.T) {
 	if _, err := New("http://platform-core.example", "console-gateway", "secret-with-enough-entropy", "active-key", nil); err == nil {
 		t.Fatal("expected plaintext remote Platform Core URL to be rejected")
@@ -258,5 +291,67 @@ func TestUserIdentitiesAllowsMembershipWrite(t *testing.T) {
 	}
 	if _, err := client.UserIdentities(t.Context(), "exchange_token_with_at_least_32_characters", "account.points.adjust", []string{userID}); err != ErrInvalid {
 		t.Fatalf("unrelated permission: got %v, want ErrInvalid", err)
+	}
+}
+
+func TestVerifyServiceToken(t *testing.T) {
+	const (
+		actorID = "171f1c6f-7b10-4c92-91a2-b39bf5af5302"
+		tokenID = "22222222-3333-4444-5555-666666666666"
+		rawTok  = "hkst_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+	)
+	mode := "ok"
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/api/v1/service-tokens/verify" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch mode {
+		case "ok":
+			_, _ = io.WriteString(w, `{"request_id":"req_1","data":{"allowed":true,"token_id":"`+tokenID+`","token_name":"owner-automation","operator_label":"owner-automation","actor_user_id":"`+actorID+`","product":"quizcraft","scopes":["quizcraft.workshop.read"],"effective_permissions":["quizcraft.workshop.read"],"expires_at":"2027-03-23T00:00:00Z","checked_at":"2026-12-23T00:00:00Z"}}`)
+		case "invalid_token":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"code":"SERVICE_TOKEN_INVALID","message":"invalid"}}`)
+		case "client_auth":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"code":"CLIENT_AUTH_FAILED","message":"client"}}`)
+		case "forbidden":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":"PERMISSION_DENIED","message":"denied"}}`)
+		}
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, "console-gateway", "console-platform-secret-at-least-32-bytes", "console-key", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := map[string]string{"kind": "product", "product_code": "quizcraft"}
+	decision, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.read", scope)
+	if err != nil || decision.ActorUserID != actorID || decision.TokenID != tokenID || decision.TokenName != "owner-automation" || decision.Product != "quizcraft" {
+		t.Fatalf("ok verify = %+v, err = %v", decision, err)
+	}
+	mode = "invalid_token"
+	if _, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.read", scope); err != ErrUnauthorized {
+		t.Fatalf("invalid token err = %v, want ErrUnauthorized", err)
+	}
+	mode = "client_auth"
+	if _, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.read", scope); err != ErrAuthorizationUnknown {
+		t.Fatalf("client auth err = %v, want ErrAuthorizationUnknown", err)
+	}
+	mode = "forbidden"
+	if _, err := client.VerifyServiceToken(t.Context(), rawTok, "quizcraft", "quizcraft.workshop.publish", scope); err != ErrForbidden {
+		t.Fatalf("forbidden err = %v, want ErrForbidden", err)
+	}
+	callsBeforeLocalReject := calls
+	for _, bad := range []string{"hkw_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG", "wrong_prefix_token", "hkst_short"} {
+		if _, err := client.VerifyServiceToken(t.Context(), bad, "quizcraft", "quizcraft.workshop.read", scope); err != ErrUnauthorized {
+			t.Fatalf("bad prefix %q err = %v, want ErrUnauthorized", bad, err)
+		}
+	}
+	if calls != callsBeforeLocalReject {
+		t.Fatal("locally rejected call hit Platform Core")
 	}
 }

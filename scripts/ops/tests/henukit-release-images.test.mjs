@@ -99,3 +99,24 @@ test("the GitHub matrix comes from the inventory, including Library", () => {
     /NEXT_PUBLIC_PORTAL_REQUIRE_GATEWAY=1/,
   );
 });
+
+test("only profiled conditional images may be declared skippable on non-target hosts", () => {
+  const skippableImages = lines("--skippable-images");
+  const skippableServices = lines("--skippable-services").map((line) => line.split("\t"));
+
+  assert.deepEqual(skippableImages, ["henukit-getwork-mcp"]);
+  assert.deepEqual(skippableServices, [["getwork-mcp", "henukit-getwork-mcp"]]);
+
+  const byImage = new Map(expected.map(([, image, service, role]) => [image, { service, role }]));
+  for (const [service, image] of skippableServices) {
+    const record = byImage.get(image);
+    assert.ok(record, `${image} must belong to the canonical inventory`);
+    assert.equal(record.service, service);
+    assert.equal(record.role, "conditional", `${image} must never be a baseline image`);
+    assert.match(
+      prebuiltCompose,
+      new RegExp(`^  ${service}:\\n    profiles: \\["[^"]+"\\]`, "m"),
+      `${service} must be profiled out of the default production Compose contract`,
+    );
+  }
+});

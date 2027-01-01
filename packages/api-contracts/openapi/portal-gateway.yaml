@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Portal Gateway
-  version: 0.3.0
+  version: 0.4.0
   description: >
     Default-read BFF for HENU Kit Portal (henukit.cn). It authenticates users
     via Platform Core OAuth and proxies GET requests to product services with
@@ -14,6 +14,25 @@ servers:
     description: Production
 
 paths:
+  /api/v1/status:
+    get:
+      operationId: getPublicStatus
+      summary: Read a sanitized service snapshot without credentials
+      security: []
+      responses:
+        "200":
+          description: Snapshot available, including when modules are unavailable
+          headers:
+            X-Request-Id:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicStatus'
+        "429":
+          description: Request rate limited by the edge, retry later
   /api/v1/healthz:
     get:
       operationId: healthz
@@ -213,14 +232,183 @@ paths:
         "404": { $ref: "#/components/responses/MaterialNotAvailable" }
         "503": { $ref: "#/components/responses/DownloadTemporarilyUnavailable" }
 
+  /api/v1/library/materials/{material_id}/cover:
+    get:
+      operationId: getPublicMaterialCover
+      summary: Proxy the derived page-1 cover thumbnail for a public material from private OSS
+      description: >
+        Reads the pre-generated page-1 cover image from the private OSS covers/
+        prefix via Library's cover-grant endpoint, enforcing image Content-Type,
+        2 MiB size limit, nosniff, and cache headers without exposing raw OSS URLs
+        or original downloadable files.
+      security: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+      responses:
+        "200":
+          description: Validated cover thumbnail image bytes
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+          content:
+            image/webp:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "304":
+          description: Cached cover matches If-None-Match ETag
+        "400":
+          description: Invalid cover query parameters
+        "404":
+          description: Material or cover thumbnail is unavailable
+        "503":
+          description: Cover proxy is temporarily unavailable
+
+  /api/v1/library/materials/{material_id}/preview:
+    get:
+      operationId: getPublicMaterialPreview
+      summary: Stream an active public PDF material inline with HTTP Range support
+      description: >
+        Proxies a verified public-free PDF material from private OSS via Library's
+        preview-grant endpoint without recording a Download Start or exposing
+        signed OSS URLs. Enforces application/pdf, %PDF- magic header verification,
+        nosniff, frame-ancestors 'self', ETag/304, and single-range 206 streaming.
+        Rejects non-PDF materials with 415.
+      security: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+        - name: Range
+          in: header
+          required: false
+          description: Optional single byte range (e.g. bytes=0-65535)
+          schema: { type: string }
+      responses:
+        "200":
+          description: Full verified PDF stream
+          headers:
+            Accept-Ranges:
+              required: true
+              schema: { type: string, const: bytes }
+            Cache-Control:
+              required: true
+              schema: { type: string }
+            Content-Disposition:
+              required: true
+              schema: { type: string }
+            Content-Security-Policy:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            Referrer-Policy:
+              required: true
+              schema: { type: string, const: no-referrer }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "206":
+          description: Partial verified PDF byte range
+          headers:
+            Accept-Ranges:
+              required: true
+              schema: { type: string, const: bytes }
+            Content-Range:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "304":
+          description: Cached PDF matches If-None-Match ETag
+        "400":
+          description: Invalid preview query parameters
+        "404": { $ref: "#/components/responses/MaterialNotAvailable" }
+        "415":
+          description: Non-PDF material or invalid PDF magic header
+        "416":
+          description: Requested byte range is not satisfiable
+        "503":
+          description: Preview proxy is temporarily unavailable
+    head:
+      operationId: headPublicMaterialPreview
+      summary: Probe headers and byte size for an active public PDF material preview
+      security: []
+      parameters:
+        - name: material_id
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+      responses:
+        "200":
+          description: Verified PDF preview metadata headers
+          headers:
+            Accept-Ranges:
+              required: true
+              schema: { type: string, const: bytes }
+            Content-Length:
+              required: true
+              schema: { type: string }
+            ETag:
+              required: true
+              schema: { type: string }
+            X-Content-Type-Options:
+              required: true
+              schema: { type: string, const: nosniff }
+        "304":
+          description: Cached PDF matches If-None-Match ETag
+        "400":
+          description: Invalid preview query parameters
+        "404": { $ref: "#/components/responses/MaterialNotAvailable" }
+        "415":
+          description: Non-PDF material does not support online preview
+        "503":
+          description: Preview proxy is temporarily unavailable
+
   /api/v1/library/leaderboard:
     get:
       operationId: getPublicLibraryLeaderboard
-      summary: Return the active seasonal contributor leaderboard, all-time rankings, and historical acknowledgements
+      summary: Return all-time contributor rankings and historical acknowledgements
       description: >
         Public read proxied to Library /api/v1/public-leaderboard. If the caller
         carries a valid Portal Session cookie, Portal Gateway forwards the
-        verified actor ID so my_rank reflects the signed-in student's standing.
+        verified actor ID for the legacy active-season my_rank field. Season fields remain for compatibility.
       security: []
       responses:
         "200":
@@ -232,6 +420,89 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PublicLibraryLeaderboardResponse" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/exam-scopes:
+    get:
+      operationId: listExamScopes
+      summary: List published exam scope entries with optional filtering
+      description: Public read proxied to Library /api/v1/exam-scopes.
+      security: []
+      parameters:
+        - name: term
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+        - name: college
+          in: query
+          required: false
+          schema: { type: string, maxLength: 120 }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [verified, needs_review, updating] }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 120 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Published exam scopes list and summary stats
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExamScopeListResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/exam-scopes/submissions:
+    post:
+      operationId: createExamScopeSubmission
+      summary: Submit an exam scope contribution into the pending moderation queue
+      description: >
+        Public write proxied to Library /api/v1/exam-scopes/submissions with
+        source_channel forced to web, server-side PII blocking, and IP rate limiting.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExamScopeSubmissionRequest" }
+      responses:
+        "201":
+          description: Submission queued as pending for manual review
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExamScopeSubmissionResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { $ref: "#/components/responses/ServiceUnavailable" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/v1/exam-scopes/{slug}:
+    get:
+      operationId: getExamScope
+      summary: Get full exam scope details for one course slug
+      description: Public read proxied to Library /api/v1/exam-scopes/{slug}.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+      responses:
+        "200":
+          description: Single exam scope entry
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExamScopeDetailResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "502": { $ref: "#/components/responses/ServiceUnavailable" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
@@ -1087,6 +1358,62 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/v1/practice/ask-ai:
+    post:
+      operationId: practiceAskAI
+      summary: Ask the lightweight Practice AI tutor about the current question
+      description: >
+        Accepts the current question context (stem, options, user answer, and
+        post-submission expected answer/analysis only after submission) and
+        bounded follow-up turns. Enforces same-origin JSON, payload bounds,
+        anti-spoiler prompt construction before submission, and optional
+        sliding-window per-user/per-IP rate limits (disabled by default when
+        quotas are 0). Upstream OpenAI-compatible credentials are read strictly
+        from server environment variables.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PracticeAskAIRequest"
+      responses:
+        "200":
+          description: Streaming SSE deltas (default) or JSON tutor reply
+          headers:
+            X-Practice-AI-Cache:
+              description: Read-through preset cache outcome for this request
+              schema:
+                type: string
+                enum: [hit, miss, bypass]
+          content:
+            text/event-stream:
+              schema:
+                type: string
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeAskAIResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          description: Practice AI quota exceeded; retry after the indicated seconds
+          headers:
+            Retry-After:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /api/v1/practice/catalog:
     get:
       operationId: quizCraftCatalog
@@ -1100,6 +1427,96 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QuizCraftCatalogResponse"
+        "502":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/practice/banks/{bank_id}/difficulty:
+    get:
+      operationId: practiceBankDifficulty
+      summary: Read one published bank's objective and community difficulty summary plus optional signed-in rating eligibility
+      description: Anonymous callers receive public aggregates with can_rate false; signed-in callers also receive my_rating, optional my_rating_updated_at, and progress toward rating eligibility.
+      security:
+        - {}
+        - portalSession: []
+      parameters:
+        - name: bank_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Bank difficulty aggregates and caller rating status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeBankDifficultyEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/practice/banks/{bank_id}/difficulty-rating:
+    put:
+      operationId: upsertPracticeBankDifficultyRating
+      summary: Submit or update the signed-in user's subjective difficulty rating for a published bank
+      description: Requires a verified Portal Session, Idempotency-Key, and backend-verified practice eligibility (at least 10 valid attempts or 1 completed session in the bank).
+      security:
+        - portalSession: []
+      parameters:
+        - name: bank_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertPracticeBankDifficultyRating"
+      responses:
+        "200":
+          description: Updated bank difficulty aggregates and caller rating
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeBankDifficultyEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Caller has not yet met the bank practice threshold to submit a difficulty rating
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PracticeDifficultyIneligibleError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          description: Too many rating updates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "502":
           $ref: "#/components/responses/ServiceUnavailable"
         "503":
@@ -1254,6 +1671,44 @@ components:
         default: weekly
 
   schemas:
+    PublicStatus:
+      type: object
+      additionalProperties: false
+      required: [overall_status, checked_at, cache_ttl_seconds, request_id, modules, http_status_guide]
+      properties:
+        overall_status:
+          type: string
+          description: Identity outage takes precedence over partial degradation.
+          enum: [operational, degraded, outage]
+        checked_at: { type: string, format: date-time }
+        cache_ttl_seconds: { type: integer, enum: [5] }
+        request_id: { type: string }
+        modules:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, status, reason_code]
+            properties:
+              id:
+                type: string
+                enum: [gateway, identity, portal, account, library, practice, food, career, notice]
+              name: { type: string }
+              status: { type: string, enum: [operational, degraded, outage] }
+              reason_code:
+                type: string
+                enum: [OK, UPSTREAM_TIMEOUT, UPSTREAM_UNAVAILABLE, DEPENDENCY_DEGRADED]
+        http_status_guide:
+          type: object
+          additionalProperties: false
+          required: [server_error, auth_required, forbidden, client_error, rate_limited]
+          properties:
+            server_error: { type: array, items: { type: integer, enum: [500, 502, 503, 504, 520, 521, 522, 523, 524, 525] } }
+            auth_required: { type: array, items: { type: integer, enum: [401] } }
+            forbidden: { type: array, items: { type: integer, enum: [403] } }
+            client_error: { type: array, items: { type: integer, enum: [400, 404, 409, 422] } }
+            rate_limited: { type: array, items: { type: integer, enum: [429] } }
     PortalSession:
       type: object
       required: [user_id, expires_at]
@@ -1759,6 +2214,8 @@ components:
         downloads: { type: integer, format: int64, minimum: 0 }
         downloadAvailable: { type: boolean, const: true }
         fileSize: { type: integer, format: int64, minimum: 0 }
+        fileFormat: { type: string, maxLength: 16 }
+        coverUrl: { type: string, format: uri, maxLength: 512 }
         attribution: { $ref: "#/components/schemas/PublicLibraryMaterialAttribution" }
 
     PublicLibraryMaterialAttribution:
@@ -1808,6 +2265,21 @@ components:
         role: { type: string, enum: [collector, author] }
         count: { type: integer, minimum: 1 }
 
+    PublicLibraryUnifiedContributorEntry:
+      type: object
+      additionalProperties: false
+      required: [rank, display_name, is_anonymous, roles, count]
+      properties:
+        rank: { type: integer, minimum: 1 }
+        display_name: { type: string, minLength: 1, maxLength: 80 }
+        is_anonymous: { type: boolean }
+        roles:
+          type: array
+          maxItems: 2
+          items: { type: string, enum: [collector, author] }
+        count: { type: integer, minimum: 1 }
+        last_credited_at: { type: string, format: date-time }
+
     PublicLibraryLeaderboardResponse:
       type: object
       additionalProperties: false
@@ -1838,6 +2310,10 @@ components:
               type: array
               maxItems: 200
               items: { $ref: "#/components/schemas/PublicLibraryHistoricalAcknowledgement" }
+            contributors:
+              type: array
+              maxItems: 200
+              items: { $ref: "#/components/schemas/PublicLibraryUnifiedContributorEntry" }
             as_of: { type: string, format: date-time }
         request_id: { type: string }
 
@@ -2191,6 +2667,9 @@ components:
           type: integer
           minimum: 1
           maximum: 500
+        unanswered_only:
+          type: boolean
+          description: 设为 true 时仅抽取当前学习者在该题库（跨模式与版本）尚未作答的题目；无剩余未刷题时返回 409 no_unanswered_questions。
 
     PortalPracticeQuestion:
       type: object
@@ -2244,6 +2723,10 @@ components:
             excluded_unavailable_count:
               type: integer
               minimum: 0
+            repeat_notice:
+              type: string
+              minLength: 1
+              description: 章节或随机练习题不够一组时，告诉学生剩下的是已经做过的题。
             questions:
               type: array
               items:
@@ -2334,6 +2817,160 @@ components:
           items:
             $ref: "#/components/schemas/MasterySubject"
 
+    PracticeDifficultyLevel:
+      type: string
+      enum: [easy, medium, hard, insufficient_data]
+
+    PracticeObjectiveDifficulty:
+      type: object
+      additionalProperties: false
+      required: [level, correct_rate, sample_count]
+      properties:
+        level:
+          $ref: "#/components/schemas/PracticeDifficultyLevel"
+        correct_rate:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        sample_count:
+          type: integer
+          format: int64
+          minimum: 0
+
+    PracticeDifficultyDistribution:
+      type: object
+      additionalProperties: false
+      required: [easy, medium, hard]
+      properties:
+        easy:
+          type: integer
+          format: int64
+          minimum: 0
+        medium:
+          type: integer
+          format: int64
+          minimum: 0
+        hard:
+          type: integer
+          format: int64
+          minimum: 0
+
+    PracticeCommunityDifficulty:
+      type: object
+      additionalProperties: false
+      required: [summary_level, average_score, rating_count, distribution]
+      properties:
+        summary_level:
+          $ref: "#/components/schemas/PracticeDifficultyLevel"
+        average_score:
+          type: [number, "null"]
+          minimum: 1
+          maximum: 3
+        rating_count:
+          type: integer
+          format: int64
+          minimum: 0
+        distribution:
+          $ref: "#/components/schemas/PracticeDifficultyDistribution"
+
+    PracticeBankDifficultyDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - bank_id
+        - objective_difficulty
+        - community_difficulty
+        - my_rating
+        - can_rate
+        - answered_count
+        - required_count
+        - completed_session_count
+        - required_sessions
+      properties:
+        bank_id:
+          type: string
+          format: uuid
+        objective_difficulty:
+          $ref: "#/components/schemas/PracticeObjectiveDifficulty"
+        community_difficulty:
+          $ref: "#/components/schemas/PracticeCommunityDifficulty"
+        my_rating:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 3
+        my_rating_updated_at:
+          type: [string, "null"]
+          format: date-time
+          readOnly: true
+          description: RFC3339 UTC timestamp when the signed-in caller last submitted or updated their subjective difficulty rating; omitted or null when anonymous or not yet rated.
+        can_rate:
+          type: boolean
+        answered_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_count:
+          type: integer
+          format: int64
+          minimum: 1
+        completed_session_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_sessions:
+          type: integer
+          format: int64
+          minimum: 1
+
+    PracticeBankDifficultyEnvelope:
+      type: object
+      additionalProperties: false
+      required: [request_id, data]
+      properties:
+        request_id:
+          type: string
+          minLength: 1
+        data:
+          $ref: "#/components/schemas/PracticeBankDifficultyDetail"
+
+    UpsertPracticeBankDifficultyRating:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 3
+
+    PracticeDifficultyIneligibleError:
+      type: object
+      additionalProperties: false
+      required: [error, message, request_id, answered_count, required_count, completed_session_count, required_sessions]
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+        answered_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_count:
+          type: integer
+          format: int64
+          minimum: 1
+        completed_session_count:
+          type: integer
+          format: int64
+          minimum: 0
+        required_sessions:
+          type: integer
+          format: int64
+          minimum: 1
+
     QuizCraftCatalogResponse:
       type: object
       additionalProperties: false
@@ -2375,6 +3012,10 @@ components:
                       type: string
                       minLength: 1
                       maxLength: 240
+              objective_difficulty:
+                $ref: "#/components/schemas/PracticeObjectiveDifficulty"
+              community_difficulty:
+                $ref: "#/components/schemas/PracticeCommunityDifficulty"
         request_id:
           type: string
           minLength: 1
@@ -2424,6 +3065,11 @@ components:
                     type: string
                     enum: [scholar-blue, coder-green, reader-amber, owl-purple]
                     description: Deterministically derived from the internal identity key (ADR-0038); not user-controlled and carries no personal data.
+                  accuracy:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+                    description: Rounded percent correct across scored attempts for this identity, period and scope. Absent when unavailable. Does not affect rank.
                   correct_answer_count:
                     type: integer
                     format: int64
@@ -2462,6 +3108,269 @@ components:
         published_at:
           type: string
           format: date-time
+
+    PracticeAskAIQuestionContext:
+      type: object
+      additionalProperties: false
+      required:
+        - question_type
+        - stem
+        - submitted
+      properties:
+        bank_id:
+          type: string
+          maxLength: 128
+        bank_version_id:
+          type: string
+          maxLength: 128
+        question_id:
+          type: string
+          maxLength: 128
+        question_version_id:
+          type: string
+          maxLength: 128
+        bank_name:
+          type: string
+          maxLength: 120
+        chapter:
+          type: string
+          maxLength: 160
+        question_type:
+          type: string
+          enum: [single, multi, judge, blank]
+        stem:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        options:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+            maxLength: 1000
+        user_answer:
+          type: string
+          maxLength: 1000
+        submitted:
+          type: boolean
+        correct:
+          type: ["boolean", "null"]
+        expected_answer:
+          type: string
+          maxLength: 1000
+        analysis:
+          type: string
+          maxLength: 3000
+
+    PracticeAskAIMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+          minLength: 1
+          maxLength: 2500
+
+    PracticeAskAIRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - question
+        - messages
+      properties:
+        question:
+          $ref: "#/components/schemas/PracticeAskAIQuestionContext"
+        mode:
+          type: string
+          enum: [hint, direct_answer, explain]
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            $ref: "#/components/schemas/PracticeAskAIMessage"
+        stream:
+          type: boolean
+          default: true
+        refresh:
+          type: boolean
+          default: false
+        bypass_cache:
+          type: boolean
+          default: false
+
+    PracticeAskAIResponse:
+      type: object
+      required:
+        - request_id
+        - data
+      properties:
+        request_id:
+          type: string
+        data:
+          type: object
+          required:
+            - reply
+            - mode
+          properties:
+            reply:
+              type: string
+            mode:
+              type: string
+              enum: [hint, direct_answer, explain]
+            cached:
+              type: boolean
+
+    ExamScopeQuestionType:
+      type: object
+      additionalProperties: false
+      required: [type, detail, points]
+      properties:
+        type: { type: string }
+        detail: { type: string }
+        points: { type: integer }
+        approximate: { type: boolean }
+        note: { type: string }
+
+    ExamScope:
+      type: object
+      additionalProperties: false
+      required: [slug, course_name, term, college, status, summary, question_types, key_chapters, high_freq_points, excluded_topics, study_tips, discrepancy_notes, linked_library_subject, linked_practice_bank, updated_at, url, submit_url]
+      properties:
+        slug: { type: string }
+        code: { type: string }
+        course_name: { type: string }
+        term: { type: string }
+        term_label: { type: string }
+        college: { type: string }
+        college_id: { type: string }
+        status: { type: string, enum: [verified, needs_review, updating] }
+        summary: { type: string }
+        score_note: { type: string }
+        question_types:
+          type: array
+          items: { $ref: "#/components/schemas/ExamScopeQuestionType" }
+        key_chapters:
+          type: array
+          items: { type: string }
+        high_freq_points:
+          type: array
+          items: { type: string }
+        excluded_topics:
+          type: array
+          items: { type: string }
+        study_tips:
+          type: array
+          items: { type: string }
+        discrepancy_notes:
+          type: array
+          items: { type: string }
+        keywords:
+          type: array
+          items: { type: string }
+        linked_library_subject: { type: string }
+        linked_practice_bank: { type: string }
+        library_url: { type: string }
+        practice_url: { type: string }
+        updated_at: { type: string, format: date-time }
+        url: { type: string, format: uri }
+        submit_url: { type: string, format: uri }
+
+    ExamScopeListData:
+      type: object
+      additionalProperties: false
+      required: [total, updated_at, wall_url, summary, items]
+      properties:
+        total: { type: integer, minimum: 0 }
+        updated_at: { type: string }
+        wall_url: { type: string, format: uri }
+        summary:
+          type: object
+          additionalProperties: false
+          required: [total, verified, needs_review, updating]
+          properties:
+            total: { type: integer, minimum: 0 }
+            verified: { type: integer, minimum: 0 }
+            needs_review: { type: integer, minimum: 0 }
+            updating: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ExamScope" }
+
+    ExamScopeListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data: { $ref: "#/components/schemas/ExamScopeListData" }
+        request_id: { type: string }
+
+    ExamScopeDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data: { $ref: "#/components/schemas/ExamScope" }
+        request_id: { type: string }
+
+    ExamScopeSubmissionRequest:
+      type: object
+      additionalProperties: false
+      required: [course_name, term]
+      properties:
+        target_slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,79}$' }
+        course_name: { type: string, minLength: 2, maxLength: 40 }
+        term: { type: string, minLength: 1, maxLength: 64 }
+        college: { type: string, maxLength: 64 }
+        summary: { type: string, maxLength: 2000 }
+        question_types_note: { type: string, maxLength: 1000 }
+        key_chapters:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        excluded_topics:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        high_freq_points:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        study_tips:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        discrepancy_notes:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 300 }
+        source_type: { type: string, maxLength: 64 }
+        source_note: { type: string, maxLength: 1000 }
+        contributor_label: { type: string, maxLength: 40 }
+        source_channel: { type: string, enum: [web, mcp] }
+
+    ExamScopeSubmissionResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [submission_id, status, submitted_at, wall_url, message]
+          properties:
+            submission_id: { type: string, format: uuid }
+            status: { type: string, enum: [pending] }
+            submitted_at: { type: string, format: date-time }
+            wall_url: { type: string, format: uri }
+            message: { type: string }
+        request_id: { type: string }
 
   responses:
     MaterialNotAvailable:

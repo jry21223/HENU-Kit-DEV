@@ -27,9 +27,28 @@ var (
 	ErrPracticeCommandForbidden    = errors.New("QuizCraft denied access to the practice session")
 	ErrPracticeCommandNotFound     = errors.New("QuizCraft practice session was not found")
 	ErrPracticeCommandConflict     = errors.New("QuizCraft practice command conflicted")
+	ErrPracticeCommandNoUnanswered = errors.New("QuizCraft found no unanswered questions")
+	ErrPracticeCommandRateLimited  = errors.New("QuizCraft rate-limited the practice command")
 	ErrPracticeCommandUnavailable  = errors.New("QuizCraft practice commands are unavailable")
 	ErrPracticeCommandInvalid      = errors.New("QuizCraft returned an invalid practice command response")
 )
+
+// PracticeCommandIneligibleError carries the backend-verified progress when a
+// learner tries to rate bank difficulty before meeting the practice threshold.
+type PracticeCommandIneligibleError struct {
+	Message               string
+	AnsweredCount         int64
+	RequiredCount         int64
+	CompletedSessionCount int64
+	RequiredSessions      int64
+}
+
+func (e *PracticeCommandIneligibleError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return "在本题库作答满 10 题或完成 1 轮练习后即可评价体感难度"
+}
 
 // CommandClient owns only the two Portal-initiated practice commands. Its
 // service credential must never be the catalog/read credential.
@@ -108,7 +127,20 @@ func (c *CommandClient) CreateFavoritesSession(ctx context.Context, bankID, acto
 		return CommandResult{}, ErrPracticeCommandBadRequest
 	}
 	path := strings.Replace(CreatePortalFavoritesSessionPath, "{bank_id}", url.PathEscape(bankID), 1)
-	return c.command(ctx, http.MethodPost, path, actorUserID, requestID, idempotencyKey, []byte("{}"), anonymousCookie, http.StatusCreated, validatePracticeSessionEnvelope)
+	return c.command(ctx, http.MethodPost, path, actorUserID, requestID, idempotencyKey, []byte("{}"), anonymousCookie, http.StatusCreated, validateFavoritesSessionEnvelope)
+}
+
+// UpsertBankDifficultyRating creates or updates one signed-in learner's
+// subjective difficulty rating for a published bank.
+func (c *CommandClient) UpsertBankDifficultyRating(ctx context.Context, bankID, actorUserID, requestID, idempotencyKey string, raw []byte, anonymousCookie *http.Cookie) (CommandResult, error) {
+	if !validPracticeCommandUUID(bankID) {
+		return CommandResult{}, ErrPracticeCommandBadRequest
+	}
+	path := strings.Replace(UpsertPortalBankDifficultyRatingPath, "{bank_id}", url.PathEscape(bankID), 1)
+	return c.command(ctx, http.MethodPut, path, actorUserID, requestID, idempotencyKey, raw, anonymousCookie, http.StatusOK, func(body []byte) error {
+		_, err := decodeBankDifficultyResponse(bytes.NewReader(body), bankID)
+		return err
+	})
 }
 
 type commandEnvelopeValidator func([]byte) error
@@ -153,11 +185,22 @@ func (c *CommandClient) command(ctx context.Context, method, path, actorUserID, 
 	case http.StatusUnauthorized:
 		return CommandResult{}, ErrPracticeCommandUnauthorized
 	case http.StatusForbidden:
+		errBody, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
+		if ineligible, ok := parsePracticeDifficultyIneligible(errBody); ok {
+			return CommandResult{}, ineligible
+		}
 		return CommandResult{}, ErrPracticeCommandForbidden
 	case http.StatusNotFound:
 		return CommandResult{}, ErrPracticeCommandNotFound
 	case http.StatusConflict:
+		errBody, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
+		if parsePracticeErrorCode(errBody) == "no_unanswered_questions" {
+			return CommandResult{}, ErrPracticeCommandNoUnanswered
+		}
 		return CommandResult{}, ErrPracticeCommandConflict
+	case http.StatusTooManyRequests:
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 16<<10))
+		return CommandResult{}, ErrPracticeCommandRateLimited
 	default:
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 		return CommandResult{}, fmt.Errorf("QuizCraft Portal command status %d: %w", response.StatusCode, ErrPracticeCommandUnavailable)
@@ -227,6 +270,14 @@ func permittedAnonymousCookie(headers []string) (*http.Cookie, error) {
 }
 
 func validatePracticeSessionEnvelope(raw []byte) error {
+	return validateSessionEnvelope(raw, validPracticeSessionMode)
+}
+
+func validateFavoritesSessionEnvelope(raw []byte) error {
+	return validateSessionEnvelope(raw, func(mode string) bool { return mode == "favorites" })
+}
+
+func validateSessionEnvelope(raw []byte, validMode func(string) bool) error {
 	envelope, valid := practiceRequiredObject(raw)
 	if !valid || !practiceOnlyKeys(envelope, "request_id", "data") {
 		return errors.New("invalid practice session envelope")
@@ -240,7 +291,7 @@ func validatePracticeSessionEnvelope(raw []byte) error {
 		return errors.New("invalid practice session data")
 	}
 	session, valid := practiceRequiredObject(sessionRaw)
-	if !valid || !practiceOnlyKeys(session, "session_id", "bank_id", "bank_version_id", "mode", "excluded_unavailable_count", "questions") {
+	if !valid || !practiceOnlyKeys(session, "session_id", "bank_id", "bank_version_id", "mode", "excluded_unavailable_count", "repeat_notice", "questions") {
 		return errors.New("invalid practice session data")
 	}
 	sessionID, sessionIDOK := practiceRequiredString(session, "session_id")
@@ -249,12 +300,18 @@ func validatePracticeSessionEnvelope(raw []byte) error {
 	mode, modeOK := practiceRequiredString(session, "mode")
 	excludedUnavailableCount, excludedUnavailableCountOK := practiceRequiredInt(session, "excluded_unavailable_count")
 	questions, questionsOK := practiceRequiredArray(session, "questions")
-	if !sessionIDOK || !validPracticeCommandUUID(sessionID) || !bankIDOK || !validPracticeCommandUUID(bankID) || !bankVersionIDOK || !validPracticeCommandUUID(bankVersionID) || !modeOK || !validPracticeSessionMode(mode) || !excludedUnavailableCountOK || excludedUnavailableCount < 0 || !questionsOK {
+	if !sessionIDOK || !validPracticeCommandUUID(sessionID) || !bankIDOK || !validPracticeCommandUUID(bankID) || !bankVersionIDOK || !validPracticeCommandUUID(bankVersionID) || !modeOK || !validMode(mode) || !excludedUnavailableCountOK || excludedUnavailableCount < 0 || !questionsOK {
 		return errors.New("invalid practice session data")
+	}
+	if noticeRaw, present := session["repeat_notice"]; present {
+		var notice string
+		if err := json.Unmarshal(noticeRaw, &notice); err != nil || strings.TrimSpace(notice) == "" {
+			return errors.New("invalid practice session data")
+		}
 	}
 	for _, rawQuestion := range questions {
 		question, questionOK := practiceRequiredObject(rawQuestion)
-		if !questionOK || !practiceOnlyKeys(question, "question_id", "question_version_id", "type", "chapter_id", "chapter", "content", "options") {
+		if !questionOK || !practiceOnlyKeys(question, "question_id", "question_version_id", "type", "chapter_id", "chapter", "content", "options", "blank_count", "blank_input_mode") {
 			return errors.New("invalid practice question")
 		}
 		questionID, questionIDOK := practiceRequiredString(question, "question_id")
@@ -268,6 +325,18 @@ func validatePracticeSessionEnvelope(raw []byte) error {
 		}
 		if options, present := question["options"]; present && !practiceStringArray(options) {
 			return errors.New("invalid practice question options")
+		}
+		if _, present := question["blank_count"]; present {
+			count, ok := practiceRequiredInt(question, "blank_count")
+			if !ok || questionType != "blank" || count < 1 {
+				return errors.New("invalid practice question blank_count")
+			}
+		}
+		if _, present := question["blank_input_mode"]; present {
+			mode, ok := practiceRequiredString(question, "blank_input_mode")
+			if !ok || questionType != "blank" || (mode != "code" && mode != "text") {
+				return errors.New("invalid practice question blank_input_mode")
+			}
 		}
 	}
 	return nil
@@ -345,7 +414,7 @@ func validatePracticeAnswerEnvelope(raw []byte) error {
 		return errors.New("invalid practice answer data")
 	}
 	result, valid := practiceRequiredObject(resultRaw)
-	if !valid || !practiceOnlyKeys(result, "question_id", "question_version_id", "correct", "replayed", "expected_answer", "analysis") {
+	if !valid || !practiceOnlyKeys(result, "question_id", "question_version_id", "correct", "replayed", "expected_answer", "analysis", "blank_results") {
 		return errors.New("invalid practice answer data")
 	}
 	questionID, questionIDOK := practiceRequiredString(result, "question_id")
@@ -356,6 +425,25 @@ func validatePracticeAnswerEnvelope(raw []byte) error {
 	_, analysisOK := practiceRequiredString(result, "analysis")
 	if !questionIDOK || !validPracticeCommandUUID(questionID) || !questionVersionIDOK || !validPracticeCommandUUID(questionVersionID) || !correctOK || !replayedOK || !expectedAnswerOK || !analysisOK {
 		return errors.New("invalid practice answer data")
+	}
+	if _, present := result["blank_results"]; present {
+		items, ok := practiceRequiredArray(result, "blank_results")
+		if !ok {
+			return errors.New("invalid practice answer blank_results")
+		}
+		for _, rawItem := range items {
+			item, itemOK := practiceRequiredObject(rawItem)
+			if !itemOK || !practiceOnlyKeys(item, "index", "user_value", "correct", "expected_value") {
+				return errors.New("invalid practice answer blank_results")
+			}
+			index, indexOK := practiceRequiredInt(item, "index")
+			_, userValueOK := practiceRequiredString(item, "user_value")
+			_, slotCorrectOK := practiceRequiredBool(item, "correct")
+			_, expectedValueOK := practiceRequiredString(item, "expected_value")
+			if !indexOK || index < 1 || !userValueOK || !slotCorrectOK || !expectedValueOK {
+				return errors.New("invalid practice answer blank_results")
+			}
+		}
 	}
 	return nil
 }
@@ -461,4 +549,42 @@ func practiceStringArray(raw json.RawMessage) bool {
 
 func isPracticeJSONNull(raw json.RawMessage) bool {
 	return strings.TrimSpace(string(raw)) == "null"
+}
+
+func parsePracticeErrorCode(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Error.Code)
+}
+
+func parsePracticeDifficultyIneligible(body []byte) (*PracticeCommandIneligibleError, bool) {
+	var parsed struct {
+		Error struct {
+			Code                  string `json:"code"`
+			Message               string `json:"message"`
+			AnsweredCount         int64  `json:"answered_count"`
+			RequiredCount         int64  `json:"required_count"`
+			CompletedSessionCount int64  `json:"completed_session_count"`
+			RequiredSessions      int64  `json:"required_sessions"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, false
+	}
+	if parsed.Error.Code != "difficulty_rating_ineligible" || parsed.Error.RequiredCount < 1 || parsed.Error.RequiredSessions < 1 || parsed.Error.AnsweredCount < 0 || parsed.Error.CompletedSessionCount < 0 {
+		return nil, false
+	}
+	return &PracticeCommandIneligibleError{
+		Message:               strings.TrimSpace(parsed.Error.Message),
+		AnsweredCount:         parsed.Error.AnsweredCount,
+		RequiredCount:         parsed.Error.RequiredCount,
+		CompletedSessionCount: parsed.Error.CompletedSessionCount,
+		RequiredSessions:      parsed.Error.RequiredSessions,
+	}, true
 }

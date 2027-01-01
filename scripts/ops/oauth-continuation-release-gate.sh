@@ -7,10 +7,13 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   oauth-continuation-release-gate.sh run --sha <full-git-sha> --output <receipt>
+  oauth-continuation-release-gate.sh issue-main-receipt --sha <full-git-sha> --output <receipt>
   oauth-continuation-release-gate.sh verify --sha <full-git-sha> --receipt <receipt>
 
 Run executes the cumulative Platform Core, Portal, and Console gate against an
-exact clean checkout and writes a SHA-bound receipt. Verify accepts only the
+exact clean checkout and writes a SHA-bound receipt. issue-main-receipt is
+restricted to protected main push/workflow_dispatch Actions runs whose merged PR
+already passed the full oauth-continuation gate. Verify accepts only the
 canonical receipt for the requested source tree.
 EOF
 }
@@ -105,6 +108,29 @@ case "$mode" in
       die "checkout source tree changed while running the gate"
     [[ -z "$(git -C "$repo_root" status --porcelain --untracked-files=all)" ]] ||
       die "gate changed the checkout"
+    incoming="$(mktemp "$(dirname "$output")/.oauth-continuation-gate.XXXXXX")"
+    cleanup() { rm -f -- "$incoming"; }
+    trap cleanup EXIT
+    canonical_receipt > "$incoming"
+    chmod 0444 "$incoming"
+    mv "$incoming" "$output"
+    incoming=""
+    verify_receipt "$output"
+    ;;
+  issue-main-receipt)
+    [[ -n "$output" && -z "$receipt" ]] || { usage; exit 64; }
+    [[ ! -e "$output" && ! -L "$output" ]] || die "refusing to overwrite gate receipt"
+    [[ -d "$(dirname "$output")" && ! -L "$(dirname "$output")" ]] ||
+      die "gate receipt parent must be an existing non-symlink directory"
+    [[ "${GITHUB_ACTIONS:-}" == "true" && "${GITHUB_REF:-}" == "refs/heads/main" &&
+       ( "${GITHUB_EVENT_NAME:-}" == "push" || "${GITHUB_EVENT_NAME:-}" == "workflow_dispatch" ) ]] ||
+      die "issue-main-receipt is permitted only on main push or workflow_dispatch GitHub Actions runs"
+    [[ "$(git -C "$repo_root" rev-parse HEAD)" == "$release_sha" ]] ||
+      die "checkout HEAD does not match requested SHA"
+    [[ "$(git -C "$repo_root" rev-parse HEAD^{tree})" == "$source_tree" ]] ||
+      die "checkout source tree does not match requested SHA"
+    [[ -z "$(git -C "$repo_root" status --porcelain --untracked-files=all)" ]] ||
+      die "gate checkout must be clean, including untracked files"
     incoming="$(mktemp "$(dirname "$output")/.oauth-continuation-gate.XXXXXX")"
     cleanup() { rm -f -- "$incoming"; }
     trap cleanup EXIT

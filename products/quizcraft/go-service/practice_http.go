@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
@@ -28,6 +27,7 @@ import (
 )
 
 type PracticeHTTPConfig struct {
+	QuizReadToken             string
 	ConsoleManagementEnabled  bool
 	ConsoleManagementClientID string
 	ConsoleManagementKeys     map[string]string
@@ -43,21 +43,27 @@ type PracticeHTTPConfig struct {
 	CatalogKeys               map[string]string
 	// Portal command credentials are a deliberately separate, write-capable
 	// service identity. They must never share the read-only catalog key ring.
-	PortalCommandClientID   string
-	PortalCommandKeys       map[string]string
-	PortalCommandsEnabled   bool
-	PlatformCoreURL         string
-	PlatformClientID        string
-	PlatformClientSecret    string
-	PlatformKeyID           string
-	PublicURL               string
-	SessionEncryptionKey    []byte
-	InboxExchangeToken      string
-	WorkerContext           context.Context
-	AllowTestWorkshopClaims bool
-	WritesDisabled          bool
-	ReleaseSHA              string
-	CutoverEvidenceSecret   []byte
+	PortalCommandClientID    string
+	PortalCommandKeys        map[string]string
+	PortalCommandsEnabled    bool
+	PlatformCoreURL          string
+	PlatformClientID         string
+	PlatformClientSecret     string
+	PlatformKeyID            string
+	PublicURL                string
+	SessionEncryptionKey     []byte
+	InboxExchangeToken       string
+	WorkerContext            context.Context
+	AllowTestWorkshopClaims  bool
+	WritesDisabled           bool
+	ReleaseSHA               string
+	CutoverEvidenceSecret    []byte
+	NodePrecheckEnabled      bool
+	NodePrecheckClientID     string
+	NodePrecheckKeys         map[string]string
+	NodePrecheckAllowedBanks []string
+	NodePrecheckEligibility  NodeEligibilityChecker
+	NodePrecheckCoordinator  *NodePrecheckCoordinator
 }
 
 type practiceHTTP struct {
@@ -86,6 +92,12 @@ type practiceHTTP struct {
 	writesDisabled            bool
 	releaseSHA                string
 	cutoverEvidenceSecret     []byte
+	nodePrecheckClientID      string
+	nodePrecheckKeys          map[string]string
+	nodePrecheck              *NodePrecheckCoordinator
+	nodePrecheckNonceRecorder func(ctx context.Context, client, keyID, nonce string) (bool, error)
+	difficultyLimiter         *difficultyRateLimiter
+	feedbackBoardCache        *feedbackBoardCache
 }
 
 type practiceActor struct {
@@ -95,6 +107,9 @@ type practiceActor struct {
 	scopes               []workshopScope
 	exchangeToken        string
 	platformProductScope bool
+	tokenID              *uuid.UUID
+	tokenName            string
+	operatorLabel        string
 }
 
 type workshopScope struct {
@@ -105,11 +120,12 @@ type workshopScope struct {
 }
 
 type createSessionRequest struct {
-	BankID        uuid.UUID `json:"bank_id"`
-	BankVersionID uuid.UUID `json:"bank_version_id"`
-	Mode          string    `json:"mode"`
-	ChapterID     string    `json:"chapter_id"`
-	QuestionCount int       `json:"question_count"`
+	BankID         uuid.UUID `json:"bank_id"`
+	BankVersionID  uuid.UUID `json:"bank_version_id"`
+	Mode           string    `json:"mode"`
+	ChapterID      string    `json:"chapter_id"`
+	QuestionCount  int       `json:"question_count"`
+	UnansweredOnly bool      `json:"unanswered_only,omitempty"`
 }
 
 type answerSubmissionRequest struct {
@@ -126,6 +142,8 @@ type practiceQuestion struct {
 	Chapter           string    `json:"chapter"`
 	Content           string    `json:"content"`
 	Options           []string  `json:"options,omitempty"`
+	BlankCount        int       `json:"blank_count,omitempty"`
+	BlankInputMode    string    `json:"blank_input_mode,omitempty"`
 }
 
 type practiceSession struct {
@@ -134,16 +152,18 @@ type practiceSession struct {
 	BankVersionID            uuid.UUID          `json:"bank_version_id"`
 	Mode                     string             `json:"mode"`
 	ExcludedUnavailableCount int                `json:"excluded_unavailable_count"`
+	RepeatNotice             string             `json:"repeat_notice,omitempty"`
 	Questions                []practiceQuestion `json:"questions"`
 }
 
 type answerResult struct {
-	QuestionID        uuid.UUID `json:"question_id"`
-	QuestionVersionID uuid.UUID `json:"question_version_id"`
-	Correct           bool      `json:"correct"`
-	Replayed          bool      `json:"replayed"`
-	ExpectedAnswer    any       `json:"expected_answer"`
-	Analysis          string    `json:"analysis"`
+	QuestionID        uuid.UUID     `json:"question_id"`
+	QuestionVersionID uuid.UUID     `json:"question_version_id"`
+	Correct           bool          `json:"correct"`
+	Replayed          bool          `json:"replayed"`
+	ExpectedAnswer    any           `json:"expected_answer"`
+	Analysis          string        `json:"analysis"`
+	BlankResults      []blankResult `json:"blank_results,omitempty"`
 }
 
 type masterySubject struct {
@@ -198,6 +218,9 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		return nil, errors.New("QuizCraft Portal command client must differ from the catalog client")
 	}
 	if err := validateConsoleManagementConfig(config); err != nil {
+		return nil, err
+	}
+	if err := validateNodePrecheckConfig(config); err != nil {
 		return nil, err
 	}
 	platformValues := []bool{config.PlatformCoreURL != "", config.PlatformClientID != "", config.PlatformClientSecret != "", config.PlatformKeyID != "", config.PublicURL != "", len(config.SessionEncryptionKey) != 0}
@@ -258,7 +281,20 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	if releaseSHA == "" {
 		releaseSHA = "development"
 	}
-	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret}
+	nodeCoordinator := config.NodePrecheckCoordinator
+	if nodeCoordinator == nil {
+		var coordErr error
+		nodeCoordinator, coordErr = NewNodePrecheckCoordinator(NodePrecheckConfig{
+			Enabled:                  config.NodePrecheckEnabled,
+			AllowedSyntheticBankKeys: config.NodePrecheckAllowedBanks,
+			Eligibility:              config.NodePrecheckEligibility,
+			Now:                      now,
+		})
+		if coordErr != nil {
+			return nil, coordErr
+		}
+	}
+	service := &practiceHTTP{consoleManagementClientID: config.ConsoleManagementClientID, consoleManagementKeys: config.ConsoleManagementKeys, database: config.Database, queries: store.New(config.Database), authHMACSecret: config.AuthHMACSecret, legacyBaseURL: legacyBaseURL, legacyCompareSecret: config.LegacyCompareSecret, httpClient: client, now: now, summaryClientID: config.SummaryClientID, summaryKeys: config.SummaryKeys, catalogClientID: config.CatalogClientID, catalogKeys: config.CatalogKeys, portalCommandClientID: config.PortalCommandClientID, portalCommandKeys: config.PortalCommandKeys, portalCommandsEnabled: config.PortalCommandsEnabled, allowTestWorkshopClaims: config.AllowTestWorkshopClaims, writesDisabled: config.WritesDisabled, releaseSHA: releaseSHA, cutoverEvidenceSecret: config.CutoverEvidenceSecret, nodePrecheckClientID: config.NodePrecheckClientID, nodePrecheckKeys: config.NodePrecheckKeys, nodePrecheck: nodeCoordinator, difficultyLimiter: newDifficultyRateLimiter(), feedbackBoardCache: newFeedbackBoardCache()}
 	if platformCount == len(platformValues) {
 		platform, err := newPlatformClient(config.PlatformCoreURL, config.PlatformClientID, config.PlatformClientSecret, config.PlatformKeyID, client)
 		if err != nil {
@@ -280,7 +316,10 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		}
 	}
 	router := chi.NewRouter()
-	router.Get("/healthz", service.health)
+	if err := service.registerQuizReads(router, config.QuizReadToken); err != nil {
+		return nil, err
+	}
+	router.Get("/healthz", service.readiness)
 	router.Get("/readyz", service.readiness)
 	if len(service.cutoverEvidenceSecret) != 0 {
 		router.With(service.authenticateCutoverEvidence).Get("/api/v1/cutover-evidence", service.cutoverEvidence)
@@ -289,6 +328,8 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	if service.catalogClientID != "" {
 		portalRead := router.With(service.authenticatePortalRead)
 		portalRead.Get("/api/v1/banks", service.listBanks)
+		portalRead.Get("/api/v1/banks/{bank_id}/difficulty", service.getPublicBankDifficulty)
+		portalRead.Get("/api/v1/feedback-board", service.publicFeedbackBoard)
 		portalRead.Get("/api/v1/rankings/overall", service.overallRanking)
 		portalRead.Get("/api/v1/banks/{bank_id}/rankings", service.bankRanking)
 		// This is the one read endpoint whose signed identity is an account
@@ -298,6 +339,8 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/feedback/{feedback_id}/status", service.portalFeedbackStatus)
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/favorites", service.portalFavoritesOverview)
 		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/banks/{bank_id}/favorites", service.portalFavoritesList)
+		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/banks/{bank_id}/difficulty", service.getPortalBankDifficulty)
+		router.With(service.authenticatePortalPersonalStats).Get("/api/v1/portal/practice/review-questions", service.portalReviewQuestions)
 	}
 	writes := router.With(service.requireWritesEnabled)
 	writes.Get("/api/v1/feedback", service.listFeedbackStatuses)
@@ -308,6 +351,9 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	// entry. Removing this frozen API is a separate breaking-contract release.
 	if config.ConsoleManagementEnabled {
 		service.registerConsoleManagement(router)
+	}
+	if config.NodePrecheckEnabled {
+		service.registerNodePrecheck(router)
 	}
 	router.Get("/api/v1/workshop/banks", service.listWorkshopBanks)
 	router.Get("/api/v1/workshop/catalog", service.listWorkshopCatalog)
@@ -325,6 +371,7 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 	writes.Put("/api/v1/banks/{bank_id}/favorites/{question_id}", service.favoriteQuestion)
 	writes.Delete("/api/v1/banks/{bank_id}/favorites/{question_id}", service.unfavoriteQuestion)
 	writes.Post("/api/v1/banks/{bank_id}/favorites/practice-sessions", service.createFavoritesSession)
+	writes.Put("/api/v1/banks/{bank_id}/difficulty-rating", service.upsertBankDifficultyRating)
 	router.Get("/api/v1/rankings/legacy", service.legacyRanking)
 	writes.Post("/api/v1/practice/sessions", service.createSession)
 	writes.Post("/api/v1/practice/sessions/{session_id}/answers", service.submitAnswer)
@@ -336,10 +383,12 @@ func NewPracticeHTTP(config PracticeHTTPConfig) (http.Handler, error) {
 		portalCommands := router.With(service.authenticatePortalCommand).With(service.requireWritesEnabled)
 		portalCommands.Post("/api/v1/portal/practice/sessions", service.createSession)
 		portalCommands.Post("/api/v1/portal/practice/sessions/{session_id}/answers", service.submitAnswer)
+		portalCommands.Post("/api/v1/portal/practice/assistant/submit", service.submitAssistantQuiz)
 		portalCommands.Post("/api/v1/portal/practice/feedback", service.createFeedback)
 		portalCommands.Put("/api/v1/portal/practice/banks/{bank_id}/favorites/{question_id}", service.portalFavoriteQuestion)
 		portalCommands.Delete("/api/v1/portal/practice/banks/{bank_id}/favorites/{question_id}", service.portalUnfavoriteQuestion)
 		portalCommands.Post("/api/v1/portal/practice/banks/{bank_id}/favorites/practice-sessions", service.portalCreateFavoritesSession)
+		portalCommands.Put("/api/v1/portal/practice/banks/{bank_id}/difficulty-rating", service.portalUpsertBankDifficultyRating)
 	}
 	router.Get("/api/v1/operations/{operation_kind}", service.operationStatus)
 	router.Get("/api/v1/learning-state", service.learningState)
@@ -364,7 +413,7 @@ func (service *practiceHTTP) operationStatus(writer http.ResponseWriter, request
 		return
 	}
 	kind := chi.URLParam(request, "operation_kind")
-	if kind != "create_practice_session" && kind != "submit_practice_answer" && kind != "favorite_question" && kind != "unfavorite_question" && kind != "create_favorites_session" && kind != "create_feedback" && kind != "create_workshop_bank" && kind != "create_bank_version" && kind != "import_bank" && kind != "validate_version" && kind != "publish_version" && kind != "unpublish_version" && kind != "rollback_bank" {
+	if kind != "create_practice_session" && kind != "submit_practice_answer" && kind != "favorite_question" && kind != "unfavorite_question" && kind != "create_favorites_session" && kind != "upsert_bank_difficulty_rating" && kind != "create_feedback" && kind != "create_workshop_bank" && kind != "create_bank_version" && kind != "import_bank" && kind != "validate_version" && kind != "publish_version" && kind != "unpublish_version" && kind != "rollback_bank" {
 		writeError(writer, http.StatusNotFound, "operation_unknown", "operation is not implemented by Practice Core")
 		return
 	}
@@ -425,6 +474,8 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 		now := service.now().UTC()
 		start = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(int(now.Weekday())+6)%7)
 	}
+	// Older gateways reject unknown fields, even during a rolling upgrade.
+	includeAccuracy := request.URL.Query().Get("include_accuracy") == "true"
 	entries := make([]map[string]any, 0)
 	if bankID == uuid.Nil {
 		rows, err := service.queries.ListOverallRanking(request.Context(), pgtype.Timestamptz{Time: start, Valid: true})
@@ -433,7 +484,7 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 			return
 		}
 		for _, row := range rows {
-			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount))
+			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount, row.TotalAnswerCount, includeAccuracy))
 		}
 	} else {
 		rows, err := service.queries.ListBankRanking(request.Context(), store.ListBankRankingParams{BankID: bankID, SubmittedAt: pgtype.Timestamptz{Time: start, Valid: true}})
@@ -442,7 +493,7 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 			return
 		}
 		for _, row := range rows {
-			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount))
+			entries = append(entries, rankingEntry(row.Rank, row.UserID, row.GuestKey, row.CorrectAnswerCount, row.TotalAnswerCount, includeAccuracy))
 		}
 	}
 	data := map[string]any{"scope": "overall", "period": period, "metric": "correct_answer_count", "entries": entries}
@@ -454,12 +505,12 @@ func (service *practiceHTTP) writeRanking(writer http.ResponseWriter, request *h
 }
 
 // rankingEntry renders one internal ranking row as
-// {rank, user_id, guest_key, correct_answer_count}. user_id is null for guest
+// {rank, user_id, guest_key, correct_answer_count, optional accuracy}. user_id is null for guest
 // learners; guest_key carries their stable anonymous identity key (the empty
 // string for signed-in learners is normalized to JSON null). Both are
 // x-internal: the Portal Gateway is the sole consumer and MUST strip them
 // before any external response (ADR-0036 privacy contract, ADR-0038).
-func rankingEntry(rank int64, userID uuid.NullUUID, guestKey string, correctAnswerCount int64) map[string]any {
+func rankingEntry(rank int64, userID uuid.NullUUID, guestKey string, correctAnswerCount, totalAnswerCount int64, includeAccuracy bool) map[string]any {
 	var id any
 	if userID.Valid {
 		id = userID.UUID
@@ -468,7 +519,11 @@ func rankingEntry(rank int64, userID uuid.NullUUID, guestKey string, correctAnsw
 	if guestKey != "" {
 		key = guestKey
 	}
-	return map[string]any{"rank": rank, "user_id": id, "guest_key": key, "correct_answer_count": correctAnswerCount}
+	entry := map[string]any{"rank": rank, "user_id": id, "guest_key": key, "correct_answer_count": correctAnswerCount}
+	if includeAccuracy {
+		entry["accuracy"] = roundedPercent(correctAnswerCount, totalAnswerCount)
+	}
+	return entry
 }
 
 func (service *practiceHTTP) requireUser(writer http.ResponseWriter, request *http.Request) (practiceActor, bool) {
@@ -774,12 +829,10 @@ func (service *practiceHTTP) createFavoritesSessionForActor(writer http.Response
 	}
 	questions := make([]practiceQuestion, 0, len(rows))
 	for index, row := range rows {
-		question := practiceQuestion{QuestionID: row.QuestionID, QuestionVersionID: row.QuestionVersionID, Type: row.Type, ChapterID: row.ChapterID, Chapter: row.ChapterName, Content: row.Content}
-		if question.Type == "single" || question.Type == "multi" {
-			if err := json.Unmarshal(row.Options, &question.Options); err != nil {
-				writeError(writer, http.StatusServiceUnavailable, "invalid_question", "stored question options are invalid")
-				return
-			}
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			writeError(writer, http.StatusServiceUnavailable, "invalid_question", "stored question options are invalid")
+			return
 		}
 		questions = append(questions, question)
 		if err := queries.AddPracticeSessionQuestion(request.Context(), store.AddPracticeSessionQuestionParams{SessionID: sessionID, BankID: bankID, BankVersionID: bankVersionID, QuestionID: row.QuestionID, QuestionVersionID: row.QuestionVersionID, Position: int32(index + 1)}); err != nil {
@@ -800,13 +853,16 @@ func (service *practiceHTTP) createFavoritesSessionForActor(writer http.Response
 	writeRawJSON(writer, http.StatusCreated, encoded)
 }
 
-func (service *practiceHTTP) health(writer http.ResponseWriter, _ *http.Request) {
-	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: map[string]string{"status": "ok"}})
+// PracticeUnavailable exposes no details about the failed database check.
+func PracticeUnavailable(writer http.ResponseWriter, _ *http.Request) {
+	writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "Practice is temporarily unavailable. Please try again later.")
 }
 
 func (service *practiceHTTP) readiness(writer http.ResponseWriter, request *http.Request) {
-	if err := service.database.Ping(request.Context()); err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft database is not ready")
+	ctx, cancel := context.WithTimeout(request.Context(), 2*time.Second)
+	defer cancel()
+	if err := CheckPracticeReadiness(ctx, service.database); err != nil {
+		PracticeUnavailable(writer, request)
 		return
 	}
 	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: map[string]string{"status": "ok"}})
@@ -859,13 +915,28 @@ func (service *practiceHTTP) requireWritesEnabled(next http.Handler) http.Handle
 	})
 }
 
+// Rank only the practice catalog. Workshop and readiness callers retain SQL order.
+func sortPracticeCatalog(rows []store.ListPublishedBanksRow) {
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.AttemptCount != b.AttemptCount {
+			return a.AttemptCount > b.AttemptCount
+		}
+		if !a.ActivityAt.Time.Equal(b.ActivityAt.Time) {
+			return a.ActivityAt.Time.After(b.ActivityAt.Time)
+		}
+		return a.BankKey < b.BankKey
+	})
+}
+
 func (service *practiceHTTP) listBanks(writer http.ResponseWriter, request *http.Request) {
 	rows, err := service.queries.ListPublishedBanks(request.Context())
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft banks are temporarily unavailable")
 		return
 	}
-	banks := make([]map[string]any, 0)
+	sortPracticeCatalog(rows)
+	banks := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		if !row.ActiveVersionID.Valid {
 			continue
@@ -880,7 +951,17 @@ func (service *practiceHTTP) listBanks(writer http.ResponseWriter, request *http
 			writeError(writer, http.StatusServiceUnavailable, "invalid_bank", "QuizCraft bank chapters are invalid")
 			return
 		}
-		banks = append(banks, map[string]any{"bank_id": row.ID, "bank_version_id": row.ActiveVersionID.UUID, "bank_key": row.BankKey, "name": row.Name, "content_sha256": row.ContentSha256, "question_count": row.QuestionCount, "chapters": chapters})
+		banks = append(banks, map[string]any{
+			"bank_id":              row.ID,
+			"bank_version_id":      row.ActiveVersionID.UUID,
+			"bank_key":             row.BankKey,
+			"name":                 row.Name,
+			"content_sha256":       row.ContentSha256,
+			"question_count":       row.QuestionCount,
+			"chapters":             chapters,
+			"objective_difficulty": buildObjectiveDifficulty(row.AttemptCount, row.CorrectAttemptCount),
+			"community_difficulty": buildCommunityDifficulty(row.RatingCount, row.RatingSum, row.EasyRatingCount, row.MediumRatingCount, row.HardRatingCount),
+		})
 	}
 	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: banks})
 }
@@ -948,12 +1029,16 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 		return
 	}
 	sessionID := uuid.New()
-	questions, err := selectPracticeQuestions(request.Context(), queries, input, sessionID)
+	questions, repeatNotice, err := selectPracticeQuestions(request.Context(), queries, actor, input, sessionID)
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
 		return
 	}
 	if len(questions) == 0 {
+		if input.UnansweredOnly {
+			writeError(writer, http.StatusConflict, "no_unanswered_questions", "no unanswered questions remain for this practice selection")
+			return
+		}
 		writeError(writer, http.StatusBadRequest, "empty_selection", "no questions match this practice selection")
 		return
 	}
@@ -967,7 +1052,7 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 			return
 		}
 	}
-	response := responseEnvelope{RequestID: requestID(), Data: practiceSession{SessionID: sessionID, BankID: input.BankID, BankVersionID: input.BankVersionID, Mode: input.Mode, ExcludedUnavailableCount: 0, Questions: questions}}
+	response := responseEnvelope{RequestID: requestID(), Data: practiceSession{SessionID: sessionID, BankID: input.BankID, BankVersionID: input.BankVersionID, Mode: input.Mode, ExcludedUnavailableCount: 0, RepeatNotice: repeatNotice, Questions: questions}}
 	encoded, _ := json.Marshal(response)
 	if err := storeIdempotency(request.Context(), queries, actor.key, "create_practice_session", idempotencyKey, requestHash, http.StatusCreated, encoded, sessionID); err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
@@ -980,22 +1065,179 @@ func (service *practiceHTTP) createSession(writer http.ResponseWriter, request *
 	writeRawJSON(writer, http.StatusCreated, encoded)
 }
 
-func selectPracticeQuestions(ctx context.Context, queries *store.Queries, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, error) {
+const (
+	chapterTailRepeatNotice      = "这一章还没做过的题只剩这些了。剩下的都是已经做过、会重复出现的题。"
+	chapterExhaustedRepeatNotice = "这一章的题都做过了，这一组是重复出现的题。"
+	randomTailRepeatNotice       = "这个题库还没做过的题只剩这些了。剩下的都是已经做过、会重复出现的题。"
+	randomExhaustedRepeatNotice  = "这个题库的题都做过了，这一组是重复出现的题。"
+)
+
+func selectPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	if input.UnansweredOnly {
+		return selectUnansweredPracticeQuestions(ctx, queries, actor, input, sessionID)
+	}
+	switch input.Mode {
+	case "chapter":
+		return selectChapterPracticeQuestions(ctx, queries, actor, input, sessionID)
+	case "random":
+		return selectRandomPracticeQuestions(ctx, queries, actor, input, sessionID)
+	}
 	rows, err := queries.ListPracticeQuestions(ctx, store.ListPracticeQuestionsParams{BankVersionID: input.BankVersionID, ChapterID: strings.TrimSpace(input.ChapterID), Difficult: input.Mode == "difficult", SessionID: sessionID, QuestionCount: int32(input.QuestionCount)})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	questions := make([]practiceQuestion, 0, input.QuestionCount)
+	questions, err := practiceQuestionsFromList(rows)
+	return questions, "", err
+}
+
+func selectUnansweredPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	rows, err := queries.ListUnansweredPracticeQuestions(ctx, store.ListUnansweredPracticeQuestionsParams{
+		BankVersionID: input.BankVersionID,
+		ChapterID:     strings.TrimSpace(input.ChapterID),
+		UserID:        nullableUUID(actor.userID),
+		ActorKey:      actor.key,
+		Difficult:     input.Mode == "difficult",
+		SessionID:     sessionID,
+		QuestionCount: int32(input.QuestionCount),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	questions, err := practiceQuestionsFromUnanswered(rows)
+	return questions, "", err
+}
+
+func selectRandomPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	params := store.ListRandomPracticeQuestionsParams{
+		BankVersionID:  input.BankVersionID,
+		ChapterID:      strings.TrimSpace(input.ChapterID),
+		UnansweredOnly: true,
+		UserID:         nullableUUID(actor.userID),
+		ActorKey:       actor.key,
+		SessionID:      sessionID,
+		QuestionCount:  int32(input.QuestionCount),
+	}
+	unanswered, err := queries.ListRandomPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == input.QuestionCount {
+		questions, err := practiceQuestionsFromRandom(unanswered)
+		return questions, "", err
+	}
+	params.UnansweredOnly = false
+	bankQuestions, err := queries.ListRandomPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == len(bankQuestions) {
+		questions, err := practiceQuestionsFromRandom(unanswered)
+		return questions, "", err
+	}
+	if len(unanswered) == 0 {
+		questions, err := practiceQuestionsFromRandom(bankQuestions)
+		return questions, randomExhaustedRepeatNotice, err
+	}
+	questions, err := practiceQuestionsFromRandom(unanswered)
+	return questions, randomTailRepeatNotice, err
+}
+
+func selectChapterPracticeQuestions(ctx context.Context, queries *store.Queries, actor practiceActor, input createSessionRequest, sessionID uuid.UUID) ([]practiceQuestion, string, error) {
+	params := store.ListChapterPracticeQuestionsParams{
+		BankVersionID:  input.BankVersionID,
+		ChapterID:      strings.TrimSpace(input.ChapterID),
+		UnansweredOnly: true,
+		UserID:         nullableUUID(actor.userID),
+		ActorKey:       actor.key,
+		SessionID:      sessionID,
+		QuestionCount:  int32(input.QuestionCount),
+	}
+	unanswered, err := queries.ListChapterPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == input.QuestionCount {
+		questions, err := practiceQuestionsFromChapter(unanswered)
+		return questions, "", err
+	}
+	params.UnansweredOnly = false
+	chapterQuestions, err := queries.ListChapterPracticeQuestions(ctx, params)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(unanswered) == len(chapterQuestions) {
+		questions, err := practiceQuestionsFromChapter(unanswered)
+		return questions, "", err
+	}
+	if len(unanswered) == 0 {
+		questions, err := practiceQuestionsFromChapter(chapterQuestions)
+		return questions, chapterExhaustedRepeatNotice, err
+	}
+	questions, err := practiceQuestionsFromChapter(unanswered)
+	return questions, chapterTailRepeatNotice, err
+}
+
+func practiceQuestionsFromList(rows []store.ListPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
 	for _, row := range rows {
-		question := practiceQuestion{QuestionID: row.QuestionID, QuestionVersionID: row.QuestionVersionID, Type: row.Type, ChapterID: row.ChapterID, Chapter: row.ChapterName, Content: row.Content}
-		if question.Type == "single" || question.Type == "multi" {
-			if err := json.Unmarshal(row.Options, &question.Options); err != nil {
-				return nil, err
-			}
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			return nil, err
 		}
 		questions = append(questions, question)
 	}
 	return questions, nil
+}
+
+func practiceQuestionsFromRandom(rows []store.ListRandomPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
+	for _, row := range rows {
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			return nil, err
+		}
+		questions = append(questions, question)
+	}
+	return questions, nil
+}
+
+func practiceQuestionsFromChapter(rows []store.ListChapterPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
+	for _, row := range rows {
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			return nil, err
+		}
+		questions = append(questions, question)
+	}
+	return questions, nil
+}
+
+func practiceQuestionsFromUnanswered(rows []store.ListUnansweredPracticeQuestionsRow) ([]practiceQuestion, error) {
+	questions := make([]practiceQuestion, 0, len(rows))
+	for _, row := range rows {
+		question, err := newPracticeQuestion(row.QuestionID, row.QuestionVersionID, row.Type, row.ChapterID, row.ChapterName, row.Content, row.Options, row.Answer)
+		if err != nil {
+			return nil, err
+		}
+		questions = append(questions, question)
+	}
+	return questions, nil
+}
+
+func newPracticeQuestion(questionID, questionVersionID uuid.UUID, questionType, chapterID, chapterName, content string, options, rawAnswer []byte) (practiceQuestion, error) {
+	question := practiceQuestion{QuestionID: questionID, QuestionVersionID: questionVersionID, Type: questionType, ChapterID: chapterID, Chapter: chapterName, Content: content}
+	if question.Type == "single" || question.Type == "multi" {
+		if err := json.Unmarshal(options, &question.Options); err != nil {
+			return practiceQuestion{}, err
+		}
+	}
+	if question.Type == "blank" {
+		// Derive only the blank slot count and input mode; never expose rawAnswer.
+		question.BlankCount = inferBlankCountFromRaw(content, rawAnswer)
+		question.BlankInputMode = inferBlankInputMode(content)
+	}
+	return question, nil
 }
 
 func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *http.Request) {
@@ -1019,7 +1261,7 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 		writeError(writer, http.StatusBadRequest, "invalid_request", "question IDs and answer are required")
 		return
 	}
-	requestHash := hashCanonical(append([]byte(sessionID.String()+":"), raw...))
+	requestHash := answerSubmissionRequestHash(sessionID, raw)
 	tx, err := service.database.BeginTx(request.Context(), pgx.TxOptions{})
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
@@ -1027,6 +1269,10 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 	}
 	defer func() { _ = tx.Rollback(request.Context()) }()
 	queries := store.New(tx)
+	if err = lockIdempotency(request.Context(), queries, actor.key, "submit_practice_answer", idempotencyKey); err != nil {
+		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
+		return
+	}
 	if err = queries.LockSubmission(request.Context(), sessionID.String()); err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
 		return
@@ -1108,26 +1354,10 @@ func (service *practiceHTTP) submitAnswer(writer http.ResponseWriter, request *h
 		return
 	}
 
-	correct := scoreAnswer(question.Type, input.Answer, expected, options)
-	result := answerResult{QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Correct: correct, Replayed: false, ExpectedAnswer: expected, Analysis: question.Analysis}
-	response := responseEnvelope{RequestID: requestID(), Data: result}
-	encoded, _ := json.Marshal(response)
-	answerJSON, _ := json.Marshal(input.Answer)
-	attemptID := uuid.New()
-	attemptSubmittedAt, err := queries.CreatePracticeAttempt(request.Context(), store.CreatePracticeAttemptParams{ID: attemptID, SessionID: sessionID, BankID: question.BankID, BankVersionID: question.BankVersionID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, UserID: nullableUUID(actor.userID), SubmittedAnswer: answerJSON, Correct: correct, ExpectedAnswer: question.Answer, Analysis: question.Analysis, ResponseBody: string(encoded)})
+	result, encoded, err := recordPracticeAnswer(request.Context(), queries, actor, sessionID, input, question, expected, options)
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
 		return
-	}
-	if err = queries.UpdateQuestionStats(request.Context(), store.UpdateQuestionStatsParams{QuestionID: input.QuestionID, CorrectCount: boolInt(correct)}); err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
-		return
-	}
-	if actor.userID != nil {
-		if err = queries.UpdateLearningState(request.Context(), store.UpdateLearningStateParams{UserID: *actor.userID, BankID: question.BankID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Wrong: !correct, CorrectCount: boolInt(correct), LatestAttemptID: attemptID, UpdatedAt: attemptSubmittedAt}); err != nil {
-			writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
-			return
-		}
 	}
 	if err := storeIdempotency(request.Context(), queries, actor.key, "submit_practice_answer", idempotencyKey, requestHash, http.StatusOK, encoded, sessionID); err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft is temporarily unavailable")
@@ -1456,19 +1686,8 @@ func scoreAnswer(kind string, submitted, expected any, options []any) bool {
 		right, rightOK := normalizeJudge(expected)
 		return leftOK && rightOK && left == right
 	case "blank":
-		left := normalizeBlank(submitted)
-		if left == "" {
-			return false
-		}
-		if candidates, ok := expected.([]any); ok {
-			for _, candidate := range candidates {
-				if left == normalizeBlank(candidate) {
-					return true
-				}
-			}
-			return false
-		}
-		return left == normalizeBlank(expected)
+		correct, _ := scoreBlankAnswer("", submitted, expected)
+		return correct
 	case "multi":
 		left, leftOK := submitted.([]any)
 		right, rightOK := expected.([]any)
@@ -1522,7 +1741,7 @@ func normalizeBlank(value any) string {
 	if !ok {
 		return ""
 	}
-	return strings.ToLower(strings.Join(strings.FieldsFunc(text, unicode.IsSpace), " "))
+	return normalizeBlankSegment(text)
 }
 
 func canonicalChoiceValues(values, options []any) ([]string, bool) {
@@ -1623,12 +1842,28 @@ func jsonFieldPresent(raw []byte, field string) bool {
 	return present
 }
 
-func hashCanonical(raw []byte) string {
+func canonicalJSONBytes(raw []byte) []byte {
 	var value any
 	if json.Unmarshal(raw, &value) == nil {
-		raw, _ = json.Marshal(value)
+		if encoded, err := json.Marshal(value); err == nil {
+			return encoded
+		}
 	}
-	sum := sha256.Sum256(raw)
+	return raw
+}
+
+func hashCanonical(raw []byte) string {
+	sum := sha256.Sum256(canonicalJSONBytes(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func answerSubmissionRequestHash(sessionID uuid.UUID, raw []byte) string {
+	canonical := canonicalJSONBytes(raw)
+	prefix := sessionID.String() + ":"
+	payload := make([]byte, 0, len(prefix)+len(canonical))
+	payload = append(payload, prefix...)
+	payload = append(payload, canonical...)
+	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
 }
 
@@ -1692,4 +1927,33 @@ func writeRawJSON(writer http.ResponseWriter, status int, encoded []byte) {
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(status)
 	_, _ = writer.Write(encoded)
+}
+
+// recordPracticeAnswer runs inside the caller's transaction for both submission paths.
+func recordPracticeAnswer(ctx context.Context, queries *store.Queries, actor practiceActor, sessionID uuid.UUID, input answerSubmissionRequest, question store.GetSessionQuestionRow, expected any, options []any) (answerResult, []byte, error) {
+	var correct bool
+	var blankResults []blankResult
+	if question.Type == "blank" {
+		correct, blankResults = scoreBlankAnswer(question.Content, input.Answer, expected)
+	} else {
+		correct = scoreAnswer(question.Type, input.Answer, expected, options)
+	}
+	result := answerResult{QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Correct: correct, Replayed: false, ExpectedAnswer: expected, Analysis: question.Analysis, BlankResults: blankResults}
+	response := responseEnvelope{RequestID: requestID(), Data: result}
+	encoded, _ := json.Marshal(response)
+	answerJSON, _ := json.Marshal(input.Answer)
+	attemptID := uuid.New()
+	attemptSubmittedAt, err := queries.CreatePracticeAttempt(ctx, store.CreatePracticeAttemptParams{ID: attemptID, SessionID: sessionID, BankID: question.BankID, BankVersionID: question.BankVersionID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, UserID: nullableUUID(actor.userID), SubmittedAnswer: answerJSON, Correct: correct, ExpectedAnswer: question.Answer, Analysis: question.Analysis, ResponseBody: string(encoded)})
+	if err != nil {
+		return answerResult{}, nil, err
+	}
+	if err = queries.UpdateQuestionStats(ctx, store.UpdateQuestionStatsParams{QuestionID: input.QuestionID, CorrectCount: boolInt(correct)}); err != nil {
+		return answerResult{}, nil, err
+	}
+	if actor.userID != nil {
+		if err = queries.UpdateLearningState(ctx, store.UpdateLearningStateParams{UserID: *actor.userID, BankID: question.BankID, QuestionID: input.QuestionID, QuestionVersionID: input.QuestionVersionID, Wrong: !correct, CorrectCount: boolInt(correct), LatestAttemptID: attemptID, UpdatedAt: attemptSubmittedAt}); err != nil {
+			return answerResult{}, nil, err
+		}
+	}
+	return result, encoded, nil
 }

@@ -194,7 +194,11 @@ function CompletedPanel({ search, filterJobs }: { search: CareerSearch; filterJo
       ) : jobs.length ? (
         <p className="mt-3 text-sm text-ink/70">没有符合当前筛选条件的岗位。</p>
       ) : search.result ? (
-        <p className="mt-3 text-xs leading-5 text-ink/60">本次各来源未返回可展示的岗位，可根据上方来源状态稍后重试。</p>
+        <p className="mt-3 text-xs leading-5 text-ink/60">
+          {search.result.job_count === 0
+            ? "本次扫描已完成，但没有发现岗位。"
+            : "本次各来源未返回可展示的岗位，可根据上方来源状态稍后重试。"}
+        </p>
       ) : null}
     </div>
   );
@@ -213,9 +217,11 @@ function FailedPanel({ search, onRetry }: { search: CareerSearch; onRetry: () =>
           {careerSearchStatusLabel(search.status)}
         </span>
       </div>
-      <p className="mt-2 text-sm leading-6 text-ink/75">{careerScanFailedMessage()}。</p>
+      <p className="mt-2 text-sm leading-6 text-ink/75">{careerScanFailedMessage(search.error_code)}。</p>
       <p className="mt-2 text-sm leading-6 text-ink/65">
-        你可以重新发起一次扫描，之前的扫描记录不会丢失。
+        {search.error_code === "JOB_SOURCE_DISABLED"
+          ? "来源恢复后可以重新发起扫描，之前的扫描记录不会丢失。"
+          : "你可以重新发起一次扫描，之前的扫描记录不会丢失。"}
       </p>
       <button
         type="button"

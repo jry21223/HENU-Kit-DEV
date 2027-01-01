@@ -1,6 +1,5 @@
 import type {
   ExtensionWriteResult,
-  LibraryContributionSeasonStatus,
   LibraryMaterialType,
   LibrarySubmissionLicenseStatus,
   LibrarySubmissionReviewStatus,
@@ -70,19 +69,8 @@ export const SUBMISSION_REVIEW_STATUS_LABELS: Record<LibrarySubmissionReviewStat
   verified: "授权核验 (verified)",
 };
 
-export const SEASON_STATUS_META: Record<
-  LibraryContributionSeasonStatus,
-  { label: string; color: string }
-> = {
-  draft: { label: "草稿", color: "default" },
-  active: { label: "进行中", color: "success" },
-  ended: { label: "已结束", color: "blue" },
-};
-
 export const ALLOWED_SUBMISSION_EXTENSION_PATTERN =
   /\.([pP][dD][fF]|[pP][pP][tT][xX]?|[dD][oO][cC][xX]|[mM][dD]|[tT][xX][tT]|[zZ][iI][pP])$/;
-
-export const SEASON_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/;
 
 export function mapRecordOptions(labels: Record<string, string>) {
   return Object.entries(labels).map(([value, label]) => ({ value, label }));
@@ -165,10 +153,6 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
     "未找到暂存文件，请确认文件是否已上传完成或已被清理。",
   SUBMISSION_EXTENSION_NOT_ALLOWED:
     "目标文件名后缀不受支持，仅允许 pdf / pptx / ppt / docx / md / txt / zip。",
-  CONTRIBUTION_SEASON_ACTIVE_CONFLICT:
-    "同一时刻仅允许存在一个进行中的赛季，请先结束当前进行中的赛季。",
-  CONTRIBUTION_SEASON_VERSION_CONFLICT:
-    "赛季信息已被其他操作更新（版本冲突），列表已自动刷新，请核对后再保存。",
 };
 
 export function getLibraryExtensionErrorMessage<T>(

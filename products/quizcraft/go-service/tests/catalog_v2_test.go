@@ -208,3 +208,66 @@ func sendCatalogRequest(t *testing.T, request *http.Request) (int, []byte) {
 	}
 	return response.StatusCode, body.Bytes()
 }
+
+func TestPracticeHTTPCatalogOrdersByUsage(t *testing.T) {
+	pool := isolatedQuizcraftV2Database(t)
+	handler, err := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{
+		Database: pool, AuthHMACSecret: []byte(practiceAuthSecret),
+		CatalogClientID: portalCatalogClientID, CatalogKeys: map[string]string{portalCatalogKeyID: portalCatalogSecret},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	ctx := context.Background()
+	early := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	late := early.Add(time.Hour)
+	for _, bank := range []struct {
+		key                string
+		attempts           int
+		submitted, updated time.Time
+	}{
+		{"aaa", 0, early, early}, {"bbb", 1, early, late}, {"ddd", 1, late, early},
+		{"ccc", 1, late, early}, {"eee", 0, early, late}, {"fff", 2, early, early},
+	} {
+		report := importPracticeBank(t, pool, bank.key)
+		if _, err := pool.Exec(ctx, "UPDATE quizcraft_banks SET updated_at=$2 WHERE id=$1", report.BankID, bank.updated); err != nil {
+			t.Fatal(err)
+		}
+		// Give every bank one session, including abandoned sessions with no attempts.
+		_, err := pool.Exec(ctx, `
+ WITH session AS (
+   INSERT INTO quizcraft_practice_sessions(id,bank_id,bank_version_id,actor_key,mode,created_at)
+   VALUES(gen_random_uuid(),$1,$2,'guest:'||gen_random_uuid(),'random',$3)
+   RETURNING *
+ ), questions AS (
+   INSERT INTO quizcraft_practice_session_questions(session_id,bank_id,bank_version_id,question_id,question_version_id,position)
+   SELECT s.id,s.bank_id,s.bank_version_id,m.question_id,m.question_version_id,m.position
+   FROM session s JOIN quizcraft_bank_version_questions m ON m.bank_version_id=s.bank_version_id
+   RETURNING *
+ )
+ INSERT INTO quizcraft_practice_attempts(id,session_id,bank_id,bank_version_id,question_id,question_version_id,submitted_answer,correct,expected_answer,response_body,submitted_at)
+ SELECT gen_random_uuid(),session_id,bank_id,bank_version_id,question_id,question_version_id,'1',false,'2','{}',$3
+ FROM questions ORDER BY position LIMIT $4`, report.BankID, report.BankVersionID, bank.submitted, bank.attempts)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, body := requestCatalog(t, server.URL, "portal.practice.read")
+	if status != http.StatusOK || bytes.Contains(body, []byte("attempt_count")) || bytes.Contains(body, []byte("activity_at")) {
+		t.Fatalf("unexpected catalog response: %d %s", status, body)
+	}
+	var result apiEnvelope[[]catalogBankResponse]
+	decodeJSON(t, body, &result)
+	var keys []string
+	for _, bank := range result.Data {
+		if bank.QuestionCount != 4 {
+			t.Fatalf("incorrect question count for %s: %d", bank.BankKey, bank.QuestionCount)
+		}
+		keys = append(keys, bank.BankKey)
+	}
+	if strings.Join(keys, ",") != "fff,ccc,ddd,bbb,eee,aaa" {
+		t.Fatalf("unexpected catalog order: %v", keys)
+	}
+}

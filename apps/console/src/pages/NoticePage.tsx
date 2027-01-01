@@ -78,18 +78,36 @@ function stateTag(state: NoticeVersion["state"]) {
   }
 }
 
-function distributionStatusText(status?: NoticeVersion["distribution_status"]) {
+function distributionStatusTag(status?: NoticeVersion["distribution_status"]) {
   switch (status) {
     case "delivered":
-      return "最近一次分发已送达";
+      return <Tag color="success">已送达</Tag>;
     case "failed":
-      return "最近一次分发失败";
+      return <Tag color="error">投递失败</Tag>;
     case "processing":
-      return "分发任务正在发送中";
+      return <Tag color="processing">投递中</Tag>;
     case "queued":
-      return "已进入分发队列，尚未确认送达";
+      return <Tag color="warning">排队中</Tag>;
     default:
-      return "等待同步分发状态";
+      return <Tag>未开始</Tag>;
+  }
+}
+
+function distributionStatusText(
+  status?: NoticeVersion["distribution_status"],
+  attempts?: number,
+): string {
+  switch (status) {
+    case "delivered":
+      return "接收端已返回成功回执";
+    case "failed":
+      return `接收端未确认送达，已耗尽重试${attempts ? `（${attempts} 次）` : ""}；请核查后再决定是否重新分发`;
+    case "processing":
+      return "任务已领取，正在等待接收端回执";
+    case "queued":
+      return "任务已入队，尚未向接收端确认送达";
+    default:
+      return "尚无分发任务回读结果";
   }
 }
 
@@ -520,9 +538,15 @@ export function NoticePage() {
       width: 220,
       render: (_, item) =>
         item.state === "distributed" ? (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {item.distribution_count} 次分发 · {distributionStatusText(item.distribution_status)}
-          </Typography.Text>
+          <Space size={6} wrap>
+            {distributionStatusTag(item.distribution_status)}
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {item.distribution_count} 次 · {distributionStatusText(
+                item.distribution_status,
+                item.distribution_attempt_count,
+              )}
+            </Typography.Text>
+          </Space>
         ) : (
           <Typography.Text type="secondary">—</Typography.Text>
         ),
@@ -889,10 +913,24 @@ export function NoticePage() {
 
             {selectedVersion.state === "distributed" && (
               <Alert
-                type="info"
                 showIcon
-                title={`已提交 ${selectedVersion.distribution_count} 次分发`}
-                description={distributionStatusText(selectedVersion.distribution_status)}
+                type={
+                  selectedVersion.distribution_status === "failed"
+                    ? "error"
+                    : selectedVersion.distribution_status === "delivered"
+                      ? "success"
+                      : "info"
+                }
+                title={
+                  <Space size={8}>
+                    <span>分发状态</span>
+                    {distributionStatusTag(selectedVersion.distribution_status)}
+                  </Space>
+                }
+                description={`${selectedVersion.distribution_count} 次分发 · ${distributionStatusText(
+                  selectedVersion.distribution_status,
+                  selectedVersion.distribution_attempt_count,
+                )}`}
               />
             )}
           </Space>

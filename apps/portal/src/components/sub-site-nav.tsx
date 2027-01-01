@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import AccountEntry from "@/components/account/account-entry";
 import BackLink from "@/components/back-link";
+import { QqGroupDialog } from "@/components/qq-group-dialog";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { cn } from "@/lib/cn";
 import { INSET_FOCUS_RING, revealInScroller, revealKeyboardFocus } from "@/lib/navigation/scroller-focus";
@@ -48,6 +49,7 @@ export default function SubSiteNav({
   const showTabs = tabs.length > 1;
   const activeIndex = tabs.findIndex((tab) => tab.match(pathname));
   const navRef = useRef<HTMLElement>(null);
+  const [qqGroupOpen, setQqGroupOpen] = useState(false);
 
   // 手机上标签行放不下时横向滑动；当前标签被裁在哪一边，就往哪一边把它滑进来。
   // 页头在同一子站的页面之间一直挂着，上一页滑过的位置会带过来，所以两边都要管。
@@ -92,8 +94,21 @@ export default function SubSiteNav({
                     </li>
                   ))}
                 </ul>
+                <div className="mt-3 border-t border-line pt-3">
+                  <DialogClose asChild>
+                    <button
+                      type="button"
+                      onClick={() => setQqGroupOpen(true)}
+                      className="flex min-h-11 w-full cursor-pointer items-center justify-between border border-line px-3 text-sm transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+                    >
+                      <span>交流群</span>
+                      <span className="font-mono text-xs text-ink/65">QQ 1031855485</span>
+                    </button>
+                  </DialogClose>
+                </div>
               </DialogContent>
             </Dialog>
+            <QqGroupDialog open={qqGroupOpen} onOpenChange={setQqGroupOpen} />
           </div>
           <div className={showTabs ? "md:hidden" : undefined}>
             <AccountEntry compact />

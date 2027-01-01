@@ -13,6 +13,7 @@ Type=oneshot
 # omitted with the otherwise unchanged default root identity.
 EnvironmentFile=/etc/henukit-deploy/materials-webhook.env
 Environment=HOME=/root
+Environment=HENUKIT_MATERIALS_EVIDENCE_PROJECTION_FILE=/opt/henukit-materials/evidence/projection.json
 ExecStart=/usr/local/libexec/henukit/henukit-materials-control run
 TimeoutStartSec=2h
 UMask=0077

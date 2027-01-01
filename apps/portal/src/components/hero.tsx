@@ -203,16 +203,17 @@ export default function Hero() {
           五个模块，陪你处理校园日常。
         </p>
 
-        <nav aria-label="常用功能" className="mt-7 grid w-full max-w-md grid-cols-3 gap-2">
+        <nav aria-label="常用功能" className="mt-7 grid w-full max-w-lg grid-cols-4 gap-2">
           {[
             { label: "找资料", href: "/library" },
             { label: "开始刷题", href: "/practice" },
+            { label: "期末范围", href: "/exam-scope" },
             { label: "看岗位", href: "/career" },
           ].map((entry, index) => (
             <Link
               key={entry.href}
               href={entry.href}
-              className={`inline-flex min-h-12 touch-manipulation items-center justify-center border px-3 py-3 font-mono text-sm text-ink transition-[colors,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100 hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink ${index === 0 ? "border-accent bg-accent active:border-ink active:bg-ink active:text-paper" : "border-ink/30 bg-paper active:border-ink active:bg-ink/5"}`}
+              className={`inline-flex min-h-12 touch-manipulation items-center justify-center whitespace-nowrap border px-1.5 py-3 font-mono text-xs text-ink transition-[colors,transform] duration-150 sm:px-3 sm:text-sm active:scale-[0.98] motion-reduce:active:scale-100 hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink ${index === 0 ? "border-accent bg-accent active:border-ink active:bg-ink active:text-paper" : "border-ink/30 bg-paper active:border-ink active:bg-ink/5"}`}
             >
               {entry.label}
             </Link>

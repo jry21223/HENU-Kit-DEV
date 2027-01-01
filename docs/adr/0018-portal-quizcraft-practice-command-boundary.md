@@ -3,7 +3,7 @@ status: accepted
 amends: 0013
 ---
 
-# Portal Gateway forwards exactly two default-off QuizCraft Practice commands
+# Portal Gateway forwards scoped, default-off QuizCraft Practice commands
 
 ADR-0013 keeps Portal Gateway read-only by default, and ADR-0017 already
 defines a bounded Account Portfolio self-service exception. QuizCraft needs a
@@ -53,3 +53,14 @@ write proxy or move QuizCraft business facts into Portal Gateway.
 - A deployment cannot enable this boundary merely by changing the Portal UI:
   both service gates and the independent secret pair must be deliberately
   provisioned together during the approved cutover.
+
+## Amendment for signed-in assistant submissions (HC-312)
+
+For the assistant, the two-route limit above is extended by one fixed command.
+Only a verified Portal Session and same-origin JSON may submit to
+`POST /api/v1/assistant/quiz/submit`. Gateway signs the actor and sends the
+command to `POST /api/v1/portal/practice/assistant/submit` under the existing
+Practice command gates. The Core validates current question membership and
+creates a one-question session in the same transaction as normal scoring,
+learning state, statistics and the idempotent receipt. No guest, model or
+read-token identity can write. See the [wire contract](../operations/assistant-quiz-read.md).

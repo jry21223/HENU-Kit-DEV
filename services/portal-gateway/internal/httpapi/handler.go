@@ -34,11 +34,13 @@ import (
 	"henukit.dev/portal-gateway/internal/librarydownload"
 	"henukit.dev/portal-gateway/internal/platformcore"
 	"henukit.dev/portal-gateway/internal/practice"
+	"henukit.dev/portal-gateway/internal/practiceai"
 	"henukit.dev/portal-gateway/internal/session"
 )
 
 // Handler is the Portal Gateway HTTP handler.
 type Handler struct {
+	status             *statusMonitor
 	sessionCodec       *session.Codec
 	platform           *platformcore.Client
 	displayNames       *practice.DisplayNamesResolver
@@ -48,6 +50,11 @@ type Handler struct {
 	libraryCompanion   bool
 	libraryDownloads   *librarydownload.Client
 	accountPortfolio   *accountportfolio.Client
+	assistantURL       string
+	assistantKey       string
+	practiceAI         *practiceai.Client
+	practiceAILimiter  *practiceai.Limiter
+	practiceAICache    *practiceai.PresetCache
 	mcp                *henubotmcp.Client
 	mcpPublicLinks     mcpPublicLinks
 	foodPosts          *foodposts.Client
@@ -203,7 +210,39 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 	displayNames := practice.NewDisplayNamesResolver(func(ctx context.Context, requestID string, userIDs []string) (map[string]string, error) {
 		return platform.DisplayNames(ctx, userIDs, requestID)
 	})
+	var practiceAIClient *practiceai.Client
+	if cfg.PracticeAI.Enabled {
+		client, err := practiceai.NewClient(practiceai.ClientConfig{
+			BaseURL:         cfg.PracticeAI.BaseURL,
+			APIKey:          cfg.PracticeAI.APIKey,
+			Model:           cfg.PracticeAI.Model,
+			ReasoningEffort: cfg.PracticeAI.ReasoningEffort,
+			Timeout:         time.Duration(cfg.PracticeAI.TimeoutSeconds) * time.Second,
+			MaxTokens:       cfg.PracticeAI.MaxTokens,
+		})
+		if err != nil {
+			log.Printf("practice ask-ai disabled: invalid upstream configuration")
+		} else {
+			practiceAIClient = client
+		}
+	}
+	practiceAILimiter := practiceai.NewLimiter(rdb, practiceai.QuotaConfig{
+		UserRPM:        cfg.PracticeAI.UserRPM,
+		UserDailyLimit: cfg.PracticeAI.UserDailyLimit,
+		AnonRPM:        cfg.PracticeAI.AnonRPM,
+		AnonDailyLimit: cfg.PracticeAI.AnonDailyLimit,
+		IPRPM:          cfg.PracticeAI.IPRPM,
+		IPDailyLimit:   cfg.PracticeAI.IPDailyLimit,
+	})
+	var practiceAICache *practiceai.PresetCache
+	if cfg.PracticeAI.CacheEnabled && rdb != nil {
+		practiceAICache = practiceai.NewPresetCache(rdb, practiceai.PresetCacheConfig{
+			PromptVersion: cfg.PracticeAI.PromptVersion,
+			TTL:           time.Duration(cfg.PracticeAI.CacheTTLDays) * 24 * time.Hour,
+		})
+	}
 	return &Handler{
+		status:             newStatusMonitor(cfg),
 		sessionCodec:       codec,
 		platform:           platform,
 		displayNames:       displayNames,
@@ -222,6 +261,11 @@ func New(cfg config.Config, rdb *redis.Client) (*Handler, error) {
 		practiceCommands:   practiceCommands,
 		quizCraftCatalog:   quizCraftCatalog,
 		redis:              rdb,
+		assistantURL:       cfg.AssistantUpstreamURL,
+		assistantKey:       cfg.AssistantGatewayKey,
+		practiceAI:         practiceAIClient,
+		practiceAILimiter:  practiceAILimiter,
+		practiceAICache:    practiceAICache,
 		portalOrigin:       cfg.PortalOrigin,
 		platformCoreURL:    cfg.PlatformCoreURL,
 		publicPlatformURL:  firstNonEmpty(cfg.PlatformCorePublicURL, cfg.PlatformCoreURL),
@@ -239,6 +283,7 @@ func (h *Handler) Router() chi.Router {
 	r.Use(requestID)
 
 	r.Get("/api/v1/healthz", h.healthz)
+	r.Get("/api/v1/status", h.publicStatus)
 	r.Get("/api/v1/auth/login", h.login)
 	r.Get("/api/v1/auth/callback", h.callback)
 	r.Get("/api/v1/session", h.getSession)
@@ -246,6 +291,8 @@ func (h *Handler) Router() chi.Router {
 	for _, action := range []string{"authorize", "status", "unlink"} {
 		r.Post("/api/v1/account/qq-binding/"+action, h.qqBinding)
 	}
+	r.Post("/api/v1/assistant/chat", h.assistantChat)
+	r.Post("/api/v1/assistant/quiz/submit", h.assistantQuizSubmit)
 	r.Get("/api/v1/account/mcp", h.mcpAccess)
 	r.Post("/api/v1/account/mcp/campus-account/bind", h.mcpCommand(henubotmcp.CampusBindPath))
 	r.Post("/api/v1/account/mcp/campus-account/unbind", h.mcpCommand(mcpUnbindPath))
@@ -270,6 +317,9 @@ func (h *Handler) Router() chi.Router {
 	// feedback status) answer an honest 503, never a legacy portal-api or mock
 	// fallback.
 	r.Get("/api/v1/practice/catalog", h.getQuizCraftCatalog)
+	r.Get("/api/v1/practice/feedback-board", h.getQuizCraftFeedbackBoard)
+	r.Get("/api/v1/practice/banks/{bank_id}/difficulty", h.getQuizCraftBankDifficulty)
+	r.Put("/api/v1/practice/banks/{bank_id}/difficulty-rating", h.upsertQuizCraftBankDifficultyRating)
 	r.Get(practice.OverallRankingPath, h.getQuizCraftOverallRanking)
 	r.Get(practice.BankRankingPath, h.getQuizCraftBankRanking)
 
@@ -278,6 +328,7 @@ func (h *Handler) Router() chi.Router {
 	// has provisioned independent command credentials on both services.
 	r.Post("/api/v1/practice/sessions", h.createPracticeSession)
 	r.Post("/api/v1/practice/sessions/{session_id}/answers", h.submitPracticeAnswer)
+	r.Post("/api/v1/practice/ask-ai", h.practiceAskAI)
 	// Corrections are the one user-created QuizCraft command after sessions and
 	// answers. Like them it is an explicit signed command, never a wildcard
 	// proxy write; unlike them it is signed-in-only. The status read is the
@@ -288,6 +339,7 @@ func (h *Handler) Router() chi.Router {
 	// commands, reads are actor-bound like personal stats.
 	r.Get("/api/v1/practice/favorites", h.favoritesOverview)
 	r.Get("/api/v1/practice/banks/{bank_id}/favorites", h.favoritesList)
+	r.Get("/api/v1/practice/review-questions", h.practiceReviewQuestions)
 	r.Put("/api/v1/practice/banks/{bank_id}/favorites/{question_id}", h.favoriteQuestion)
 	r.Delete("/api/v1/practice/banks/{bank_id}/favorites/{question_id}", h.unfavoriteQuestion)
 	r.Post("/api/v1/practice/banks/{bank_id}/favorites/practice-sessions", h.createFavoritesSession)
@@ -295,12 +347,18 @@ func (h *Handler) Router() chi.Router {
 	// The owner-backed download command must shadow the public-data wildcard.
 	// Browser callers select only a material ID, never a storage key or URL.
 	r.Get(contract.LibraryDownloadRoute, h.libraryDownload)
+	r.Get("/api/v1/library/materials/{material_id}/cover", h.libraryMaterialCover)
+	r.Get("/api/v1/library/materials/{material_id}/preview", h.libraryMaterialPreview)
+	r.Head("/api/v1/library/materials/{material_id}/preview", h.libraryMaterialPreview)
 	// The complete owner snapshot shadows Portal API's legacy mock catalog. It
 	// carries no browser filters so the global facts remain filter-independent.
 	r.Get("/api/v1/library/materials", h.libraryCatalog)
 	r.Get("/api/v1/library/material-counts", h.libraryMaterialCounts)
 	r.Get("/api/v1/library/materials/{material_id}", h.libraryMaterial)
 	r.Get("/api/v1/library/leaderboard", h.libraryLeaderboard)
+	r.Get("/api/v1/exam-scopes", h.listExamScopes)
+	r.Post("/api/v1/exam-scopes/submissions", h.createExamScopeSubmission)
+	r.Get("/api/v1/exam-scopes/{slug}", h.getExamScope)
 	r.Route("/api/v1/library/submissions", func(sub chi.Router) {
 		sub.Get("/companion", h.libraryCompanionPage)
 		sub.Post("/upload-intents", h.createLibrarySubmissionUploadIntent)
@@ -378,6 +436,7 @@ type browserLibraryMaterial struct {
 	Title             string                               `json:"title"`
 	Author            string                               `json:"author"`
 	Intro             string                               `json:"intro"`
+	Tags              []string                             `json:"tags,omitempty"`
 	TOC               []string                             `json:"toc"`
 	Pages             [][]string                           `json:"pages"`
 	Price             int64                                `json:"price"`
@@ -385,6 +444,8 @@ type browserLibraryMaterial struct {
 	Downloads         int64                                `json:"downloads"`
 	DownloadAvailable bool                                 `json:"downloadAvailable"`
 	FileSize          int64                                `json:"fileSize"`
+	FileFormat        string                               `json:"fileFormat,omitempty"`
+	CoverURL          string                               `json:"coverUrl,omitempty"`
 	Attribution       *librarydownload.MaterialAttribution `json:"attribution,omitempty"`
 }
 
@@ -491,12 +552,49 @@ func toBrowserLibraryMaterial(material librarydownload.PublicMaterial) browserLi
 			Collectors: slices.Clone(material.Attribution.Collectors),
 		}
 	}
+	var tags []string
+	if len(material.Tags) > 0 {
+		tags = slices.Clone(material.Tags)
+	}
 	return browserLibraryMaterial{
 		ID: material.ID, Type: material.Type, Subject: material.Subject, Title: material.Title,
-		Author: "资料库收录", Intro: "", TOC: []string{}, Pages: [][]string{}, Price: 0,
+		Author: "资料库收录", Intro: material.Intro, Tags: tags, TOC: []string{}, Pages: [][]string{}, Price: 0,
 		PreviewPages: 0, Downloads: material.Downloads, DownloadAvailable: material.DownloadAvailable,
-		FileSize: material.FileSize, Attribution: attribution,
+		FileSize: material.FileSize, FileFormat: extractFileFormat(material.FileName),
+		CoverURL: browserCoverURL(material.ID, material.CoverURL), Attribution: attribution,
 	}
+}
+
+func browserCoverURL(materialID, rawCoverURL string) string {
+	trimmed := strings.TrimSpace(rawCoverURL)
+	if trimmed == "" || len(trimmed) > 512 {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "https://"+librarydownload.PublicOSSHost+"/covers/") || strings.HasPrefix(trimmed, "covers/") {
+		return "/api/v1/library/materials/" + materialID + "/cover"
+	}
+	if strings.HasPrefix(trimmed, "https://") {
+		return trimmed
+	}
+	return ""
+}
+
+func extractFileFormat(fileName string) string {
+	trimmed := strings.TrimSpace(fileName)
+	dot := strings.LastIndex(trimmed, ".")
+	if dot <= 0 || dot == len(trimmed)-1 {
+		return ""
+	}
+	ext := strings.ToLower(trimmed[dot+1:])
+	if len(ext) > 12 {
+		return ""
+	}
+	for _, r := range ext {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return ""
+		}
+	}
+	return ext
 }
 
 func (h *Handler) libraryDownload(w http.ResponseWriter, r *http.Request) {
@@ -523,6 +621,38 @@ func (h *Handler) libraryDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Location", grant.Location)
 	w.WriteHeader(http.StatusSeeOther)
+}
+
+func (h *Handler) libraryMaterialCover(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "封面请求无效。")
+		return
+	}
+	if h.libraryDownloads == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "COVER_TEMPORARILY_UNAVAILABLE", "封面暂时无法加载，请稍后重试。")
+		return
+	}
+	image, err := h.libraryDownloads.FetchCover(r.Context(), chi.URLParam(r, "material_id"), requestIDOf(w, r))
+	if err != nil {
+		switch {
+		case errors.Is(err, librarydownload.ErrBadRequest), errors.Is(err, librarydownload.ErrNotFound):
+			writeError(w, r, http.StatusNotFound, "COVER_NOT_AVAILABLE", "该资料暂无可用封面。")
+		default:
+			writeError(w, r, http.StatusServiceUnavailable, "COVER_TEMPORARILY_UNAVAILABLE", "封面暂时无法加载，请稍后重试。")
+		}
+		return
+	}
+	w.Header().Set("Content-Type", image.ContentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
+	w.Header().Set("ETag", image.ETag)
+	if match := strings.TrimSpace(r.Header.Get("If-None-Match")); match != "" && match == image.ETag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(image.Bytes)
 }
 
 // --- Middleware ---
@@ -571,7 +701,14 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	// covers the verification code TTL plus reading mail while staying short
 	// enough to keep replay exposure bounded.
 	key := fmt.Sprintf("portal:oauth-state:%s:%s", stateHash, browserHash)
-	h.redis.Set(r.Context(), key, payload, oauthFlowTTL)
+	if err := h.redis.Set(r.Context(), key, payload, oauthFlowTTL).Err(); err != nil {
+		// Redis holds single-use OAuth state and PKCE replay protection; fail
+		// closed before redirecting or setting cookies when coordination is down.
+		log.Printf("portal-gateway oauth state write failed request_id=%s", requestIDOf(w, r))
+		setPrivateResponseHeaders(w)
+		writeError(w, r, http.StatusServiceUnavailable, "STATE_UNAVAILABLE", "登录暂时不可用，请稍后再试")
+		return
+	}
 
 	cookies := h.browserCookies(r)
 	http.SetCookie(w, &http.Cookie{
@@ -974,7 +1111,7 @@ func (h *Handler) createPracticeFeedback(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusUnauthorized, contract.ErrorEnvelope{Error: "not authenticated", Message: "请先登录后再提交纠错", RequestID: requestIDOf(w, r)})
 		return
 	}
-	if !practice.ValidUUID(value.UserID) {
+	if !validPortalActorID(value.UserID) {
 		writeJSON(w, http.StatusUnauthorized, contract.ErrorEnvelope{Error: "not authenticated", Message: "登录已过期，请重新登录", RequestID: requestIDOf(w, r)})
 		return
 	}
@@ -1050,6 +1187,8 @@ func (h *Handler) writePracticeCommandFailure(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusForbidden, contract.ErrorEnvelope{Error: "practice_session_forbidden", Message: "暂无练习权限。如有疑问，请到账户中心提交工单。", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandNotFound):
 		writeJSON(w, http.StatusNotFound, contract.ErrorEnvelope{Error: "practice_session_not_found", Message: "练习记录不存在，请刷新后重试", RequestID: requestIDOf(w, r)})
+	case errors.Is(err, practice.ErrPracticeCommandNoUnanswered):
+		writeJSON(w, http.StatusConflict, contract.ErrorEnvelope{Error: "no_unanswered_questions", Message: "当前范围的题你都刷完啦，可以切回随机重刷或去错题复习。", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandConflict):
 		writeJSON(w, http.StatusConflict, contract.ErrorEnvelope{Error: "practice_command_conflict", Message: "操作内容有更新，请刷新后重试", RequestID: requestIDOf(w, r)})
 	case errors.Is(err, practice.ErrPracticeCommandInvalid):
@@ -1061,6 +1200,13 @@ func (h *Handler) writePracticeCommandFailure(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// validPortalActorID enforces the canonical unpadded, non-nil UUID actor
+// policy shared by Portal Practice commands (ADR-0018) and self-service reads
+// (ADR-0052).
+func validPortalActorID(userID string) bool {
+	return practice.ValidUUID(userID) && strings.TrimSpace(userID) == userID && userID != "00000000-0000-0000-0000-000000000000"
+}
+
 // practiceCommandActor resolves the actor for a browser practice command. A
 // valid Portal Session cookie yields the signed-in actor; an invalid one is a
 // 401. An absent cookie is a genuine guest request when guestAllowed,
@@ -1068,7 +1214,7 @@ func (h *Handler) writePracticeCommandFailure(w http.ResponseWriter, r *http.Req
 func (h *Handler) practiceCommandActor(r *http.Request, guestAllowed bool) (string, *http.Cookie, int, error) {
 	if _, err := r.Cookie(h.browserCookies(r).session); err == nil {
 		value, sessionErr := h.readSession(r)
-		if sessionErr != nil || !practice.ValidUUID(value.UserID) {
+		if sessionErr != nil || !validPortalActorID(value.UserID) {
 			return "", nil, http.StatusUnauthorized, errors.New("invalid Portal Session")
 		}
 		return value.UserID, coreAnonymousCookie(r), 0, nil
@@ -1114,7 +1260,7 @@ func (h *Handler) practiceSelfServiceReadActor(r *http.Request) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if !practice.ValidUUID(value.UserID) || strings.TrimSpace(value.UserID) != value.UserID || value.UserID == "00000000-0000-0000-0000-000000000000" {
+	if !validPortalActorID(value.UserID) {
 		return "", errors.New("invalid Portal Session actor")
 	}
 	return value.UserID, nil
@@ -1172,8 +1318,10 @@ func (h *Handler) practiceLegacyGone(w http.ResponseWriter, r *http.Request) {
 }
 
 // getPracticeFeedbackStatus reads one signed-in user's persisted correction
-// status. It is a narrow actor-bound read like personalPracticeStats, never
-// the generic practice proxy: the wildcard read stays public product data.
+// status. It uses ADR-0052's self-service Portal Session boundary (like
+// personalPracticeStats, favoritesRead, and practiceReviewQuestions) because
+// learners only read their own actor-bound feedback records and do not hold
+// operator RBAC permissions in Platform Core.
 func (h *Handler) getPracticeFeedbackStatus(w http.ResponseWriter, r *http.Request) {
 	setPrivateResponseHeaders(w)
 	if h.quizCraft == nil {
@@ -1181,16 +1329,12 @@ func (h *Handler) getPracticeFeedbackStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	feedbackID := chi.URLParam(r, "feedback_id")
-	value, err := h.readSession(r)
+	actorUserID, err := h.practiceSelfServiceReadActor(r)
 	if err != nil {
 		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
 		return
 	}
-	if err := h.platform.CheckPermission(r.Context(), value.ExchangeToken, practice.CatalogReadPermission); err != nil {
-		h.writePracticeReadPermissionError(w, r, err)
-		return
-	}
-	status, err := h.quizCraft.FeedbackStatus(r.Context(), value.UserID, requestIDOf(w, r), feedbackID)
+	status, err := h.quizCraft.FeedbackStatus(r.Context(), actorUserID, requestIDOf(w, r), feedbackID)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "practice feedback status is temporarily unavailable", "反馈状态暂时不可用，请稍后再试")
 		return
@@ -1236,6 +1380,53 @@ func (h *Handler) favoritesList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// practiceReviewQuestions reads one paginated page of the signed-in user's
+// wrong or favorited questions (with stems, options, answers, and analyses)
+// for review and export under ADR-0052's self-service session boundary.
+func (h *Handler) practiceReviewQuestions(w http.ResponseWriter, r *http.Request) {
+	setPrivateResponseHeaders(w)
+	if h.quizCraft == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "practice review questions are not enabled", "错题与收藏导出暂不可用，请稍后再试")
+		return
+	}
+	actorUserID, err := h.practiceSelfServiceReadActor(r)
+	if err != nil {
+		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
+		return
+	}
+	query := r.URL.Query()
+	source := strings.TrimSpace(query.Get("source"))
+	bankID := strings.TrimSpace(query.Get("bank_id"))
+	limit := 50
+	if rawLimit := strings.TrimSpace(query.Get("limit")); rawLimit != "" {
+		parsedLimit, parseErr := strconv.Atoi(rawLimit)
+		if parseErr != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_review_query", "查询参数无效，请刷新页面后重试")
+			return
+		}
+		limit = parsedLimit
+	}
+	offset := 0
+	if rawOffset := strings.TrimSpace(query.Get("offset")); rawOffset != "" {
+		parsedOffset, parseErr := strconv.Atoi(rawOffset)
+		if parseErr != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_review_query", "查询参数无效，请刷新页面后重试")
+			return
+		}
+		offset = parsedOffset
+	}
+	envelope, err := h.quizCraft.ReviewQuestions(r.Context(), actorUserID, requestIDOf(w, r), source, bankID, limit, offset)
+	if err != nil {
+		if errors.Is(err, practice.ErrInvalidReviewQuery) {
+			writeError(w, r, http.StatusBadRequest, "invalid_review_query", "查询参数无效，请刷新页面后重试")
+			return
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "practice review questions are temporarily unavailable", "错题与收藏内容暂时加载不出来，请稍后再试")
+		return
+	}
+	writeJSON(w, http.StatusOK, envelope)
+}
+
 // favoriteQuestion and unfavoriteQuestion are signed-in-only favorites writes.
 // Like corrections they never downgrade to a guest actor.
 func (h *Handler) favoriteQuestion(w http.ResponseWriter, r *http.Request) {
@@ -1263,19 +1454,6 @@ func (h *Handler) createFavoritesSession(w http.ResponseWriter, r *http.Request)
 // creation answers 201 like createPracticeSession.
 func (h *Handler) favoritesCommand(w http.ResponseWriter, r *http.Request, successStatus int, command practiceCommand) {
 	h.practiceCommand(w, r, successStatus, false, false, "请先登录后再操作收藏", command)
-}
-
-// writePracticeReadPermissionError maps Platform Core permission outcomes for
-// feedback-status permission checks. Self-service stats/favorites use ADR-0052.
-func (h *Handler) writePracticeReadPermissionError(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, platformcore.ErrUnauthorized):
-		writeError(w, r, http.StatusUnauthorized, "not authenticated", "登录已过期，请重新登录")
-	case errors.Is(err, platformcore.ErrForbidden):
-		writeError(w, r, http.StatusForbidden, "practice access denied", "暂无练习权限。如有疑问，请到账户中心提交工单。")
-	default:
-		writeError(w, r, http.StatusServiceUnavailable, "practice authorization is temporarily unavailable", "服务暂时不可用，请稍后再来")
-	}
 }
 
 // --- Food Posts ---

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { redirectToLogin } from "@/lib/api/client";
 import { cn } from "@/lib/cn";
 import { usePersonalPracticeStats } from "@/lib/practice/personal-stats";
@@ -60,6 +61,16 @@ export default function StatsPage() {
         <p className="mt-4 max-w-2xl text-sm leading-7 text-ink/65">
           这里汇总你的答题记录：作答次数、正确率、连续学习天数和各题库的掌握度。
         </p>
+        {(state.status === "ready" || state.status === "empty") && (
+          <div className="mt-5 flex flex-wrap gap-3">
+            <Link
+              href="/practice/favorites?tab=wrong"
+              className="inline-flex min-h-11 items-center border border-ink bg-paper-raised px-4 py-2 font-mono text-xs text-ink transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+            >
+              查看错题本与导出 →
+            </Link>
+          </div>
+        )}
       </div>
 
       {state.status === "disabled" && (

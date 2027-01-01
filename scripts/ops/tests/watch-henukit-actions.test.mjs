@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
+import http from "node:http";
 import {
   chmodSync,
   chownSync,
@@ -85,7 +86,7 @@ function reopenCompletedRollbackContract(setup) {
   );
 }
 
-function writeLocalArtifacts(root) {
+function writeLocalArtifacts(root, { includeGetworkMcpInCompose = true } = {}) {
   const artifacts = join(root, "local-artifacts");
   const runtimeTree = join(root, "local-runtime");
   mkdirSync(artifacts);
@@ -103,7 +104,7 @@ function writeLocalArtifacts(root) {
   writeFileSync(join(runtimeTree, "RELEASE_SHA"), `${releaseSha}\n`);
   writeFileSync(
     join(runtimeTree, "docker-compose.henukit.release.yml"),
-    "services:\n  portal-summary:\n  account-portfolio:\n  notice:\n  notice-worker:\n  food:\n  library:\n  getwork-mcp:\n  quizcraft:\n",
+    `services:\n  portal-summary:\n  account-portfolio:\n  notice:\n  notice-worker:\n  food:\n  library:\n${includeGetworkMcpInCompose ? "  getwork-mcp:\n" : ""}  quizcraft:\n`,
   );
   writeFileSync(
     join(runtimeTree, "release-gates", "account-production-boundary.env"),
@@ -141,6 +142,16 @@ function fixture({
   badAccountBoundary = false,
   badChecksum = false,
   branchSha = releaseSha,
+  compareStatus = "diverged",
+  compareBehindBy = null,
+  compareBaseSha = releaseSha,
+  compareMergeBaseSha = null,
+  compareFails = false,
+  targetRunReleaseSha = null,
+  targetRunStatus = null,
+  targetRunConclusion = null,
+  targetRunAttempt = null,
+  targetNoSuccess = false,
   canonicalQuizRedirect = false,
   failTargetAccountPortfolioHealth = false,
   failTargetFoodHealth = false,
@@ -188,16 +199,24 @@ function fixture({
   careerDigestSecret = "fixture-career-digest-random-credential-48bytes",
   getWorkToken = "fixture-getwork-mcp-random-credential-48bytes",
   careerGetWorkEnabled = "1",
+  releaseIncludesGetworkMcp = true,
+  localGetworkContainerRunning = false,
   runConclusion = "success",
   runStatus = "completed",
   runAttempt = 1,
   legacyRuntimePresent = false,
   activationFreeKiB = 8 * 1024 * 1024,
   recoveryIdentity = `local:${localManifestDigest}`,
+  prebuiltArtifactsDir = "",
+  failFirstGhArtifact = "",
 } = {}) {
   // macOS exposes its temporary directory through /var, which is a symlink.
   // The production trust-root check deliberately rejects symlinked parents, so
   // create the fixture below tmpdir's canonical path instead.
+  const effectiveCompareBehindBy =
+    compareBehindBy ?? (compareStatus === "ahead" || compareStatus === "identical" ? "0" : "1");
+  const effectiveCompareMergeBaseSha =
+    compareMergeBaseSha ?? (compareStatus === "ahead" || compareStatus === "identical" ? releaseSha : "f".repeat(40));
   const root = mkdtempSync(join(realpathSync(tmpdir()), "henukit-actions-watch-"));
   const writeTree = (base, files) => {
     for (const [relative, contents] of Object.entries(files)) {
@@ -303,6 +322,12 @@ case "\${1:-}" in
   --conditional-services)
     printf '%s\\n' $'account-portfolio\\thenukit-account-portfolio' $'notice\\thenukit-notice' $'notice-worker\\thenukit-notice-worker' $'food\\thenukit-food' $'library\\thenukit-library' $'getwork-mcp\\thenukit-getwork-mcp'
     ;;
+  --skippable-images)
+    printf '%s\\n' henukit-getwork-mcp
+    ;;
+  --skippable-services)
+    printf '%s\\n' $'getwork-mcp\\thenukit-getwork-mcp'
+    ;;
   *) exit 64 ;;
 esac
 `,
@@ -389,6 +414,21 @@ printf 'deploy %s\\n' "$*" >> "$FAKE_CALL_LOG"
 set -Eeuo pipefail
 if [[ "$FAKE_GH_MUST_NOT_RUN" == "1" ]]; then exit 99; fi
 if [[ "$1 $2" == "run list" ]]; then
+  has_commit_filter=0
+  for arg in "$@"; do
+    if [[ "$arg" == "--commit" ]]; then
+      has_commit_filter=1
+      break
+    fi
+  done
+  if [[ "$has_commit_filter" == "1" ]]; then
+    if [[ "$FAKE_TARGET_NO_SUCCESS" == "1" ]]; then
+      exit 0
+    fi
+    printf '123\\t%s\\t%s\\t%s\\t%s\\thttps://github.example/actions/runs/123\\n' \
+      "$FAKE_TARGET_RUN_ATTEMPT" "$FAKE_TARGET_RUN_RELEASE_SHA" "$FAKE_TARGET_RUN_STATUS" "$FAKE_TARGET_RUN_CONCLUSION"
+    exit 0
+  fi
   if [[ "$FAKE_NO_SUCCESS" == "1" ]]; then
     exit 0
   fi
@@ -397,21 +437,92 @@ if [[ "$1 $2" == "run list" ]]; then
   exit 0
 fi
 if [[ "$1" == "api" ]]; then
+  if [[ "$*" == *"/compare/"* ]]; then
+    if [[ "$FAKE_COMPARE_FAILS" == "1" ]]; then
+      exit 22
+    fi
+    compare_status="$FAKE_COMPARE_STATUS"
+    compare_behind="$FAKE_COMPARE_BEHIND_BY"
+    compare_merge_base="$FAKE_COMPARE_MERGE_BASE_SHA"
+    if [[ -n "\${FAKE_COMPARE_CALLS_FILE:-}" ]]; then
+      if [[ -f "$FAKE_COMPARE_CALLS_FILE" && -n "\${FAKE_COMPARE_SECOND_STATUS:-}" ]]; then
+        compare_status="$FAKE_COMPARE_SECOND_STATUS"
+        compare_behind="1"
+        compare_merge_base="ffffffffffffffffffffffffffffffffffffffff"
+      fi
+      printf 'compare\\n' >> "$FAKE_COMPARE_CALLS_FILE"
+    fi
+    printf '%s\\t%s\\t%s\\t%s\\n' \
+      "$compare_status" "$compare_behind" "$FAKE_COMPARE_BASE_SHA" "$compare_merge_base"
+    exit 0
+  fi
   printf '%s\\n' "$FAKE_BRANCH_SHA"
   exit 0
 fi
 if [[ "$1 $2" != "run download" ]]; then
   exit 70
 fi
+printf 'gh %s\\n' "$*" >> "$FAKE_CALL_LOG"
 dest=""
+requested_names=()
 while [[ $# -gt 0 ]]; do
   if [[ "$1" == "--dir" ]]; then
     dest="$2"
+    shift 2
+  elif [[ "$1" == "--name" || "$1" == "-n" ]]; then
+    requested_names+=("$2")
     shift 2
   else
     shift
   fi
 done
+if [[ -n "\${FAKE_FAIL_FIRST_GH_ARTIFACT:-}" ]]; then
+  for item in "\${requested_names[@]-}"; do
+    if [[ "$item" == "$FAKE_FAIL_FIRST_GH_ARTIFACT" && ! -e "$FAKE_GH_RETRY_MARKER" ]]; then
+      : > "$FAKE_GH_RETRY_MARKER"
+      printf 'simulated transient download error for %s\\n' "$item" >&2
+      exit 1
+    fi
+  done
+fi
+if [[ -n "\${FAKE_PREBUILT_ARTIFACTS_DIR:-}" && -d "$FAKE_PREBUILT_ARTIFACTS_DIR" ]]; then
+  for item in "\${requested_names[@]-}"; do
+    if [[ "$item" == "henukit-release-checksums-$FAKE_RELEASE_SHA" ]]; then
+      if [[ -f "$FAKE_PREBUILT_ARTIFACTS_DIR/henukit-release-checksums-$FAKE_RELEASE_SHA.sha256" ]]; then
+        mkdir -p "$dest/$item"
+        cp "$FAKE_PREBUILT_ARTIFACTS_DIR/henukit-release-checksums-$FAKE_RELEASE_SHA.sha256" "$dest/$item/"
+      else
+        exit 1
+      fi
+    elif [[ "$item" == "henukit-runtime-$FAKE_RELEASE_SHA" ]]; then
+      mkdir -p "$dest/$item"
+      cp "$FAKE_PREBUILT_ARTIFACTS_DIR/henukit-runtime-$FAKE_RELEASE_SHA.tar.gz" "$dest/$item/"
+      cp "$FAKE_PREBUILT_ARTIFACTS_DIR/henukit-runtime-$FAKE_RELEASE_SHA.tar.gz.sha256" "$dest/$item/"
+    elif [[ "$item" == "henukit-oauth-continuation-gate-$FAKE_RELEASE_SHA" ]]; then
+      mkdir -p "$dest/$item"
+      cp "$FAKE_PREBUILT_ARTIFACTS_DIR/oauth-continuation-$FAKE_RELEASE_SHA.env" "$dest/$item/"
+    elif [[ -f "$FAKE_PREBUILT_ARTIFACTS_DIR/$item.docker.tar.gz" ]]; then
+      mkdir -p "$dest/$item"
+      cp "$FAKE_PREBUILT_ARTIFACTS_DIR/$item.docker.tar.gz" "$dest/$item/"
+      cp "$FAKE_PREBUILT_ARTIFACTS_DIR/$item.docker.tar.gz.sha256" "$dest/$item/"
+    else
+      exit 1
+    fi
+  done
+  exit 0
+fi
+artifact_requested() {
+  local want="$1" item
+  if (( \${#requested_names[@]} == 0 )); then
+    return 0
+  fi
+  for item in "\${requested_names[@]}"; do
+    if [[ "$item" == "$want" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
 images=(
   henukit-console
   henukit-console-gateway
@@ -430,6 +541,9 @@ images=(
   henukit-portal-gateway
 )
 for image in "\${images[@]}"; do
+  if ! artifact_requested "$image-$FAKE_RELEASE_SHA"; then
+    continue
+  fi
   if [[ "$image" == "henukit-library" && "$FAKE_MISSING_LIBRARY_ARTIFACT" == "1" ]]; then
     continue
   fi
@@ -441,7 +555,7 @@ for image in "\${images[@]}"; do
     sha256sum "$image-$FAKE_RELEASE_SHA.docker.tar.gz" > "$image-$FAKE_RELEASE_SHA.docker.tar.gz.sha256"
   )
 done
-if [[ "$FAKE_INCLUDE_OAUTH_CONTINUATION_ARTIFACT" == "1" ]]; then
+if [[ "$FAKE_INCLUDE_OAUTH_CONTINUATION_ARTIFACT" == "1" ]] && artifact_requested "henukit-oauth-continuation-gate-$FAKE_RELEASE_SHA"; then
   continuation_artifact="$dest/oauth-continuation-$FAKE_RELEASE_SHA"
   mkdir -p "$continuation_artifact"
   cat > "$continuation_artifact/oauth-continuation-$FAKE_RELEASE_SHA.env" <<EOF
@@ -451,17 +565,22 @@ source_tree=cccccccccccccccccccccccccccccccccccccccc
 result=$([[ "$FAKE_TAMPER_OAUTH_CONTINUATION_ARTIFACT" == "1" ]] && printf fail || printf pass)
 EOF
 fi
-if [[ "$FAKE_INCLUDE_GETWORK_PROVENANCE_ARTIFACT" == "1" ]]; then
+if [[ "$FAKE_INCLUDE_GETWORK_PROVENANCE_ARTIFACT" == "1" ]] && artifact_requested "henukit-getwork-actions-provenance-$FAKE_RELEASE_SHA"; then
   provenance_artifact="$dest/henukit-getwork-actions-provenance-$FAKE_RELEASE_SHA"
   mkdir -p "$provenance_artifact"
   printf 'getwork-manifest\n' > "$provenance_artifact/henukit-getwork-actions-$FAKE_RELEASE_SHA.manifest"
   printf '{"bundle":true}\n' > "$provenance_artifact/henukit-getwork-actions-$FAKE_RELEASE_SHA.attestation.json"
 fi
+if artifact_requested "henukit-runtime-$FAKE_RELEASE_SHA"; then
 runtime_artifact="$dest/henukit-runtime-$FAKE_RELEASE_SHA"
 runtime_tree="$(mktemp -d "\${TMPDIR:-/tmp}/henukit-runtime-tree.XXXXXX")"
 mkdir -p "$runtime_artifact" "$runtime_tree/bin" "$runtime_tree/release-gates" "$runtime_tree/materials-runtime"
 printf '%s\\n' "$FAKE_RELEASE_SHA" > "$runtime_tree/RELEASE_SHA"
-printf 'services:\\n  portal-summary:\\n  account-portfolio:\\n  notice:\\n  notice-worker:\\n  food:\\n  library:\\n  getwork-mcp:\\n  quizcraft:\\n' > "$runtime_tree/docker-compose.henukit.release.yml"
+if [[ "$FAKE_RELEASE_INCLUDES_GETWORK_MCP" == "1" ]]; then
+  printf 'services:\\n  portal-summary:\\n  account-portfolio:\\n  notice:\\n  notice-worker:\\n  food:\\n  library:\\n  getwork-mcp:\\n  quizcraft:\\n' > "$runtime_tree/docker-compose.henukit.release.yml"
+else
+  printf 'services:\\n  portal-summary:\\n  account-portfolio:\\n  notice:\\n  notice-worker:\\n  food:\\n  library:\\n  quizcraft:\\n' > "$runtime_tree/docker-compose.henukit.release.yml"
+fi
 if [[ "$FAKE_CANDIDATE_MATERIALS_DIFFER" == "1" ]]; then
   printf 'different-candidate-materials\\n' > "$runtime_tree/materials-runtime/marker"
 else
@@ -544,7 +663,8 @@ rm -rf "$runtime_tree"
   cd "$runtime_artifact"
   sha256sum "henukit-runtime-$FAKE_RELEASE_SHA.tar.gz" > "henukit-runtime-$FAKE_RELEASE_SHA.tar.gz.sha256"
 )
-if [[ "$FAKE_BAD_CHECKSUM" == "1" ]]; then
+fi
+if [[ "$FAKE_BAD_CHECKSUM" == "1" && -f "$dest/henukit-console-$FAKE_RELEASE_SHA/henukit-console-$FAKE_RELEASE_SHA.docker.tar.gz" ]]; then
   printf 'tampered\\n' >> "$dest/henukit-console-$FAKE_RELEASE_SHA/henukit-console-$FAKE_RELEASE_SHA.docker.tar.gz"
 fi
 `,
@@ -576,6 +696,14 @@ if [[ "$1 \${2:-}" == "ps -a" ]]; then
         "$(cat "$FAKE_ACTIVE_FILE")" == "$FAKE_RELEASE_SHA" ]]; then
     printf 'henukit-study-api-1\\n'
   fi
+elif [[ "$1" == "ps" && "\${2:-}" == "-q" ]]; then
+  if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
+    printf 'fake-active-images\n'
+  fi
+elif [[ "$1" == "inspect" && "\${2:-}" == "--format" && "\${3:-}" == "{{.Config.Image}}" && "\${4:-}" == "fake-active-images" ]]; then
+  if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
+    "$0" ps
+  fi
 elif [[ "$1" == "ps" ]]; then
   if [[ -s "$FAKE_ACTIVE_FILE" ]]; then
     sha="$(cat "$FAKE_ACTIVE_FILE")"
@@ -589,7 +717,13 @@ elif [[ "$1" == "ps" ]]; then
       printf 'henukit-account-portfolio:%s\\n' "$sha"
     fi
     if [[ "$sha" == "$FAKE_RELEASE_SHA" ]]; then
-      printf 'henukit-notice:%s\\nhenukit-notice-worker:%s\\nhenukit-food:%s\\nhenukit-library:%s\\nhenukit-getwork-mcp:%s\\n' "$sha" "$sha" "$sha" "$sha" "$sha"
+      printf 'henukit-notice:%s\\nhenukit-notice-worker:%s\\nhenukit-food:%s\\nhenukit-library:%s\\n' "$sha" "$sha" "$sha" "$sha"
+      if [[ "$FAKE_RELEASE_INCLUDES_GETWORK_MCP" == "1" ]]; then
+        printf 'henukit-getwork-mcp:%s\\n' "$sha"
+      fi
+    fi
+    if [[ "$FAKE_LOCAL_GETWORK_CONTAINER_RUNNING" == "1" ]]; then
+      printf 'henukit-getwork-mcp:%s\\n' "$sha"
     fi
     if [[ -e "$FAKE_MIXED_RUNTIME" ]]; then
       printf 'henukit-future-owner:%s\\n' "$FAKE_RELEASE_SHA"
@@ -806,6 +940,7 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
     materialsPathState,
     mixedRuntime,
     state,
+    staging,
     materialsRoot,
     materialsRuntimePrefix,
     env: {
@@ -823,6 +958,11 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
       FAKE_DEPLOY_WEBHOOK_RESTARTED: deployWebhookRestarted,
       FAKE_FAIL_DEPLOY_WEBHOOK_AFTER_RESTART: failDeployWebhookAfterRestart ? "1" : "0",
       FAKE_BRANCH_SHA: branchSha,
+      FAKE_COMPARE_STATUS: compareStatus,
+      FAKE_COMPARE_BEHIND_BY: effectiveCompareBehindBy,
+      FAKE_COMPARE_BASE_SHA: compareBaseSha,
+      FAKE_COMPARE_MERGE_BASE_SHA: effectiveCompareMergeBaseSha,
+      FAKE_COMPARE_FAILS: compareFails ? "1" : "0",
       FAKE_CANONICAL_QUIZ_REDIRECT: canonicalQuizRedirect ? "1" : "0",
       FAKE_CALL_LOG: log,
       FAKE_CURRENT_LINK: currentLink,
@@ -841,6 +981,8 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
       FAKE_LEGACY_RUNTIME_PRESENT: legacyRuntimePresent ? "1" : "0",
       FAKE_INCLUDE_OAUTH_CONTINUATION_ARTIFACT: includeOAuthContinuationArtifact ? "1" : "0",
       FAKE_INCLUDE_GETWORK_PROVENANCE_ARTIFACT: includeGetworkProvenanceArtifact ? "1" : "0",
+      FAKE_RELEASE_INCLUDES_GETWORK_MCP: releaseIncludesGetworkMcp ? "1" : "0",
+      FAKE_LOCAL_GETWORK_CONTAINER_RUNNING: localGetworkContainerRunning ? "1" : "0",
       FAKE_TAMPER_OAUTH_CONTINUATION_ARTIFACT: tamperOAuthContinuationArtifact ? "1" : "0",
       FAKE_MISSING_LIBRARY_ARTIFACT: missingLibraryArtifact ? "1" : "0",
       FAKE_MISSING_MATERIALS_RUNNER_UNIT: missingMaterialsRunnerUnit ? "1" : "0",
@@ -854,15 +996,23 @@ printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
       FAKE_RUNNER_RESTORE_ATTEMPTS: runnerRestoreAttempts,
       FAKE_PREVIOUS_HAS_ACCOUNT_PORTFOLIO: previousHasAccountPortfolio ? "1" : "0",
       FAKE_RELEASE_SHA: releaseSha,
+      FAKE_PREBUILT_ARTIFACTS_DIR: prebuiltArtifactsDir,
+      FAKE_FAIL_FIRST_GH_ARTIFACT: failFirstGhArtifact,
+      FAKE_GH_RETRY_MARKER: join(root, "gh-retry-marker"),
       FAKE_RELEASE_ROOT: releases,
       FAKE_ROLLBACK_ENV_FILE: rollbackEnvFile,
       FAKE_TARGET_LIBRARY_STARTING_ATTEMPTS: String(targetLibraryStartingAttempts),
       FAKE_NO_SUCCESS: "0",
+      FAKE_TARGET_NO_SUCCESS: targetNoSuccess ? "1" : "0",
       FAKE_GH_MUST_NOT_RUN: "0",
       FAKE_RUN_CONCLUSION: runConclusion,
       FAKE_RUN_ATTEMPT: String(runAttempt),
       FAKE_RUN_RELEASE_SHA: releaseSha,
       FAKE_RUN_STATUS: runStatus,
+      FAKE_TARGET_RUN_CONCLUSION: targetRunConclusion ?? runConclusion,
+      FAKE_TARGET_RUN_ATTEMPT: String(targetRunAttempt ?? runAttempt),
+      FAKE_TARGET_RUN_RELEASE_SHA: targetRunReleaseSha ?? releaseSha,
+      FAKE_TARGET_RUN_STATUS: targetRunStatus ?? runStatus,
       FAKE_STATE_ROOT: state,
       FAKE_MATERIALS_ROOT: materialsRoot,
       FAKE_MATERIALS_RUNTIME_TARGETS: materialsRuntimeTargets.join("\n"),
@@ -3151,4 +3301,905 @@ test("a restarted preserved activation rejects a replaced same-byte receipt", ()
   assert.notEqual(resumed.status, 0);
   assert.match(resumed.stderr, /preservation/);
   assert.doesNotMatch(readFileSync(setup.log, "utf8"), /grant-account-operator-role/);
+ });
+
+test("explicit on-demand skip omits henukit-getwork-mcp download and load even when CAREER_GETWORK_ENABLED=1", () => {
+  const setup = fixture({
+    careerGetWorkEnabled: "1",
+    releaseIncludesGetworkMcp: false,
+    includeGetworkProvenanceArtifact: true,
+  });
+  const env = {
+    ...setup.env,
+    HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+  };
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    result.stdout,
+    new RegExp(`artifact henukit-getwork-mcp-${releaseSha}\\.docker\\.tar\\.gz: skipped \\(not enabled on target host\\)`),
+  );
+  assert.match(
+    result.stdout,
+    new RegExp(`loading henukit-getwork-mcp:${releaseSha}: skipped \\(not enabled on target host\\)`),
+  );
+
+  const calls = readFileSync(setup.log, "utf8");
+  const downloadLines = calls.split("\n").filter((line) => line.startsWith("gh run download "));
+  assert.ok(downloadLines.length > 0, "expected gh run download calls");
+  const allDownloads = downloadLines.join("\n");
+  assert.match(allDownloads, new RegExp(`--name henukit-portal-${releaseSha}`));
+  assert.match(allDownloads, new RegExp(`--name henukit-runtime-${releaseSha}`));
+  assert.match(allDownloads, new RegExp(`--name henukit-oauth-continuation-gate-${releaseSha}`));
+  assert.doesNotMatch(allDownloads, /henukit-getwork-mcp/);
+  assert.doesNotMatch(allDownloads, /henukit-getwork-actions-provenance/);
+  assert.equal((calls.match(/docker load/g) ?? []).length, 14);
+
+  const stageDir = join(setup.staging, releaseSha);
+  assert.equal(existsSync(join(stageDir, `henukit-getwork-mcp-${releaseSha}.docker.tar.gz`)), false);
+  assert.equal(existsSync(join(stageDir, `henukit-getwork-mcp-${releaseSha}.docker.tar.gz.sha256`)), false);
+  const inventoryContent = readFileSync(join(stageDir, "ARTIFACT_INVENTORY"), "utf8");
+  assert.match(inventoryContent, /^format=henukit-artifact-inventory-v1$/m);
+  assert.match(inventoryContent, new RegExp(`^release_sha=${releaseSha}$`, "m"));
+  assert.match(
+    inventoryContent,
+    /^image\thenukit-getwork-mcp\tskipped \(not enabled on target host\)\t-\t-$/m,
+  );
+  assert.match(
+    inventoryContent,
+    new RegExp(`^image\\thenukit-portal\\tincluded\\thenukit-portal-${releaseSha}\\.docker\\.tar\\.gz\\t[0-9a-f]{64}$`, "m"),
+  );
+  assert.match(
+    inventoryContent,
+    new RegExp(`^runtime\\thenukit-runtime\\tincluded\\thenukit-runtime-${releaseSha}\\.tar\\.gz\\t[0-9a-f]{64}$`, "m"),
+  );
+});
+
+test("default full download writes a complete ARTIFACT_INVENTORY with henukit-getwork-mcp included", () => {
+  const setup = fixture();
+
+  const result = spawnSync(script, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(setup.log, "utf8");
+  const downloadLines = calls.split("\n").filter((line) => line.startsWith("gh run download "));
+  assert.equal(downloadLines.length, 17, "expected 15 images + runtime + oauth gate concurrent downloads");
+  assert.match(downloadLines.join("\n"), new RegExp(`--name henukit-getwork-mcp-${releaseSha}`));
+  assert.equal((calls.match(/docker load/g) ?? []).length, 15);
+
+  const stageDir = join(setup.staging, releaseSha);
+  assert.equal(existsSync(join(stageDir, `henukit-getwork-mcp-${releaseSha}.docker.tar.gz`)), true);
+  const inventoryContent = readFileSync(join(stageDir, "ARTIFACT_INVENTORY"), "utf8");
+  assert.match(
+    inventoryContent,
+    new RegExp(`^image\\thenukit-getwork-mcp\\tincluded\\thenukit-getwork-mcp-${releaseSha}\\.docker\\.tar\\.gz\\t[0-9a-f]{64}$`, "m"),
+  );
+});
+
+test("explicit skip reuses verified cache across prepare and activate passes without redownloading", () => {
+  const setup = fixture({
+    approved: false,
+    careerGetWorkEnabled: "0",
+    getWorkToken: "",
+    releaseIncludesGetworkMcp: false,
+  });
+  const env = {
+    ...setup.env,
+    HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+  };
+
+  const prepared = spawnSync(script, ["--once"], { encoding: "utf8", env });
+  assert.equal(prepared.status, 0, prepared.stderr);
+  assert.match(prepared.stdout, /awaits exact-SHA approval/);
+  assert.match(
+    prepared.stdout,
+    new RegExp(`artifact henukit-getwork-mcp-${releaseSha}\\.docker\\.tar\\.gz: skipped \\(not enabled on target host\\)`),
+  );
+
+  const callsAfterPrepare = readFileSync(setup.log, "utf8");
+  const prepareDownloadCount = (callsAfterPrepare.match(/^gh run download /gm) ?? []).length;
+  assert.equal(prepareDownloadCount, 16, "expected 14 non-skipped images + runtime + oauth gate");
+
+  writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+  const activated = spawnSync(script, ["--once"], { encoding: "utf8", env });
+  assert.equal(activated.status, 0, activated.stderr);
+  assert.match(activated.stdout, /activated and deterministic smoke checks passed/);
+  assert.match(
+    activated.stdout,
+    new RegExp(`artifact henukit-getwork-mcp-${releaseSha}\\.docker\\.tar\\.gz: skipped \\(not enabled on target host\\)`),
+  );
+  assert.match(
+    activated.stdout,
+    new RegExp(`loading henukit-getwork-mcp:${releaseSha}: skipped \\(not enabled on target host\\)`),
+  );
+
+  const calls = readFileSync(setup.log, "utf8");
+  assert.equal((calls.match(/^gh run download /gm) ?? []).length, prepareDownloadCount);
+  assert.equal((calls.match(/docker load/g) ?? []).length, 14);
+});
+
+test("attempting to skip required core, unknown, duplicate, or malformed images fails closed", () => {
+  for (const invalidValue of [
+    "henukit-portal",
+    "henukit-platform-core",
+    "henukit-portal-gateway",
+    "henukit-library",
+    "henukit-account-portfolio",
+    "henukit-unknown",
+    "henukit-getwork-mcp,henukit-portal",
+    "henukit-getwork-mcp,henukit-getwork-mcp",
+    ",henukit-getwork-mcp",
+    "henukit-getwork-mcp,",
+    " henukit-getwork-mcp",
+    "   ",
+  ]) {
+    const setup = fixture({ releaseIncludesGetworkMcp: false });
+    const result = spawnSync(script, ["--once"], {
+      encoding: "utf8",
+      env: { ...setup.env, HENUKIT_SKIP_OPTIONAL_IMAGES: invalidValue },
+    });
+    assert.notEqual(result.status, 0, `expected failure for HENUKIT_SKIP_OPTIONAL_IMAGES=${JSON.stringify(invalidValue)}`);
+    assert.match(
+      result.stderr,
+      /cannot skip non-optional or unknown image|duplicate image|comma-separated list of valid henukit-\* image names/i,
+    );
+    assert.equal(readFileSync(setup.log, "utf8"), "");
+  }
+});
+
+test("skipping henukit-getwork-mcp fails closed when the release Compose requires getwork-mcp", () => {
+  const setup = fixture({ releaseIncludesGetworkMcp: true });
+  const result = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: { ...setup.env, HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp" },
+  });
+  const calls = readFileSync(setup.log, "utf8");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Compose contract requires service getwork-mcp/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(calls, /pg_dump|docker load|^deploy /m);
+});
+
+test("skipping henukit-getwork-mcp fails closed when a local henukit-getwork-mcp container is running", () => {
+  const setup = fixture({
+    releaseIncludesGetworkMcp: false,
+    localGetworkContainerRunning: true,
+  });
+  const result = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: { ...setup.env, HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp" },
+  });
+  const calls = readFileSync(setup.log, "utf8");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /target host is running a local henukit-getwork-mcp container/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(calls, /pg_dump|docker load|^deploy /m);
+});
+
+test("skipped artifact mode enforces checksum integrity, ARTIFACT_INVENTORY integrity, and cache-policy separation", () => {
+  // 1. Checksum tampering on an included archive still fails closed.
+  const tampered = fixture({ badChecksum: true, releaseIncludesGetworkMcp: false });
+  const tamperedResult = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: { ...tampered.env, HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp" },
+  });
+  assert.notEqual(tamperedResult.status, 0);
+  assert.match(tamperedResult.stderr, /checksum|FAILED/i);
+  assert.doesNotMatch(readFileSync(tampered.log, "utf8"), /pg_dump|docker load|^deploy /m);
+
+  // 2. Prepare a verified skipped cache, then test tampering, removal, and full-mode reuse.
+  const cached = fixture({ approved: false, releaseIncludesGetworkMcp: false });
+  const skipEnv = { ...cached.env, HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp" };
+  const prep = spawnSync(script, ["--once"], { encoding: "utf8", env: skipEnv });
+  assert.equal(prep.status, 0, prep.stderr);
+
+  const inventoryPath = join(cached.staging, releaseSha, "ARTIFACT_INVENTORY");
+  const originalInventory = readFileSync(inventoryPath, "utf8");
+
+  // 2a. Switching to full mode (unset skip) against a skipped cache fails closed.
+  const fullReuse = spawnSync(script, ["--once"], { encoding: "utf8", env: cached.env });
+  assert.notEqual(fullReuse.status, 0);
+  assert.match(fullReuse.stderr, /missing henukit-getwork-mcp/i);
+
+  // 2b. Tampering with ARTIFACT_INVENTORY fails closed.
+  chmodSync(inventoryPath, 0o600);
+  writeFileSync(inventoryPath, originalInventory.replace("not enabled on target host", "tampered"));
+  const badInventory = spawnSync(script, ["--once"], { encoding: "utf8", env: skipEnv });
+  assert.notEqual(badInventory.status, 0);
+  assert.match(badInventory.stderr, /ARTIFACT_INVENTORY does not match/i);
+
+  // 2c. Deleting ARTIFACT_INVENTORY on a skipped cache fails closed.
+  unlinkSync(inventoryPath);
+  const missingInventory = spawnSync(script, ["--once"], { encoding: "utf8", env: skipEnv });
+  assert.notEqual(missingInventory.status, 0);
+  assert.match(missingInventory.stderr, /missing ARTIFACT_INVENTORY/i);
+
+  // 3. Reusing a full cache under skip mode fails closed (unexpected skipped archive present).
+  const fullCached = fixture({ approved: false, releaseIncludesGetworkMcp: false });
+  const fullPrep = spawnSync(script, ["--once"], { encoding: "utf8", env: fullCached.env });
+  assert.equal(fullPrep.status, 0, fullPrep.stderr);
+  const skipReuse = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: { ...fullCached.env, HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp" },
+  });
+  assert.notEqual(skipReuse.status, 0);
+  assert.match(skipReuse.stderr, /unexpected artifact file henukit-getwork-mcp/i);
+});
+
+test("failed candidate activation with skipped henukit-getwork-mcp cleanly rolls back to the previous release", () => {
+  const previousSha = "b".repeat(40);
+  const setup = fixture({
+    previousSha,
+    releaseIncludesGetworkMcp: false,
+    failTargetHealth: true,
+  });
+  const result = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: { ...setup.env, HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp" },
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, new RegExp(`rolled back to ${previousSha}`));
+  assert.equal(readFileSync(setup.active, "utf8").trim(), previousSha);
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), previousSha);
+  assert.equal(realpathSync(setup.env.HENUKIT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, previousSha));
+  assert.equal(realpathSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK), join(setup.env.HENUKIT_RELEASE_ROOT, previousSha));
+  assert.equal((readFileSync(setup.log, "utf8").match(/docker load/g) ?? []).length, 14);
+});
+
+test("signed local artifacts with HENUKIT_SKIP_OPTIONAL_IMAGES keep full signature verification while skipping local load", () => {
+  const setup = fixture({ approved: true, releaseIncludesGetworkMcp: false });
+  const artifacts = writeLocalArtifacts(setup.root, { includeGetworkMcpInCompose: false });
+  const result = spawnSync(
+    script,
+    ["--local-artifacts", artifacts, "--sha", releaseSha],
+    {
+      encoding: "utf8",
+      env: { ...setup.env, HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp" },
+    },
+  );
+  const calls = readFileSync(setup.log, "utf8");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /activated and deterministic smoke checks passed/);
+  assert.match(
+    result.stdout,
+    new RegExp(`loading henukit-getwork-mcp:${releaseSha}: skipped \\(not enabled on target host\\)`),
+  );
+  assert.equal((calls.match(/verify-local/g) ?? []).length, 2);
+  assert.equal((calls.match(/docker load/g) ?? []).length, 14);
+});
+
+const fixtureWatchImages = [
+  "henukit-console",
+  "henukit-console-gateway",
+  "henukit-platform-core",
+  "henukit-platform-mail-worker",
+  "henukit-platform-smtp-provider",
+  "henukit-portal",
+  "henukit-portal-summary",
+  "henukit-portal-api",
+  "henukit-account-portfolio",
+  "henukit-notice",
+  "henukit-notice-worker",
+  "henukit-food",
+  "henukit-library",
+  "henukit-getwork-mcp",
+  "henukit-portal-gateway",
+];
+
+function runWatcherAsync(args, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(script, args, {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+function buildPrebuiltReleaseArtifacts(root, { includeGetworkMcpInCompose = false } = {}) {
+  const dir = join(root, "prebuilt-artifacts");
+  const runtimeTree = join(root, "prebuilt-runtime-tree");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(runtimeTree, "bin"), { recursive: true });
+  mkdirSync(join(runtimeTree, "release-gates"), { recursive: true });
+  writeMaterialsRuntime(runtimeTree);
+  writeFileSync(join(runtimeTree, "RELEASE_SHA"), `${releaseSha}\n`);
+  writeFileSync(
+    join(runtimeTree, "docker-compose.henukit.release.yml"),
+    `services:\n  portal-summary:\n  account-portfolio:\n  notice:\n  notice-worker:\n  food:\n  library:\n${includeGetworkMcpInCompose ? "  getwork-mcp:\n" : ""}  quizcraft:\n`,
+  );
+  writeFileSync(
+    join(runtimeTree, "release-gates", "account-production-boundary.env"),
+    `release_sha=${releaseSha}\nstatus=pass\naccount_console_mock_sources=absent\naccount_transitive_mock_sources=absent\naccount_payment_provider=easypay_or_disabled\nportal_require_gateway=1\nportal_allow_mock=0\nportal_api_default_mode=live\n`,
+  );
+  const continuation = `format=henukit-oauth-continuation-gate-v1\nrelease_sha=${releaseSha}\nsource_tree=${"c".repeat(40)}\nresult=pass\n`;
+  writeFileSync(join(runtimeTree, "release-gates", "oauth-continuation.env"), continuation);
+  writeFileSync(join(dir, `oauth-continuation-${releaseSha}.env`), continuation);
+  writeExecutable(
+    join(runtimeTree, "bin", "deploy-henukit-artifact.sh"),
+    `#!/usr/bin/env bash
+set -Eeuo pipefail
+printf 'deploy %s\\n' "$*" >> "$FAKE_CALL_LOG"
+cat "$1/RELEASE_SHA" > "$FAKE_ACTIVE_FILE"
+`,
+  );
+  const runtimeArchive = `henukit-runtime-${releaseSha}.tar.gz`;
+  execFileSync("tar", ["-C", runtimeTree, "-czf", join(dir, runtimeArchive), "."]);
+  const runtimeBytes = readFileSync(join(dir, runtimeArchive));
+  const runtimeDigest = createHash("sha256").update(runtimeBytes).digest("hex");
+  writeFileSync(join(dir, `${runtimeArchive}.sha256`), `${runtimeDigest}  ${runtimeArchive}\n`);
+
+  const manifestEntries = [`${runtimeDigest}  ${runtimeArchive}`];
+  const archives = new Map([[runtimeArchive, { bytes: runtimeBytes, digest: runtimeDigest }]]);
+  for (const image of fixtureWatchImages) {
+    const archive = `${image}-${releaseSha}.docker.tar.gz`;
+    const bytes = gzipSync(`deterministic-image:${image}:${releaseSha}\n`);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, archive), bytes);
+    writeFileSync(join(dir, `${archive}.sha256`), `${digest}  ${archive}\n`);
+    manifestEntries.push(`${digest}  ${archive}`);
+    archives.set(archive, { bytes, digest });
+  }
+  manifestEntries.sort((a, b) => a.split("  ")[1].localeCompare(b.split("  ")[1]));
+  writeFileSync(
+    join(dir, `henukit-release-checksums-${releaseSha}.sha256`),
+    `${manifestEntries.join("\n")}\n`,
+  );
+  return { dir, archives };
+}
+
+async function startMockOssMirror({
+  bucket = "henukit-mirror-test",
+  prefix = "henukit-releases",
+  accessKeyId = "LTAI5tMirrorPullKey001",
+  accessKeySecret = "MirrorPullSecretValue001",
+  archives,
+  tamperArchive = "",
+  missingArchive = "",
+}) {
+  const requestedKeys = [];
+  const server = http.createServer((req, res) => {
+    const auth = req.headers.authorization || "";
+    const match = /^OSS ([^:]+):(.+)$/.exec(auth);
+    if (!match || match[1] !== accessKeyId) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
+    const objectKey = decodeURIComponent(req.url.replace(new RegExp(`^/${bucket}/`), ""));
+    const dateHeader = req.headers.date || "";
+    const sts = `GET\n\n\n${dateHeader}\n/${bucket}/${objectKey}`;
+    const expectedSig = createHmac("sha1", accessKeySecret).update(sts).digest("base64");
+    if (match[2] !== expectedSig) {
+      res.writeHead(403);
+      res.end("SignatureDoesNotMatch");
+      return;
+    }
+    requestedKeys.push(objectKey);
+    const keyPrefix = `${prefix}/${releaseSha}/`;
+    if (!objectKey.startsWith(keyPrefix)) {
+      res.writeHead(404);
+      res.end("NoSuchKey");
+      return;
+    }
+    const archiveName = objectKey.slice(keyPrefix.length);
+    if (missingArchive && archiveName === missingArchive) {
+      res.writeHead(404);
+      res.end("NoSuchKey");
+      return;
+    }
+    const entry = archives.get(archiveName);
+    if (!entry) {
+      res.writeHead(404);
+      res.end("NoSuchKey");
+      return;
+    }
+    if (tamperArchive && archiveName === tamperArchive) {
+      res.writeHead(200, { "Content-Type": "application/gzip" });
+      res.end(gzipSync("tampered-malicious-image-payload\n"));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/gzip" });
+    res.end(entry.bytes);
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  return {
+    endpoint: `http://127.0.0.1:${port}`,
+    bucket,
+    prefix,
+    accessKeyId,
+    accessKeySecret,
+    requestedKeys,
+    close: () => {
+      server.closeAllConnections?.();
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test("OSS mirror pulls all non-skipped images concurrently, verifies against GitHub trusted checksums, and skips HENUKIT_SKIP_OPTIONAL_IMAGES", async () => {
+  const setup = fixture({ releaseIncludesGetworkMcp: false });
+  const prebuilt = buildPrebuiltReleaseArtifacts(setup.root, { includeGetworkMcpInCompose: false });
+  const oss = await startMockOssMirror({ archives: prebuilt.archives });
+  const keyFile = join(setup.root, "oss-mirror.env");
+  writeFileSync(
+    keyFile,
+    `OSS_ACCESS_KEY_ID=${oss.accessKeyId}\nOSS_ACCESS_KEY_SECRET=${oss.accessKeySecret}\n`,
+    { mode: 0o400 },
+  );
+
+  try {
+    const result = await runWatcherAsync(["--once"], {
+      ...setup.env,
+      FAKE_PREBUILT_ARTIFACTS_DIR: prebuilt.dir,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      HENUKIT_ARTIFACT_DOWNLOAD_JOBS: "4",
+      HENUKIT_ARTIFACT_MIRROR_TYPE: "oss",
+      HENUKIT_ARTIFACT_MIRROR_ENDPOINT: oss.endpoint,
+      HENUKIT_ARTIFACT_MIRROR_BUCKET: oss.bucket,
+      HENUKIT_ARTIFACT_MIRROR_PREFIX: oss.prefix,
+      HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE: keyFile,
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /activated and deterministic smoke checks passed/);
+    assert.match(result.stdout, /downloaded from OSS mirror and verified against GitHub checksum/);
+    assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, new RegExp(oss.accessKeySecret));
+    assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, new RegExp(oss.accessKeyId));
+
+    // Only the 14 non-skipped images should be fetched from OSS; getwork-mcp must be skipped.
+    assert.equal(oss.requestedKeys.length, 14);
+    assert.equal(oss.requestedKeys.some((k) => k.includes("henukit-getwork-mcp")), false);
+
+    // GitHub Actions should ONLY be used for the 3 tiny trust anchors (runtime, oauth gate, checksum manifest).
+    const calls = readFileSync(setup.log, "utf8");
+    const ghDownloads = calls.split("\n").filter((line) => line.startsWith("gh run download "));
+    assert.equal(ghDownloads.length, 3, `expected only 3 GitHub trust-anchor downloads, got: ${ghDownloads.join("; ")}`);
+    assert.match(ghDownloads.join("\n"), new RegExp(`--name henukit-runtime-${releaseSha}`));
+    assert.match(ghDownloads.join("\n"), new RegExp(`--name henukit-oauth-continuation-gate-${releaseSha}`));
+    assert.match(ghDownloads.join("\n"), new RegExp(`--name henukit-release-checksums-${releaseSha}`));
+    assert.equal((calls.match(/docker load/g) ?? []).length, 14);
+
+    const inventory = readFileSync(join(setup.staging, releaseSha, "ARTIFACT_INVENTORY"), "utf8");
+    assert.match(inventory, /^image\thenukit-getwork-mcp\tskipped \(not enabled on target host\)\t-\t-$/m);
+  } finally {
+    await oss.close();
+  }
+});
+
+test("tampered OSS mirror image is rejected fail-closed (aborts with fallback=never, safely replaces from GitHub with fallback=github)", async () => {
+  const tamperedArchive = `henukit-portal-${releaseSha}.docker.tar.gz`;
+
+  // Case A: fallback=never must abort immediately and never load or stage the tampered bytes.
+  const strictSetup = fixture({ releaseIncludesGetworkMcp: false });
+  const strictPrebuilt = buildPrebuiltReleaseArtifacts(strictSetup.root);
+  const strictOss = await startMockOssMirror({
+    archives: strictPrebuilt.archives,
+    tamperArchive: tamperedArchive,
+  });
+  const strictKeyFile = join(strictSetup.root, "oss-mirror.env");
+  writeFileSync(
+    strictKeyFile,
+    `OSS_ACCESS_KEY_ID=${strictOss.accessKeyId}\nOSS_ACCESS_KEY_SECRET=${strictOss.accessKeySecret}\n`,
+    { mode: 0o400 },
+  );
+  try {
+    const strictResult = await runWatcherAsync(["--once"], {
+      ...strictSetup.env,
+      FAKE_PREBUILT_ARTIFACTS_DIR: strictPrebuilt.dir,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      HENUKIT_ARTIFACT_MIRROR_TYPE: "oss",
+      HENUKIT_ARTIFACT_MIRROR_ENDPOINT: strictOss.endpoint,
+      HENUKIT_ARTIFACT_MIRROR_BUCKET: strictOss.bucket,
+      HENUKIT_ARTIFACT_MIRROR_PREFIX: strictOss.prefix,
+      HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE: strictKeyFile,
+      HENUKIT_ARTIFACT_MIRROR_FALLBACK: "never",
+    });
+    assert.notEqual(strictResult.status, 0);
+    assert.match(strictResult.stderr, /OSS mirror checksum mismatch|refusing tampered/i);
+    assert.doesNotMatch(readFileSync(strictSetup.log, "utf8"), /docker load|^deploy /m);
+    assert.equal(existsSync(join(strictSetup.staging, releaseSha)), false);
+  } finally {
+    await strictOss.close();
+  }
+
+  // Case B: fallback=github rejects tampered OSS bytes, falls back to GitHub ONLY for the tampered image, and stages authentic bytes.
+  const fallbackSetup = fixture({ releaseIncludesGetworkMcp: false });
+  const fallbackPrebuilt = buildPrebuiltReleaseArtifacts(fallbackSetup.root);
+  const fallbackOss = await startMockOssMirror({
+    archives: fallbackPrebuilt.archives,
+    tamperArchive: tamperedArchive,
+  });
+  const fallbackKeyFile = join(fallbackSetup.root, "oss-mirror.env");
+  writeFileSync(
+    fallbackKeyFile,
+    `OSS_ACCESS_KEY_ID=${fallbackOss.accessKeyId}\nOSS_ACCESS_KEY_SECRET=${fallbackOss.accessKeySecret}\n`,
+    { mode: 0o400 },
+  );
+  try {
+    const fallbackResult = await runWatcherAsync(["--once"], {
+      ...fallbackSetup.env,
+      FAKE_PREBUILT_ARTIFACTS_DIR: fallbackPrebuilt.dir,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      HENUKIT_ARTIFACT_MIRROR_TYPE: "oss",
+      HENUKIT_ARTIFACT_MIRROR_ENDPOINT: fallbackOss.endpoint,
+      HENUKIT_ARTIFACT_MIRROR_BUCKET: fallbackOss.bucket,
+      HENUKIT_ARTIFACT_MIRROR_PREFIX: fallbackOss.prefix,
+      HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE: fallbackKeyFile,
+      HENUKIT_ARTIFACT_MIRROR_FALLBACK: "github",
+    });
+    assert.equal(fallbackResult.status, 0, fallbackResult.stderr);
+    assert.match(fallbackResult.stdout, /SECURITY: artifact henukit-portal-.*OSS mirror checksum mismatch.*rejecting tampered mirror file/);
+    const calls = readFileSync(fallbackSetup.log, "utf8");
+    const ghDownloads = calls.split("\n").filter((line) => line.startsWith("gh run download "));
+    assert.equal(ghDownloads.length, 4, "expected 3 trust anchors + 1 GitHub fallback for henukit-portal");
+    assert.match(ghDownloads.join("\n"), new RegExp(`--name henukit-portal-${releaseSha}`));
+
+    const stagedPortalBytes = readFileSync(join(fallbackSetup.staging, releaseSha, tamperedArchive));
+    const stagedPortalDigest = createHash("sha256").update(stagedPortalBytes).digest("hex");
+    assert.equal(stagedPortalDigest, fallbackPrebuilt.archives.get(tamperedArchive).digest);
+  } finally {
+    await fallbackOss.close();
+  }
+});
+
+test("missing OSS mirror image (HTTP 404) falls back to GitHub Actions and verifies against trusted checksums", async () => {
+  const missingArchive = `henukit-library-${releaseSha}.docker.tar.gz`;
+  const setup = fixture({ releaseIncludesGetworkMcp: false });
+  const prebuilt = buildPrebuiltReleaseArtifacts(setup.root);
+  const oss = await startMockOssMirror({
+    archives: prebuilt.archives,
+    missingArchive,
+  });
+  const keyFile = join(setup.root, "oss-mirror.env");
+  writeFileSync(
+    keyFile,
+    `OSS_ACCESS_KEY_ID=${oss.accessKeyId}\nOSS_ACCESS_KEY_SECRET=${oss.accessKeySecret}\n`,
+    { mode: 0o400 },
+  );
+
+  try {
+    const result = await runWatcherAsync(["--once"], {
+      ...setup.env,
+      FAKE_PREBUILT_ARTIFACTS_DIR: prebuilt.dir,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      HENUKIT_ARTIFACT_MIRROR_TYPE: "oss",
+      HENUKIT_ARTIFACT_MIRROR_ENDPOINT: oss.endpoint,
+      HENUKIT_ARTIFACT_MIRROR_BUCKET: oss.bucket,
+      HENUKIT_ARTIFACT_MIRROR_PREFIX: oss.prefix,
+      HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE: keyFile,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /henukit-library-.*OSS mirror unavailable \(http-404\); falling back to GitHub Actions/);
+    const calls = readFileSync(setup.log, "utf8");
+    const ghDownloads = calls.split("\n").filter((line) => line.startsWith("gh run download "));
+    assert.equal(ghDownloads.length, 4, "expected 3 trust anchors + 1 fallback for missing henukit-library");
+    assert.match(ghDownloads.join("\n"), new RegExp(`--name henukit-library-${releaseSha}`));
+  } finally {
+    await oss.close();
+  }
+});
+
+test("concurrent direct GitHub download retries transient single-artifact failures and preserves ARTIFACT_INVENTORY", () => {
+  const setup = fixture({
+    releaseIncludesGetworkMcp: false,
+    failFirstGhArtifact: `henukit-portal-${releaseSha}`,
+  });
+  const result = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: {
+      ...setup.env,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      HENUKIT_ARTIFACT_DOWNLOAD_JOBS: "4",
+      HENUKIT_ARTIFACT_DOWNLOAD_RETRIES: "3",
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /activated and deterministic smoke checks passed/);
+  const calls = readFileSync(setup.log, "utf8");
+  const portalCalls = calls.split("\n").filter((line) => line.includes(`--name henukit-portal-${releaseSha}`));
+  assert.equal(portalCalls.length, 2, "expected initial failed attempt plus one successful retry");
+  const inventory = readFileSync(join(setup.staging, releaseSha, "ARTIFACT_INVENTORY"), "utf8");
+  assert.match(inventory, /^format=henukit-artifact-inventory-v1$/m);
+});
+
+test("verified local cache reuses exact-SHA-256 archives after double check and rejects mismatched cache entries", () => {
+  const setup = fixture({ releaseIncludesGetworkMcp: false });
+  const prebuilt = buildPrebuiltReleaseArtifacts(setup.root);
+  const cacheDir = join(setup.root, "local-cache");
+  mkdirSync(cacheDir, { mode: 0o700 });
+
+  const portalArchive = `henukit-portal-${releaseSha}.docker.tar.gz`;
+  const consoleArchive = `henukit-console-${releaseSha}.docker.tar.gz`;
+  writeFileSync(join(cacheDir, portalArchive), prebuilt.archives.get(portalArchive).bytes, { mode: 0o400 });
+  writeFileSync(join(cacheDir, consoleArchive), gzipSync("corrupted-local-cache-bytes\n"), { mode: 0o400 });
+
+  const result = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: {
+      ...setup.env,
+      FAKE_PREBUILT_ARTIFACTS_DIR: prebuilt.dir,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      HENUKIT_ARTIFACT_CACHE_DIR: cacheDir,
+    },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, new RegExp(`artifact ${portalArchive}: reused from verified local cache`));
+  assert.match(result.stdout, new RegExp(`artifact ${consoleArchive}: local cache candidate .* failed SHA-256 check .* rejecting reuse`));
+
+  const calls = readFileSync(setup.log, "utf8");
+  const ghDownloads = calls.split("\n").filter((line) => line.startsWith("gh run download ")).join("\n");
+  assert.doesNotMatch(ghDownloads, new RegExp(`--name henukit-portal-${releaseSha}`), "valid cached portal image must not be redownloaded");
+  assert.match(ghDownloads, new RegExp(`--name henukit-console-${releaseSha}`), "mismatched cached console image must be fetched from GitHub");
+
+  const stagedConsoleDigest = createHash("sha256")
+    .update(readFileSync(join(setup.staging, releaseSha, consoleArchive)))
+    .digest("hex");
+  assert.equal(stagedConsoleDigest, prebuilt.archives.get(consoleArchive).digest);
+});
+
+test("OSS mirror fails closed on invalid endpoint scheme or invalid download concurrency", () => {
+  const setup = fixture();
+  const keyFile = join(setup.root, "oss-mirror.env");
+  writeFileSync(keyFile, "OSS_ACCESS_KEY_ID=k\nOSS_ACCESS_KEY_SECRET=s\n", { mode: 0o400 });
+
+  const badEndpoint = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: {
+      ...setup.env,
+      HENUKIT_ARTIFACT_MIRROR_TYPE: "oss",
+      HENUKIT_ARTIFACT_MIRROR_ENDPOINT: "http://oss-cn-beijing.aliyuncs.com",
+      HENUKIT_ARTIFACT_MIRROR_BUCKET: "henukit-mirror",
+      HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE: keyFile,
+    },
+  });
+  assert.notEqual(badEndpoint.status, 0);
+  assert.match(badEndpoint.stderr, /must use HTTPS for non-loopback hosts/i);
+
+  const badJobs = spawnSync(script, ["--once"], {
+    encoding: "utf8",
+    env: {
+      ...setup.env,
+      HENUKIT_ARTIFACT_DOWNLOAD_JOBS: "32",
+    },
+  });
+  assert.notEqual(badJobs.status, 0);
+  assert.match(badJobs.stderr, /HENUKIT_ARTIFACT_DOWNLOAD_JOBS must be an integer between 1 and 16/i);
+  assert.equal(readFileSync(setup.log, "utf8"), "");
+});
+
+test("explicit target ancestor SHA prepares and activates across Pass 1 and Pass 2 while main advances and latest run is in_progress or failure, reusing verified staging cache", () => {
+  const newerMainSha = "d".repeat(40);
+  const evenNewerMainSha = "e".repeat(40);
+  for (const invocation of ["cli", "env"]) {
+    const setup = fixture({
+      approved: false,
+      branchSha: newerMainSha,
+      compareStatus: "ahead",
+      runStatus: "in_progress",
+      runConclusion: "null",
+      targetRunReleaseSha: releaseSha,
+      targetRunStatus: "completed",
+      targetRunConclusion: "success",
+      releaseIncludesGetworkMcp: false,
+    });
+    setup.env.FAKE_RUN_RELEASE_SHA = newerMainSha;
+    const args = invocation === "cli" ? ["--once", "--sha", releaseSha] : ["--once"];
+    const env = {
+      ...setup.env,
+      HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+      ...(invocation === "env" ? { HENUKIT_TARGET_RELEASE_SHA: releaseSha } : {}),
+    };
+
+    const prepared = spawnSync(script, args, { encoding: "utf8", env });
+    assert.equal(prepared.status, 0, prepared.stderr);
+    assert.match(prepared.stdout, /awaits exact-SHA approval/);
+    assert.equal(existsSync(join(setup.staging, releaseSha, "ARTIFACT_INVENTORY")), true);
+
+    const pass1Calls = readFileSync(setup.log, "utf8");
+    const pass1Downloads = (pass1Calls.match(/^gh run download /gm) ?? []).length;
+    assert.ok(pass1Downloads > 0, "Pass 1 must download release artifacts");
+
+    // Advance main again and make the newest main workflow run fail before Pass 2.
+    env.FAKE_BRANCH_SHA = evenNewerMainSha;
+    env.FAKE_RUN_RELEASE_SHA = evenNewerMainSha;
+    env.FAKE_RUN_STATUS = "completed";
+    env.FAKE_RUN_CONCLUSION = "failure";
+    writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+
+    const activated = spawnSync(script, args, { encoding: "utf8", env });
+    assert.equal(activated.status, 0, activated.stderr);
+    assert.match(activated.stdout, /reusing verified staging artifact set/);
+    assert.match(activated.stdout, /activated and deterministic smoke checks passed/);
+    assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+    assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), false);
+
+    const calls = readFileSync(setup.log, "utf8");
+    assert.equal(
+      (calls.match(/^gh run download /gm) ?? []).length,
+      pass1Downloads,
+      "Pass 2 must reuse the verified staging directory without downloading again",
+    );
+    assert.equal((calls.match(/docker load/g) ?? []).length, 14);
+  }
+});
+
+test("signed local artifacts allow an explicit main ancestor SHA after main advances", () => {
+  const setup = fixture({
+    approved: true,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+  });
+  const artifacts = writeLocalArtifacts(setup.root);
+  const result = spawnSync(
+    script,
+    ["--local-artifacts", artifacts, "--sha", releaseSha],
+    { encoding: "utf8", env: setup.env },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /activated and deterministic smoke checks passed/);
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+});
+
+test("explicit target SHA fails closed when the SHA is not a main ancestor (diverged, behind, bad merge base, or unknown)", () => {
+  for (const options of [
+    { branchSha: "d".repeat(40), compareStatus: "diverged" },
+    { branchSha: "d".repeat(40), compareStatus: "behind" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", compareBehindBy: "1" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", compareMergeBaseSha: "f".repeat(40) },
+    { branchSha: "d".repeat(40), compareFails: true },
+  ]) {
+    const setup = fixture(options);
+    const result = spawnSync(script, ["--once", "--sha", releaseSha], {
+      encoding: "utf8",
+      env: setup.env,
+    });
+    const calls = readFileSync(setup.log, "utf8");
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /not an ancestor of main|could not be verified as an ancestor of main/i);
+    assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+    assert.doesNotMatch(calls, /gh run download|pg_dump|docker load|^deploy /m);
+  }
+});
+
+test("explicit target SHA fails closed when that commit has no completed successful release workflow run", () => {
+  for (const options of [
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetNoSuccess: true },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetRunStatus: "in_progress", targetRunConclusion: "null" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetRunStatus: "completed", targetRunConclusion: "failure" },
+    { branchSha: "d".repeat(40), compareStatus: "ahead", targetRunReleaseSha: "d".repeat(40) },
+  ]) {
+    const setup = fixture(options);
+    const result = spawnSync(script, ["--once", "--sha", releaseSha], {
+      encoding: "utf8",
+      env: setup.env,
+    });
+    const calls = readFileSync(setup.log, "utf8");
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /has no completed successful deploy-henukit\.yml run on main/i);
+    assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+    assert.doesNotMatch(calls, /gh run download|pg_dump|docker load|^deploy /m);
+  }
+});
+
+test("default latest-chasing mode without explicit target SHA still refuses non-HEAD main even when ancestor and approval exist", () => {
+  const setup = fixture({
+    approved: true,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+  });
+
+  const output = execFileSync(script, ["--once"], {
+    encoding: "utf8",
+    env: setup.env,
+  });
+  const calls = readFileSync(setup.log, "utf8");
+
+  assert.match(output, /successful run SHA is no longer current main; refusing stale artifacts/);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(calls, /gh run download|pg_dump|docker load|^deploy /m);
+});
+
+test("explicit target SHA configuration rejects --watch mode, invalid SHA syntax, and conflicting inputs", () => {
+  const watchSetup = fixture();
+  const watchResult = spawnSync(script, ["--watch"], {
+    encoding: "utf8",
+    env: { ...watchSetup.env, HENUKIT_TARGET_RELEASE_SHA: releaseSha },
+  });
+  assert.notEqual(watchResult.status, 0);
+  assert.match(watchResult.stderr, /cannot be used with --watch/i);
+
+  const invalidSetup = fixture();
+  const invalidResult = spawnSync(script, ["--once", "--sha", "not-a-sha"], {
+    encoding: "utf8",
+    env: invalidSetup.env,
+  });
+  assert.notEqual(invalidResult.status, 0);
+  assert.match(invalidResult.stderr, /--sha must be a full lowercase Git SHA/i);
+
+  const conflictSetup = fixture();
+  const conflictResult = spawnSync(script, ["--once", "--sha", releaseSha], {
+    encoding: "utf8",
+    env: { ...conflictSetup.env, HENUKIT_TARGET_RELEASE_SHA: "d".repeat(40) },
+  });
+  assert.notEqual(conflictResult.status, 0);
+  assert.match(conflictResult.stderr, /conflicts with HENUKIT_TARGET_RELEASE_SHA/i);
+});
+
+test("explicit target ancestor SHA fails closed on tampered staging archive or tampered ARTIFACT_INVENTORY during Pass 2 cache reuse", () => {
+  const setup = fixture({
+    approved: false,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+    releaseIncludesGetworkMcp: false,
+  });
+  const env = {
+    ...setup.env,
+    HENUKIT_SKIP_OPTIONAL_IMAGES: "henukit-getwork-mcp",
+  };
+  const prep = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  assert.equal(prep.status, 0, prep.stderr);
+
+  writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+  const inventoryPath = join(setup.staging, releaseSha, "ARTIFACT_INVENTORY");
+  const originalInventory = readFileSync(inventoryPath, "utf8");
+
+  // 1. Tamper ARTIFACT_INVENTORY before Pass 2 activation.
+  chmodSync(inventoryPath, 0o600);
+  writeFileSync(inventoryPath, originalInventory.replace("not enabled on target host", "tampered"));
+  const badInventory = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  assert.notEqual(badInventory.status, 0);
+  assert.match(badInventory.stderr, /ARTIFACT_INVENTORY does not match/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /docker load|^deploy /m);
+
+  // Restore ARTIFACT_INVENTORY, then tamper an archive in staging.
+  writeFileSync(inventoryPath, originalInventory);
+  chmodSync(inventoryPath, 0o400);
+  const archivePath = join(setup.staging, releaseSha, `henukit-portal-${releaseSha}.docker.tar.gz`);
+  chmodSync(archivePath, 0o600);
+  writeFileSync(archivePath, "tampered-archive-bytes\n");
+  const badArchive = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  assert.notEqual(badArchive.status, 0);
+  assert.match(badArchive.stderr, /checksum|FAILED/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /docker load|^deploy /m);
+});
+
+test("explicit target ancestor SHA fails closed before approval consumption if main drops ancestry during backup refresh", () => {
+  const setup = fixture({
+    approved: true,
+    branchSha: "d".repeat(40),
+    compareStatus: "ahead",
+  });
+  const compareCallsFile = join(setup.root, "compare-calls.log");
+  const env = {
+    ...setup.env,
+    FAKE_COMPARE_CALLS_FILE: compareCallsFile,
+    FAKE_COMPARE_SECOND_STATUS: "diverged",
+  };
+  const result = spawnSync(script, ["--once", "--sha", releaseSha], { encoding: "utf8", env });
+  const calls = readFileSync(setup.log, "utf8");
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /not an ancestor of main \(compare status: diverged\)/i);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
+  assert.doesNotMatch(calls, /docker load|^deploy /m);
+
 });

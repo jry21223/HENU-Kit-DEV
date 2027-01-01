@@ -141,8 +141,15 @@ epay_gateway_dir="${HENUKIT_EPAY_GATEWAY_DIR:-/root/epay-gateway}"
 retained_release_owner_uid="${HENUKIT_RETAINED_RELEASE_OWNER_UID:-}"
 retained_release_adopter="${HENUKIT_RETAINED_RELEASE_ADOPTER:-/usr/local/sbin/adopt-henukit-degraded-baseline}"
 notice_url_helper="${HENUKIT_NOTICE_URL_HELPER:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/henukit-notice-url-transaction.py}"
+artifact_delivery_mode="${HENUKIT_ARTIFACT_DELIVERY_MODE:-}"
+acr_registry="${HENUKIT_ACR_REGISTRY:-}"
+acr_namespace="${HENUKIT_ACR_NAMESPACE:-}"
+acr_auth_file="${HENUKIT_ACR_AUTH_FILE:-/etc/henukit/acr-pull.env}"
 
 [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]] || die "release SHA must be 40 lowercase hexadecimal characters"
+if [[ -n "${HENUKIT_TARGET_RELEASE_SHA:-}" && "$HENUKIT_TARGET_RELEASE_SHA" != "$release_sha" ]]; then
+  die "HENUKIT_TARGET_RELEASE_SHA conflicts with requested release SHA $release_sha"
+fi
 if [[ -n "$recovery_baseline_sha" ]]; then
   [[ "$recovery_baseline_sha" =~ ^[0-9a-f]{40}$ ]] ||
     die "--recover-degraded-baseline must be a full lowercase Git SHA"
@@ -172,6 +179,24 @@ if [[ "$preserve_existing" == 1 ]]; then
     die "preservation cannot change configuration or adopt degraded authority"
   preservation_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/henukit-preserve-existing.py"
   [[ -f "$preservation_helper" && ! -L "$preservation_helper" ]] || die "preservation verifier is unavailable"
+fi
+[[ -z "$artifact_delivery_mode" || "$artifact_delivery_mode" == "tar" ||
+   "$artifact_delivery_mode" == "acr-digest" || "$artifact_delivery_mode" == "auto" ]] ||
+  die "HENUKIT_ARTIFACT_DELIVERY_MODE must be empty, tar, acr-digest, or auto"
+if [[ "$artifact_delivery_mode" == "acr-digest" ]]; then
+  [[ "$acr_registry" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$ ]] ||
+    die "HENUKIT_ACR_REGISTRY must be a valid registry hostname when HENUKIT_ARTIFACT_DELIVERY_MODE=acr-digest"
+  [[ "$acr_namespace" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] ||
+    die "HENUKIT_ACR_NAMESPACE must be a valid namespace when HENUKIT_ARTIFACT_DELIVERY_MODE=acr-digest"
+  [[ "$acr_auth_file" == /* && -f "$acr_auth_file" && -r "$acr_auth_file" && ! -L "$acr_auth_file" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE must point to a readable regular non-symlink file"
+  acr_auth_mode="$(stat -c '%a' "$acr_auth_file" 2>/dev/null || stat -f '%Lp' "$acr_auth_file")"
+  acr_auth_owner="$(stat -c '%u' "$acr_auth_file" 2>/dev/null || stat -f '%u' "$acr_auth_file")"
+  [[ "$acr_auth_mode" == "400" || "$acr_auth_mode" == "600" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE mode must be 0400 or 0600"
+  [[ "$acr_auth_owner" == "$(id -u)" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE must be owned by the release user"
+
 fi
 [[ -x "$watcher" ]] || die "watcher is not executable: $watcher"
 command -v gh >/dev/null 2>&1 || die "gh CLI is required"
@@ -351,22 +376,57 @@ if [[ -n "$expected_actions_identity" ]]; then
   [[ "$release_source" == actions && "$expected_actions_identity" =~ ^actions:[1-9][0-9]*:[1-9][0-9]*$ ]] ||
     die "expected Actions identity is invalid for this release source"
 fi
+verify_release_is_branch_ancestor() {
+  local candidate_sha="$1"
+  local branch_head compare_row compare_status behind_by base_sha merge_base_sha
+  branch_head="$(gh api "repos/$repo/branches/$branch" --jq '.commit.sha')" ||
+    die "could not determine current $branch head SHA from GitHub"
+  [[ "$branch_head" =~ ^[0-9a-f]{40}$ ]] ||
+    die "GitHub returned an invalid $branch head SHA"
+  if [[ "$branch_head" == "$candidate_sha" ]]; then
+    return 0
+  fi
+  compare_row="$(
+    gh api "repos/$repo/compare/${candidate_sha}...${branch}?per_page=1" \
+      --jq '[(.status // ""), ((.behind_by // -1) | tostring), (.base_commit.sha // ""), (.merge_base_commit.sha // "")] | @tsv'
+  )" || die "requested release $candidate_sha could not be verified as an ancestor of $branch"
+  IFS=$'\t' read -r compare_status behind_by base_sha merge_base_sha <<< "$compare_row"
+  if [[ ( "$compare_status" == "identical" || "$compare_status" == "ahead" ) &&
+        "$behind_by" == "0" &&
+        "$base_sha" == "$candidate_sha" &&
+        "$merge_base_sha" == "$candidate_sha" ]]; then
+    return 0
+  fi
+  die "requested release $candidate_sha is not an ancestor of $branch (compare status: ${compare_status:-unknown})"
+}
+
 verify_release_current() {
-  local branch_head run_row run_id run_attempt run_sha run_status run_conclusion current_identity manifest
-  branch_head="$(gh api "repos/$repo/branches/$branch" --jq '.commit.sha')"
-  [[ "$branch_head" == "$release_sha" ]] || die "requested release is not the current $branch head"
+  local run_row run_id run_attempt run_sha run_status run_conclusion current_identity manifest
+  verify_release_is_branch_ancestor "$release_sha"
   if [[ "$release_source" == "local" ]]; then
     manifest="$local_artifact_dir/henukit-release-${release_sha}.manifest"
     [[ -f "$manifest" && -s "$manifest" && ! -L "$manifest" ]] ||
       die "local artifact manifest is missing or untrusted"
     current_identity="local:$(sha256sum "$manifest" | awk '{print $1}')"
   else
-    run_row="$(gh run list --repo "$repo" --workflow "$workflow" --branch "$branch" --event push --limit 1 --json databaseId,attempt,headSha,status,conclusion --jq 'first(.[]) | [.databaseId,.attempt,.headSha,.status,.conclusion] | @tsv')"
+    run_row="$(
+      gh run list \
+        --repo "$repo" \
+        --workflow "$workflow" \
+        --branch "$branch" \
+        --event push \
+        --commit "$release_sha" \
+        --limit 20 \
+        --json databaseId,attempt,headSha,status,conclusion \
+        --jq 'first(.[] | select(.status == "completed" and .conclusion == "success")) | [(.databaseId|tostring),(.attempt|tostring),.headSha,.status,.conclusion] | @tsv'
+    )" || die "GitHub workflow lookup failed for release $release_sha"
+    [[ -n "$run_row" ]] ||
+      die "requested release $release_sha has no completed successful $workflow run on $branch"
     IFS=$'\t' read -r run_id run_attempt run_sha run_status run_conclusion <<< "$run_row"
-    [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || die "newest workflow run has an invalid identity"
-    [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]] || die "newest workflow run has an invalid attempt"
+    [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || die "workflow run for release $release_sha has an invalid identity"
+    [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]] || die "workflow run for release $release_sha has an invalid attempt"
     [[ "$run_sha" == "$release_sha" && "$run_status" == "completed" && "$run_conclusion" == "success" ]] ||
-      die "requested release is not the newest completed successful $workflow run"
+      die "requested release $release_sha has no completed successful $workflow run on $branch"
     current_identity="actions:${run_id}:${run_attempt}"
   fi
   if [[ -n "$expected_actions_identity" && "$expected_actions_identity" != "$current_identity" ]]; then
@@ -448,7 +508,19 @@ if [[ -n "$recovery_baseline_sha" ]]; then
   watcher_args+=(--recover-degraded-baseline "$recovery_baseline_sha")
 fi
 
+run_watcher() {
+  if [[ "$release_source" == "actions" ]]; then
+    HENUKIT_TARGET_RELEASE_SHA="$release_sha" \
+      HENUKIT_EXPECTED_ACTIONS_IDENTITY="$verified_artifact_identity" \
+      "$watcher" "${watcher_args[@]}"
+  else
+    HENUKIT_TARGET_RELEASE_SHA="$release_sha" \
+      "$watcher" "${watcher_args[@]}"
+  fi
+}
+
 if [[ "$preserve_existing" == 0 ]]; then
+
 tenant_credentials="$(ssh "$epay_ssh_target" bash -s -- "$epay_gateway_dir" <<'REMOTE'
 set -Eeuo pipefail
 env_file="$1/.env"
@@ -530,7 +602,7 @@ fi
 # fail-closed pre-load rejection, but only after independently validating the
 # approval and its SHA-bound prepared evidence above.
 if [[ "$resume_existing_approval" -eq 0 ]]; then
-  "$watcher" "${watcher_args[@]}"
+  run_watcher
   [[ -s "$prepared" ]] || die "watcher did not prepare verified backup evidence for release $release_sha"
   validate_prepared_evidence
 fi
@@ -606,7 +678,7 @@ fi
 
 # The approval is single-use. The watcher consumes it before loading an image,
 # refreshes both verified backups, activates, verifies, and rolls back on error.
-"$watcher" "${watcher_args[@]}"
+run_watcher
 [[ -s "$active" && "$(tr -d '\r\n' < "$active")" == "$release_sha" ]] ||
   die "watcher returned without activating release $release_sha"
 active_aliases_match "$release_sha" || die "watcher returned without the complete active-alias contract"

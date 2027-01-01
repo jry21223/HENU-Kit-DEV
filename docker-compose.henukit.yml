@@ -453,6 +453,19 @@ services:
   # Library owns the Console materials operation surface over the retired
   # Study admin API and fails closed without the credentials below (ADR-0020).
   library:
+    volumes:
+      - type: bind
+        source: ${LIBRARY_OSS_ACCESS_KEY_FILE:-/dev/null}
+        target: /run/secrets/library-oss-read
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LIBRARY_OSS_WRITE_ACCESS_KEY_FILE:-/dev/null}
+        target: /run/secrets/library-oss-write
+        read_only: true
+        bind:
+          create_host_path: false
     build:
       context: ./services/library
     environment:
@@ -469,7 +482,10 @@ services:
       LIBRARY_OSS_REGION: ${LIBRARY_OSS_REGION:-cn-beijing}
       LIBRARY_OSS_INTERNAL_ENDPOINT: ${LIBRARY_OSS_INTERNAL_ENDPOINT:-https://oss-cn-beijing-internal.aliyuncs.com}
       LIBRARY_OSS_PUBLIC_ENDPOINT: ${LIBRARY_OSS_PUBLIC_ENDPOINT:-https://oss-cn-beijing.aliyuncs.com}
-      LIBRARY_OSS_ECS_RAM_ROLE: ${LIBRARY_OSS_ECS_RAM_ROLE:-henukit-library-download}
+      LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED: ${LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED:-0}
+      LIBRARY_OSS_ACCESS_KEY_FILE: "${LIBRARY_OSS_ACCESS_KEY_FILE:+/run/secrets/library-oss-read}"
+      LIBRARY_OSS_WRITE_ACCESS_KEY_FILE: "${LIBRARY_OSS_WRITE_ACCESS_KEY_FILE:+/run/secrets/library-oss-write}"
+      LIBRARY_OSS_ECS_RAM_ROLE: ${LIBRARY_OSS_ECS_RAM_ROLE-henukit-library-download}
       ALIBABA_CLOUD_IMDSV1_DISABLE: "true"
       HENUKIT_SUBMISSION_CALLBACK_SECRET: ${HENUKIT_SUBMISSION_CALLBACK_SECRET:-}
       LIBRARY_LEADERBOARD_SALT: ${LIBRARY_LEADERBOARD_SALT:-}
@@ -514,6 +530,23 @@ services:
       PORTAL_TRUSTED_PROXY_CIDRS: ${PORTAL_TRUSTED_PROXY_CIDRS:-172.16.0.0/12}
       REDIS_URL: ${PORTAL_GATEWAY_REDIS_URL:-redis://redis:6379/2}
       PORTAL_API_URL: ${PORTAL_API_URL:-http://portal-api:8085}
+      ASSISTANT_UPSTREAM_URL: ${ASSISTANT_UPSTREAM_URL:-}
+      ASSISTANT_GATEWAY_KEY: ${ASSISTANT_GATEWAY_KEY:-}
+      PRACTICE_AI_ENABLED: ${PRACTICE_AI_ENABLED:-}
+      PRACTICE_AI_BASE_URL: ${PRACTICE_AI_BASE_URL:-}
+      PRACTICE_AI_API_KEY: ${PRACTICE_AI_API_KEY:-}
+      PRACTICE_AI_MODEL: ${PRACTICE_AI_MODEL:-deepseek-flash}
+      PRACTICE_AI_TIMEOUT_SECONDS: ${PRACTICE_AI_TIMEOUT_SECONDS:-28}
+      PRACTICE_AI_MAX_TOKENS: ${PRACTICE_AI_MAX_TOKENS:-900}
+      PRACTICE_AI_RPM_USER: ${PRACTICE_AI_RPM_USER:-0}
+      PRACTICE_AI_DAILY_USER: ${PRACTICE_AI_DAILY_USER:-0}
+      PRACTICE_AI_RPM_ANON: ${PRACTICE_AI_RPM_ANON:-0}
+      PRACTICE_AI_DAILY_ANON: ${PRACTICE_AI_DAILY_ANON:-0}
+      PRACTICE_AI_RPM_IP: ${PRACTICE_AI_RPM_IP:-0}
+      PRACTICE_AI_DAILY_IP: ${PRACTICE_AI_DAILY_IP:-0}
+      PRACTICE_AI_CACHE_ENABLED: ${PRACTICE_AI_CACHE_ENABLED:-true}
+      PRACTICE_AI_PROMPT_VERSION: ${PRACTICE_AI_PROMPT_VERSION:-v1}
+      PRACTICE_AI_CACHE_TTL_DAYS: ${PRACTICE_AI_CACHE_TTL_DAYS:-180}
       HENUBOT_PORTAL_MCP_URL: ${HENUBOT_PORTAL_MCP_URL:-}
       HENUBOT_PORTAL_MCP_SECRET: ${HENUBOT_PORTAL_MCP_SECRET:-}
       PORTAL_LIBRARY_MCP_PUBLIC_URL: ${PORTAL_LIBRARY_MCP_PUBLIC_URL:-}
@@ -535,6 +568,7 @@ services:
       ACCOUNT_PORTFOLIO_CLIENT_SECRET: ${ACCOUNT_PORTFOLIO_CLIENT_SECRET:-replace-account-portfolio-client-secret-32bytes-min!!}
       ACCOUNT_PORTFOLIO_KEY_ID: ${ACCOUNT_PORTFOLIO_KEY_ID:-account-portfolio-key}
       LIBRARY_DOWNLOAD_URL: ${LIBRARY_DOWNLOAD_URL:-http://library:8095}
+      LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED: ${LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED:-0}
       LIBRARY_DOWNLOAD_CLIENT_ID: ${LIBRARY_DOWNLOAD_CLIENT_ID:-portal-gateway-library-download}
       LIBRARY_DOWNLOAD_CLIENT_SECRET: ${LIBRARY_DOWNLOAD_CLIENT_SECRET:-replace-library-download-client-secret-32bytes!!}
       LIBRARY_DOWNLOAD_KEY_ID: ${LIBRARY_DOWNLOAD_KEY_ID:-library-download-key-1}
@@ -568,26 +602,20 @@ services:
       CAREER_CLIENT_SECRET: ${CAREER_CLIENT_SECRET:-replace-career-service-secret-32bytes!!}
       CAREER_KEY_ID: ${CAREER_KEY_ID:-career-key-1}
       PORTAL_ORIGIN: ${PORTAL_ORIGIN:-http://localhost:8088}
+    # Redis and Platform Core are the only startup dependencies: they hold
+    # short-lived request coordination and identity/authentication state.
+    # Product services stay request-scoped so a failed optional product cannot
+    # prevent the student entry and unrelated routes from starting.
     depends_on:
       redis:
         condition: service_healthy
-      portal-api:
-        condition: service_started
       platform-core:
         condition: service_started
-      food:
-        condition: service_healthy
-      account-portfolio:
-        condition: service_healthy
-      library:
-        condition: service_healthy
-      career-opportunities:
-        condition: service_healthy
     expose:
       - "8084"
 
   # QuizCraft Go core（方案 2：容器化纳入主栈，替代宿主机 systemd
-  # quizcraft-go.service）。它是 Portal /practice 的读写数据 owner，只被
+  # quizcraft-go.service）。它是 Portal /practice 的读写数据 owner，由
   # portal-gateway 经 compose 网络调用（PRACTICE_SERVICE_URL /
   # QUIZCRAFT_CORE_URL 指向 http://quizcraft:10089）。
   # 切流过渡拓扑：DATABASE_URL 默认连宿主机 postgres 16 的 quizcraft_v2 库
@@ -601,6 +629,8 @@ services:
       context: ./products/quizcraft/go-service
     environment:
       QUIZCRAFT_HTTP_ADDR: ":10089"
+      # Optional internal assistant reads. Never pass this credential to browsers.
+      QUIZCRAFT_READ_TOKEN: ${QUIZCRAFT_READ_TOKEN:-}
       QUIZCRAFT_CONSOLE_ENABLED: ${QUIZCRAFT_CONSOLE_ENABLED:-0}
       QUIZCRAFT_CONSOLE_CLIENT_ID: ${QUIZCRAFT_CONSOLE_CLIENT_ID:-}
       QUIZCRAFT_CONSOLE_KEYS_JSON: ${QUIZCRAFT_CONSOLE_KEYS_JSON:-}
@@ -627,7 +657,9 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # 连宿主机 postgres，不依赖 docker postgres / redis，故无 depends_on。
-    # 不暴露公网端口；仅 compose 网络内可达（portal-gateway 调用）。
+    # Portal uses the Compose network. Host-side HenuBot reads use loopback only.
+    ports:
+      - "127.0.0.1:10089:10089"
     expose:
       - "10089"
     restart: unless-stopped
@@ -684,7 +716,10 @@ services:
       timeout: 5s
       retries: 12
 
+  # Management is an optional profile: Portal and its student-facing gateway
+  # must remain startable when the Console deployment is intentionally absent.
   console-gateway:
+    profiles: [management]
     build:
       context: ./services/console-gateway
     environment:
@@ -767,6 +802,7 @@ services:
       - "8082"
 
   console:
+    profiles: [management]
     build:
       context: .
       dockerfile: apps/console/Dockerfile
@@ -780,10 +816,10 @@ services:
   nginx:
     image: nginx:1.27-alpine
     depends_on:
-      - portal
-      - portal-gateway
-      - console
-      - console-gateway
+      portal:
+        condition: service_started
+      portal-gateway:
+        condition: service_started
     ports:
       # The host TLS terminator is the only trusted source of forwarded
       # protocol metadata. Do not expose this hop directly to the network.
@@ -796,6 +832,12 @@ services:
       - type: bind
         source: ${HENUKIT_MATERIALS_PUBLIC_ROOT:-/opt/henukit-materials/public}
         target: /srv/materials
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: ${HENUKIT_ASSISTANT_OUT:-/opt/henukit-assistant/out}
+        target: /srv/assistant
         read_only: true
         bind:
           create_host_path: true

@@ -10,6 +10,7 @@ import {
   fetchBankFavorites,
   fetchPracticeFeedbackStatus,
   formatPortalError,
+  PortalHttpError,
   PortalUnauthorizedError,
   redirectToLogin,
   submitPracticeAnswer,
@@ -26,7 +27,7 @@ import type {
 } from "@/lib/api/types";
 import { authStore } from "@/lib/auth/store";
 import { useDeferredFetch } from "@/lib/api/use-deferred-fetch";
-import SessionSetup, { type SessionSelection } from "@/components/practice/session-setup/session-setup";
+import SessionSetup, { type SessionSelection, type SessionStartResult } from "@/components/practice/session-setup/session-setup";
 import { createIdempotencyKey, readPracticeSessionHandoff } from "@/lib/practice/session-handoff";
 import { isValidQuestionCount } from "@/lib/practice/question-count";
 import { useIdempotencyKey } from "@/lib/practice/use-idempotency-key";
@@ -39,11 +40,31 @@ import {
   QuizMobileAnswerSheetDialog,
 } from "@/components/practice/quiz-answer-sheet";
 import { QuizFeedbackPanel } from "@/components/practice/quiz-feedback-panel";
+import { BlankAnswerInput } from "@/components/practice/blank-answer-input";
+import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel";
+import { PracticeAskAiWidget } from "@/components/practice/practice-ask-ai";
 import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
 import { choiceOptionState, judgeOptionState, type OptionFeedbackState } from "@/lib/practice/answer-feedback";
+import {
+  formatUserAnswerForAi,
+  type PracticeAskAiQuestionContext,
+} from "@/lib/practice/ask-ai";
+import {
+  formatBlankExpectedSummary,
+  hasBlankAnswer,
+  resolveBlankCount,
+  resolveBlankResults,
+  stripLegacyBlankSeparatorHint,
+} from "@/lib/practice/blank-answer";
+import {
+  DEFAULT_FEEDBACK_CATEGORY,
+  quickAnswerChoicesForQuestion,
+  resolveFeedbackSubmission,
+  toggleSuggestedAnswer,
+} from "@/lib/practice/feedback-presets";
 
-// The pager owns Swiper's CSS; catalog prefetch and setup do not need it.
+// The pager owns its swipe track CSS; catalog prefetch and setup do not need it.
 const QuestionPager = dynamic(() => import("@/components/practice/question-pager"), {
   ssr: false,
   loading: () => <LoadingBlock label="加载题目" />,
@@ -128,7 +149,7 @@ function clearIdempotencyKey(scope: string, memory: IdempotencyMemory) {
 
 function hasAnswer(question: PortalPracticeQuestion, value: unknown) {
   if (question.type === "multi") return Array.isArray(value) && value.length > 0;
-  if (question.type === "blank") return typeof value === "string" && value.trim().length > 0;
+  if (question.type === "blank") return hasBlankAnswer(value, resolveBlankCount(question));
   if (question.type === "judge") return typeof value === "boolean";
   return typeof value === "number";
 }
@@ -165,6 +186,9 @@ function OptionFeedbackMark({ state }: { state: OptionFeedbackState }) {
 }
 
 function expectedAnswerText(expected: unknown, question: PortalPracticeQuestion) {
+  if (question.type === "blank") {
+    return formatBlankExpectedSummary(expected);
+  }
   const textFor = (value: unknown): string => {
     if (typeof value === "number" && Number.isInteger(value) && question.options?.[value]) {
       return `${OPTION_LABEL[value] ?? value + 1}. ${question.options[value]}`;
@@ -197,6 +221,7 @@ export default function QuizPage() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [setup, setSetup] = useState<PracticeSetup | null>(null);
+  const [bankName, setBankName] = useState<string>("");
   const [session, setSession] = useState<PortalPracticeSessionResponse["data"] | null>(null);
   const [restart, setRestart] = useState(0);
   const [idx, setIdx] = useState(0);
@@ -208,11 +233,13 @@ export default function QuizPage() {
   const [lockedDrafts, setLockedDrafts] = useState<Record<string, unknown>>({});
   const [answerErrors, setAnswerErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [streak, setStreak] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   // Correction feedback (signed-in only; Gateway returns 401 for guests).
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [feedbackCategory, setFeedbackCategory] = useState<PracticeFeedbackCategory>("other");
+  const [feedbackCategory, setFeedbackCategory] = useState<PracticeFeedbackCategory>(DEFAULT_FEEDBACK_CATEGORY);
+  const [feedbackSuggestedAnswers, setFeedbackSuggestedAnswers] = useState<string[]>([]);
   const [feedbackDetail, setFeedbackDetail] = useState("");
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState("");
@@ -333,7 +360,8 @@ export default function QuizPage() {
   const resetFeedback = useCallback(() => {
     feedbackRevision.current += 1;
     setFeedbackOpen(false);
-    setFeedbackCategory("other");
+    setFeedbackCategory(DEFAULT_FEEDBACK_CATEGORY);
+    setFeedbackSuggestedAnswers([]);
     setFeedbackDetail("");
     setFeedbackSubmitting(false);
     setFeedbackMessage("");
@@ -387,15 +415,17 @@ export default function QuizPage() {
   };
 
   const submit = () => {
-    if (!session || !question || result || submitting || !hasAnswer(question, selected)) return;
+    if (!session || !question || result || submitting || submittingRef.current || !hasAnswer(question, selected)) return;
+    submittingRef.current = true;
+    const targetKey = currentKey;
     const submittedAnswer = selected;
     if (!answerLocked) {
-      setLockedDrafts((current) => ({ ...current, [currentKey]: submittedAnswer }));
+      setLockedDrafts((current) => ({ ...current, [targetKey]: submittedAnswer }));
     }
     setSubmitting(true);
     setAnswerErrors((current) => {
       const next = { ...current };
-      delete next[currentKey];
+      delete next[targetKey];
       return next;
     });
     const idempotencyKey = idempotencyKeyFor(
@@ -414,7 +444,7 @@ export default function QuizPage() {
     )
       .then((response) => {
         const serverResult = response.data;
-        setAnswers((current) => ({ ...current, [currentKey]: serverResult }));
+        setAnswers((current) => (Object.hasOwn(current, targetKey) ? current : { ...current, [targetKey]: serverResult }));
         setStreak((current) => (serverResult.correct ? current + 1 : 0));
         if (!serverResult.correct && cardRef.current) {
           gsap.fromTo(
@@ -425,8 +455,11 @@ export default function QuizPage() {
         }
         animateExplanation();
       })
-      .catch((error: unknown) => setAnswerErrors((current) => ({ ...current, [currentKey]: formatPortalError(error) })))
-      .finally(() => setSubmitting(false));
+      .catch((error: unknown) => setAnswerErrors((current) => ({ ...current, [targetKey]: formatPortalError(error) })))
+      .finally(() => {
+        submittingRef.current = false;
+        setSubmitting(false);
+      });
   };
 
   const refreshFeedbackStatus = async (id: string) => {
@@ -439,18 +472,47 @@ export default function QuizPage() {
     }
   };
 
+  const handleFeedbackCategoryChange = (next: PracticeFeedbackCategory) => {
+    setFeedbackCategory(next);
+    setFeedbackError("");
+    if (next !== "wrong_answer") {
+      setFeedbackSuggestedAnswers([]);
+    }
+  };
+
+  const handleToggleSuggestedAnswer = (key: string) => {
+    const choices = quickAnswerChoicesForQuestion(question);
+    if (!choices) return;
+    setFeedbackError("");
+    setFeedbackSuggestedAnswers((current) =>
+      toggleSuggestedAnswer(
+        current,
+        key,
+        choices.mode,
+        choices.choices.map((item) => item.key)
+      )
+    );
+  };
+
   const submitFeedback = async () => {
     if (feedbackSubmitting) return;
-    const detail = feedbackDetail.trim();
-    if (!detail) {
-      setFeedbackError("请简单描述问题，方便题库维护者定位。");
+    if (!question || !session) return;
+    const quickChoices = quickAnswerChoicesForQuestion(question);
+    const resolved = resolveFeedbackSubmission({
+      category: feedbackCategory,
+      detail: feedbackDetail,
+      suggestedAnswers: feedbackSuggestedAnswers,
+      hasQuickChoices: quickChoices !== null,
+    });
+    if (!resolved.ok) {
+      setFeedbackError(resolved.error);
       return;
     }
-    if (!question || !session) return;
     const revision = feedbackRevision.current;
     const currentKeyValue = questionKey(question);
+    const scope = `feedback:${currentKeyValue}:${feedbackCategory}:${resolved.detail}`;
     const idempotencyKey = idempotencyKeyFor(
-      `feedback:${currentKeyValue}`,
+      scope,
       "practice-feedback",
       idempotencyKeys
     );
@@ -463,11 +525,13 @@ export default function QuizPage() {
         question_id: question.question_id,
         question_version_id: question.question_version_id,
         category: feedbackCategory,
-        detail,
+        detail: resolved.detail,
       };
       const response = await createPracticeFeedback(input, idempotencyKey);
       if (revision !== feedbackRevision.current) return;
+      clearIdempotencyKey(scope, idempotencyKeys);
       setFeedbackID(response.data.resource_id);
+      setFeedbackSuggestedAnswers([]);
       setFeedbackDetail("");
       setFeedbackMessage("反馈已提交，感谢你的建议！");
       void refreshFeedbackStatus(response.data.resource_id);
@@ -505,7 +569,7 @@ export default function QuizPage() {
     setRestart((value) => value + 1);
   };
 
-  const startCommittedSession = async (selection: SessionSelection): Promise<string | null> => {
+  const startCommittedSession = async (selection: SessionSelection): Promise<SessionStartResult> => {
     if (!setup || !isValidQuestionCount(selection.questionCount)) {
       return "当前组卷设置无效，请重新选择题数。";
     }
@@ -517,6 +581,7 @@ export default function QuizPage() {
       bank_version_id: setup.bankVersionID,
       mode: selection.mode,
       ...(selection.mode === "chapter" ? { chapter_id: selection.chapterID } : {}),
+      ...(selection.unansweredOnly ? { unanswered_only: true } : {}),
       question_count: selection.questionCount,
     };
     const scope = `create:${JSON.stringify(input)}`;
@@ -527,10 +592,19 @@ export default function QuizPage() {
       // can later start a fresh session with a new key; failures retain it.
       clearIdempotencyKey(scope, idempotencyKeys);
       resetSessionView();
+      setBankName(selection.bankName ?? "");
       setSession(response.data);
       setLoadState(response.data.questions.length === 0 ? "empty" : "ready");
       return null;
     } catch (error) {
+      if (
+        selection.unansweredOnly &&
+        error instanceof PortalHttpError &&
+        error.errorCode === "no_unanswered_questions"
+      ) {
+        clearIdempotencyKey(scope, idempotencyKeys);
+        return { kind: "no-unanswered" };
+      }
       // Keep the setup mounted with its exact selection. Retry uses the same
       // command body and idempotency key, never a second read of the URL.
       return formatPortalError(error);
@@ -598,6 +672,11 @@ export default function QuizPage() {
             <span className="mx-2">/</span>
             本组结算
           </p>
+          {session.repeat_notice ? (
+            <p data-testid="chapter-repeat-notice" className="mt-6 border border-ink/20 px-4 py-3 text-sm leading-6 text-ink">
+              {session.repeat_notice}
+            </p>
+          ) : null}
           <div data-enter className="mt-6 border border-ink p-8 md:p-12">
             <p className="font-display text-7xl font-bold md:text-8xl">
               {accuracy}
@@ -630,6 +709,11 @@ export default function QuizPage() {
               )}
             </div>
           </div>
+          <BankDifficultyPanel
+            bankID={session.bank_id}
+            refreshKey={answeredCount}
+            className="mt-6"
+          />
           <div data-enter className="mt-8 flex flex-wrap gap-4">
             <button
               type="button"
@@ -700,6 +784,12 @@ export default function QuizPage() {
     const selected = answerLocked ? lockedDrafts[currentKey] : drafts[currentKey];
     const answerError = answerErrors[currentKey];
     const options = question.options ?? [];
+    const blankCount = resolveBlankCount(question);
+    const stemContent =
+      question.type === "blank"
+        ? stripLegacyBlankSeparatorHint(question.content, blankCount)
+        : question.content;
+    const blankResults = confirmed ? resolveBlankResults(result?.blank_results) : null;
     const optionIndexes = Array.isArray(selected) ? selected.filter((value): value is number => typeof value === "number") : [];
     const isFavorited = !!(user && favorites?.has(question.question_id));
     const favoriteLabel = !authReady
@@ -719,20 +809,20 @@ export default function QuizPage() {
           <div
             ref={active ? cardRef : undefined}
             data-testid={active ? "practice-question-card" : undefined}
-            className="min-w-0 border border-ink bg-paper p-6 md:p-8"
+            className="min-w-0 border border-ink bg-paper px-4 pt-3.5 pb-5 md:p-8"
           >
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono text-xs text-accent-text">Q-{String(idx + 1).padStart(2, "0")}</span>
-              <span className="border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{question.chapter}</span>
-              <span className="border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{questionTypeLabel(question.type)}</span>
-              <span className="ml-auto">
+            <div className="flex items-center gap-2 sm:gap-3">
+              <span className="shrink-0 font-mono text-xs text-accent-text">Q-{String(idx + 1).padStart(2, "0")}</span>
+              <span className="min-w-0 truncate border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{question.chapter}</span>
+              <span className="shrink-0 border border-line px-2 py-0.5 font-mono text-xs text-ink/60">{questionTypeLabel(question.type)}</span>
+              <span className="ml-auto shrink-0">
                 <button
                   type="button"
                   onClick={toggleFavorite}
                   disabled={favoriteBusy || !authReady || !favoriteSeedReady}
                   aria-pressed={user ? isFavorited : undefined}
                   className={cn(
-                    "min-h-11 border px-3 py-1.5 font-mono text-xs transition-colors",
+                    "min-h-11 whitespace-nowrap border px-2.5 py-1.5 font-mono text-xs transition-colors sm:px-3",
                     favoriteBusy || !authReady || !favoriteSeedReady
                       ? "cursor-not-allowed border-line text-ink/30"
                       : !user
@@ -752,22 +842,29 @@ export default function QuizPage() {
               </p>
             )}
             {/* The live region stays mounted so the verdict is announced when it arrives. */}
-            <div role="status" data-testid="practice-verdict" className={result ? "mt-5" : undefined}>
-              {result && (
-                <p
-                  className={cn(
-                    "inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-sm",
-                    result.correct ? OPTION_FEEDBACK_CLASS.correct : OPTION_FEEDBACK_CLASS.wrong
-                  )}
-                >
-                  <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
-                  {result.correct ? "回答正确" : "回答错误"}
+            <div role="status" data-testid="practice-verdict" className={result || answerError ? "mt-3 md:mt-5" : undefined}>
+              {result ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <p
+                    className={cn(
+                      "inline-flex items-center gap-2 border px-3 py-1 font-mono text-sm",
+                      result.correct ? OPTION_FEEDBACK_CLASS.correct : OPTION_FEEDBACK_CLASS.wrong
+                    )}
+                  >
+                    <span aria-hidden="true">{result.correct ? "✓" : "✗"}</span>
+                    {result.correct ? "回答正确" : "回答错误"}
+                  </p>
+                  <span className="font-mono text-xs text-ink/60">已记录</span>
+                </div>
+              ) : answerError ? (
+                <p className="border border-accent px-4 py-3 font-mono text-xs text-accent-text">
+                  本题尚未确认，成绩未记录。请重试提交；恢复后会用同一身份核对这次作答。
                 </p>
-              )}
+              ) : null}
             </div>
-            <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-4" : "mt-5")}><QuestionMarkdown content={question.content} /></div>
+            <div role="heading" aria-level={1} data-question-stem tabIndex={-1} className={cn("text-xl font-medium leading-relaxed md:text-2xl", result ? "mt-3 md:mt-4" : "mt-4 md:mt-5")}><QuestionMarkdown content={stemContent} /></div>
 
-            <div className="mt-8 space-y-3">
+            <div className="mt-4 space-y-2.5 md:mt-8 md:space-y-3">
               {(question.type === "single" || question.type === "multi") && options.map((option, optionIndex) => {
                 const selectedHere = question.type === "multi" ? optionIndexes.includes(optionIndex) : selected === optionIndex;
                 const feedback = confirmed
@@ -830,14 +927,15 @@ export default function QuizPage() {
                 </div>
               )}
               {question.type === "blank" && (
-                <input
-                  aria-label="填写答案"
-                  type="text"
+                <BlankAnswerInput
+                  blankCount={blankCount}
+                  inputModeHint={question.blank_input_mode}
+                  value={selected}
                   disabled={confirmed || answerLocked}
-                  value={typeof selected === "string" ? selected : ""}
-                  onChange={(event) => setSelected(event.target.value)}
-                  className="w-full border border-line bg-transparent px-4 py-3 text-sm outline-none transition-colors placeholder:text-ink/60 focus:border-ink disabled:opacity-60"
-                  placeholder="输入答案"
+                  confirmed={confirmed}
+                  blankResults={result?.blank_results}
+                  onChange={(next) => setSelected(next)}
+                  onSubmit={submit}
                 />
               )}
               {(question.type === "single" || question.type === "multi") && options.length === 0 && (
@@ -851,7 +949,12 @@ export default function QuizPage() {
                   <p className="font-mono text-xs text-accent-text">
                     解析 / <span className="tracking-[0.25em]">EXPLAIN</span>
                   </p>
-                  <p className="mt-2 font-mono text-xs text-ink/60">参考答案：{expectedAnswerText(result.expected_answer, question)}</p>
+                  {!blankResults && (
+                    <QuestionMarkdown
+                      className="mt-2 font-mono text-xs text-ink/60"
+                      content={`参考答案：${expectedAnswerText(result.expected_answer, question)}`}
+                    />
+                  )}
                   <QuestionMarkdown className="mt-2 text-sm leading-7 text-ink/80" content={result.analysis || "本题暂无补充解析。"} />
                   {result.replayed && <p className="mt-2 font-mono text-xs text-ink/60">这次作答之前已提交成功，显示的是当时的判题结果。</p>}
                 </div>
@@ -861,7 +964,7 @@ export default function QuizPage() {
             {answerError && (
               <p role="alert" className="mt-5 border border-accent px-4 py-3 text-sm text-accent-text">{answerError}</p>
             )}
-            <div className="mt-8 flex flex-wrap gap-4">
+            <div className="mt-6 flex flex-wrap gap-4 md:mt-8">
               {!confirmed ? (
                 <button
                   type="button"
@@ -922,9 +1025,15 @@ export default function QuizPage() {
               open={feedbackOpen}
               onToggle={() => setFeedbackOpen((open) => !open)}
               category={feedbackCategory}
-              onCategoryChange={setFeedbackCategory}
+              onCategoryChange={handleFeedbackCategoryChange}
+              quickAnswerChoices={quickAnswerChoicesForQuestion(question)}
+              suggestedAnswers={feedbackSuggestedAnswers}
+              onToggleSuggestedAnswer={handleToggleSuggestedAnswer}
               detail={feedbackDetail}
-              onDetailChange={setFeedbackDetail}
+              onDetailChange={(value) => {
+                setFeedbackDetail(value);
+                if (feedbackError) setFeedbackError("");
+              }}
               submitting={feedbackSubmitting}
               message={feedbackMessage}
               status={feedbackStatus}
@@ -937,10 +1046,30 @@ export default function QuizPage() {
     );
   };
 
+  const activeAskAiContext: PracticeAskAiQuestionContext = {
+    bank_id: session.bank_id,
+    question_id: question.question_id,
+    ...(bankName ? { bank_name: bankName } : {}),
+    chapter: question.chapter,
+    question_type: question.type,
+    stem:
+      question.type === "blank"
+        ? stripLegacyBlankSeparatorHint(question.content, resolveBlankCount(question))
+        : question.content,
+    ...(question.options && question.options.length > 0 ? { options: question.options } : {}),
+    ...(formatUserAnswerForAi(question, selected)
+      ? { user_answer: formatUserAnswerForAi(question, selected) }
+      : {}),
+    submitted: confirmed,
+    ...(confirmed ? { correct: result.correct } : {}),
+    ...(confirmed ? { expected_answer: expectedAnswerText(result.expected_answer, question) } : {}),
+    ...(confirmed && result.analysis ? { analysis: result.analysis } : {}),
+  };
+
   return (
     // 内容框与页头同为 max-w-site，左缘与返回链接对齐；答题区仍限在 max-w-6xl，行宽不随宽屏拉长。
-    <main className="mx-auto max-w-site px-5 py-10 md:px-8">
-      <div data-block data-enter className="flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-4">
+    <main className="mx-auto max-w-site px-5 pt-3 pb-24 md:px-8 md:pt-6 lg:pt-10 lg:pb-10">
+      <div data-block data-enter className="flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-2 border-b border-line pb-2.5 md:gap-y-3 md:pb-4">
         <p className="font-mono text-sm">第 <span className="text-accent-text">{idx + 1}</span> / {questions.length} 题</p>
         <div className="h-1 min-w-32 flex-1 bg-ink/10">
           <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${((idx + (confirmed ? 1 : 0)) / questions.length) * 100}%` }} />
@@ -950,7 +1079,13 @@ export default function QuizPage() {
         <p className="font-mono text-xs text-ink/60">连对 <span className={streak >= 3 ? "text-accent-text" : ""}>{streak}</span></p>
       </div>
 
-      <div className="mt-8 grid max-w-6xl gap-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
+      {session.repeat_notice ? (
+        <p data-testid="chapter-repeat-notice" className="mt-6 max-w-6xl border border-ink/20 px-4 py-3 text-sm leading-6 text-ink">
+          {session.repeat_notice}
+        </p>
+      ) : null}
+
+      <div className="mt-3 grid max-w-6xl gap-8 md:mt-8 lg:grid-cols-[minmax(0,1fr)_12rem]">
         <div data-block className="min-w-0 overflow-x-clip">
           <QuestionPager count={questions.length} index={idx} disabled={submitting} onChange={goToQuestion} renderQuestion={renderQuestion} />
         </div>
@@ -962,6 +1097,12 @@ export default function QuizPage() {
           onSelect={goToQuestion}
         />
       </div>
+
+      <PracticeAskAiWidget
+        questionKey={currentKey}
+        questionLabel={`Q-${String(idx + 1).padStart(2, "0")}`}
+        context={activeAskAiContext}
+      />
     </main>
   );
 }

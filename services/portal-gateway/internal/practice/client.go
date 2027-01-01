@@ -41,9 +41,10 @@ var (
 	ErrRankingUnavailable  = ErrPortalReadUnavailable
 	ErrInvalidRanking      = ErrInvalidPortalRead
 
-	ErrStatsUnauthorized = errors.New("QuizCraft statistics actor is invalid")
-	ErrStatsUnavailable  = errors.New("QuizCraft statistics are unavailable")
-	ErrInvalidStats      = errors.New("QuizCraft returned invalid personal statistics")
+	ErrStatsUnauthorized  = errors.New("QuizCraft statistics actor is invalid")
+	ErrStatsUnavailable   = errors.New("QuizCraft statistics are unavailable")
+	ErrInvalidStats       = errors.New("QuizCraft returned invalid personal statistics")
+	ErrDifficultyNotFound = errors.New("QuizCraft bank difficulty was not found")
 )
 
 // Client is an internal, read-only client for QuizCraft catalog and ranking
@@ -114,8 +115,7 @@ func (c *Client) OverallRanking(ctx context.Context, actorUserID, requestID stri
 	if err != nil {
 		return RankingEnvelope{}, err
 	}
-	values := url.Values{"period": []string{string(normalized)}}
-	return c.ranking(ctx, actorUserID, requestID, OverallRankingPath+"?"+values.Encode(), "overall", "", normalized)
+	return c.ranking(ctx, actorUserID, requestID, OverallRankingPath, "overall", "", normalized)
 }
 
 // BankRanking returns one bank's public ranking with the same service-auth
@@ -129,11 +129,13 @@ func (c *Client) BankRanking(ctx context.Context, actorUserID, requestID, bankID
 		return RankingEnvelope{}, err
 	}
 	path := strings.Replace(BankRankingPath, "{bank_id}", url.PathEscape(bankID), 1)
-	values := url.Values{"period": []string{string(normalized)}}
-	return c.ranking(ctx, actorUserID, requestID, path+"?"+values.Encode(), "bank", bankID, normalized)
+	return c.ranking(ctx, actorUserID, requestID, path, "bank", bankID, normalized)
 }
 
 func (c *Client) ranking(ctx context.Context, actorUserID, requestID, path, scope, bankID string, period RankingPeriod) (RankingEnvelope, error) {
+	// Old Core ignores this opt-in. New Core omits accuracy for strict old gateways.
+	values := url.Values{"period": {string(period)}, "include_accuracy": {"true"}}
+	path += "?" + values.Encode()
 	resp, err := c.portalRead(ctx, actorUserID, requestID, path)
 	if err != nil {
 		return RankingEnvelope{}, err
@@ -192,6 +194,7 @@ type rankingShadowEntry struct {
 	UserID             json.RawMessage `json:"user_id"`
 	GuestKey           json.RawMessage `json:"guest_key"`
 	CorrectAnswerCount int64           `json:"correct_answer_count"`
+	Accuracy           json.RawMessage `json:"accuracy"`
 }
 
 func (c *Client) portalRead(ctx context.Context, actorUserID, requestID, path string) (*http.Response, error) {
@@ -244,8 +247,168 @@ func validateCatalog(result BankListEnvelope) error {
 				return ErrInvalidCatalog
 			}
 		}
+		if bank.ObjectiveDifficulty != nil && !validObjectiveDifficulty(*bank.ObjectiveDifficulty) {
+			return ErrInvalidCatalog
+		}
+		if bank.CommunityDifficulty != nil && !validCommunityDifficulty(*bank.CommunityDifficulty) {
+			return ErrInvalidCatalog
+		}
 	}
 	return nil
+}
+
+// PublicBankDifficulty reads one published bank's public difficulty aggregates
+// without attaching any browser session identity.
+func (c *Client) PublicBankDifficulty(ctx context.Context, requestID, bankID string) (BankDifficultyEnvelope, error) {
+	if c == nil || c.signer == nil || c.httpClient == nil || strings.TrimSpace(requestID) == "" || !validUUID(bankID) {
+		return BankDifficultyEnvelope{}, ErrPortalReadUnavailable
+	}
+	path := strings.Replace(GetBankDifficultyPath, "{bank_id}", url.PathEscape(bankID), 1)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return BankDifficultyEnvelope{}, ErrPortalReadUnavailable
+	}
+	req.Header.Set("X-Actor-User-Id", AnonymousCatalogActor)
+	req.Header.Set("X-Request-Id", requestID)
+	req.Header.Set("X-Permission-Code", PortalReadPermission)
+	req.Header.Set("X-Scope-Kind", "product")
+	req.Header.Set("X-Product-Code", "quizcraft")
+	if err := c.signer.Sign(req); err != nil {
+		return BankDifficultyEnvelope{}, fmt.Errorf("bank difficulty sign: %w", ErrPortalReadUnavailable)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return BankDifficultyEnvelope{}, fmt.Errorf("bank difficulty request: %w", ErrPortalReadUnavailable)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return BankDifficultyEnvelope{}, ErrDifficultyNotFound
+	case http.StatusUnauthorized:
+		return BankDifficultyEnvelope{}, ErrPortalReadUnauthorized
+	case http.StatusForbidden:
+		return BankDifficultyEnvelope{}, ErrPortalReadForbidden
+	default:
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return BankDifficultyEnvelope{}, fmt.Errorf("bank difficulty status %d: %w", resp.StatusCode, ErrPortalReadUnavailable)
+	}
+	return decodeBankDifficultyResponse(resp.Body, bankID)
+}
+
+// PortalBankDifficulty reads one published bank's difficulty aggregates plus
+// the signed-in actor's rating eligibility and current rating.
+func (c *Client) PortalBankDifficulty(ctx context.Context, actorUserID, requestID, bankID string) (BankDifficultyEnvelope, error) {
+	if c == nil || c.signer == nil || c.httpClient == nil || !validUUID(actorUserID) || strings.TrimSpace(requestID) == "" || !validUUID(bankID) {
+		return BankDifficultyEnvelope{}, ErrStatsUnauthorized
+	}
+	path := strings.Replace(GetPortalBankDifficultyPath, "{bank_id}", url.PathEscape(bankID), 1)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return BankDifficultyEnvelope{}, ErrStatsUnavailable
+	}
+	req.Header.Set("X-Request-Id", requestID)
+	req.Header.Set("X-Permission-Code", PortalReadPermission)
+	req.Header.Set("X-Scope-Kind", "product")
+	req.Header.Set("X-Product-Code", "quizcraft")
+	if err := c.signer.SignWithActor(req, actorUserID); err != nil {
+		return BankDifficultyEnvelope{}, fmt.Errorf("portal bank difficulty sign: %w", ErrStatsUnavailable)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return BankDifficultyEnvelope{}, fmt.Errorf("portal bank difficulty request: %w", ErrStatsUnavailable)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return BankDifficultyEnvelope{}, ErrDifficultyNotFound
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return BankDifficultyEnvelope{}, fmt.Errorf("portal bank difficulty auth: %w", ErrStatsUnavailable)
+	default:
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return BankDifficultyEnvelope{}, fmt.Errorf("portal bank difficulty status %d: %w", resp.StatusCode, ErrStatsUnavailable)
+	}
+	return decodeBankDifficultyResponse(resp.Body, bankID)
+}
+
+func decodeBankDifficultyResponse(body io.Reader, expectedBankID string) (BankDifficultyEnvelope, error) {
+	var result BankDifficultyEnvelope
+	decoder := json.NewDecoder(io.LimitReader(body, 2<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&result); err != nil {
+		return BankDifficultyEnvelope{}, fmt.Errorf("bank difficulty decode: %w", ErrInvalidPortalRead)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return BankDifficultyEnvelope{}, fmt.Errorf("bank difficulty trailing decode: %w", ErrInvalidPortalRead)
+	}
+	if err := validateBankDifficulty(result, expectedBankID); err != nil {
+		return BankDifficultyEnvelope{}, err
+	}
+	return result, nil
+}
+
+func validateBankDifficulty(result BankDifficultyEnvelope, expectedBankID string) error {
+	detail := result.Data
+	if strings.TrimSpace(result.RequestID) == "" ||
+		!validUUID(detail.BankID) ||
+		(expectedBankID != "" && detail.BankID != expectedBankID) ||
+		!validObjectiveDifficulty(detail.ObjectiveDifficulty) ||
+		!validCommunityDifficulty(detail.CommunityDifficulty) ||
+		detail.AnsweredCount < 0 ||
+		detail.RequiredCount < 1 ||
+		detail.CompletedSessionCount < 0 ||
+		detail.RequiredSessions < 1 {
+		return ErrInvalidPortalRead
+	}
+	if detail.MyRating != nil && (*detail.MyRating < 1 || *detail.MyRating > 3) {
+		return ErrInvalidPortalRead
+	}
+	if detail.MyRatingUpdatedAt != nil {
+		if detail.MyRating == nil {
+			return ErrInvalidPortalRead
+		}
+		if _, err := time.Parse(time.RFC3339Nano, *detail.MyRatingUpdatedAt); err != nil {
+			return ErrInvalidPortalRead
+		}
+	}
+	return nil
+}
+
+func validDifficultyLevel(level string) bool {
+	return level == "easy" || level == "medium" || level == "hard" || level == "insufficient_data"
+}
+
+func validObjectiveDifficulty(value ObjectiveDifficulty) bool {
+	if !validDifficultyLevel(value.Level) || value.SampleCount < 0 {
+		return false
+	}
+	if value.CorrectRate != nil && (*value.CorrectRate < 0 || *value.CorrectRate > 1) {
+		return false
+	}
+	if value.Level == "insufficient_data" && value.CorrectRate != nil {
+		return false
+	}
+	if value.Level != "insufficient_data" && value.CorrectRate == nil {
+		return false
+	}
+	return true
+}
+
+func validCommunityDifficulty(value CommunityDifficulty) bool {
+	if !validDifficultyLevel(value.SummaryLevel) || value.RatingCount < 0 || value.Distribution.Easy < 0 || value.Distribution.Medium < 0 || value.Distribution.Hard < 0 {
+		return false
+	}
+	if value.Distribution.Easy+value.Distribution.Medium+value.Distribution.Hard != value.RatingCount {
+		return false
+	}
+	if value.RatingCount == 0 && value.AverageScore != nil {
+		return false
+	}
+	if value.RatingCount > 0 && (value.AverageScore == nil || *value.AverageScore < 1 || *value.AverageScore > 3) {
+		return false
+	}
+	return true
 }
 
 // PersonalStats reads one signed-in Portal user's fact-derived Practice
@@ -431,7 +594,7 @@ func validateFeedbackStatus(result FeedbackStatusEnvelope, expectedFeedbackID st
 
 func validFeedbackCategory(value string) bool {
 	switch value {
-	case "wrong_answer", "ambiguous", "typo", "outdated", "other":
+	case "wrong_answer", "explanation_issue", "question_issue", "media_or_formula", "ambiguous", "typo", "outdated", "other":
 		return true
 	default:
 		return false
@@ -535,6 +698,9 @@ func validateRanking(result RankingEnvelope, shadow rankingShadowEnvelope, expec
 	seenGuestKeys := make(map[string]struct{}, len(result.Data.Entries))
 	for index, entry := range result.Data.Entries {
 		shadowEntry := shadow.Data.Entries[index]
+		if len(shadowEntry.Accuracy) > 0 && (entry.Accuracy == nil || *entry.Accuracy < 0 || *entry.Accuracy > 100) {
+			return ErrInvalidRanking
+		}
 		if entry.Rank < 1 || entry.Rank < previousRank || len(shadowEntry.UserID) == 0 || len(shadowEntry.GuestKey) == 0 || entry.CorrectAnswerCount < 0 || previousCount >= 0 && entry.CorrectAnswerCount > previousCount {
 			return ErrInvalidRanking
 		}

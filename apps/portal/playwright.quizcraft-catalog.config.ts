@@ -4,7 +4,7 @@ import { defineConfig, devices } from "@playwright/test";
 // prevents a locally reused default server from accidentally hiding this test.
 export default defineConfig({
   testDir: "./tests",
-  testMatch: "quizcraft-catalog.spec.ts",
+  testMatch: ["quizcraft-catalog.spec.ts", "practice-difficulty.spec.ts"],
   timeout: 45_000,
   expect: {
     timeout: 10_000,

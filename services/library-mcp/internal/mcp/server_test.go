@@ -11,11 +11,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"henukit.dev/library-mcp/internal/libraryclient"
@@ -44,6 +46,7 @@ type fakeLibrary struct {
 	typeCountStatus   int
 	typeCountBody     string
 	leaderboardStatus int
+	leaderboardBody   string
 }
 
 func (f *fakeLibrary) handler() http.Handler {
@@ -139,6 +142,10 @@ func (f *fakeLibrary) handler() http.Handler {
 			}`))
 		case "/api/v1/public-leaderboard":
 			f.leaderboardCalls.Add(1)
+			if f.leaderboardBody != "" {
+				_, _ = w.Write([]byte(f.leaderboardBody))
+				return
+			}
 			if f.leaderboardStatus != 0 && f.leaderboardStatus != http.StatusOK {
 				w.WriteHeader(f.leaderboardStatus)
 				_, _ = w.Write([]byte(`{"error":{"code":"DEPENDENCY_UNAVAILABLE","message":"leaderboard down"},"request_id":"req_fake"}`))
@@ -324,17 +331,44 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools failed: %v", err)
 	}
-	if len(toolsResp.Tools) != 4 {
-		t.Fatalf("expected exactly 4 tools, got %d", len(toolsResp.Tools))
+	if len(toolsResp.Tools) != 7 {
+		t.Fatalf("expected exactly 7 tools, got %d", len(toolsResp.Tools))
 	}
 	names := make(map[string]bool)
 	for _, tool := range toolsResp.Tools {
 		names[tool.Name] = true
-		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+		if tool.Name == "search_library_materials" || tool.Name == "get_library_material" {
+			raw, err := json.Marshal(tool.OutputSchema)
+			var schema jsonschema.Schema
+			if err != nil || json.Unmarshal(raw, &schema) != nil {
+				t.Fatalf("invalid %s output schema: %s", tool.Name, raw)
+			}
+			item := schema.Properties["material"]
+			if tool.Name == "search_library_materials" {
+				item = schema.Properties["materials"].Items
+			}
+			cover := item.Properties["cover_url"]
+			if cover == nil || cover.Type != "string" || slices.Contains(item.Required, "cover_url") {
+				t.Errorf("%s must declare cover_url as an optional string: %s", tool.Name, raw)
+			}
+		}
+		if tool.Name == "exam_scope_submit" {
+			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint {
+				t.Fatalf("tool %q must declare ReadOnlyHint=false", tool.Name)
+			}
+		} else if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 			t.Fatalf("tool %q must declare ReadOnlyHint=true", tool.Name)
 		}
 	}
-	for _, want := range []string{"search_library_materials", "get_library_material", "list_library_subjects", "get_library_leaderboard"} {
+	for _, want := range []string{
+		"search_library_materials",
+		"get_library_material",
+		"list_library_subjects",
+		"get_library_leaderboard",
+		"exam_scope_list",
+		"exam_scope_get",
+		"exam_scope_submit",
+	} {
 		if !names[want] {
 			t.Fatalf("missing expected tool %q in %+v", want, names)
 		}
@@ -449,8 +483,24 @@ func TestMCPLifecycleAndAllFourReadOnlyTools(t *testing.T) {
 		t.Fatalf("unexpected leaderboard scoped/limited output: %s", string(lbJSON))
 	}
 	lbText := resultText(lbRes)
-	if !strings.Contains(lbText, "状态：进行中") || strings.Contains(lbText, "状态：active") {
-		t.Fatalf("expected localized season status in leaderboard text, got: %s", lbText)
+	if !strings.Contains(lbText, "历史总榜") || !strings.Contains(lbText, "贡献者致谢") || strings.Contains(lbText, "赛季") {
+		t.Fatalf("expected all-time rankings and acknowledgements in leaderboard text, got: %s", lbText)
+	}
+}
+
+func TestLeaderboardWithoutSeason(t *testing.T) {
+	srv := newTestHarness(t, &fakeLibrary{leaderboardBody: `{"data":{
+ "season":null,"season_rankings":[],"all_time_rankings":[],
+ "historical_acknowledgements":[{"name":"陈学长","role":"author","count":7}],
+ "as_of":"2026-12-01T00:00:00Z"},"request_id":"req_hist"}`})
+	session := connectMCPClient(t, srv.URL)
+	res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "get_library_leaderboard", Arguments: map[string]any{}})
+	if err != nil || res.IsError {
+		t.Fatalf("leaderboard failed: %v %+v", err, res)
+	}
+	text := resultText(res)
+	if strings.Contains(text, "赛季") || !strings.Contains(text, "历史总榜") || !strings.Contains(text, "贡献者致谢：共 1 位") {
+		t.Fatalf("unexpected summary: %s", text)
 	}
 }
 
@@ -809,12 +859,195 @@ func TestBothHTTPModesRejectSubmissionTool(t *testing.T) {
 			session = connectMCPClient(t, srv.URL)
 		}
 		tools, err := session.ListTools(t.Context(), nil)
-		if err != nil || len(tools.Tools) != 4 {
-			t.Fatal("unexpected HTTP tools")
+		if err != nil || len(tools.Tools) != 7 {
+			t.Fatalf("unexpected HTTP tools: err=%v count=%d", err, len(tools.Tools))
 		}
 		res, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: "submit_library_material", Arguments: map[string]any{"batch": strings.Repeat("a", 64), "index": 1}})
 		if err == nil && !res.IsError || len(upstream.requests) != 0 {
 			t.Fatal("HTTP reader reached a write tool")
 		}
+	}
+}
+
+func TestSearchNormalizationPriorityAndInstructions(t *testing.T) {
+	upstream := &fakeLibrary{
+		catalogBody: `{
+			"data":{
+				"release_id":"release-norm",
+				"materials":[
+					{"id":"` + matTextbookID + `","type":"textbook","subject":"高等数学A（二）","title":"高等数学下册教材","role":"电子版教材","file_name":"textbook.pdf","file_size":52428800,"downloads":99,"download_available":true},
+					{"id":"` + matHandoutID + `","type":"handout","subject":"高等数学A（二）","title":"高等数学A（二）_复习讲义_25届考试题型","role":"复习讲义","file_name":"outline.txt","file_size":270,"downloads":0,"download_available":true},
+					{"id":"` + matExamID + `","type":"exam","subject":"高等数学A（二）","title":"高等数学A（二）_2024A卷","role":"往年真题","file_name":"2024a.pdf","file_size":204800,"downloads":5,"download_available":true}
+				],
+				"material_count":3,
+				"download_starts":104,
+				"as_of":"2026-12-03T00:00:00Z"
+			},
+			"request_id":"req_norm"
+		}`,
+	}
+	srv := newTestHarness(t, upstream)
+	session := connectMCPClient(t, srv.URL)
+
+	initRes := session.InitializeResult()
+	if initRes == nil || !strings.Contains(initRes.Instructions, "不提供在线全文预览") || !strings.Contains(initRes.Instructions, "exam_scope_get") || !strings.Contains(initRes.Instructions, "practice_url") {
+		t.Fatalf("expected MCP server instructions with review closed-loop guidance, got %+v", initRes)
+	}
+
+	// Half-width parens + Arabic numeral + alias + limit=2 should still return handout & exam ahead of high-download textbook, plus matched_type_counts.
+	res, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
+		Name: "search_library_materials",
+		Arguments: map[string]any{
+			"subject": "高数A(2)",
+			"limit":   2,
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("search failed: err=%v res=%+v", err, res)
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out struct {
+		TotalMatches      int              `json:"total_matches"`
+		ReturnedCount     int              `json:"returned_count"`
+		MatchedTypeCounts map[string]int64 `json:"matched_type_counts"`
+		Materials         []struct {
+			ID         string `json:"id"`
+			FileFormat string `json:"file_format"`
+		} `json:"materials"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal search output: %v", err)
+	}
+	if out.TotalMatches != 3 || out.ReturnedCount != 2 {
+		t.Fatalf("unexpected counts: %+v", out)
+	}
+	if out.MatchedTypeCounts["textbook"] != 1 || out.MatchedTypeCounts["handout"] != 1 || out.MatchedTypeCounts["exam"] != 1 {
+		t.Fatalf("unexpected matched_type_counts: %+v", out.MatchedTypeCounts)
+	}
+	if out.Materials[0].ID != matHandoutID || out.Materials[0].FileFormat != "txt" {
+		t.Fatalf("expected 0-download exam-outline handout first with file_format=txt, got %+v", out.Materials[0])
+	}
+	if out.Materials[1].ID != matExamID || out.Materials[1].FileFormat != "pdf" {
+		t.Fatalf("expected exam second with file_format=pdf, got %+v", out.Materials[1])
+	}
+	txt := resultText(res)
+	if !strings.Contains(txt, "全部匹配分布：") || !strings.Contains(txt, "TXT · 270 B") {
+		t.Fatalf("expected distribution summary and format/size in text, got: %s", txt)
+	}
+
+	// Compound query without space ("高数真题") must match exam via alias + role/type.
+	compoundRes, err := session.CallTool(context.Background(), &mcpsdk.CallToolParams{
+		Name:      "search_library_materials",
+		Arguments: map[string]any{"query": "高数真题"},
+	})
+	if err != nil || compoundRes.IsError {
+		t.Fatalf("compound search failed: err=%v res=%+v", err, compoundRes)
+	}
+	compoundRaw, _ := json.Marshal(compoundRes.StructuredContent)
+	if !strings.Contains(string(compoundRaw), matExamID) || strings.Contains(string(compoundRaw), matTextbookID) {
+		t.Fatalf("unexpected compound search results: %s", string(compoundRaw))
+	}
+}
+
+func TestPublicMaterialCovers(t *testing.T) {
+	const coverPath = "/api/v1/library/materials/" + matExamID + "/cover"
+	for _, tc := range []struct{ name, source, want string }{
+		{"relative", coverPath, testPublicBase + coverPath},
+		{"stored", "https://henukit.oss-cn-beijing.aliyuncs.com/covers/abc.webp", testPublicBase + coverPath},
+		{"missing", "", ""},
+		{"blank", "  ", ""},
+		{"internal", "http://library:8095/covers/a.webp", ""},
+		{"signed", "https://henukit.oss-cn-beijing.aliyuncs.com/covers/a.webp?Signature=secret", ""},
+		{"staging", "https://henukit.oss-cn-beijing.aliyuncs.com/covers/staging/a.png", ""},
+		{"wrong material", "/api/v1/library/materials/" + matHandoutID + "/cover", ""},
+		{"public", testPublicBase + coverPath, testPublicBase + coverPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"data":{"materials":[{"id":"` + matExamID + `","cover_url":"` + tc.source + `"}]}}`
+			session := connectMCPClient(t, newTestHarness(t, &fakeLibrary{catalogBody: body}).URL)
+			for name, args := range map[string]map[string]any{
+				"search_library_materials": {},
+				"get_library_material":     {"material_id": matExamID},
+			} {
+				res, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: name, Arguments: args})
+				if err != nil || res.IsError {
+					t.Fatalf("%s: %v %+v", name, err, res)
+				}
+				out := res.StructuredContent.(map[string]any)
+				item := out["material"]
+				if name == "search_library_materials" {
+					item = out["materials"].([]any)[0]
+				}
+				got, present := item.(map[string]any)["cover_url"]
+				if present != (tc.want != "") || present && got != tc.want {
+					t.Errorf("%s cover_url = %v (present %v), want %q", name, got, present, tc.want)
+				}
+				wire, err := json.Marshal(res)
+				if err != nil || bytes.Contains(wire, []byte("aliyuncs.com")) || bytes.Contains(wire, []byte("library:8095")) || bytes.Contains(wire, []byte("Signature=")) {
+					t.Errorf("%s leaked upstream data or failed serialization: %s %v", name, wire, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSearchAndGetMaterialExposeIntroAndTags(t *testing.T) {
+	body := `{
+		"data": {
+			"release_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-1111111111111111",
+			"materials": [
+				{
+					"id": "` + matHandoutID + `",
+					"type": "handout",
+					"subject": "离散数学",
+					"title": "离散数学总复习",
+					"role": "复习讲义",
+					"file_name": "discrete-review.pdf",
+					"file_size": 2048,
+					"downloads": 18,
+					"download_available": true,
+					"intro": "梳理命题逻辑、布尔代数与图论高频考点，适合考前查漏补缺。",
+					"tags": ["布尔代数", "命题逻辑", "图论"]
+				}
+			],
+			"material_count": 1,
+			"download_starts": 18,
+			"as_of": "2026-12-01T00:00:00Z"
+		},
+		"request_id": "req_intro_tags"
+	}`
+	session := connectMCPClient(t, newTestHarness(t, &fakeLibrary{catalogBody: body}).URL)
+
+	searchRes, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+		Name:      "search_library_materials",
+		Arguments: map[string]any{"query": "布尔代数"},
+	})
+	if err != nil || searchRes.IsError {
+		t.Fatalf("search by tag failed: err=%v res=%+v", err, searchRes)
+	}
+	searchText := resultText(searchRes)
+	if !strings.Contains(searchText, "简介: 梳理命题逻辑、布尔代数与图论高频考点") || !strings.Contains(searchText, "标签: 布尔代数、命题逻辑、图论") {
+		t.Fatalf("search text missing intro/tags: %s", searchText)
+	}
+	searchOut := searchRes.StructuredContent.(map[string]any)
+	mats := searchOut["materials"].([]any)
+	if len(mats) != 1 {
+		t.Fatalf("expected 1 match for tag query, got %d", len(mats))
+	}
+	first := mats[0].(map[string]any)
+	if first["intro"] != "梳理命题逻辑、布尔代数与图论高频考点，适合考前查漏补缺。" {
+		t.Fatalf("structured intro = %v", first["intro"])
+	}
+
+	getRes, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{
+		Name:      "get_library_material",
+		Arguments: map[string]any{"material_id": matHandoutID},
+	})
+	if err != nil || getRes.IsError {
+		t.Fatalf("get_library_material failed: err=%v res=%+v", err, getRes)
+	}
+	getText := resultText(getRes)
+	if !strings.Contains(getText, "简介：梳理命题逻辑、布尔代数与图论高频考点") || !strings.Contains(getText, "知识点标签：布尔代数、命题逻辑、图论") {
+		t.Fatalf("get text missing intro/tags: %s", getText)
 	}
 }

@@ -72,6 +72,9 @@ type PublicMaterial struct {
 	FileSize          int64                `json:"file_size"`
 	Downloads         int64                `json:"downloads"`
 	DownloadAvailable bool                 `json:"download_available"`
+	CoverURL          string               `json:"cover_url,omitempty"`
+	Intro             string               `json:"intro,omitempty"`
+	Tags              []string             `json:"tags,omitempty"`
 	Attribution       *MaterialAttribution `json:"attribution,omitempty"`
 }
 
@@ -101,10 +104,11 @@ type Grant struct {
 }
 
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
-	signer     *serviceauth.Signer
-	now        func() time.Time
+	baseURL      string
+	httpClient   *http.Client
+	streamClient *http.Client
+	signer       *serviceauth.Signer
+	now          func() time.Time
 }
 
 func NewClient(baseURL, clientID, clientSecret, keyID string) (*Client, error) {
@@ -112,13 +116,24 @@ func NewClient(baseURL, clientID, clientSecret, keyID string) (*Client, error) {
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(clientID) == "" || len(clientSecret) < 32 || strings.TrimSpace(keyID) == "" {
 		return nil, errors.New("invalid Library download client configuration")
 	}
+	noRedirect := func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	var streamTransport http.RoundTripper
+	if baseTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		cloned := baseTransport.Clone()
+		cloned.ResponseHeaderTimeout = 15 * time.Second
+		streamTransport = cloned
+	}
 	return &Client{
 		baseURL: strings.TrimRight(parsed.String(), "/"),
 		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+			Timeout:       10 * time.Second,
+			CheckRedirect: noRedirect,
+		},
+		streamClient: &http.Client{
+			Transport:     streamTransport,
+			CheckRedirect: noRedirect,
 		},
 		signer: serviceauth.NewSigner(clientID, clientSecret, keyID),
 		now:    time.Now,
@@ -213,6 +228,9 @@ func (c *Client) Start(ctx context.Context, materialID, requestID string) (Grant
 		return returnValue, ok && len(values) == 1 && strings.TrimSpace(returnValue) != ""
 	}
 	for _, name := range []string{"versionId", "x-oss-signature", "x-oss-security-token", "x-oss-credential"} {
+		if name == "x-oss-security-token" && !query.Has(name) && staticGrantsEnabled() {
+			continue
+		}
 		if _, ok := requireSingle(name); !ok {
 			return Grant{}, ErrInvalid
 		}
@@ -427,8 +445,46 @@ func validPublicMaterial(material PublicMaterial) bool {
 	if strings.ContainsAny(material.FileName, `/\\`) {
 		return false
 	}
+	if !validMaterialIntro(material.Intro) {
+		return false
+	}
+	if !validMaterialTags(material.Tags) {
+		return false
+	}
 	if material.Attribution != nil && !validMaterialAttribution(*material.Attribution) {
 		return false
+	}
+	return true
+}
+
+func validMaterialIntro(intro string) bool {
+	if intro == "" {
+		return true
+	}
+	if !utf8.ValidString(intro) || strings.TrimSpace(intro) != intro || utf8.RuneCountInString(intro) > 300 {
+		return false
+	}
+	for _, char := range intro {
+		if unicode.IsControl(char) {
+			return false
+		}
+	}
+	return true
+}
+
+func validMaterialTags(tags []string) bool {
+	if len(tags) > 8 {
+		return false
+	}
+	for _, tag := range tags {
+		if !utf8.ValidString(tag) || strings.TrimSpace(tag) == "" || strings.TrimSpace(tag) != tag || utf8.RuneCountInString(tag) > 24 {
+			return false
+		}
+		for _, char := range tag {
+			if unicode.IsControl(char) {
+				return false
+			}
+		}
 	}
 	return true
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"path"
 	"regexp"
 	"sort"
@@ -25,7 +26,10 @@ import (
 
 var publicMaterialNamespace = uuid.MustParse("5a1ed44f-2c16-5fe9-aac5-d52e44c61531")
 
-const maxPublicReleaseMaterials = 1000
+const (
+	maxPublicReleaseMaterials  = 1000
+	postActivationCoverTimeout = 15 * time.Second
+)
 
 var (
 	releaseIDPattern                 = regexp.MustCompile(`^[a-f0-9]{40}-[a-f0-9]{16}$`)
@@ -200,6 +204,8 @@ type manifestAsset struct {
 	SourceType           string       `json:"sourceType"`
 	Uncertainty          string       `json:"uncertainty"`
 	Year                 manifestYear `json:"year"`
+	Intro                string       `json:"intro"`
+	Tags                 []string     `json:"tags"`
 }
 
 // manifestYear accepts the documented string shape plus the integer shape
@@ -283,7 +289,60 @@ type activatedMaterial struct {
 	ObjectVersionID string              `json:"object_version_id"`
 	SHA256          string              `json:"sha256"`
 	ByteSize        int64               `json:"byte_size"`
+	Intro           string              `json:"intro,omitempty"`
+	Tags            []string            `json:"tags,omitempty"`
 	Attribution     MaterialAttribution `json:"-"`
+}
+
+const (
+	maxManifestIntroRunes = 300
+	maxManifestTags       = 8
+	maxManifestTagRunes   = 24
+)
+
+func normalizeManifestIntro(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if !utf8.ValidString(trimmed) || utf8.RuneCountInString(trimmed) > maxManifestIntroRunes {
+		return "", errors.New("manifest intro exceeds length limit or is not valid UTF-8")
+	}
+	for _, char := range trimmed {
+		if unicode.IsControl(char) {
+			return "", errors.New("manifest intro must not contain control characters")
+		}
+	}
+	return trimmed, nil
+}
+
+func normalizeManifestTags(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" || !utf8.ValidString(trimmed) || utf8.RuneCountInString(trimmed) > maxManifestTagRunes {
+			return nil, errors.New("manifest tag is empty, invalid UTF-8, or exceeds length limit")
+		}
+		for _, char := range trimmed {
+			if unicode.IsControl(char) {
+				return nil, errors.New("manifest tag must not contain control characters")
+			}
+		}
+		key := strings.ToLower(trimmed)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, trimmed)
+	}
+	if len(out) > maxManifestTags {
+		return nil, errors.New("manifest tags exceed maximum count")
+	}
+	return out, nil
 }
 
 func normalizeManifestAttribution(authors, collectors []string) MaterialAttribution {
@@ -321,12 +380,42 @@ type preparedActivation struct {
 	legacyMaterials  []activatedMaterial
 }
 
+// ActivationCoverOptions configures post-activation missing-cover reconciliation.
+// Reconciliation always runs outside the release activation transaction and is
+// strictly fail-open so cover task errors never block or roll back activation.
+type ActivationCoverOptions struct {
+	Reconciler       CoverReconciler
+	RenderVersion    string
+	OnReconcileError func(error)
+}
+
+type releaseActivatorFn func(ctx context.Context, prepared preparedActivation, activatedAt time.Time) (PublicReleaseActivationResult, error)
+
 // ActivatePublicRelease validates one complete reviewed manifest against exact
 // private OSS object versions, then atomically switches Library's owner catalog.
-// It is deliberately not registered as an HTTP route in this ticket: production
-// publication wiring and authority remain a later operational release gate.
+// After the activation transaction commits, it runs a best-effort fail-open cover
+// reconciliation in a separate transaction so missing PDF covers are queued
+// without duplicating existing covers or blocking activation.
 func ActivatePublicRelease(ctx context.Context, database *pgxpool.Pool, store DownloadObjectStore, bundle PublicReleaseActivation, now func() time.Time) (PublicReleaseActivationResult, error) {
+	return ActivatePublicReleaseWithOptions(ctx, database, store, bundle, now, ActivationCoverOptions{})
+}
+
+// ActivatePublicReleaseWithOptions runs ActivatePublicRelease with explicit
+// post-activation cover reconciliation options.
+func ActivatePublicReleaseWithOptions(ctx context.Context, database *pgxpool.Pool, store DownloadObjectStore, bundle PublicReleaseActivation, now func() time.Time, opts ActivationCoverOptions) (PublicReleaseActivationResult, error) {
 	if database == nil || store == nil || now == nil {
+		return PublicReleaseActivationResult{}, errors.New("public release activation dependencies are required")
+	}
+	if opts.Reconciler == nil {
+		opts.Reconciler = newPGCoverTaskStore(database)
+	}
+	return activatePublicReleaseWith(ctx, store, bundle, now, func(txCtx context.Context, prepared preparedActivation, activatedAt time.Time) (PublicReleaseActivationResult, error) {
+		return commitPublicReleaseActivation(txCtx, database, prepared, activatedAt)
+	}, opts)
+}
+
+func activatePublicReleaseWith(ctx context.Context, store DownloadObjectStore, bundle PublicReleaseActivation, now func() time.Time, commitFn releaseActivatorFn, opts ActivationCoverOptions) (PublicReleaseActivationResult, error) {
+	if store == nil || now == nil || commitFn == nil {
 		return PublicReleaseActivationResult{}, errors.New("public release activation dependencies are required")
 	}
 	prepared, err := preparePublicReleaseActivation(bundle)
@@ -342,7 +431,42 @@ func ActivatePublicRelease(ctx context.Context, database *pgxpool.Pool, store Do
 			return PublicReleaseActivationResult{}, fmt.Errorf("public release object is not private for %s", material.PublicPath)
 		}
 	}
-	return commitPublicReleaseActivation(ctx, database, prepared, now().UTC())
+	activatedAt := now().UTC()
+	result, err := commitFn(ctx, prepared, activatedAt)
+	if err != nil {
+		return PublicReleaseActivationResult{}, err
+	}
+	reconcileCoversAfterActivation(ctx, opts.Reconciler, activatedAt, opts)
+	return result, nil
+}
+
+func reconcileCoversAfterActivation(ctx context.Context, reconciler CoverReconciler, activatedAt time.Time, opts ActivationCoverOptions) {
+	if reconciler == nil {
+		return
+	}
+	reportErr := func(err error) {
+		if err == nil {
+			return
+		}
+		if opts.OnReconcileError != nil {
+			opts.OnReconcileError(err)
+			return
+		}
+		log.Printf("library post-activation cover reconcile degraded (fail-open): %v", err)
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			reportErr(fmt.Errorf("cover reconcile panic: %v", recovered))
+		}
+	}()
+	reconcileCtx, cancel := context.WithTimeout(ctx, postActivationCoverTimeout)
+	defer cancel()
+	_, err := reconciler.ReconcileActiveReleaseCovers(reconcileCtx, CoverReconcileParams{
+		RenderVersion: strings.TrimSpace(opts.RenderVersion),
+		Now:           activatedAt,
+		AllowInactive: true,
+	})
+	reportErr(err)
 }
 
 func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedActivation, error) {
@@ -420,6 +544,14 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 			if !safeText(title, 200) || !safeDownloadFileName(fileName) {
 				return preparedActivation{}, fmt.Errorf("reviewed manifest presentation metadata is invalid: %s", asset.PublicPath)
 			}
+			intro, introErr := normalizeManifestIntro(asset.Intro)
+			if introErr != nil {
+				return preparedActivation{}, fmt.Errorf("reviewed manifest intro is invalid for %s: %w", asset.PublicPath, introErr)
+			}
+			tags, tagsErr := normalizeManifestTags(asset.Tags)
+			if tagsErr != nil {
+				return preparedActivation{}, fmt.Errorf("reviewed manifest tags are invalid for %s: %w", asset.PublicPath, tagsErr)
+			}
 			seenPaths[asset.PublicPath] = true
 			object, ok := objects[asset.PublicPath]
 			if !ok {
@@ -438,6 +570,8 @@ func preparePublicReleaseActivation(bundle PublicReleaseActivation) (preparedAct
 				Role: roleContract.CanonicalRole, MaterialType: roleContract.MaterialType, Title: title,
 				FileName: fileName, PublicPath: asset.PublicPath, ObjectKey: object.ObjectKey, ObjectVersionID: object.ObjectVersionID,
 				SHA256: asset.SHA256, ByteSize: asset.Bytes,
+				Intro:       intro,
+				Tags:        tags,
 				Attribution: normalizeManifestAttribution(asset.Attribution.Authors, asset.Attribution.Collectors),
 			}
 			materials = append(materials, material)
@@ -532,12 +666,20 @@ func commitPublicReleaseActivation(ctx context.Context, database *pgxpool.Pool, 
 				}
 				attrJSON = string(encoded)
 			}
+			tagsJSON := "[]"
+			if len(material.Tags) > 0 {
+				encoded, marshalErr := json.Marshal(material.Tags)
+				if marshalErr != nil {
+					return PublicReleaseActivationResult{}, marshalErr
+				}
+				tagsJSON = string(encoded)
+			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO library_public_material_snapshots
-					(release_id,material_id,title,file_name,access_level,status,object_key,object_version_id,sha256,byte_size,subject,role,material_type,public_path,attribution)
-				VALUES ($1,$2,$3,$4,'public_free','published',$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)`,
+					(release_id,material_id,title,file_name,access_level,status,object_key,object_version_id,sha256,byte_size,subject,role,material_type,public_path,attribution,intro,tags)
+				VALUES ($1,$2,$3,$4,'public_free','published',$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15::jsonb)`,
 				prepared.releaseID, material.MaterialID, material.Title, material.FileName, material.ObjectKey, material.ObjectVersionID,
-				material.SHA256, material.ByteSize, material.Subject, material.Role, material.MaterialType, material.PublicPath, attrJSON); err != nil {
+				material.SHA256, material.ByteSize, material.Subject, material.Role, material.MaterialType, material.PublicPath, attrJSON, material.Intro, tagsJSON); err != nil {
 				return PublicReleaseActivationResult{}, err
 			}
 		}
@@ -821,6 +963,14 @@ func persistedReleaseMatches(ctx context.Context, tx pgx.Tx, prepared preparedAc
 		return false, nil
 	}
 	for _, material := range prepared.materials {
+		tagsJSON := "[]"
+		if len(material.Tags) > 0 {
+			encoded, marshalErr := json.Marshal(material.Tags)
+			if marshalErr != nil {
+				return false, marshalErr
+			}
+			tagsJSON = string(encoded)
+		}
 		var matches bool
 		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS(
@@ -829,9 +979,11 @@ func persistedReleaseMatches(ctx context.Context, tx pgx.Tx, prepared preparedAc
 				  AND access_level='public_free' AND status='published'
 				  AND object_key=$5 AND object_version_id=$6 AND sha256=$7 AND byte_size=$8
 				  AND subject=$9 AND role=$10 AND material_type=$11 AND public_path=$12
+				  AND intro=$13 AND tags=$14::jsonb
 			)`, prepared.releaseID, material.MaterialID, material.Title, material.FileName,
 			material.ObjectKey, material.ObjectVersionID, material.SHA256, material.ByteSize,
-			material.Subject, material.Role, material.MaterialType, material.PublicPath).Scan(&matches); err != nil {
+			material.Subject, material.Role, material.MaterialType, material.PublicPath,
+			material.Intro, tagsJSON).Scan(&matches); err != nil {
 			return false, err
 		}
 		if !matches {

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import QuestionMarkdown from "./question-markdown";
@@ -79,13 +81,76 @@ describe("question Markdown", () => {
 
   it("combines fenced commands with reviewed figures without requesting untrusted images", () => {
     const path = `/practice-assets/h3c/${"a".repeat(64)}.png`;
-    const html = renderToStaticMarkup(<QuestionMarkdown content={`配置：\n\n\`\`\`\ninterface GE1/0\n ip address 10.1.1.1 24\n\`\`\`\n\n![网络拓扑](${path})\n\n![外部图](https://outside.example/a.png)\n![越界图](/practice-assets/h3c/../secret.png)`} />);
+    const dlPath = `/practice-assets/digital_logic/${"c".repeat(64)}.png`;
+    const html = renderToStaticMarkup(<QuestionMarkdown content={`配置：\n\n\`\`\`\ninterface GE1/0\n ip address 10.1.1.1 24\n\`\`\`\n\n![网络拓扑](${path})\n\n![状态图](${dlPath})\n\n![外部图](https://outside.example/a.png)\n![越界图](/practice-assets/h3c/../secret.png)\n![嵌套图](/practice-assets/digital_logic/sub/${"d".repeat(64)}.png)\n![大写图](/practice-assets/digital_logic/${"D".repeat(64)}.png)`} />);
     expect(html).toContain("<pre");
     expect(html).toContain(" ip address 10.1.1.1 24");
     expect(html).toContain(`src="${path}"`);
+    expect(html).toContain(`src="${dlPath}"`);
     expect(html).toContain('aria-label="打开网络拓扑原图"');
-    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html).toContain('aria-label="打开状态图原图"');
+    expect(html.match(/<img /g)).toHaveLength(2);
     expect(html).not.toContain('src="https://');
   });
 
+});
+
+describe("practice math", () => {
+  it("typesets inline logic and display fractions in questions and buttons", () => {
+    for (const option of [false, true]) {
+      const content = String.raw`$\overline{A \oplus B}$
+
+$$\begin{cases}\frac12 & x<1 \\ 1 & x\ge1\end{cases}$$
+
+$$
+\int_0^1 x dx
+$$`;
+      const html = renderToStaticMarkup(<QuestionMarkdown option={option} content={content} />);
+      expect(html.match(/class="katex"/g)).toHaveLength(3);
+      expect(html.match(/class="katex-display"/g)).toHaveLength(2);
+      expect(html).toContain("overline-line");
+      expect(html).toContain("mfrac");
+      expect(html).not.toMatch(/katex-error|<pre/);
+    }
+  });
+});
+
+it("keeps prices, shell variables and fenced source literal alongside GFM", () => {
+  const content = '费用 $5 到 $10\n\n单价 $8\n\n`$a$`\n\n```sh\necho "$HOME $PATH"\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |';
+  const html = renderToStaticMarkup(<QuestionMarkdown content={content} />);
+  expect(html.replace(/<[^>]+>/g, "")).toContain("费用 $5 到 $10");
+  expect(html).toContain("单价 $8");
+  expect(html).toContain("$HOME $PATH");
+  expect(html).toContain("<table>");
+  expect(html).not.toContain("katex");
+});
+
+it("isolates broken formulas and refuses trusted commands and raw HTML", () => {
+  const content = String.raw`$\href{javascript:alert(1)}{x}$ $\url{https://example.org}$ $\includegraphics{https://example.org/x}$ $\htmlClass{evil}{x}$ $\frac{<img onerror=alert(1)>$ $x$ <script>alert(1)</script>`;
+  for (const option of [false, true]) {
+    const html = renderToStaticMarkup(<QuestionMarkdown option={option} content={content} />);
+    expect(html).not.toMatch(/<(a|script|img)\b|class="evil"/);
+    expect(html).toContain("katex-error");
+    expect(html).toContain('class="katex"');
+  }
+});
+
+// The source banks stay outside the repository. Run with QUIZCRAFT_BANK_DIR
+// pointing at the reviewed local export when accepting a bank change.
+const bankDir = process.env.QUIZCRAFT_BANK_DIR;
+it.runIf(bankDir)("renders all 59 formula questions from the two reviewed banks", () => {
+  type Question = { source_question_id: string; content: string; options?: string[]; analysis?: string };
+  for (const [bank, count] of [["digital_logic", 31], ["probability_statistics_a", 28]] as const) {
+    const { questions }: { questions: Question[] } = JSON.parse(readFileSync(join(bankDir!, bank + ".json"), "utf8"));
+    const math = questions.filter(q => [q.content, q.analysis, ...q.options ?? []].some(value => value?.includes("$")));
+    expect(math).toHaveLength(count);
+    for (const q of math) {
+      [q.content, q.analysis, ...q.options ?? []].forEach((value, index) => {
+        if (!value) return;
+        const html = renderToStaticMarkup(<QuestionMarkdown option={index > 1} content={value} />);
+        expect(html.includes("katex-error"), q.source_question_id).toBe(false);
+        expect(html.match(/class="katex"/g) ?? [], q.source_question_id).toHaveLength((value.match(/\$\$?/g) ?? []).length / 2);
+      });
+    }
+  }
 });

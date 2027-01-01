@@ -941,3 +941,12 @@ test("paid Library materials never use Account session mocks as purchase, previe
   await expect(page.locator('[data-library-shelf-state="unavailable"]')).toBeVisible();
   await expect(page.getByText("书架功能即将上线，敬请期待。")).toBeVisible();
 });
+
+test("an error without a request id opens a path-only draft", async ({ page }) => {
+  await mockSession(page);
+  await page.route("**/api/v1/account/tickets", (route) => route.fulfill({
+    json: { data: { tickets: [] }, request_id: "req_list" },
+  }));
+  await page.goto("/account/tickets?source=%2Fpractice");
+  await expect(page.getByLabel("问题说明")).toHaveValue("出错页面：/practice\n\n");
+});

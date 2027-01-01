@@ -19,14 +19,40 @@ describe("Practice question content", () => {
   });
 
   it("renders HTML and untrusted image locations as text without network requests", () => {
+    const hex = "a".repeat(64);
+    const badPaths = [
+      "https://outside.example/a.png",
+      "/practice-assets/h3c/../secret.png",
+      `/practice-assets/../${hex}.png`,
+      `/practice-assets/a/b/${hex}.png`,
+      `/practice-assets/Digital_Logic/${hex}.png`,
+      `/practice-assets/digital_logic/${"A".repeat(64)}.png`,
+      `/practice-assets/digital_logic/${hex}.jpg`,
+      `/practice-assets/digital_logic/short.png`,
+      `/practice-assets/digital_logic/${hex}.png?v=1`,
+      `//evil.example/practice-assets/h3c/${hex}.png`,
+    ];
+    const markdown = badPaths.map((bad) => `![图](${bad})`).join("\n");
     const html = renderToStaticMarkup(
-      <QuestionContent content={'<script>alert(1)</script>\n![图](https://outside.example/a.png)\n![图](/practice-assets/h3c/../secret.png)'} />
+      <QuestionContent content={`<script>alert(1)</script>\n${markdown}`} />
     );
 
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
     expect(html).toContain("https://outside.example/a.png");
+  });
+
+  it("allows reviewed content-addressed figures across lowercase bank namespaces", () => {
+    const h3cPath = `/practice-assets/h3c/${"a".repeat(64)}.png`;
+    const dlPath = `/practice-assets/digital_logic/${"b".repeat(64)}.png`;
+    const html = renderToStaticMarkup(
+      <QuestionContent content={`![拓扑](${h3cPath})\n\n![状态图](${dlPath})`} />
+    );
+
+    expect(html).toContain(`src="${h3cPath}"`);
+    expect(html).toContain(`src="${dlPath}"`);
+    expect(html.match(/<img /g)).toHaveLength(2);
   });
 
   it("preserves paragraph breaks and command indentation around figure rows", () => {

@@ -195,7 +195,7 @@ func (service *practiceHTTP) authenticatePortalCommand(next http.Handler) http.H
 		identity := portalPracticeCommandIdentity{}
 		if actorHeader != "" {
 			actorID, parseErr := uuid.Parse(actorHeader)
-			if parseErr != nil {
+			if parseErr != nil || actorID == uuid.Nil {
 				writeError(writer, http.StatusUnauthorized, "invalid_service_auth", "QuizCraft Portal command actor is invalid")
 				return
 			}

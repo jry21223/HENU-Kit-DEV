@@ -8,7 +8,9 @@ import { matchesSearchText } from "../lib/search-text";
 import {
   campusMetadata,
   careerMetadata,
+  changelogMetadata,
   documentTitle,
+  examScopeMetadata,
   foodMetadata,
   homeMetadata,
   libraryMetadata,
@@ -38,6 +40,8 @@ describe("Portal search discovery routes", () => {
       { url: "https://henukit.cn/food", changeFrequency: "daily", priority: 0.8 },
       { url: "https://henukit.cn/campus", changeFrequency: "daily", priority: 0.8 },
       { url: "https://henukit.cn/career", changeFrequency: "weekly", priority: 0.7 },
+      { url: "https://henukit.cn/exam-scope", changeFrequency: "daily", priority: 0.8 },
+      { url: "https://henukit.cn/changelog", changeFrequency: "weekly", priority: 0.5 },
       { url: "https://henukit.cn/privacy", changeFrequency: "yearly", priority: 0.2 },
       { url: "https://henukit.cn/terms", changeFrequency: "yearly", priority: 0.2 },
     ]);
@@ -197,6 +201,8 @@ describe("Portal search discovery routes", () => {
       foodMetadata,
       campusMetadata,
       careerMetadata,
+      examScopeMetadata,
+      changelogMetadata,
       privacyMetadata,
       termsMetadata,
     ]) {

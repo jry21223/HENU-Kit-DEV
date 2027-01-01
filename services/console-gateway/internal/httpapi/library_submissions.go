@@ -307,6 +307,8 @@ func (h *Handler) writeLibrarySubmissionResult(writer http.ResponseWriter, reque
 				code = "SUBMISSION_NOT_FOUND"
 			case http.StatusConflict:
 				code = "LIBRARY_CONFLICT"
+			case http.StatusUnprocessableEntity:
+				code = "UNPROCESSABLE_ENTITY"
 			}
 		}
 		if message == "" {
@@ -317,6 +319,8 @@ func (h *Handler) writeLibrarySubmissionResult(writer http.ResponseWriter, reque
 				message = "未找到对应的记录，请刷新后重试。"
 			case http.StatusConflict:
 				message = "内容版本或状态已更新，请刷新后重试。"
+			case http.StatusUnprocessableEntity:
+				message = "当前记录不满足处理条件，请核查后重试。"
 			}
 		}
 		writeError(writer, request, upstream.StatusCode, code, message)

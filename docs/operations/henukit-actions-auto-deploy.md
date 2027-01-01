@@ -16,7 +16,14 @@ authority and never select a command or approve a SHA.
 
 The scheduler explicitly fixes the repository/workflow/branch environment for
 the activator and carries the selected `actions:<run>:<attempt>` identity through
-both the activation entry and watcher. A same-SHA rerun that changes this API
+both the activation entry and watcher. Automatic scheduling itself still selects
+only the newest `completed/success` `push` run matching the current `main` head
+before recording `<sha>.attempted.json`; once authorized (or when an operator
+invokes `activate-henukit-release <full-sha> --execute` directly), the activator
+and watcher validate that the targeted SHA remains identical to or a strict
+ancestor of `main` with its own `completed/success` workflow run, so a new PR
+merging to `main` during a multi-hour download does not discard verified staging
+artifacts. A same-SHA rerun that changes this API
 identity stops activation. These records describe the selected scheduling
 intent, not the provenance of individual archives. The existing artifact
 contract still verifies authenticated downloads, source SHA and checksums; its
@@ -75,6 +82,32 @@ token and full activation helper. Its unit allows read-only root home access
 because the existing activation entry requires the approved MetaView SSH trust
 and key; no key is copied into the artifact. A usable root SSH channel and the
 approved gateway directory remain prerequisites, as in the original runbook.
+
+### On-demand skipping of optional non-host images
+
+When `HENUKIT_SKIP_OPTIONAL_IMAGES` is unset or empty (the default), the watcher
+downloads and verifies every image in the canonical inventory. On a production
+host that does not run the browser-bearing `getwork-mcp` container locally
+(including when `CAREER_GETWORK_ENABLED=1` forwards through the remote WSL
+relay), set `HENUKIT_SKIP_OPTIONAL_IMAGES=henukit-getwork-mcp` in
+`/etc/henukit/actions-watch.env` after installing the updated
+`watch-henukit-actions` and `henukit-release-images.sh` trust roots:
+
+- Skipping is never inferred from `CAREER_GETWORK_ENABLED=0`; it is controlled
+  solely by this explicit allowlisted list and cross-checked against the
+  extracted release Compose contract and live containers on the target host.
+- Only images declared by `henukit-release-images.sh --skippable-images`
+  (currently `henukit-getwork-mcp`) may be skipped. Attempting to skip any
+  baseline, required conditional, unknown, duplicate, or malformed image name
+  fails closed before downloading or touching backups.
+- The watcher downloads only the selected exact-SHA image artifacts,
+  `henukit-runtime-<sha>`, and `henukit-oauth-continuation-gate-<sha>`, verifies
+  all downloaded SHA-256 checksums, and records both included digests and each
+  skipped image (`skipped (not enabled on target host)`) in
+  `<staging>/<sha>/ARTIFACT_INVENTORY` and watcher logs.
+- GitHub Actions continues to build `henukit-getwork-mcp` and publish its
+  Sigstore-attested WSL handoff unchanged; WSL nodes and hosts running local
+  `getwork-mcp` continue to pull and verify it normally.
 
 Create `/etc/henukit/auto-deploy-policy.json` as a regular root-owned file at
 0600 or 0400, under root-owned non-writable ancestor directories:

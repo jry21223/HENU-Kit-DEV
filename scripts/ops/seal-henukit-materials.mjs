@@ -15,6 +15,7 @@ import {
   existsSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -29,6 +30,7 @@ import {
 import { dirname, isAbsolute, join, posix, resolve, sep } from "node:path";
 
 const ATTEMPT_PATTERN = /^\.attempt\.[A-Za-z0-9]{10}$/;
+const RELEASE_PATTERN = /^[a-f0-9]{40}-[a-f0-9]{16}$/;
 const SHA_PATTERN = /^[a-f0-9]{40}$/;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
 const REVIEW_MARKER = "待复核";
@@ -85,8 +87,8 @@ function validateOptions(options) {
   }
 }
 
-function run(command, args, { cwd } = {}) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8" });
+function run(command, args, { cwd, env } = {}) {
+  const result = spawnSync(command, args, { cwd, env, encoding: "utf8" });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     const detail = [result.stderr, result.stdout].filter(Boolean).join("\n").trim();
@@ -310,18 +312,189 @@ function parseManifest(bytes) {
   return { assets, sourceSlideAssets };
 }
 
-function fetchFixedSource(stage, options) {
-  const checkout = join(stage, ".source");
-  run("git", ["init", "--quiet", checkout]);
-  run("git", ["-C", checkout, "remote", "add", "origin", options.repository]);
-  run("git", ["-C", checkout, "fetch", "--no-tags", "--depth=1", "origin", options.ref]);
-  const resolvedSHA = run("git", ["-C", checkout, "rev-parse", "FETCH_HEAD"]).toLowerCase();
-  if (resolvedSHA !== options.sha) fail(`configured SHA ${options.sha} does not match resolved ${options.ref} (${resolvedSHA})`);
-  run("git", ["-C", checkout, "checkout", "--quiet", "--detach", options.sha]);
-  if (run("git", ["-C", checkout, "rev-parse", "HEAD"]).toLowerCase() !== options.sha) {
-    fail("fixed source checkout did not preserve the configured SHA");
+function isLockStale(lockDir) {
+  if (!existsNoFollow(lockDir)) return false;
+  const lockMeta = lstatSync(lockDir);
+  const pidPath = join(lockDir, "pid");
+  if (existsNoFollow(pidPath)) {
+    const pid = Number(readRegular(pidPath, "mirror lock pid", { maxBytes: 64 }).toString("utf8").trim());
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        if (error?.code === "ESRCH") return true;
+        return false;
+      }
+    }
   }
+  return Date.now() - lockMeta.mtimeMs > 15 * 60 * 1000;
+}
+
+function withDirectoryLock(lockDir, callback) {
+  const deadline = Date.now() + 60_000;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      writePrivate(join(lockDir, "pid"), Buffer.from(`${process.pid}\n`, "utf8"), 0o600);
+      acquired = true;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      if (isLockStale(lockDir)) {
+        rmSync(lockDir, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) fail("timed out waiting for sealed source git mirror lock");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    return callback();
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+  }
+}
+
+function resolveTrustedMirrorDir(sealedRoot, owner) {
+  const mirrorsParent = join(dirname(sealedRoot), "mirrors");
+  if (!existsNoFollow(mirrorsParent)) return "";
+  const parentMeta = lstatSync(mirrorsParent);
+  if (
+    parentMeta.isSymbolicLink() ||
+    !parentMeta.isDirectory() ||
+    parentMeta.uid !== owner ||
+    (parentMeta.mode & 0o022) !== 0
+  ) {
+    return "";
+  }
+  const mirrorDir = join(mirrorsParent, "source.git");
+  if (existsNoFollow(mirrorDir)) {
+    const mirrorMeta = lstatSync(mirrorDir);
+    if (
+      mirrorMeta.isSymbolicLink() ||
+      !mirrorMeta.isDirectory() ||
+      mirrorMeta.uid !== owner ||
+      (mirrorMeta.mode & 0o022) !== 0
+    ) {
+      fail("sealed source mirror directory is unsafe");
+    }
+  }
+  return mirrorDir;
+}
+
+function fetchFixedSource(stage, options, mirrorDir) {
+  const checkout = join(stage, ".source");
+  if (!mirrorDir) {
+    run("git", ["init", "--quiet", checkout]);
+    run("git", ["-C", checkout, "remote", "add", "origin", options.repository]);
+    run("git", ["-C", checkout, "fetch", "--no-tags", "--depth=1", "origin", options.ref]);
+    const resolvedSHA = run("git", ["-C", checkout, "rev-parse", "FETCH_HEAD"]).toLowerCase();
+    if (resolvedSHA !== options.sha) fail(`configured SHA ${options.sha} does not match resolved ${options.ref} (${resolvedSHA})`);
+    run("git", ["-C", checkout, "checkout", "--quiet", "--detach", options.sha]);
+    if (run("git", ["-C", checkout, "rev-parse", "HEAD"]).toLowerCase() !== options.sha) {
+      fail("fixed source checkout did not preserve the configured SHA");
+    }
+    return checkout;
+  }
+
+  withDirectoryLock(`${mirrorDir}.lock`, () => {
+    const isBareRepo = existsSync(join(mirrorDir, "HEAD")) && existsSync(join(mirrorDir, "objects"));
+    if (!isBareRepo) {
+      mkdirSync(mirrorDir, { recursive: true, mode: 0o700 });
+      run("git", ["init", "--quiet", "--bare", mirrorDir]);
+      run("git", ["--git-dir", mirrorDir, "remote", "add", "origin", options.repository]);
+    } else {
+      const remotes = run("git", ["--git-dir", mirrorDir, "remote"]).split(/\r?\n/).filter(Boolean);
+      if (remotes.includes("origin")) {
+        run("git", ["--git-dir", mirrorDir, "remote", "set-url", "origin", options.repository]);
+      } else {
+        run("git", ["--git-dir", mirrorDir, "remote", "add", "origin", options.repository]);
+      }
+    }
+    const hasObjects = run("git", ["--git-dir", mirrorDir, "rev-list", "-n", "1", "--all"]).length > 0;
+    const fetchArgs = ["--git-dir", mirrorDir, "fetch", "--no-tags"];
+    if (!hasObjects) fetchArgs.push("--depth=1");
+    fetchArgs.push("origin", `+${options.ref}:${options.ref}`);
+    run("git", fetchArgs);
+    const resolvedSHA = run("git", ["--git-dir", mirrorDir, "rev-parse", options.ref]).toLowerCase();
+    if (resolvedSHA !== options.sha) fail(`configured SHA ${options.sha} does not match resolved ${options.ref} (${resolvedSHA})`);
+
+    mkdirSync(checkout, { recursive: true, mode: 0o700 });
+    const indexFile = join(stage, ".source.index");
+    const indexEnv = { ...process.env, GIT_INDEX_FILE: indexFile };
+    try {
+      run("git", ["--git-dir", mirrorDir, "read-tree", options.sha], { env: indexEnv });
+      run("git", ["--git-dir", mirrorDir, "--work-tree", checkout, "checkout-index", "-a", "-f"], { env: indexEnv });
+    } finally {
+      rmSync(indexFile, { force: true });
+    }
+  });
   return checkout;
+}
+
+function listReusableSealedReleases(sealedRoot, owner) {
+  const releases = [];
+  for (const name of readdirSync(sealedRoot).sort(compareBytewise).reverse()) {
+    if (!RELEASE_PATTERN.test(name)) continue;
+    const releasePath = join(sealedRoot, name);
+    const meta = lstatSync(releasePath);
+    if (meta.isSymbolicLink() || !meta.isDirectory() || meta.uid !== owner || (meta.mode & 0o022) !== 0) {
+      continue;
+    }
+    const publicPath = join(releasePath, "public");
+    if (!existsNoFollow(publicPath)) continue;
+    const publicMeta = lstatSync(publicPath);
+    if (publicMeta.isSymbolicLink() || !publicMeta.isDirectory() || publicMeta.uid !== owner || (publicMeta.mode & 0o022) !== 0) {
+      continue;
+    }
+    releases.push(publicPath);
+  }
+  return releases;
+}
+
+function tryHardlinkReusableAsset(reusablePublicRoots, asset, target, owner) {
+  for (const publicRoot of reusablePublicRoots) {
+    let current = publicRoot;
+    let valid = true;
+    for (let index = 0; index < asset.segments.length; index += 1) {
+      current = join(current, asset.segments[index]);
+      if (!existsNoFollow(current)) {
+        valid = false;
+        break;
+      }
+      const meta = lstatSync(current);
+      if (meta.isSymbolicLink() || meta.uid !== owner || (meta.mode & 0o022) !== 0) {
+        valid = false;
+        break;
+      }
+      if (index < asset.segments.length - 1) {
+        if (!meta.isDirectory()) {
+          valid = false;
+          break;
+        }
+      } else {
+        if (!meta.isFile() || (meta.mode & 0o777) !== 0o400 || meta.size !== asset.bytes) {
+          valid = false;
+          break;
+        }
+      }
+    }
+    if (!valid) continue;
+    const actual = hashRegular(current, `reusable sealed asset ${asset.publicPath}`, { owner });
+    if (actual.bytes !== asset.bytes || actual.sha256 !== asset.sha256) continue;
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    try {
+      linkSync(current, target);
+      return true;
+    } catch (error) {
+      if (error?.code !== "EXDEV" && error?.code !== "EPERM" && error?.code !== "EMLINK") {
+        throw error;
+      }
+      return false;
+    }
+  }
+  return false;
 }
 
 function fsyncDirectory(path) {
@@ -442,10 +615,12 @@ function main() {
   const options = parseOptions(process.argv.slice(2));
   validateOptions(options);
   const sealedRoot = assertTrustedSealedRoot(options.sealedRoot, options.sealedOwner);
+  const mirrorDir = resolveTrustedMirrorDir(sealedRoot, options.sealedOwner);
+  const reusablePublicRoots = listReusableSealedReleases(sealedRoot, options.sealedOwner);
   const provisional = mkdtempSync(join(sealedRoot, ".incoming."));
   let finished = false;
   try {
-    const sourceCheckout = fetchFixedSource(provisional, options);
+    const sourceCheckout = fetchFixedSource(provisional, options, mirrorDir);
     const sourceManifest = readRegular(
       childPath(sourceCheckout, ["manifest.json"], "fixed source manifest", "file"),
       "fixed source manifest",
@@ -460,7 +635,10 @@ function main() {
       if (sourceDigest.bytes !== asset.bytes || sourceDigest.sha256 !== asset.sha256) {
         fail(`fixed source asset ${asset.publicPath} does not match its manifest`);
       }
-      copyVerified(sourceAsset, join(provisional, "public", ...asset.segments), asset, `fixed source asset ${asset.publicPath}`);
+      const targetPath = join(provisional, "public", ...asset.segments);
+      if (!tryHardlinkReusableAsset(reusablePublicRoots, asset, targetPath, options.sealedOwner)) {
+        copyVerified(sourceAsset, targetPath, asset, `fixed source asset ${asset.publicPath}`);
+      }
       assetInventory.push({ public_path: asset.publicPath, bytes: asset.bytes, sha256: asset.sha256 });
     }
     rmSync(sourceCheckout, { recursive: true, force: true });

@@ -143,6 +143,44 @@ exit 0
 	}
 }
 
+func TestRunnerProjectionPanicDoesNotBlockOrFailDeployment(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "deploy")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st := newRunnerStore(t)
+	ev := state.Event{
+		Delivery: "delivery-proj-panic", Repository: "jry21223/HENU-Final-Review", Ref: "refs/heads/main",
+		After: strings.Repeat("c", 40), ReceivedAt: time.Now().UTC(),
+	}
+	if _, err := st.Enqueue(ev); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(st, script, time.Minute, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	r.SetProjectionHook(func(context.Context) {
+		calls++
+		panic("projection sink unavailable")
+	})
+	if err := r.RunAll(context.Background()); err != nil {
+		t.Fatalf("RunAll failed due to projection panic: %v", err)
+	}
+	if calls == 0 {
+		t.Fatal("expected projection hook to be invoked")
+	}
+	snapshot, err := st.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.LastSuccess == nil || snapshot.LastSuccess.Event.Delivery != ev.Delivery {
+		t.Fatalf("deployment did not succeed: %+v", snapshot)
+	}
+}
+
 func newRunnerStore(t *testing.T) *state.Store {
 	t.Helper()
 	store, err := state.New(t.TempDir(), 10, 24*time.Hour)

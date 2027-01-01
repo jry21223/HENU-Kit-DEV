@@ -16,11 +16,13 @@ export class AccountCenterError extends Error {
       | "NETWORK"
       | "CSRF"
       | "PARSE"
+      | "RATE_LIMITED"
       | "SEND_FAILED"
       | "VERIFY_FAILED"
       | "CONTINUATION_UNAVAILABLE"
       | "UNKNOWN" = "UNKNOWN",
-    readonly requestID?: string
+    readonly requestID?: string,
+    readonly retryAfterSeconds?: number
   ) {
     super(message);
     this.name = "AccountCenterError";
@@ -159,12 +161,56 @@ async function bootstrapAccountForm(
   return { csrfToken: data.csrf_token };
 }
 
+function parseRetryAfterSeconds(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  const retryAt = Date.parse(trimmed);
+  if (Number.isNaN(retryAt)) return undefined;
+  const deltaSeconds = Math.ceil((retryAt - Date.now()) / 1000);
+  return deltaSeconds > 0 ? deltaSeconds : undefined;
+}
+
+function verificationCodeSendError(
+  result: {
+    status: number;
+    errorCode: string | null;
+    retryAfterSeconds?: number;
+  },
+  fallbackMessage: string
+): AccountCenterError {
+  if (
+    result.status === 429 ||
+    result.errorCode === "VERIFICATION_RATE_LIMITED" ||
+    result.errorCode === "RATE_LIMITED"
+  ) {
+    const retryAfter = result.retryAfterSeconds;
+    const message =
+      retryAfter !== undefined && retryAfter <= 120
+        ? `验证码已发送，请 ${retryAfter} 秒后再试`
+        : "操作过于频繁，请稍后再试或先检查邮箱收件箱与垃圾邮件";
+    return new AccountCenterError(message, "RATE_LIMITED", undefined, retryAfter);
+  }
+  if (
+    result.status === 503 ||
+    result.errorCode === "VERIFICATION_UNAVAILABLE" ||
+    result.errorCode === "DEPENDENCY_UNAVAILABLE"
+  ) {
+    return new AccountCenterError("验证码暂时发不出去，请稍后再试", "SEND_FAILED");
+  }
+  return new AccountCenterError(fallbackMessage, "SEND_FAILED");
+}
+
 async function postAccountForm(
   path: AccountFormPath,
   fields: Record<string, string>
 ): Promise<{
   status: number;
   errorCode: string | null;
+  retryAfterSeconds?: number;
 }> {
   const body = new URLSearchParams(fields);
   let res: Response;
@@ -225,6 +271,7 @@ async function postAccountForm(
   return {
     status: res.status,
     errorCode,
+    retryAfterSeconds: parseRetryAfterSeconds(res.headers.get("Retry-After")),
   };
 }
 
@@ -261,16 +308,16 @@ export async function requestLoginCode(input: {
     throw new AccountCenterError("仅支持 @henu.edu.cn 邮箱", "SEND_FAILED");
   }
 
-  const { status } = await postAccountForm("/login/code", {
+  const result = await postAccountForm("/login/code", {
     csrf_token: input.csrfToken,
     email,
     return_to: input.returnTo,
   });
 
-  if (status === 204) {
+  if (result.status === 204) {
     return { csrfToken: input.csrfToken };
   }
-  throw new AccountCenterError(`验证码暂时发不出去，请稍后再试`, "SEND_FAILED");
+  throw verificationCodeSendError(result, "验证码暂时发不出去，请稍后再试");
 }
 
 /**
@@ -349,9 +396,9 @@ export async function requestRegistrationCode(input: {
   if (result.status === 204) {
     return { csrfToken: input.csrfToken };
   }
-  throw new AccountCenterError(
-    "无法发送验证码，请检查邮箱或稍后重试",
-    "SEND_FAILED"
+  throw verificationCodeSendError(
+    result,
+    "无法发送验证码，请检查邮箱或稍后重试"
   );
 }
 
@@ -395,9 +442,9 @@ export async function requestRecoveryCode(input: {
   if (result.status === 204) {
     return { csrfToken: input.csrfToken };
   }
-  throw new AccountCenterError(
-    "无法发送验证码，请检查邮箱或稍后重试",
-    "SEND_FAILED"
+  throw verificationCodeSendError(
+    result,
+    "无法发送验证码，请检查邮箱或稍后重试"
   );
 }
 
@@ -435,9 +482,9 @@ export async function requestSecurityCode(input: {
   if (result.status === 204) {
     return { csrfToken: input.csrfToken };
   }
-  throw new AccountCenterError(
-    "无法发送验证码，请检查邮箱或稍后重试",
-    "SEND_FAILED"
+  throw verificationCodeSendError(
+    result,
+    "无法发送验证码，请检查邮箱或稍后重试"
   );
 }
 

@@ -140,14 +140,14 @@ describe("formatPortalError with a Gateway error envelope", () => {
 
   it("shows a Gateway permission message instead of calling a 403 temporary", async () => {
     const { error, message } = await failWith(403, {
-      error: "practice access denied",
-      message: "暂无练习权限。如有疑问，请到账户中心提交工单。",
+      error: "practice_session_forbidden",
+      message: "当前练习会话已失效，请重新开始。",
       request_id: "req_forbidden",
     });
 
     const { PortalForbiddenError } = await import("./client");
     expect(error).toBeInstanceOf(PortalForbiddenError);
-    expect(message).toBe("暂无练习权限。如有疑问，请到账户中心提交工单。");
+    expect(message).toBe("当前练习会话已失效，请重新开始。");
   });
 
   it("points a 403 without a message the Portal can show to a support ticket", async () => {

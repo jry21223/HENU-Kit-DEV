@@ -1,10 +1,22 @@
 "use client";
 
 import { matchesSearchText } from "@/lib/search-text";
+import {
+  formatCommunityDifficultySummary,
+  formatObjectiveDifficultyBadge,
+} from "@/lib/practice/difficulty";
+import { cn } from "@/lib/cn";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  buildPracticeQuizHref,
+  fallbackLabelForBankParam,
+  findMatchingPracticeBank,
+} from "@/lib/practice/bank-lookup";
+import {
+  fetchPracticeFeedbackBoard,
   fetchQuizCraftCatalog,
   PortalNetworkError,
   portalErrorRequestId,
@@ -25,7 +37,9 @@ function QuizCraftCatalogCard({
   bank: QuizCraftCatalogBank;
   index: number;
 }) {
-  const href = `/practice/quiz?bank_id=${encodeURIComponent(bank.bank_id)}&bank_version_id=${encodeURIComponent(bank.bank_version_id)}`;
+  const href = buildPracticeQuizHref(bank);
+  const objectiveBadge = formatObjectiveDifficultyBadge(bank.objective_difficulty);
+  const communitySummary = formatCommunityDifficultySummary(bank.community_difficulty);
   return (
     <article
       data-testid="quizcraft-catalog"
@@ -43,6 +57,32 @@ function QuizCraftCatalogCard({
       <p className="mt-2 font-mono text-xs text-ink/60">
         {bank.question_count} 题
       </p>
+      {(objectiveBadge || communitySummary) && (
+        <div
+          data-testid="quizcraft-catalog-difficulty"
+          className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-xs"
+        >
+          {objectiveBadge && (
+            <span
+              className={cn(
+                "border px-2 py-0.5",
+                objectiveBadge.level === "hard"
+                  ? "border-accent bg-accent/5 text-accent-text"
+                  : objectiveBadge.level === "medium"
+                    ? "border-ink/30 text-ink"
+                    : objectiveBadge.level === "easy"
+                      ? "border-line text-ink/80"
+                      : "border-line text-ink/60"
+              )}
+            >
+              {objectiveBadge.text}
+            </span>
+          )}
+          {communitySummary && (
+            <span className="text-ink/60">{communitySummary}</span>
+          )}
+        </div>
+      )}
       <div className="mt-5 border-t border-line pt-3">
         {bank.available ? (
           <Link
@@ -66,14 +106,18 @@ type LoadState = "loading" | "ready" | "error";
 
 export default function PracticeBankPage() {
   usePageEnter(null);
+  const router = useRouter();
   const { state: masteryState } = usePersonalPracticeStats();
 
   const [quizCraftBanks, setQuizCraftBanks] = useState<QuizCraftCatalogBank[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [redirectingBank, setRedirectingBank] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [resolvedFeedbackCount, setResolvedFeedbackCount] = useState<number | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
+  const handledBankParamRef = useRef(false);
 
   const load = useCallback(async () => {
     setLoadState("loading");
@@ -88,6 +132,20 @@ export default function PracticeBankPage() {
     }
     try {
       const response = await fetchQuizCraftCatalog();
+      const targetBankParam =
+        !handledBankParamRef.current && typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("bank")?.trim() ?? ""
+          : "";
+      if (targetBankParam) {
+        handledBankParamRef.current = true;
+        const matched = findMatchingPracticeBank(response.banks, targetBankParam);
+        if (matched && matched.available) {
+          setRedirectingBank(matched.name);
+          router.replace(buildPracticeQuizHref(matched));
+          return;
+        }
+        setQuery(fallbackLabelForBankParam(targetBankParam));
+      }
       setQuizCraftBanks(response.banks);
       setLoadState("ready");
     } catch (loadError) {
@@ -104,12 +162,32 @@ export default function PracticeBankPage() {
       });
       setLoadState("error");
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    if (!quizCraftCatalogIsEnabled) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetchPracticeFeedbackBoard({ limit: 1, signal: controller.signal })
+        .then((res) => {
+          if (!controller.signal.aborted && typeof res.data?.summary?.resolved === "number") {
+            setResolvedFeedbackCount(res.data.summary.resolved);
+          }
+        })
+        .catch(() => {
+          // 勘误计数是辅助信息，加载失败时保持静默入口，不干扰刷题主流程。
+        });
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
 
   const searching = query.trim().length > 0;
   const filteredQuizCraftBanks = useMemo(() => {
@@ -134,12 +212,33 @@ export default function PracticeBankPage() {
       />
 
       <div data-block className="border-t border-line">
-        <div className="mx-auto flex max-w-site items-center justify-between px-5 py-3 md:px-8">
+        <div className="mx-auto flex max-w-site flex-wrap items-center justify-between gap-3 px-5 py-2 md:px-8">
           <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
             <span className="text-accent-text">02</span>
             <span className="mx-2">/</span>
             BROWSE
           </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <Link
+              href="/practice/feedback"
+              data-testid="practice-feedback-board-entry"
+              className="inline-flex min-h-11 items-center gap-1.5 font-mono text-xs font-medium text-ink underline-offset-4 transition-colors hover:text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              <span>勘误看板</span>
+              {resolvedFeedbackCount !== null && resolvedFeedbackCount > 0 ? (
+                <span className="border border-ink/25 bg-paper-raised px-1.5 py-0.5 tabular-nums text-accent-text">
+                  已修 {resolvedFeedbackCount}
+                </span>
+              ) : null}
+              <span aria-hidden="true">→</span>
+            </Link>
+            <Link
+              href="/exam-scope"
+              className="inline-flex min-h-11 items-center font-mono text-xs font-medium text-accent-text underline-offset-4 transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              期末范围墙 · 查范围 / 投稿 →
+            </Link>
+          </div>
         </div>
       </div>
 
@@ -149,9 +248,9 @@ export default function PracticeBankPage() {
         </div>
       )}
 
-      {loadState === "loading" ? (
+      {loadState === "loading" || redirectingBank ? (
         <div className="mx-auto max-w-site px-5 py-6 md:px-8 lg:py-10">
-          <LoadingBlock label="加载题库" />
+          <LoadingBlock label={redirectingBank ? `正在进入「${redirectingBank}」题库` : "加载题库"} />
         </div>
       ) : loadState === "error" ? null : (
         <div className="mx-auto max-w-site lg:flex">

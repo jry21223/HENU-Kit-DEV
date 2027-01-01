@@ -213,3 +213,33 @@ test("OSS canary wrapper requires private root-owned configuration", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("OSS canary forwards only the fixed public endpoint and 0400 file path", () => {
+  const root = mkdtempSync(join(tmpdir(), "henukit-materials-publish-oss-wrapper-"));
+  try {
+    const config = join(root, "materials-oss.env");
+    const output = join(root, "invocation");
+    const key = join(root, "key");
+    writeFileSync(key, "fixture-id\nfixture-secret\n", { mode: 0o400 });
+    writeConfig(config, root);
+    writeFileSync(config, readFileSync(config, "utf8")
+      .replace("-internal.aliyuncs.com", ".aliyuncs.com")
+      .replace("HENUKIT_MATERIALS_OSS_RAM_ROLE=henukit-materials-oss-publisher", `HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE=${key}`));
+    const wrapper = stageWrapper(root, config, output);
+    const run = () => spawnSync(wrapper, [
+      "--release-id", `${"a".repeat(40)}-${"b".repeat(16)}`,
+      "--receipt-sha256", "c".repeat(64),
+      "--asset-sha256", "d".repeat(64),
+    ], { encoding: "utf8", env: { ...process.env, HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE: "/caller" } });
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    const environment = readFileSync(`${output}.env`, "utf8");
+    assert.ok(environment.includes(`HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE=${key}\n`));
+    assert.match(environment, /^HENUKIT_MATERIALS_OSS_ENDPOINT=oss-cn-beijing\.aliyuncs\.com$/m);
+    assert.doesNotMatch(environment, /caller|fixture-secret/);
+    chmodSync(key, 0o600);
+    assert.notEqual(run().status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

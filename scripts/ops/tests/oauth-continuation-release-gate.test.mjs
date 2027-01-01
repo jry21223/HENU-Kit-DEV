@@ -108,3 +108,44 @@ test("the OAuth release receipt rejects a wrong tree and symlinks", () => {
   assert.notEqual(linkedResult.status, 0);
   assert.match(linkedResult.stderr, /regular non-symlink/);
 });
+
+test("issue-main-receipt rejects pull_request and local runs, and emits a verifiable receipt on clean main push", () => {
+  const { gate, releaseSha, root, sourceTree } = createGateRepository();
+  const out = join(root, "main-receipt.env");
+
+  const prDenied = spawnSync(
+    gate,
+    ["issue-main-receipt", "--sha", releaseSha, "--output", out],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_REF: "refs/pull/806/merge",
+        GITHUB_EVENT_NAME: "pull_request",
+      },
+    },
+  );
+  assert.notEqual(prDenied.status, 0);
+  assert.match(prDenied.stderr, /permitted only on main push or workflow_dispatch/);
+
+  const mainOk = spawnSync(
+    gate,
+    ["issue-main-receipt", "--sha", releaseSha, "--output", out],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_EVENT_NAME: "push",
+      },
+    },
+  );
+  assert.equal(mainOk.status, 0, mainOk.stderr);
+  execFileSync(gate, ["verify", "--sha", releaseSha, "--receipt", out]);
+  assert.equal(
+    execFileSync("cat", [out], { encoding: "utf8" }),
+    receipt(releaseSha, sourceTree),
+  );
+});

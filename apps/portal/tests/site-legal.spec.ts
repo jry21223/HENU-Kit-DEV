@@ -13,6 +13,7 @@ const ICP_FILING = "苏ICP备2025220034号-3";
 async function expectLegalFooter(page: Page) {
   const footer = page.getByRole("contentinfo").last();
   await expect(footer).toContainText(DISCLAIMER);
+  await expect(footer.getByRole("link", { name: /更新日志/ })).toHaveAttribute("href", "/changelog");
   await expect(footer.getByRole("link", { name: "隐私政策" })).toHaveAttribute("href", "/privacy");
   await expect(footer.getByRole("link", { name: "用户协议" })).toHaveAttribute("href", "/terms");
   const icp = footer.getByRole("link", { name: ICP_FILING, exact: true });
@@ -31,6 +32,8 @@ for (const path of [
   "/account/login",
   "/account/recover",
   "/bind/qq",
+  "/exam-scope",
+  "/changelog",
   "/privacy",
   "/terms",
 ]) {
@@ -96,13 +99,16 @@ test("the privacy policy and user agreement reflect Library submissions and cont
   await expect(page.getByRole("heading", { level: 3, name: "资料库" })).toBeVisible();
   await expect(privacyMain).toContainText("SHA-256 摘要");
   await expect(privacyMain).toContainText("匿名同学 #xxxx");
-  await expect(privacyMain).toContainText("站内通知私密联系领奖");
+  await expect(privacyMain).toContainText("投稿进度通知");
+  await expect(privacyMain).not.toContainText(/赛季|领奖/);
 
   await page.goto("/terms");
   const termsMain = page.locator("main");
   await expect(termsMain).toContainText("单个文件不超过 100 MB");
   await expect(termsMain).toContainText("电子版教材");
   await expect(termsMain).toContainText("对应的贡献分值将同步扣减");
+  await expect(termsMain).toContainText("历史贡献总榜");
+  await expect(termsMain).not.toContainText(/赛季|领奖/);
 });
 
 /** DESIGN_SYSTEM §1 的完整声明；§16 要求首页首屏出现它，页脚只放短版。 */
@@ -148,7 +154,7 @@ test("the privacy policy covers the HENU Bot QQ binding the site offers", async 
 
 test("legal documents and the footer fit a 360px screen", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const path of ["/privacy", "/terms", "/library"]) {
+  for (const path of ["/exam-scope", "/changelog", "/privacy", "/terms", "/library"]) {
     await page.goto(path, { waitUntil: "domcontentloaded" });
     await expectLegalFooter(page);
     const width = await page.evaluate(() => ({

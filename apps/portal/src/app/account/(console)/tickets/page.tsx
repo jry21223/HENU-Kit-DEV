@@ -20,6 +20,7 @@ import type {
   AccountTicketsResponse,
 } from "@/lib/api/types";
 import { formatTimestamp } from "@/lib/format-date";
+import { readErrorTicket } from "@/lib/navigation/error-ticket";
 import { commandKey } from "@/lib/idempotency";
 
 type ListState =
@@ -70,12 +71,28 @@ function TicketDeepLink({ tickets, onSelect }: { tickets: AccountTicket[]; onSel
 }
 
 export default function TicketsPage() {
+  return (
+    <Suspense>
+      <TicketRoute />
+    </Suspense>
+  );
+}
+
+function TicketRoute() {
+  const draft = readErrorTicket(useSearchParams());
+  return <TicketsContent key={draft?.body} draft={draft} />;
+}
+
+function TicketsContent({ draft }: { draft: ReturnType<typeof readErrorTicket> }) {
   const [listState, setListState] = useState<ListState>({ kind: "loading" });
   const [detailState, setDetailState] = useState<DetailState>({ kind: "idle" });
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(Boolean(draft));
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<(typeof CATEGORY_OPTIONS)[number]["value"]>("practice");
-  const [body, setBody] = useState("");
+  const [category, setCategory] = useState<(typeof CATEGORY_OPTIONS)[number]["value"]>(
+    !draft || draft.source.startsWith("/practice") ? "practice"
+      : draft.source.startsWith("/account/") ? "account" : "other"
+  );
+  const [body, setBody] = useState(draft?.body ?? "");
   const [createPending, setCreatePending] = useState(false);
   const [createError, setCreateError] = useState("");
   const [followUp, setFollowUp] = useState("");

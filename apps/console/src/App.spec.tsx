@@ -66,18 +66,30 @@ const sampleOverview = {
   modules: [
     {
       id: "portal",
-      status: "ok",
-      status_message: "主站运行正常",
-      metrics: [{ label: "版本", value: "v2.4.0" }],
+      status: "partial",
+      status_message: "入口探测发现 1 项异常",
+      metrics: [
+        { label: "入口健康", value: "1/2", hint: "失败：学习(http_500)" },
+        { label: "P95 延迟", value: "240ms", hint: "统计窗口 5 分钟" },
+      ],
+      as_of: "2026-11-22T04:00:00Z",
       request_id: "req_portal",
     },
     {
-      id: "food",
+      id: "platform",
       status: "ok",
-      status_message: "美食服务正常",
-      metrics: [],
-      request_id: "req_food",
+      status_message: "平台监测正常",
+      metrics: [{ label: "磁盘余量", value: "5GiB", hint: "采样窗口 5 分钟" }],
+      as_of: "2026-11-22T04:00:00Z",
+      request_id: "req_platform",
     },
+    ...(["notice", "library", "quizcraft", "food"] as const).map((id) => ({
+      id,
+      status: "empty" as const,
+      status_message: "暂无摘要指标",
+      metrics: [],
+      request_id: `req_${id}`,
+    })),
   ],
 };
 
@@ -189,6 +201,10 @@ describe("HENUKit Console App shell & auth flows", () => {
     expect(await screen.findByRole("heading", { name: "工作台总览" })).toBeTruthy();
     expect(await screen.findByText("美食内容审核")).toBeTruthy();
     expect(await screen.findByText("题库管理")).toBeTruthy();
+    expect(await screen.findByText("运行监测与受影响入口")).toBeTruthy();
+    expect(document.querySelector('[data-monitoring-source="portal"]')).toBeTruthy();
+    expect(await screen.findByText("入口健康")).toBeTruthy();
+    expect(await screen.findByText("5GiB")).toBeTruthy();
     for (const retiredCopy of ["QuizCraft", "题库工坊", "后台口令"]) {
       expect(document.body.textContent).not.toContain(retiredCopy);
     }

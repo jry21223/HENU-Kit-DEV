@@ -182,7 +182,7 @@ test(`Markdown figure rows work in options and explanations at ${viewport.width}
   });
   await page.setViewportSize(viewport);
   await expect.poll(() =>
-    page.locator(".swiper-slide-active").evaluate((el) => {
+    page.locator('[data-question-slide="active"]').evaluate((el) => {
       const width = el.getBoundingClientRect().width;
       return width > 0 && width <= window.innerWidth;
     })
@@ -233,7 +233,7 @@ test(`consecutive source figures share a compact row at ${viewport.width}×${vie
   });
   await page.setViewportSize(viewport);
   await expect.poll(() =>
-    page.locator(".swiper-slide-active").evaluate((el) => {
+    page.locator('[data-question-slide="active"]').evaluate((el) => {
       const width = el.getBoundingClientRect().width;
       return width > 0 && width <= window.innerWidth;
     })
@@ -305,7 +305,7 @@ test(`source figures stay compact without cropping or upscaling at ${viewport.wi
   });
   await page.setViewportSize(viewport);
   await expect.poll(() =>
-    page.locator(".swiper-slide-active").evaluate((el) => {
+    page.locator('[data-question-slide="active"]').evaluate((el) => {
       const width = el.getBoundingClientRect().width;
       return width > 0 && width <= window.innerWidth;
     })

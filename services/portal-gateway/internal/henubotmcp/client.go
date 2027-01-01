@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -96,4 +97,42 @@ func (c *Client) Do(ctx context.Context, method, path string, actor Actor, body 
 		return 0, nil, errors.New("could not read bounded HenuBot Portal API response")
 	}
 	return response.StatusCode, raw, nil
+}
+
+// AssistantToken exchanges the verified session actor once per chat request.
+// An unavailable or invalid personal grant leaves public chat usable.
+func (c *Client) AssistantToken(ctx context.Context, actor Actor) string {
+	if actor.UserID == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	status, raw, err := c.Do(ctx, http.MethodPost, "/internal/portal/assistant-token", actor, []byte("{}"))
+	if err != nil || status != http.StatusCreated {
+		return ""
+	}
+	var grant struct {
+		Token     string    `json:"access_token"`
+		Type      string    `json:"token_type"`
+		UserID    string    `json:"user_id"`
+		Scopes    []string  `json:"scopes"`
+		ExpiresIn int       `json:"expires_in"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if json.Unmarshal(raw, &grant) != nil || grant.Type != "Bearer" || grant.UserID != actor.UserID ||
+		len(grant.Scopes) != 1 || grant.Scopes[0] != "campus:read" || grant.ExpiresIn != 120 {
+		return ""
+	}
+	// Allow five seconds of positive clock skew on the absolute expiry.
+	remaining := time.Until(grant.ExpiresAt)
+	if remaining <= 0 || remaining > 120*time.Second+5*time.Second || len(grant.Token) > 128 {
+		return ""
+	}
+	// Reject whitespace and control bytes before constructing an HTTP header.
+	for _, ch := range grant.Token {
+		if ch < '!' || ch > '~' {
+			return ""
+		}
+	}
+	return grant.Token
 }

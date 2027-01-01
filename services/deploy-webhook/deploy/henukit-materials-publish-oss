@@ -136,6 +136,7 @@ bucket=""
 region=""
 endpoint=""
 ram_role=""
+key_file=""
 carriage_return="$(printf '\r')"
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%"$carriage_return"}"
@@ -151,6 +152,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     HENUKIT_MATERIALS_OSS_REGION) [ -z "$region" ] || fail "configuration contains a duplicate key"; region="$value" ;;
     HENUKIT_MATERIALS_OSS_ENDPOINT) [ -z "$endpoint" ] || fail "configuration contains a duplicate key"; endpoint="$value" ;;
     HENUKIT_MATERIALS_OSS_RAM_ROLE) [ -z "$ram_role" ] || fail "configuration contains a duplicate key"; ram_role="$value" ;;
+    HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE) [ -z "$key_file" ] || fail "configuration contains a duplicate key"; [ -n "$value" ] || fail "invalid or duplicate key file"; key_file="$value" ;;
     *) fail "configuration contains an unsupported key" ;;
   esac
 done < "$config_path"
@@ -159,10 +161,19 @@ done < "$config_path"
 [ -n "$audit_root" ] || fail "configuration is missing HENUKIT_MATERIALS_OSS_AUDIT_ROOT"
 [ "$bucket" = "henukit" ] || fail "configured OSS bucket is not approved"
 [ "$region" = "cn-beijing" ] || fail "configured OSS region is not approved"
-[ "$endpoint" = "oss-cn-beijing-internal.aliyuncs.com" ] || fail "configured OSS endpoint is not approved"
-case "$ram_role" in
-  ""|-*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) fail "configured OSS RAM role is invalid" ;;
+case "$endpoint" in
+  oss-cn-beijing-internal.aliyuncs.com|oss-cn-beijing.aliyuncs.com) ;;
+  *) fail "configured OSS endpoint is not approved" ;;
 esac
+if [ -n "$key_file" ]; then
+  case "$key_file" in /*) ;; *) fail "OSS key path must be absolute" ;; esac
+  require_fixed_regular_file "$key_file" "OSS key"
+  [ "$(owner_and_mode "$key_file")" = "$config_owner:400" ] || fail "OSS key must have mode 0400"
+else
+  case "$ram_role" in
+    ""|-*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]*) fail "configured OSS RAM role is invalid" ;;
+  esac
+fi
 case "$sealed_root" in
   /*) ;;
   *) fail "sealed root is invalid" ;;
@@ -189,6 +200,7 @@ exec "$env_bin" -i \
   HENUKIT_MATERIALS_OSS_BUCKET="$bucket" \
   HENUKIT_MATERIALS_OSS_REGION="$region" \
   HENUKIT_MATERIALS_OSS_ENDPOINT="$endpoint" \
+  HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE="$key_file" \
   HENUKIT_MATERIALS_OSS_RAM_ROLE="$ram_role" \
   "$publish_command" \
   --release-id "$release_id" \

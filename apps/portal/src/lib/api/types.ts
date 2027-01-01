@@ -221,6 +221,7 @@ export interface Material {
   title: string;
   author: string;
   intro: string;
+  tags?: string[];
   toc: string[];
   pages: string[][];
   price: number;
@@ -231,6 +232,10 @@ export interface Material {
   /** 是否展示唯一 owner 下载入口；最终资格由点击后的 Library 请求重验 */
   downloadAvailable: boolean;
   fileSize?: number;
+  fileFormat?: string;
+  coverUrl?: string;
+  pageCount?: number;
+  updatedAt?: string;
   attribution?: MaterialAttribution;
   /** 已转换的 PPT 页(详情接口返回) */
   slides?: Slide[];
@@ -291,12 +296,22 @@ export interface PublicLibraryHistoricalAcknowledgement {
   count: number;
 }
 
+export interface PublicLibraryUnifiedContributorEntry {
+  rank: number;
+  display_name: string;
+  is_anonymous: boolean;
+  roles: Array<"collector" | "author">;
+  count: number;
+  last_credited_at?: string;
+}
+
 export interface PublicLibraryLeaderboardData {
   season: PublicLibraryLeaderboardSeason | null;
   season_rankings: PublicLibraryLeaderboardEntry[];
   my_rank: PublicLibraryLeaderboardEntry | null;
   all_time_rankings: PublicLibraryLeaderboardEntry[];
   historical_acknowledgements: PublicLibraryHistoricalAcknowledgement[];
+  contributors?: PublicLibraryUnifiedContributorEntry[];
   as_of: string;
 }
 
@@ -491,6 +506,7 @@ export interface PortalPracticeSessionInput {
   mode: "random" | "difficult" | "chapter" | "favorites";
   chapter_id?: string;
   question_count?: number;
+  unanswered_only?: boolean;
 }
 
 /** A server-selected question. It deliberately has no answer key. */
@@ -502,6 +518,8 @@ export interface PortalPracticeQuestion {
   chapter: string;
   content: string;
   options?: string[];
+  blank_count?: number;
+  blank_input_mode?: "code" | "text";
 }
 
 export interface PortalPracticeSessionResponse {
@@ -512,6 +530,8 @@ export interface PortalPracticeSessionResponse {
     bank_version_id: string;
     mode: "random" | "difficult" | "chapter" | "favorites";
     excluded_unavailable_count: number;
+    /** 章节题不够一组时，说明剩下的是已经做过的题。 */
+    repeat_notice?: string;
     questions: PortalPracticeQuestion[];
   };
 }
@@ -524,6 +544,9 @@ export interface PortalPracticeAnswerInput {
 
 export type PracticeFeedbackCategory =
   | "wrong_answer"
+  | "explanation_issue"
+  | "question_issue"
+  | "media_or_formula"
   | "ambiguous"
   | "typo"
   | "outdated"
@@ -566,6 +589,62 @@ export interface PortalPracticeFeedbackStatusResponse {
   data: PracticeFeedbackStatus;
 }
 
+export interface PracticeFeedbackBoardSummary {
+  total_active: number;
+  pending: number;
+  in_progress: number;
+  blocked: number;
+  resolved: number;
+  bank_count: number;
+  updated_at: string;
+}
+
+export interface PracticeFeedbackBoardBank {
+  bank_id: string;
+  bank_key: string;
+  bank_name: string;
+  total: number;
+  pending: number;
+  in_progress: number;
+  blocked: number;
+  resolved: number;
+  last_resolved_at?: string;
+}
+
+export interface PracticeFeedbackBoardCategory {
+  category: string;
+  label: string;
+  count: number;
+  resolved: number;
+  pending: number;
+}
+
+export interface PracticeFeedbackBoardRecentItem {
+  id: string;
+  bank_id: string;
+  bank_key: string;
+  bank_name: string;
+  chapter_name: string;
+  category: string;
+  category_label: string;
+  status: string;
+  updated_at: string;
+  summary: string;
+}
+
+export interface PracticeFeedbackBoardData {
+  bank_id?: string;
+  summary: PracticeFeedbackBoardSummary;
+  by_bank: PracticeFeedbackBoardBank[];
+  by_category: PracticeFeedbackBoardCategory[];
+  recent_resolved: PracticeFeedbackBoardRecentItem[];
+}
+
+export interface PracticeFeedbackBoardResponse {
+  request_id: string;
+  data: PracticeFeedbackBoardData;
+}
+
 export interface FavoriteFolder {
   bank_id: string;
   bank_name: string;
@@ -595,6 +674,55 @@ export interface FavoriteWriteResponse {
   data: PracticeFeedbackOperation;
 }
 
+export type PracticeReviewSource = "wrong" | "favorites";
+
+export interface PracticeReviewBankCount {
+  bank_id: string;
+  bank_name: string;
+  count: number;
+}
+
+export interface PracticeReviewQuestion {
+  bank_id: string;
+  bank_name: string;
+  question_id: string;
+  question_version_id: string;
+  type: "single" | "multi" | "judge" | "blank";
+  chapter_id: string;
+  chapter: string;
+  content: string;
+  options?: string[];
+  answer: unknown;
+  analysis: string;
+  attempt_count?: number;
+  correct_count?: number;
+  recorded_at: string;
+}
+
+export interface PracticeReviewQuestionsPage {
+  source: PracticeReviewSource;
+  bank_id?: string;
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  next_offset: number | null;
+  banks: PracticeReviewBankCount[];
+  items: PracticeReviewQuestion[];
+}
+
+export interface PracticeReviewQuestionsResponse {
+  request_id: string;
+  data: PracticeReviewQuestionsPage;
+}
+
+export interface PortalPracticeBlankResult {
+  index: number;
+  user_value: string;
+  correct: boolean;
+  expected_value: string;
+}
+
 /** Correctness and answer disclosure arrive only after server-side scoring. */
 export interface PortalPracticeAnswerResponse {
   request_id: string;
@@ -605,6 +733,7 @@ export interface PortalPracticeAnswerResponse {
     replayed: boolean;
     expected_answer: unknown;
     analysis: string;
+    blank_results?: PortalPracticeBlankResult[];
   };
 }
 
@@ -614,10 +743,34 @@ export interface PortalPracticeAnswerResponse {
  * the immutable QuizCraft bank-version identifier required to start V2 work.
  */
 export type {
+  PracticeCommunityDifficulty,
+  PracticeDifficultyDistribution,
+  PracticeDifficultyLevel,
+  PracticeObjectiveDifficulty,
   QuizCraftCatalogBank,
   QuizCraftCatalogChapter,
   QuizCraftCatalogResponse,
 } from "./portal-session.generated";
+
+export type SubjectiveDifficultyRating = 1 | 2 | 3;
+
+export interface PracticeBankDifficultyDetail {
+  bank_id: string;
+  objective_difficulty: import("./portal-session.generated").PracticeObjectiveDifficulty;
+  community_difficulty: import("./portal-session.generated").PracticeCommunityDifficulty;
+  my_rating: SubjectiveDifficultyRating | null;
+  my_rating_updated_at?: string | null;
+  can_rate: boolean;
+  answered_count: number;
+  required_count: number;
+  completed_session_count: number;
+  required_sessions: number;
+}
+
+export interface PracticeBankDifficultyResponse {
+  request_id: string;
+  data: PracticeBankDifficultyDetail;
+}
 
 export type QuizCraftRankingPeriod = "weekly" | "lifetime";
 
@@ -633,6 +786,7 @@ export interface QuizCraftRankingResponse {
       nickname: string;
       system_avatar: "scholar-blue" | "coder-green" | "reader-amber" | "owl-purple";
       correct_answer_count: number;
+      accuracy?: number;
     }>;
   };
 }

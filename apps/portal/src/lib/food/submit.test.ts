@@ -232,3 +232,22 @@ describe("foodPostImageFromFile", () => {
     );
   });
 });
+
+describe("Food HEIF input", () => {
+  it.each(["heic", "heix", "hevc", "hevx", "mif1", "msf1"])(
+    "recognizes %s without MIME or extension",
+    async (brand) => {
+      const { isHeifPhoto } = await import("./heif");
+      const file = new File(["\0\0\0\x10ftyp", brand, "\0\0\0\0"], "photo");
+      await expect(isHeifPhoto(file)).resolves.toBe(true);
+    },
+  );
+
+  it.each(["image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"])(
+    "requires an HEIF header for %s",
+    async (type) => {
+      const { isHeifPhoto } = await import("./heif");
+      await expect(isHeifPhoto(new File(["broken"], "photo", { type }))).rejects.toThrow("无法读取");
+    },
+  );
+});

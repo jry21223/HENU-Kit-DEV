@@ -116,6 +116,8 @@ oss_audit_root=""
 activation_staging_root=""
 library_database_url=""
 library_oss_ram_role=""
+key_file=""
+endpoint=""
 carriage_return="$(printf '\r')"
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%"$carriage_return"}"
@@ -131,11 +133,24 @@ while IFS= read -r line || [ -n "$line" ]; do
     HENUKIT_MATERIALS_ACTIVATION_STAGING_ROOT) [ -z "$activation_staging_root" ] || fail "configuration contains a duplicate key"; activation_staging_root="$value" ;;
     LIBRARY_DATABASE_URL) [ -z "$library_database_url" ] || fail "configuration contains a duplicate key"; library_database_url="$value" ;;
     LIBRARY_OSS_ECS_RAM_ROLE) [ -z "$library_oss_ram_role" ] || fail "configuration contains a duplicate key"; library_oss_ram_role="$value" ;;
+    HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE) [ -z "$key_file" ] || fail "configuration contains a duplicate key"; [ -n "$value" ] || fail "invalid or duplicate key file"; key_file="$value" ;;
+    HENUKIT_MATERIALS_OSS_ENDPOINT) [ -z "$endpoint" ] || fail "configuration contains a duplicate key"; [ -n "$value" ] || fail "invalid or duplicate endpoint"; endpoint="$value" ;;
     *) fail "configuration contains an unsupported key" ;;
   esac
 done < "$config_path"
 
-for value in "$sealed_root" "$public_root" "$oss_audit_root" "$activation_staging_root" "$library_database_url" "$library_oss_ram_role"; do
+endpoint="${endpoint:-oss-cn-beijing-internal.aliyuncs.com}"
+case "$endpoint" in
+  oss-cn-beijing-internal.aliyuncs.com|oss-cn-beijing.aliyuncs.com) ;;
+  *) fail "configured OSS endpoint is not approved" ;;
+esac
+if [ -n "$key_file" ]; then
+  case "$key_file" in /*) ;; *) fail "OSS key path must be absolute" ;; esac
+  require_regular "$key_file" "OSS key" "$config_owner" "400"
+elif [ -z "$library_oss_ram_role" ]; then
+  fail "configuration is incomplete"
+fi
+for value in "$sealed_root" "$public_root" "$oss_audit_root" "$activation_staging_root" "$library_database_url"; do
   [ -n "$value" ] || fail "configuration is incomplete"
 done
 for path in "$sealed_root" "$public_root" "$oss_audit_root" "$activation_staging_root"; do
@@ -167,6 +182,8 @@ exec "$flock_bin" -n "$lock_path" "$env_bin" -i \
   HOME=/root \
   PATH=/usr/bin:/bin \
   LIBRARY_DATABASE_URL="$library_database_url" \
+  HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE="$key_file" \
+  HENUKIT_MATERIALS_OSS_ENDPOINT="$endpoint" \
   LIBRARY_OSS_ECS_RAM_ROLE="$library_oss_ram_role" \
   "$node_bin" "$activate_script" \
   --release-id "$release_id" \

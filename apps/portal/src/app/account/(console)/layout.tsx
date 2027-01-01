@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AccountConsoleSessionProvider } from "@/components/account/account-console-session";
 import SiteShell from "@/components/site-shell";
+import { errorTicketHref, readErrorTicket } from "@/lib/navigation/error-ticket";
 import { cn } from "@/lib/cn";
 import { INSET_FOCUS_RING, revealKeyboardFocus } from "@/lib/navigation/scroller-focus";
 import {
@@ -75,7 +76,11 @@ export default function ConsoleLayout({ children }: { children: React.ReactNode 
   }, [requestSession]);
 
   const redirectToAccountLogin = useCallback(() => {
-    router.replace(`/account/login?next=${encodeURIComponent(pathname)}`);
+    const draft = pathname === "/account/tickets"
+      ? readErrorTicket(new URLSearchParams(window.location.search))
+      : null;
+    const next = draft ? errorTicketHref(draft.source, draft.requestId) : pathname;
+    router.replace(`/account/login?next=${encodeURIComponent(next)}`);
   }, [pathname, router]);
 
   const requireLogin = useCallback(() => {

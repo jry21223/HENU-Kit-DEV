@@ -228,13 +228,34 @@ type QuizCraftCatalogChapter struct {
 	Name string `+"`json:\"name\"`"+`
 }
 
+type PracticeObjectiveDifficulty struct {
+	Level       string   `+"`json:\"level\"`"+`
+	CorrectRate *float64 `+"`json:\"correct_rate\"`"+`
+	SampleCount int64    `+"`json:\"sample_count\"`"+`
+}
+
+type PracticeDifficultyDistribution struct {
+	Easy   int64 `+"`json:\"easy\"`"+`
+	Medium int64 `+"`json:\"medium\"`"+`
+	Hard   int64 `+"`json:\"hard\"`"+`
+}
+
+type PracticeCommunityDifficulty struct {
+	SummaryLevel string                         `+"`json:\"summary_level\"`"+`
+	AverageScore *float64                       `+"`json:\"average_score\"`"+`
+	RatingCount  int64                          `+"`json:\"rating_count\"`"+`
+	Distribution PracticeDifficultyDistribution `+"`json:\"distribution\"`"+`
+}
+
 type QuizCraftCatalogBank struct {
-	BankID        string                    `+"`json:\"bank_id\"`"+`
-	BankVersionID string                    `+"`json:\"bank_version_id\"`"+`
-	Name          string                    `+"`json:\"name\"`"+`
-	QuestionCount int                       `+"`json:\"question_count\"`"+`
-	Available     bool                      `+"`json:\"available\"`"+`
-	Chapters      []QuizCraftCatalogChapter `+"`json:\"chapters\"`"+`
+	BankID              string                       `+"`json:\"bank_id\"`"+`
+	BankVersionID       string                       `+"`json:\"bank_version_id\"`"+`
+	Name                string                       `+"`json:\"name\"`"+`
+	QuestionCount       int                          `+"`json:\"question_count\"`"+`
+	Available           bool                         `+"`json:\"available\"`"+`
+	Chapters            []QuizCraftCatalogChapter    `+"`json:\"chapters\"`"+`
+	ObjectiveDifficulty *PracticeObjectiveDifficulty `+"`json:\"objective_difficulty,omitempty\"`"+`
+	CommunityDifficulty *PracticeCommunityDifficulty `+"`json:\"community_difficulty,omitempty\"`"+`
 }
 
 type QuizCraftCatalogResponse struct {
@@ -284,6 +305,27 @@ export interface QuizCraftCatalogChapter {
   name: string;
 }
 
+export type PracticeDifficultyLevel = "easy" | "medium" | "hard" | "insufficient_data";
+
+export interface PracticeObjectiveDifficulty {
+  level: PracticeDifficultyLevel;
+  correct_rate: number | null;
+  sample_count: number;
+}
+
+export interface PracticeDifficultyDistribution {
+  easy: number;
+  medium: number;
+  hard: number;
+}
+
+export interface PracticeCommunityDifficulty {
+  summary_level: PracticeDifficultyLevel;
+  average_score: number | null;
+  rating_count: number;
+  distribution: PracticeDifficultyDistribution;
+}
+
 export interface QuizCraftCatalogBank {
   bank_id: string;
   bank_version_id: string;
@@ -291,6 +333,8 @@ export interface QuizCraftCatalogBank {
   question_count: number;
   available: boolean;
   chapters: QuizCraftCatalogChapter[];
+  objective_difficulty?: PracticeObjectiveDifficulty;
+  community_difficulty?: PracticeCommunityDifficulty;
 }
 
 export interface QuizCraftCatalogResponse {
@@ -316,9 +360,22 @@ func validateQuizCraftCatalog(schemas map[string]schema) error {
 	if err != nil {
 		return err
 	}
-	bankProperties := []string{"bank_id", "bank_version_id", "name", "question_count", "available", "chapters"}
-	if err := requireExactObject(*bank, "QuizCraftCatalogResponse.banks[]", bankProperties); err != nil {
-		return err
+	bankRequired := []string{"bank_id", "bank_version_id", "name", "question_count", "available", "chapters"}
+	bankProperties := append(append([]string(nil), bankRequired...), "objective_difficulty", "community_difficulty")
+	if !bank.Type.isExactly("object") || bank.Format != "" {
+		return fmt.Errorf("QuizCraftCatalogResponse.banks[] must be an object without a format")
+	}
+	if !sameNames(sortedProperties(bank.Properties), bankProperties) {
+		return fmt.Errorf("QuizCraftCatalogResponse.banks[] properties must be exactly %v", bankProperties)
+	}
+	if !sameNames(bank.Required, bankRequired) {
+		return fmt.Errorf("QuizCraftCatalogResponse.banks[] required properties must be exactly %v", bankRequired)
+	}
+	if bank.Properties["objective_difficulty"].Ref != "#/components/schemas/PracticeObjectiveDifficulty" {
+		return fmt.Errorf("QuizCraftCatalogResponse.banks[].objective_difficulty must reference PracticeObjectiveDifficulty")
+	}
+	if bank.Properties["community_difficulty"].Ref != "#/components/schemas/PracticeCommunityDifficulty" {
+		return fmt.Errorf("QuizCraftCatalogResponse.banks[].community_difficulty must reference PracticeCommunityDifficulty")
 	}
 	for _, property := range []string{"bank_id", "bank_version_id"} {
 		if err := requireExactScalar(bank.Properties[property], "QuizCraftCatalogResponse.banks[]."+property, "string", "uuid"); err != nil {

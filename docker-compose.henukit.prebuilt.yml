@@ -18,6 +18,11 @@ services:
       PORTAL_COMMIT_SHA: ${RELEASE_SHA:?RELEASE_SHA is required}
       PORTAL_DEPLOYED_AT: ${PORTAL_DEPLOYED_AT:?PORTAL_DEPLOYED_AT is required}
   console:
+    # Base compose keeps console in the optional management profile for
+    # Console-absent cold starts (#724). The prebuilt release overlay clears
+    # profiles so full production releases retain baseline Console services
+    # while student entry stays decoupled at nginx/portal/portal-gateway.
+    profiles: !reset null
     image: henukit-console:${RELEASE_SHA:?RELEASE_SHA is required}
     build: !reset null
     pull_policy: never
@@ -180,12 +185,32 @@ services:
       # the read-only Library MCP entry.
       - "127.0.0.1:8101:8101"
   library:
+    volumes:
+      - type: bind
+        source: /opt/henukit-materials/evidence
+        target: /run/materials-evidence
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LIBRARY_OSS_ACCESS_KEY_FILE:-/dev/null}
+        target: /run/secrets/library-oss-read
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LIBRARY_OSS_WRITE_ACCESS_KEY_FILE:-/dev/null}
+        target: /run/secrets/library-oss-write
+        read_only: true
+        bind:
+          create_host_path: false
     image: henukit-library:${RELEASE_SHA:?RELEASE_SHA is required}
     build: !reset null
     pull_policy: never
     mem_limit: 96m
     environment:
       LIBRARY_DATABASE_URL: ${LIBRARY_DATABASE_URL:?LIBRARY_DATABASE_URL is required}
+      LIBRARY_RELEASE_EVIDENCE_PROJECTION_PATH: /run/materials-evidence/projection.json
       LIBRARY_REDIS_URL: ${LIBRARY_REDIS_URL:?LIBRARY_REDIS_URL is required}
       LIBRARY_SERVICE_CLIENT_ID: ${LIBRARY_SUMMARY_CLIENT_ID:?LIBRARY_SUMMARY_CLIENT_ID is required}
       LIBRARY_SERVICE_KEY_ID: ${LIBRARY_SUMMARY_KEY_ID:?LIBRARY_SUMMARY_KEY_ID is required}
@@ -197,7 +222,10 @@ services:
       LIBRARY_OSS_REGION: ${LIBRARY_OSS_REGION:?LIBRARY_OSS_REGION is required}
       LIBRARY_OSS_INTERNAL_ENDPOINT: ${LIBRARY_OSS_INTERNAL_ENDPOINT:?LIBRARY_OSS_INTERNAL_ENDPOINT is required}
       LIBRARY_OSS_PUBLIC_ENDPOINT: ${LIBRARY_OSS_PUBLIC_ENDPOINT:?LIBRARY_OSS_PUBLIC_ENDPOINT is required}
-      LIBRARY_OSS_ECS_RAM_ROLE: ${LIBRARY_OSS_ECS_RAM_ROLE:?LIBRARY_OSS_ECS_RAM_ROLE is required}
+      LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED: ${LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED:-0}
+      LIBRARY_OSS_ACCESS_KEY_FILE: "${LIBRARY_OSS_ACCESS_KEY_FILE:+/run/secrets/library-oss-read}"
+      LIBRARY_OSS_WRITE_ACCESS_KEY_FILE: "${LIBRARY_OSS_WRITE_ACCESS_KEY_FILE:+/run/secrets/library-oss-write}"
+      LIBRARY_OSS_ECS_RAM_ROLE: ${LIBRARY_OSS_ECS_RAM_ROLE:-}
       ALIBABA_CLOUD_IMDSV1_DISABLE: "true"
       HENUKIT_SUBMISSION_CALLBACK_SECRET: ${HENUKIT_SUBMISSION_CALLBACK_SECRET:-}
       LIBRARY_LEADERBOARD_SALT: ${LIBRARY_LEADERBOARD_SALT:-}
@@ -293,6 +321,7 @@ services:
       PORTAL_SESSION_KEY: ${PORTAL_SESSION_KEY:?PORTAL_SESSION_KEY is required}
       PORTAL_LIBRARY_COMPANION_ENABLED: ${PORTAL_LIBRARY_COMPANION_ENABLED:-0}
       LIBRARY_DOWNLOAD_URL: ${LIBRARY_DOWNLOAD_URL:?LIBRARY_DOWNLOAD_URL is required}
+      LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED: ${LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED:-0}
       LIBRARY_DOWNLOAD_CLIENT_ID: ${LIBRARY_DOWNLOAD_CLIENT_ID:?LIBRARY_DOWNLOAD_CLIENT_ID is required}
       LIBRARY_DOWNLOAD_CLIENT_SECRET: ${LIBRARY_DOWNLOAD_CLIENT_SECRET:?LIBRARY_DOWNLOAD_CLIENT_SECRET is required}
       LIBRARY_DOWNLOAD_KEY_ID: ${LIBRARY_DOWNLOAD_KEY_ID:?LIBRARY_DOWNLOAD_KEY_ID is required}
@@ -313,6 +342,21 @@ services:
       PRACTICE_COMMAND_CLIENT_ID: ${PRACTICE_COMMAND_CLIENT_ID:?PRACTICE_COMMAND_CLIENT_ID is required}
       PRACTICE_COMMAND_CLIENT_SECRET: ${PRACTICE_COMMAND_CLIENT_SECRET:?PRACTICE_COMMAND_CLIENT_SECRET is required}
       PRACTICE_COMMAND_KEY_ID: ${PRACTICE_COMMAND_KEY_ID:?PRACTICE_COMMAND_KEY_ID is required}
+      PRACTICE_AI_ENABLED: ${PRACTICE_AI_ENABLED:-}
+      PRACTICE_AI_BASE_URL: ${PRACTICE_AI_BASE_URL:-}
+      PRACTICE_AI_API_KEY: ${PRACTICE_AI_API_KEY:-}
+      PRACTICE_AI_MODEL: ${PRACTICE_AI_MODEL:-deepseek-flash}
+      PRACTICE_AI_TIMEOUT_SECONDS: ${PRACTICE_AI_TIMEOUT_SECONDS:-28}
+      PRACTICE_AI_MAX_TOKENS: ${PRACTICE_AI_MAX_TOKENS:-900}
+      PRACTICE_AI_RPM_USER: ${PRACTICE_AI_RPM_USER:-0}
+      PRACTICE_AI_DAILY_USER: ${PRACTICE_AI_DAILY_USER:-0}
+      PRACTICE_AI_RPM_ANON: ${PRACTICE_AI_RPM_ANON:-0}
+      PRACTICE_AI_DAILY_ANON: ${PRACTICE_AI_DAILY_ANON:-0}
+      PRACTICE_AI_RPM_IP: ${PRACTICE_AI_RPM_IP:-0}
+      PRACTICE_AI_DAILY_IP: ${PRACTICE_AI_DAILY_IP:-0}
+      PRACTICE_AI_CACHE_ENABLED: ${PRACTICE_AI_CACHE_ENABLED:-true}
+      PRACTICE_AI_PROMPT_VERSION: ${PRACTICE_AI_PROMPT_VERSION:-v1}
+      PRACTICE_AI_CACHE_TTL_DAYS: ${PRACTICE_AI_CACHE_TTL_DAYS:-180}
       NOTICE_CLIENT_SECRET: ${NOTICE_CLIENT_SECRET:?NOTICE_CLIENT_SECRET is required}
       ACCOUNT_PORTFOLIO_CLIENT_SECRET: ${ACCOUNT_PORTFOLIO_CLIENT_SECRET:?ACCOUNT_PORTFOLIO_CLIENT_SECRET is required}
       ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET: "1"
@@ -348,6 +392,9 @@ services:
       # host.docker.internal:host-gateway mapping keeps that path working.
       DATABASE_URL: ${QUIZCRAFT_V2_DATABASE_URL:?QUIZCRAFT_V2_DATABASE_URL is required}
   console-gateway:
+    # Clear the optional management profile in the prebuilt release overlay so
+    # package-henukit-runtime retains this baseline service in release Compose.
+    profiles: !reset null
     image: henukit-console-gateway:${RELEASE_SHA:?RELEASE_SHA is required}
     build: !reset null
     pull_policy: never
@@ -376,7 +423,8 @@ services:
       ACCOUNT_PORTFOLIO_CONSOLE_SECRET: ${ACCOUNT_PORTFOLIO_CONSOLE_SECRET:?ACCOUNT_PORTFOLIO_CONSOLE_SECRET is required}
       ACCOUNT_PORTFOLIO_REQUIRE_STRONG_SECRET: "1"
   postgres:
-    ports: !override []
+    ports: !override
+      - "127.0.0.1:5433:5432"
     mem_limit: 256m
     volumes: !override
       - henukit_postgres_data:/var/lib/postgresql/data
@@ -390,9 +438,9 @@ services:
   nginx:
     ports: !override
       - "127.0.0.1:8088:80"
+    # The edge only waits for the student-facing path. Management services
+    # are optional and must not block Portal startup or release packaging.
     depends_on: !override
       - portal
       - portal-gateway
-      - console
-      - console-gateway
     mem_limit: 32m

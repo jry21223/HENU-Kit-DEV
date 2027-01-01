@@ -247,6 +247,30 @@ func (f *fakeLibrary) UpdateContributionSeason(_ context.Context, actor, _, key 
 	f.actor, f.key = actor, key
 	return f.result, nil
 }
+func (f *fakeLibrary) ListReleaseEvidence(_ context.Context, actor string, _ int) (json.RawMessage, error) {
+	f.actor = actor
+	return json.RawMessage(`{"read_only":true,"non_blocking":true,"projection_status":"missing","projection_note":"","checked_at":"2026-12-20T12:00:00Z","versions":{"app_version":"unknown","materials_tool_version":"unknown","active_materials_release_id":""},"deliveries":[]}`), nil
+}
+func (f *fakeLibrary) GetReleaseEvidence(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
+func (f *fakeLibrary) ListCoverTasks(_ context.Context, actor, _ string, _ int) (json.RawMessage, error) {
+	f.actor = actor
+	return json.RawMessage(`{"checked_at":"2026-12-20T12:00:00Z","counts":{"total":0,"undispatched":0,"running":0,"lease_expired":0,"quarantined":0,"outcome_unknown":0,"completed":0,"skipped":0},"tasks":[]}`), nil
+}
+func (f *fakeLibrary) GetCoverTask(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
+func (f *fakeLibrary) RetryCoverTask(_ context.Context, actor, _, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) GetCoverTaskRetryOperation(_ context.Context, actor, key string) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
 
 func (f *fakeNotice) Snapshot(_ context.Context, actor string) (json.RawMessage, error) {
 	f.actor = actor
@@ -522,6 +546,12 @@ func (fake *fakePlatform) UpdateAccess(_ context.Context, token, _, key string, 
 	return fake.operationResult, fake.checkErr
 }
 
+func (fake *fakePlatform) ControlWorker(_ context.Context, token, _, key string, body []byte) (json.RawMessage, error) {
+	fake.operationToken, fake.operationKey = token, key
+	fake.accountSearchBody = append([]byte(nil), body...)
+	return fake.operationResult, fake.checkErr
+}
+
 func (fake *fakePlatform) OperationStatus(_ context.Context, token, _, key string) (json.RawMessage, error) {
 	fake.operationToken, fake.operationKey = token, key
 	return fake.operationResult, fake.checkErr
@@ -601,6 +631,289 @@ func TestPlatformOperationsUsesServerSessionAndForwardsIdempotency(t *testing.T)
 	}
 }
 
+func TestPlatformOperationsPreservesPersistedNodeSnapshotFields(t *testing.T) {
+	redisClient := testRedis(t)
+	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
+	token := "exchange_token_with_at_least_32_characters"
+	fake := &fakePlatform{
+		exchange: platformcore.Exchange{ExchangeToken: token},
+		operations: json.RawMessage(`{
+			"accounts":[],
+			"sessions":[],
+			"mail":{"pending":0,"processing":0,"retry_due":0,"accepted":0,"delivered":0,"failed":0,"dead_letters":0},
+			"inbox_items":[],
+			"nodes":[
+				{
+					"id":"11111111-1111-4111-8111-111111111111",
+					"name":"wsl-home",
+					"status":"online",
+					"version":"1.2.0",
+					"source":"wsl-private",
+					"last_heartbeat_at":"2026-12-20T00:10:00Z",
+					"source_at":"2026-12-20T00:09:59Z",
+					"desired_state":"running",
+					"processes":[
+						{
+							"id":"22222222-2222-4222-8222-222222222222",
+							"name":"cover-worker",
+							"status":"online",
+							"capability":"cover.render",
+							"version":"1.2.0",
+							"slots_used":1,
+							"slots_total":2,
+							"last_heartbeat_at":"2026-12-20T00:10:00Z",
+							"source_at":"2026-12-20T00:09:59Z",
+							"desired_state":"running"
+						}
+					]
+				},
+				{
+					"id":"33333333-3333-4333-8333-333333333333",
+					"name":"wsl-revoked",
+					"status":"unknown",
+					"version":"1.1.0",
+					"source":"wsl-private",
+					"last_heartbeat_at":"2026-12-20T00:00:00Z",
+					"source_at":"2026-12-20T00:00:00Z",
+					"desired_state":"revoked",
+					"processes":[
+						{
+							"id":"44444444-4444-4444-8444-444444444444",
+							"name":"quiz-precheck",
+							"status":"unknown",
+							"capability":"quizcraft.precheck",
+							"version":"1.1.0",
+							"slots_used":0,
+							"slots_total":1,
+							"last_heartbeat_at":"2026-12-20T00:00:00Z",
+							"source_at":"2026-12-20T00:00:00Z",
+							"desired_state":"revoked"
+						}
+					]
+				}
+			],
+			"audit":[],
+			"pagination":{"accounts":{"page":1,"next_page":null,"next_cursor":null},"sessions":{"page":1,"next_page":null,"next_cursor":null},"inbox_items":{"page":1,"next_page":null,"next_cursor":null},"audit":{"page":1,"next_page":null,"next_cursor":null}},
+			"dependencies":{"postgres":"ready","redis":"ready"},
+			"generated_at":"2026-12-20T00:10:01Z"
+		}`),
+	}
+	handler, _ := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback", fake, nil, fakeOverview{}, redisClient, codec, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	server := httptest.NewTLSServer(handler)
+	defer server.Close()
+	encoded, _ := codec.Encode(session.Value{UserID: "171f1c6f-7b10-4c92-91a2-b39bf5af5302", ExchangeToken: token, ExpiresAt: time.Now().Add(time.Minute)})
+
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/operations", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: encoded})
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET /api/v1/operations = %d: %s", resp.StatusCode, body)
+	}
+	var envelope struct {
+		Data contract.PlatformOperationsSnapshot `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if len(envelope.Data.Nodes) != 2 {
+		t.Fatalf("nodes len = %d, want 2", len(envelope.Data.Nodes))
+	}
+	first := envelope.Data.Nodes[0]
+	if first.Status != "online" || first.Version != "1.2.0" || first.Source != "wsl-private" || first.LastHeartbeatAt == nil || first.SourceAt == nil || len(first.Processes) != 1 || first.Processes[0].Capability != "cover.render" || first.Processes[0].SlotsUsed != 1 || first.Processes[0].SlotsTotal != 2 {
+		t.Fatalf("first node mismatch: %+v", first)
+	}
+	second := envelope.Data.Nodes[1]
+	if second.Status != "unknown" || second.DesiredState != "revoked" || len(second.Processes) != 1 || second.Processes[0].Status != "unknown" || second.Processes[0].DesiredState != "revoked" {
+		t.Fatalf("second node mismatch: %+v", second)
+	}
+}
+
+func TestPlatformWorkerControlEnforcesOriginPermissionValidationAndIdempotency(t *testing.T) {
+	redisClient := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	t.Cleanup(func() { _ = redisClient.Close() })
+	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
+	token := "exchange_token_with_at_least_32_characters"
+	workerID := "22222222-2222-4222-8222-222222222222"
+	fake := &fakePlatform{
+		exchange:        platformcore.Exchange{ExchangeToken: token},
+		operationResult: json.RawMessage(`{"operation":"worker_control","status":"succeeded","resource_id":"22222222-2222-4222-8222-222222222222","resource_version":2}`),
+	}
+	handler, _ := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback", fake, nil, fakeOverview{}, redisClient, codec, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	server := httptest.NewTLSServer(handler)
+	defer server.Close()
+	encoded, _ := codec.Encode(session.Value{UserID: "171f1c6f-7b10-4c92-91a2-b39bf5af5302", ExchangeToken: token, ExpiresAt: time.Now().Add(time.Minute)})
+	controlURL := server.URL + "/api/v1/operations/workers/" + workerID + "/controls"
+
+	send := func(method, targetURL, origin, key, body string) *http.Response {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req, _ := http.NewRequest(method, targetURL, reader)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: encoded})
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// 1. Missing Origin -> 403 ORIGIN_DENIED.
+	r := send(http.MethodPost, controlURL, "", "idem_worker_origin_1", `{"action":"pause","expected_revision":1,"reason":"maintenance"}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing origin status = %d, want 403", r.StatusCode)
+	}
+
+	// 2. Permission denied (read-only or revoked operator) -> 403 on control AND result lookup.
+	fake.platformWriteErr = platformcore.ErrForbidden
+	r = send(http.MethodPost, controlURL, server.URL, "idem_worker_denied_1", `{"action":"pause","expected_revision":1,"reason":"maintenance"}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusForbidden {
+		t.Fatalf("denied write status = %d, want 403", r.StatusCode)
+	}
+	r = send(http.MethodGet, server.URL+"/api/v1/operations/results/worker_control", "", "idem_worker_denied_1", "")
+	r.Body.Close()
+	if r.StatusCode != http.StatusForbidden {
+		t.Fatalf("denied operation status lookup = %d, want 403", r.StatusCode)
+	}
+	fake.platformWriteErr = nil
+
+	// 3. Reject arbitrary control action, blank reason, and bad expected_revision -> 400.
+	for _, badBody := range []string{
+		`{"action":"shell","expected_revision":1,"reason":"arbitrary"}`,
+		`{"action":"pause","expected_revision":1,"reason":"   "}`,
+		`{"action":"resume","expected_revision":0,"reason":"stale"}`,
+		`{"action":"pause","expected_revision":1,"reason":"ok","extra":"disallowed"}`,
+	} {
+		r = send(http.MethodPost, controlURL, server.URL, "idem_worker_bad_req", badBody)
+		r.Body.Close()
+		if r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bad body %s status = %d, want 400", badBody, r.StatusCode)
+		}
+	}
+
+	// 4. Valid pause/drain/resume forwards Idempotency-Key & payload cleanly -> 200.
+	for _, action := range []string{"pause", "drain", "resume"} {
+		key := "idem_worker_" + action + "_1234"
+		body := `{"action":"` + action + `","expected_revision":1,"reason":"planned switch"}`
+		r = send(http.MethodPost, controlURL, server.URL, key, body)
+		respBody, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if r.StatusCode != http.StatusOK || fake.operationKey != key || !strings.Contains(string(respBody), `"worker_control"`) {
+			t.Fatalf("action=%s status=%d key=%q body=%s", action, r.StatusCode, fake.operationKey, respBody)
+		}
+	}
+
+	// 5. Conflict from Platform Core (stale revision / revoked node) propagates as 409.
+	fake.checkErr = platformcore.ErrConflict
+	r = send(http.MethodPost, controlURL, server.URL, "idem_worker_conflict_1", `{"action":"resume","expected_revision":1,"reason":"revoked node"}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want 409", r.StatusCode)
+	}
+	fake.checkErr = nil
+
+	// 6. Query original worker_control key -> 200.
+	r = send(http.MethodGet, server.URL+"/api/v1/operations/results/worker_control", "", "idem_worker_pause_1234", "")
+	respBody, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || fake.operationKey != "idem_worker_pause_1234" || !strings.Contains(string(respBody), `"succeeded"`) {
+		t.Fatalf("operation status = %d key=%q body=%s", r.StatusCode, fake.operationKey, respBody)
+	}
+}
+
+func TestPlatformOperationsPreservesWorkerDrainRevisionAndOfflineFields(t *testing.T) {
+	redisClient := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	t.Cleanup(func() { _ = redisClient.Close() })
+	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
+	token := "exchange_token_with_at_least_32_characters"
+	fake := &fakePlatform{
+		exchange: platformcore.Exchange{ExchangeToken: token},
+		operations: json.RawMessage(`{
+			"accounts":[],
+			"sessions":[],
+			"mail":{"pending":0,"processing":0,"retry_due":0,"accepted":0,"delivered":0,"failed":0,"dead_letters":0},
+			"inbox_items":[],
+			"nodes":[
+				{
+					"id":"11111111-1111-4111-8111-111111111111",
+					"name":"wsl-home",
+					"status":"no_capacity",
+					"version":"1.2.0",
+					"source":"wsl-private",
+					"last_heartbeat_at":"2026-12-20T00:10:00Z",
+					"source_at":"2026-12-20T00:09:59Z",
+					"desired_state":"running",
+					"processes":[
+						{
+							"id":"22222222-2222-4222-8222-222222222222",
+							"name":"cover-worker",
+							"status":"draining",
+							"capability":"cover.render",
+							"version":"1.2.0",
+							"slots_used":1,
+							"slots_total":2,
+							"active_leases":1,
+							"last_heartbeat_at":"2026-12-20T00:10:00Z",
+							"source_at":"2026-12-20T00:09:59Z",
+							"desired_state":"draining",
+							"revision":3,
+							"desired_state_reason":"host maintenance",
+							"desired_state_updated_at":"2026-12-20T00:09:50Z"
+						}
+					]
+				}
+			],
+			"audit":[],
+			"pagination":{"accounts":{"page":1,"next_page":null,"next_cursor":null},"sessions":{"page":1,"next_page":null,"next_cursor":null},"inbox_items":{"page":1,"next_page":null,"next_cursor":null},"audit":{"page":1,"next_page":null,"next_cursor":null}},
+			"dependencies":{"postgres":"ready","redis":"ready"},
+			"generated_at":"2026-12-20T00:10:01Z"
+		}`),
+	}
+	handler, _ := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback", fake, nil, fakeOverview{}, redisClient, codec, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	server := httptest.NewTLSServer(handler)
+	defer server.Close()
+	encoded, _ := codec.Encode(session.Value{UserID: "171f1c6f-7b10-4c92-91a2-b39bf5af5302", ExchangeToken: token, ExpiresAt: time.Now().Add(time.Minute)})
+
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/operations", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: encoded})
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET /api/v1/operations = %d: %s", resp.StatusCode, body)
+	}
+	var envelope struct {
+		Data contract.PlatformOperationsSnapshot `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if len(envelope.Data.Nodes) != 1 || len(envelope.Data.Nodes[0].Processes) != 1 {
+		t.Fatalf("unexpected nodes snapshot: %+v", envelope.Data.Nodes)
+	}
+	proc := envelope.Data.Nodes[0].Processes[0]
+	if proc.Status != "draining" || proc.DesiredState != "draining" || proc.Revision == nil || *proc.Revision != 3 || proc.ActiveLeases == nil || *proc.ActiveLeases != 1 || proc.DesiredStateReason == nil || *proc.DesiredStateReason != "host maintenance" || proc.DesiredStateUpdatedAt == nil {
+		t.Fatalf("worker process drain fields lost: %+v", proc)
+	}
+}
+
 func TestPlatformOperationsAccountSearchKeepsIdentityTextInBody(t *testing.T) {
 	redisClient := testRedis(t)
 	codec, _ := session.New([]byte("0123456789abcdef0123456789abcdef"))
@@ -652,7 +965,7 @@ func TestNoticeForwardingUsesServerActorAndPreservesIdempotency(t *testing.T) {
 	userID := "171f1c6f-7b10-4c92-91a2-b39bf5af5302"
 	token := "exchange_token_with_at_least_32_characters"
 	platform := &fakePlatform{exchange: platformcore.Exchange{ExchangeToken: token}}
-	owner := &fakeNotice{snapshot: json.RawMessage(`{"items":[],"generated_at":"2026-07-19T00:00:00Z"}`), result: json.RawMessage(`{"state":"approved","revision":2}`)}
+	owner := &fakeNotice{snapshot: json.RawMessage(`{"items":[{"id":"471f1c6f-7b10-4c92-91a2-b39bf5af5302","source":{"id":"571f1c6f-7b10-4c92-91a2-b39bf5af5302","code":"academic","name":"教务处"},"version":1,"title":"补考通知","body":"正文","source_url":"https://jwc.henu.edu.cn/notice/1","content_hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","state":"distributed","revision":2,"created_at":"2026-07-19T00:00:00Z","distribution_count":1,"distribution_attempt_count":3,"distribution_status":"failed"}],"generated_at":"2026-07-19T00:00:00Z"}`), result: json.RawMessage(`{"state":"approved","revision":2}`)}
 	handler, _ := New("https://account.henukit.test", "console-gateway", "https://console.henukit.test/api/v1/auth/callback", platform, owner, fakeOverview{}, redisClient, codec, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	server := httptest.NewTLSServer(handler)
 	defer server.Close()
@@ -663,9 +976,16 @@ func TestNoticeForwardingUsesServerActorAndPreservesIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var noticeEnvelope struct {
+		Data contract.NoticeSnapshot `json:"data"`
+	}
+	decodeErr := json.NewDecoder(response.Body).Decode(&noticeEnvelope)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK || owner.actor != userID {
-		t.Fatalf("Notice read status/actor=%d/%s", response.StatusCode, owner.actor)
+	if response.StatusCode != http.StatusOK || owner.actor != userID || decodeErr != nil {
+		t.Fatalf("Notice read status/actor/decode=%d/%s/%v", response.StatusCode, owner.actor, decodeErr)
+	}
+	if len(noticeEnvelope.Data.Items) != 1 || noticeEnvelope.Data.Items[0].DistributionStatus == nil || *noticeEnvelope.Data.Items[0].DistributionStatus != "failed" || noticeEnvelope.Data.Items[0].DistributionAttemptCount == nil || *noticeEnvelope.Data.Items[0].DistributionAttemptCount != 3 {
+		t.Fatalf("Notice distribution retry fields lost: %+v", noticeEnvelope.Data.Items)
 	}
 	review, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/notices/versions/471f1c6f-7b10-4c92-91a2-b39bf5af5302/reviews", strings.NewReader(`{"decision":"approved","expected_revision":1}`))
 	review.AddCookie(&http.Cookie{Name: sessionCookie, Value: encoded})

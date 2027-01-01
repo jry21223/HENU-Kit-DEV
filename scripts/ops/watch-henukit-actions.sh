@@ -8,10 +8,9 @@ mode=""
 
 usage() {
   cat >&2 <<'EOF'
-usage: watch-henukit-actions.sh --once|--watch
+usage: watch-henukit-actions.sh --once [--sha <full-main-sha>] [--recover-degraded-baseline <full-current-sha>]
+       watch-henukit-actions.sh --watch
        watch-henukit-actions.sh --notice-url <apply|reconcile|restore|accept> --sha <active-sha> --plan <private-plan> [--evidence <private-evidence>]
-       watch-henukit-actions.sh --once \
-         --recover-degraded-baseline <full-current-sha>
        watch-henukit-actions.sh --local-artifacts <artifact-dir> --sha <full-main-sha>
        watch-henukit-actions.sh --local-artifacts <artifact-dir> --sha <full-main-sha> \
          --recover-degraded-baseline <full-current-sha>
@@ -24,6 +23,12 @@ Optional configuration:
   HENUKIT_REPO           GitHub repository (default: jry21223/HENU-Kit-DEV)
   HENUKIT_WORKFLOW       Workflow file (default: deploy-henukit.yml)
   HENUKIT_BRANCH         Watched branch (default: main)
+  HENUKIT_TARGET_RELEASE_SHA Optional explicit 40-character lowercase Git SHA
+                         to prepare or activate in --once mode even after
+                         HENUKIT_BRANCH has moved ahead; must be identical to
+                         or a strict ancestor of HENUKIT_BRANCH with a
+                         completed successful workflow run. Refused in --watch
+                         and --notice-url modes.
   HENUKIT_STAGING_ROOT   Verified artifact cache (default: /opt/henukit-staging)
   HENUKIT_RELEASE_ROOT   Extracted releases (default: /opt/henukit-releases)
   HENUKIT_BACKUP_ROOT    Platform and Account Portfolio backups (default: /opt/henukit-backups)
@@ -42,6 +47,41 @@ Optional configuration:
   HENUKIT_PLATFORM_MIGRATIONS Additional comma-separated reviewed Platform Core migrations
   HENUKIT_PLATFORM_CORE_CONTAINER Platform Core container name
   HENUKIT_IMAGE_INVENTORY Trusted canonical image inventory beside this script
+  HENUKIT_SKIP_OPTIONAL_IMAGES Optional comma-separated list of inventory-approved
+                         skippable images (for example, henukit-getwork-mcp) to
+                         omit when not enabled on this host (default: empty,
+                         downloading every image in the inventory)
+  HENUKIT_ARTIFACT_DOWNLOAD_JOBS Concurrent artifact download workers for OSS
+                         mirror and GitHub Actions downloads (default: 4, 1-16)
+  HENUKIT_ARTIFACT_DOWNLOAD_RETRIES Per-artifact download retry attempts (default: 3, 1-10)
+  HENUKIT_ARTIFACT_MIRROR_TYPE Optional untrusted high-speed artifact mirror
+                         ("oss" or empty/none; GitHub Actions checksums stay the
+                         sole trust anchor)
+  HENUKIT_ARTIFACT_MIRROR_ENDPOINT Aliyun OSS endpoint (HTTPS required in production)
+  HENUKIT_ARTIFACT_MIRROR_BUCKET Private Aliyun OSS bucket name
+  HENUKIT_ARTIFACT_MIRROR_PREFIX OSS object key prefix (default: henukit-releases)
+  HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE Root-only 0400/0600 file containing
+                         OSS_ACCESS_KEY_ID and OSS_ACCESS_KEY_SECRET
+                         (default: /etc/henukit/artifact-mirror-oss.env)
+  HENUKIT_ARTIFACT_MIRROR_FALLBACK Fallback policy on mirror miss/error/mismatch
+                         ("github" default, or "never" for strict fail-closed)
+  HENUKIT_ARTIFACT_CACHE_DIR Optional local read-only directory scanned for
+                         exact-filename, double-SHA-256-verified archive reuse
+  HENUKIT_ARTIFACT_REUSE_STAGING_CACHE Whether to reuse verified local archives
+                         from HENUKIT_STAGING_ROOT/.cache or sibling staging
+                         directories when GitHub checksums match (default: 1)
+  HENUKIT_ARTIFACT_DELIVERY_MODE Release image transport mode: empty/"tar"
+                         (default legacy tarball/OSS path), "acr-digest"
+                         (strict fail-closed GitHub-trusted digest manifest +
+                         Aliyun ACR @sha256: pull), or "auto" (use ACR digest
+                         manifest when configured and present, else tar/OSS)
+  HENUKIT_ACR_REGISTRY   Aliyun ACR registry host (e.g.
+                         registry.cn-shanghai.aliyuncs.com) for acr-digest/auto
+  HENUKIT_ACR_NAMESPACE  Aliyun ACR namespace (e.g. henukit) for acr-digest/auto
+  HENUKIT_ACR_AUTH_FILE  Root-only 0400/0600 file containing ACR_USERNAME and
+                         ACR_PASSWORD (default: /etc/henukit/acr-pull.env)
+  HENUKIT_IMAGE_PULL_JOBS Concurrent docker pull workers in acr-digest mode
+                         (default: 6, 1-16)
   HENUKIT_LOCAL_ARTIFACT_VERIFIER Trusted signed-artifact verifier beside this script
   HENUKIT_RELEASE_SIGNERS_FILE Root-managed allowed-signers file for local artifacts
   HENUKIT_CURRENT_LINK    Fixed outer alias (default: /opt/henukit-current)
@@ -66,6 +106,9 @@ die() {
 
 local_artifact_dir=""
 local_release_sha=""
+cli_target_release_sha=""
+env_target_release_sha="${HENUKIT_TARGET_RELEASE_SHA:-}"
+target_release_sha=""
 recovery_baseline_sha=""
 notice_url_action=""
 notice_url_sha=""
@@ -85,10 +128,23 @@ elif [[ ( $# -eq 6 || $# -eq 8 ) && "$1" == "--notice-url" && "$3" == "--sha" &&
   else
     [[ "$notice_url_action" != "accept" ]] || { usage; exit 64; }
   fi
+elif [[ $# -eq 3 && "$1" == "--once" && "$2" == "--sha" ]]; then
+  mode="--once"
+  cli_target_release_sha="$3"
 elif [[ $# -eq 3 && "$1" == "--once" &&
         "$2" == "--recover-degraded-baseline" ]]; then
   mode="--once"
   recovery_baseline_sha="$3"
+elif [[ $# -eq 5 && "$1" == "--once" && "$2" == "--sha" &&
+        "$4" == "--recover-degraded-baseline" ]]; then
+  mode="--once"
+  cli_target_release_sha="$3"
+  recovery_baseline_sha="$5"
+elif [[ $# -eq 5 && "$1" == "--once" && "$2" == "--recover-degraded-baseline" &&
+        "$4" == "--sha" ]]; then
+  mode="--once"
+  recovery_baseline_sha="$3"
+  cli_target_release_sha="$5"
 elif [[ $# -eq 4 && "$1" == "--local-artifacts" && "$3" == "--sha" ]]; then
   mode="--local-artifacts"
   local_artifact_dir="$2"
@@ -158,11 +214,32 @@ notice_url_helper="${HENUKIT_NOTICE_URL_HELPER:-$script_dir/henukit-notice-url-t
 [[ -z "$notice_url_plan" || -z "$recovery_baseline_sha" ]] ||
   die "Notice URL change cannot be combined with degraded-baseline recovery"
 
+skip_optional_images_raw="${HENUKIT_SKIP_OPTIONAL_IMAGES:-}"
+artifact_download_jobs="${HENUKIT_ARTIFACT_DOWNLOAD_JOBS:-4}"
+artifact_download_retries="${HENUKIT_ARTIFACT_DOWNLOAD_RETRIES:-3}"
+artifact_mirror_type="${HENUKIT_ARTIFACT_MIRROR_TYPE:-}"
+artifact_mirror_endpoint="${HENUKIT_ARTIFACT_MIRROR_ENDPOINT:-}"
+artifact_mirror_bucket="${HENUKIT_ARTIFACT_MIRROR_BUCKET:-}"
+artifact_mirror_prefix="${HENUKIT_ARTIFACT_MIRROR_PREFIX:-henukit-releases}"
+artifact_mirror_access_key_file="${HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE:-/etc/henukit/artifact-mirror-oss.env}"
+artifact_mirror_fallback="${HENUKIT_ARTIFACT_MIRROR_FALLBACK:-github}"
+artifact_cache_dir="${HENUKIT_ARTIFACT_CACHE_DIR:-}"
+artifact_reuse_staging_cache="${HENUKIT_ARTIFACT_REUSE_STAGING_CACHE:-1}"
+artifact_delivery_mode="${HENUKIT_ARTIFACT_DELIVERY_MODE:-}"
+acr_registry="${HENUKIT_ACR_REGISTRY:-}"
+acr_namespace="${HENUKIT_ACR_NAMESPACE:-}"
+acr_auth_file="${HENUKIT_ACR_AUTH_FILE:-/etc/henukit/acr-pull.env}"
+image_pull_jobs="${HENUKIT_IMAGE_PULL_JOBS:-6}"
 images=()
 load_images=()
 base_images=()
 conditional_services=()
 conditional_images=()
+skippable_services=()
+skippable_images=()
+skipped_images=()
+skipped_services=()
+selected_images=()
 
 [[ -n "$env_file" && -r "$env_file" ]] || die "HENUKIT_ENV_FILE must point to a readable production environment file"
 [[ -n "$rollback_env_file" && -r "$rollback_env_file" && ! -L "$rollback_env_file" ]] ||
@@ -175,6 +252,48 @@ conditional_images=()
   die "HENUKIT_MIN_ACTIVATION_FREE_MIB must be a positive integer"
 ((minimum_activation_free_mib >= 4096)) ||
   die "HENUKIT_MIN_ACTIVATION_FREE_MIB cannot lower the 4096 MiB production floor"
+[[ "$artifact_download_jobs" =~ ^[1-9][0-9]*$ ]] && ((artifact_download_jobs >= 1 && artifact_download_jobs <= 16)) ||
+  die "HENUKIT_ARTIFACT_DOWNLOAD_JOBS must be an integer between 1 and 16"
+[[ "$artifact_download_retries" =~ ^[1-9][0-9]*$ ]] && ((artifact_download_retries >= 1 && artifact_download_retries <= 10)) ||
+  die "HENUKIT_ARTIFACT_DOWNLOAD_RETRIES must be an integer between 1 and 10"
+[[ "$artifact_reuse_staging_cache" == "0" || "$artifact_reuse_staging_cache" == "1" ]] ||
+  die "HENUKIT_ARTIFACT_REUSE_STAGING_CACHE must be 0 or 1"
+[[ -z "$artifact_delivery_mode" || "$artifact_delivery_mode" == "tar" ||
+   "$artifact_delivery_mode" == "acr-digest" || "$artifact_delivery_mode" == "auto" ]] ||
+  die "HENUKIT_ARTIFACT_DELIVERY_MODE must be empty, tar, acr-digest, or auto"
+[[ "$image_pull_jobs" =~ ^[1-9][0-9]*$ ]] && ((image_pull_jobs >= 1 && image_pull_jobs <= 16)) ||
+  die "HENUKIT_IMAGE_PULL_JOBS must be an integer between 1 and 16"
+if [[ "$artifact_delivery_mode" == "acr-digest" || ( "$artifact_delivery_mode" == "auto" && ( -n "$acr_registry" || -n "$acr_namespace" ) ) ]]; then
+  [[ "$acr_registry" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$ ]] ||
+    die "HENUKIT_ACR_REGISTRY must be a valid registry hostname when ACR digest delivery is enabled"
+  [[ "$acr_namespace" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] ||
+    die "HENUKIT_ACR_NAMESPACE must be a valid namespace when ACR digest delivery is enabled"
+fi
+[[ -z "$artifact_mirror_type" || "$artifact_mirror_type" == "none" || "$artifact_mirror_type" == "oss" ]] ||
+  die "HENUKIT_ARTIFACT_MIRROR_TYPE must be empty, none, or oss"
+[[ "$artifact_mirror_fallback" == "github" || "$artifact_mirror_fallback" == "never" ]] ||
+  die "HENUKIT_ARTIFACT_MIRROR_FALLBACK must be github or never"
+if [[ "$artifact_mirror_type" == "oss" ]]; then
+  [[ "$artifact_mirror_bucket" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] ||
+    die "HENUKIT_ARTIFACT_MIRROR_BUCKET must be a valid OSS bucket name when HENUKIT_ARTIFACT_MIRROR_TYPE=oss"
+  [[ -n "$artifact_mirror_endpoint" && "$artifact_mirror_endpoint" != *[[:space:]]* ]] ||
+    die "HENUKIT_ARTIFACT_MIRROR_ENDPOINT is required when HENUKIT_ARTIFACT_MIRROR_TYPE=oss"
+  if [[ "$artifact_mirror_endpoint" == http://* ]]; then
+    if [[ ! "$artifact_mirror_endpoint" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?/?$ ]]; then
+      die "HENUKIT_ARTIFACT_MIRROR_ENDPOINT must use HTTPS for non-loopback hosts"
+    fi
+    [[ "$state_root" != "/var/lib/henukit-actions-watch" &&
+       "$release_root" != "/opt/henukit-releases" ]] ||
+      die "plaintext loopback HENUKIT_ARTIFACT_MIRROR_ENDPOINT cannot be combined with production roots"
+  elif [[ "$artifact_mirror_endpoint" == *://* && "$artifact_mirror_endpoint" != https://* ]]; then
+    die "HENUKIT_ARTIFACT_MIRROR_ENDPOINT must use HTTPS"
+  fi
+  artifact_mirror_prefix="${artifact_mirror_prefix#/}"
+  artifact_mirror_prefix="${artifact_mirror_prefix%/}"
+  [[ -n "$artifact_mirror_prefix" && "$artifact_mirror_prefix" =~ ^[A-Za-z0-9._/-]+$ &&
+     "/$artifact_mirror_prefix/" != *"/../"* && "$artifact_mirror_prefix" != *"//"* ]] ||
+    die "HENUKIT_ARTIFACT_MIRROR_PREFIX contains invalid path segments"
+fi
 # A wrong materials root does not fail loudly -- it makes the rollback restore
 # find no record and quietly do nothing -- so it is refused alongside the
 # production roots exactly like the runtime prefix it is paired with.
@@ -280,13 +399,94 @@ while IFS=$'\t' read -r service image; do
 done < <("$image_inventory" --conditional-services)
 [[ "${#images[@]}" -gt 0 && "${#load_images[@]}" -gt 0 && "${#base_images[@]}" -gt 0 ]] ||
   die "image inventory is incomplete"
+
+image_is_skipped() {
+  local needle="$1"
+  local item
+  if ((${#skipped_images[@]} == 0)); then
+    return 1
+  fi
+  for item in "${skipped_images[@]}"; do
+    if [[ "$item" == "$needle" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ -n "$skip_optional_images_raw" ]]; then
+  [[ "$skip_optional_images_raw" =~ ^henukit-[a-z0-9][a-z0-9-]*(,henukit-[a-z0-9][a-z0-9-]*)*$ ]] ||
+    die "HENUKIT_SKIP_OPTIONAL_IMAGES must be a comma-separated list of valid henukit-* image names"
+  skippable_output="$("$image_inventory" --skippable-services)" ||
+    die "trusted image inventory does not support --skippable-services"
+  while IFS=$'\t' read -r service image; do
+    [[ -n "${service:-}" || -n "${image:-}" ]] || continue
+    [[ "$service" =~ ^[a-z0-9][a-z0-9-]*$ && "$image" =~ ^henukit-[a-z0-9][a-z0-9-]*$ ]] ||
+      die "image inventory emitted an invalid skippable service record"
+    skippable_services+=("$service")
+    skippable_images+=("$image")
+  done <<<"$skippable_output"
+  [[ "${#skippable_images[@]}" -gt 0 ]] ||
+    die "image inventory declares no skippable optional images"
+  IFS=',' read -r -a requested_skips <<<"$skip_optional_images_raw"
+  for candidate in "${requested_skips[@]}"; do
+    if image_is_skipped "$candidate"; then
+      die "HENUKIT_SKIP_OPTIONAL_IMAGES contains duplicate image: $candidate"
+    fi
+    matched_service=""
+    for ((index = 0; index < ${#skippable_images[@]}; index++)); do
+      if [[ "${skippable_images[$index]}" == "$candidate" ]]; then
+        matched_service="${skippable_services[$index]}"
+        break
+      fi
+    done
+    [[ -n "$matched_service" ]] ||
+      die "cannot skip non-optional or unknown image: $candidate"
+    skipped_images+=("$candidate")
+    skipped_services+=("$matched_service")
+  done
+fi
+for image in "${images[@]}"; do
+  if ! image_is_skipped "$image"; then
+    selected_images+=("$image")
+  fi
+done
+[[ "${#selected_images[@]}" -gt 0 ]] ||
+  die "at least one release image must remain selected"
+if [[ -n "$env_target_release_sha" ]]; then
+  [[ "$env_target_release_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    die "HENUKIT_TARGET_RELEASE_SHA must be a full lowercase Git SHA"
+  if [[ "$mode" == "--watch" ]]; then
+    die "HENUKIT_TARGET_RELEASE_SHA cannot be used with --watch"
+  fi
+  if [[ "$mode" == "--notice-url" ]]; then
+    die "HENUKIT_TARGET_RELEASE_SHA cannot be used with --notice-url"
+  fi
+fi
+if [[ -n "$cli_target_release_sha" ]]; then
+  [[ "$cli_target_release_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    die "--sha must be a full lowercase Git SHA"
+  if [[ -n "$env_target_release_sha" && "$env_target_release_sha" != "$cli_target_release_sha" ]]; then
+    die "--sha conflicts with HENUKIT_TARGET_RELEASE_SHA"
+  fi
+  target_release_sha="$cli_target_release_sha"
+elif [[ "$mode" == "--once" && -n "$env_target_release_sha" ]]; then
+  target_release_sha="$env_target_release_sha"
+fi
 if [[ -n "$recovery_baseline_sha" ]]; then
   [[ "$recovery_baseline_sha" =~ ^[0-9a-f]{40}$ ]] ||
     die "--recover-degraded-baseline must be a full lowercase Git SHA"
   [[ "$branch" == "main" ]] || die "degraded-baseline recovery may only activate main"
+  if [[ -n "$target_release_sha" ]]; then
+    [[ "$recovery_baseline_sha" != "$target_release_sha" ]] ||
+      die "recovery baseline and candidate SHA must differ"
+  fi
 fi
 if [[ "$mode" == "--local-artifacts" ]]; then
   [[ "$local_release_sha" =~ ^[0-9a-f]{40}$ ]] || die "--sha must be a full lowercase Git SHA"
+  if [[ -n "$env_target_release_sha" && "$env_target_release_sha" != "$local_release_sha" ]]; then
+    die "HENUKIT_TARGET_RELEASE_SHA conflicts with --sha"
+  fi
   if [[ -n "$recovery_baseline_sha" ]]; then
     [[ "$recovery_baseline_sha" != "$local_release_sha" ]] ||
       die "recovery baseline and candidate SHA must differ"
@@ -419,6 +619,43 @@ GH_TOKEN="$(tr -d '\r\n' < "$token_file")"
 [[ -n "$GH_TOKEN" ]] || die "GitHub token file is empty"
 export GH_TOKEN
 
+if [[ "$artifact_mirror_type" == "oss" ]]; then
+  [[ "$artifact_mirror_access_key_file" == /* ]] ||
+    die "HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE must use an absolute path"
+  [[ -f "$artifact_mirror_access_key_file" && -r "$artifact_mirror_access_key_file" &&
+     ! -L "$artifact_mirror_access_key_file" ]] ||
+    die "HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE must point to a readable regular non-symlink file"
+  mirror_key_mode="$(file_mode "$artifact_mirror_access_key_file")"
+  mirror_key_owner="$(file_owner "$artifact_mirror_access_key_file")"
+  [[ "$mirror_key_mode" == "400" || "$mirror_key_mode" == "600" ]] ||
+    die "OSS mirror access key file mode must be 0400 or 0600"
+  [[ "$mirror_key_owner" == "$(id -u)" ]] ||
+    die "OSS mirror access key file must be owned by the watcher user"
+fi
+if [[ "$artifact_delivery_mode" == "acr-digest" || ( "$artifact_delivery_mode" == "auto" && -n "$acr_registry" ) ]]; then
+  [[ "$acr_auth_file" == /* ]] ||
+    die "HENUKIT_ACR_AUTH_FILE must use an absolute path"
+  [[ -f "$acr_auth_file" && -r "$acr_auth_file" && ! -L "$acr_auth_file" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE must point to a readable regular non-symlink file"
+  acr_auth_mode="$(file_mode "$acr_auth_file")"
+  acr_auth_owner="$(file_owner "$acr_auth_file")"
+  [[ "$acr_auth_mode" == "400" || "$acr_auth_mode" == "600" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE mode must be 0400 or 0600"
+  [[ "$acr_auth_owner" == "$(id -u)" ]] ||
+    die "HENUKIT_ACR_AUTH_FILE must be owned by the watcher user"
+fi
+if [[ -n "$artifact_cache_dir" ]]; then
+  [[ "$artifact_cache_dir" == /* ]] ||
+    die "HENUKIT_ARTIFACT_CACHE_DIR must use an absolute path"
+  [[ -d "$artifact_cache_dir" && -r "$artifact_cache_dir" && ! -L "$artifact_cache_dir" ]] ||
+    die "HENUKIT_ARTIFACT_CACHE_DIR must point to a readable regular non-symlink directory"
+  cache_dir_mode="$(file_mode "$artifact_cache_dir")"
+  [[ "$cache_dir_mode" =~ ^[0-7]{3,4}$ ]] ||
+    die "could not determine HENUKIT_ARTIFACT_CACHE_DIR mode"
+  (( (8#$cache_dir_mode & 8#022) == 0 )) ||
+    die "HENUKIT_ARTIFACT_CACHE_DIR must not be group- or world-writable"
+fi
+
 install -d -m 0700 \
   "$staging_root" "$release_root" "$backup_root" "$state_root" \
   "$state_root/approvals" "$state_root/approvals/consumed" "$state_root/prepared" \
@@ -461,7 +698,13 @@ expected_name() {
   local release_sha="$2"
   local signature_policy="${3:-unsigned}"
   local image
-  for image in "${images[@]}"; do
+  local -a expected_images=()
+  if [[ "$signature_policy" == "signed" ]]; then
+    expected_images=("${images[@]}")
+  else
+    expected_images=("${selected_images[@]}")
+  fi
+  for image in "${expected_images[@]}"; do
     if [[ "$candidate" == "${image}-${release_sha}.docker.tar.gz" ||
           "$candidate" == "${image}-${release_sha}.docker.tar.gz.sha256" ]]; then
       return 0
@@ -487,14 +730,432 @@ is_getwork_provenance_file() {
      "$candidate" == "henukit-getwork-actions-${release_sha}.attestation.json" ]]
 }
 
-verify_artifact_dir() {
+is_release_checksums_file() {
+  local candidate="$1"
+  local release_sha="$2"
+  [[ "$candidate" == "henukit-release-checksums-${release_sha}.sha256" ]]
+}
+
+is_release_digest_manifest_file() {
+  local candidate="$1"
+  local release_sha="$2"
+  [[ "$candidate" == "henukit-release-digest-manifest-${release_sha}.json" ]]
+}
+
+validate_trusted_digest_manifest() {
+  local manifest_file="$1"
+  local release_sha="$2"
+  local expected_runtime_digest="$3"
+  [[ -f "$manifest_file" && -r "$manifest_file" && -s "$manifest_file" && ! -L "$manifest_file" ]] || return 1
+  python3 -I - \
+    "$manifest_file" "$release_sha" "$expected_runtime_digest" \
+    "$acr_registry" "$acr_namespace" "${selected_images[@]}" <<'PY'
+import json, re, sys
+
+manifest_path, release_sha, expected_runtime_sha, expected_registry, expected_namespace = sys.argv[1:6]
+selected_images = sys.argv[6:]
+sha40 = re.compile(r"^[0-9a-f]{40}$")
+sha64 = re.compile(r"^[0-9a-f]{64}$")
+digest_re = re.compile(r"^sha256:[0-9a-f]{64}$")
+reg_re = re.compile(r"^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?$")
+ns_re = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+try:
+    with open(manifest_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    assert isinstance(data, dict)
+    assert data.get("schema_version") == "henukit-release-digest-manifest-v1"
+    assert data.get("release_sha") == release_sha
+    reg = data.get("registry", "")
+    ns = data.get("namespace", "")
+    assert isinstance(reg, str) and reg_re.fullmatch(reg)
+    assert isinstance(ns, str) and ns_re.fullmatch(ns)
+    if expected_registry:
+        assert reg == expected_registry
+    if expected_namespace:
+        assert ns == expected_namespace
+    runtime = data.get("runtime")
+    assert isinstance(runtime, dict)
+    assert runtime.get("archive") == f"henukit-runtime-{release_sha}.tar.gz"
+    assert runtime.get("sha256") == expected_runtime_sha and sha64.fullmatch(expected_runtime_sha)
+    services = data.get("services")
+    assert isinstance(services, dict) and len(services) > 0
+    by_image = {}
+    for svc_name, entry in services.items():
+        assert isinstance(entry, dict)
+        img = entry.get("image", "")
+        dg = entry.get("digest", "")
+        ref = entry.get("image_ref", "")
+        built = entry.get("built_sha", "")
+        src_hash = entry.get("source_hash", "")
+        assert isinstance(img, str) and img.startswith("henukit-")
+        assert isinstance(dg, str) and digest_re.fullmatch(dg)
+        assert ref == f"{reg}/{ns}/{img}@{dg}"
+        assert isinstance(built, str) and sha40.fullmatch(built)
+        assert isinstance(src_hash, str) and sha64.fullmatch(src_hash)
+        assert img not in by_image
+        by_image[img] = entry
+    for img in selected_images:
+        assert img in by_image
+except Exception:
+    sys.exit(1)
+PY
+}
+
+render_digest_artifact_inventory() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local manifest_file="$artifact_dir/henukit-release-digest-manifest-${release_sha}.json"
+  local image digest image_ref archive runtime_digest
+  printf 'format=henukit-artifact-inventory-v2-digest\n'
+  printf 'release_sha=%s\n' "$release_sha"
+  for image in "${images[@]}"; do
+    if image_is_skipped "$image"; then
+      printf 'image\t%s\tskipped (not enabled on target host)\t-\t-\n' "$image"
+    else
+      image_ref="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .image_ref' "$manifest_file" | head -n 1)"
+      digest="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .digest' "$manifest_file" | head -n 1)"
+      [[ -n "$image_ref" && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+      printf 'image\t%s\tdigest\t%s\t%s\n' "$image" "$image_ref" "$digest"
+    fi
+  done
+  archive="henukit-runtime-${release_sha}.tar.gz"
+  runtime_digest="$(checksum_file_digest "$artifact_dir" "$archive")" || return 1
+  printf 'runtime\thenukit-runtime\tincluded\t%s\t%s\n' "$archive" "$runtime_digest"
+}
+
+verify_digest_artifact_dir() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local file base directory runtime_archive runtime_digest manifest_file inventory_file expected
+
+  [[ -s "$artifact_dir/RELEASE_SHA" ]] || die "digest artifact set has no RELEASE_SHA marker"
+  while IFS= read -r -d '' file; do
+    die "digest artifact set contains symbolic link $(basename "$file")"
+  done < <(find "$artifact_dir" -type l -print0)
+  while IFS= read -r -d '' directory; do
+    die "digest artifact set contains unexpected directory $(basename "$directory")"
+  done < <(find "$artifact_dir" -mindepth 1 -type d -print0)
+  while IFS= read -r -d '' file; do
+    base="$(basename "$file")"
+    if [[ "$base" == "RELEASE_SHA" ]]; then
+      [[ "$(tr -d '[:space:]' < "$file")" == "$release_sha" ]] ||
+        die "digest artifact cache RELEASE_SHA does not match"
+    elif [[ "$base" == "ARTIFACT_INVENTORY" ]]; then
+      [[ -f "$file" && -r "$file" && ! -L "$file" ]] ||
+        die "ARTIFACT_INVENTORY must be a readable regular non-symlink file"
+    elif [[ "$base" == "henukit-runtime-${release_sha}.tar.gz" ||
+            "$base" == "henukit-runtime-${release_sha}.tar.gz.sha256" ||
+            "$base" == "oauth-continuation-${release_sha}.env" ||
+            "$base" == "henukit-release-digest-manifest-${release_sha}.json" ]]; then
+      :
+    else
+      die "unexpected digest artifact file $base"
+    fi
+  done < <(find "$artifact_dir" -type f -print0)
+
+  runtime_archive="henukit-runtime-${release_sha}.tar.gz"
+  manifest_file="$artifact_dir/henukit-release-digest-manifest-${release_sha}.json"
+  [[ -s "$artifact_dir/$runtime_archive" && -s "$artifact_dir/${runtime_archive}.sha256" ]] ||
+    die "digest artifact set is missing $runtime_archive"
+  [[ -s "$manifest_file" ]] ||
+    die "digest artifact set is missing henukit-release-digest-manifest-${release_sha}.json"
+  (cd "$artifact_dir" && sha256sum -c "${runtime_archive}.sha256") >&2 ||
+    die "digest artifact runtime checksum verification failed"
+  runtime_digest="$(checksum_file_digest "$artifact_dir" "$runtime_archive")" ||
+    die "could not read digest artifact runtime checksum"
+  validate_trusted_digest_manifest "$manifest_file" "$release_sha" "$runtime_digest" ||
+    die "GitHub-trusted release digest manifest failed validation"
+
+  inventory_file="$artifact_dir/ARTIFACT_INVENTORY"
+  [[ -f "$inventory_file" && -r "$inventory_file" && ! -L "$inventory_file" ]] ||
+    die "digest artifact set is missing ARTIFACT_INVENTORY"
+  expected="$(render_digest_artifact_inventory "$artifact_dir" "$release_sha")" ||
+    die "could not compute expected digest artifact inventory"
+  printf '%s\n' "$expected" | cmp -s - "$inventory_file" ||
+    die "ARTIFACT_INVENTORY does not match the verified digest artifact set"
+}
+
+render_digest_compose_override() {
+  local release_dir="$1"
+  local manifest_file="$2"
+  local compose_file="$release_dir/docker-compose.henukit.release.yml"
+  local target="$release_dir/docker-compose.henukit.digests.yml"
+  local incoming="$release_dir/.docker-compose.henukit.digests.yml.$$"
+  python3 -I - "$compose_file" "$manifest_file" "$incoming" <<'PY'
+import json, re, sys
+
+compose_path, manifest_path, out_path = sys.argv[1:4]
+with open(compose_path, "r", encoding="utf-8") as fh:
+    compose_text = fh.read()
+with open(manifest_path, "r", encoding="utf-8") as fh:
+    manifest = json.load(fh)
+
+present_services = set(re.findall(r"^  ([a-z0-9][a-z0-9-]*):\s*$", compose_text, flags=re.M))
+services = manifest.get("services", {})
+lines = ["services:"]
+for svc_name in sorted(services.keys()):
+    if svc_name in present_services:
+        ref = services[svc_name]["image_ref"]
+        lines.append(f"  {svc_name}:")
+        lines.append(f"    image: {ref}")
+        lines.append("    pull_policy: never")
+if "getwork-mcp-relay" in present_services and "career-opportunities" in services:
+    ref = services["career-opportunities"]["image_ref"]
+    lines.append("  getwork-mcp-relay:")
+    lines.append(f"    image: {ref}")
+    lines.append("    pull_policy: never")
+
+with open(out_path, "w", encoding="utf-8") as out:
+    out.write("\n".join(lines) + "\n")
+PY
+  chmod 0400 "$incoming"
+  if [[ -f "$target" ]]; then
+    cmp -s "$incoming" "$target" || {
+      rm -f -- "$incoming"
+      die "existing release digest Compose override disagrees with verified digest manifest"
+    }
+    rm -f -- "$incoming"
+  else
+    mv "$incoming" "$target"
+  fi
+}
+
+pull_and_verify_acr_images() {
+  local manifest_file="$1"
+  local release_sha="$2"
+  local -a active_load_images=()
+  local image
+  for image in "${load_images[@]}"; do
+    if image_is_skipped "$image"; then
+      log "pulling ${image} (${release_sha}): skipped (not enabled on target host)"
+      continue
+    fi
+    active_load_images+=("$image")
+  done
+
+  python3 -I - \
+    "$manifest_file" "$acr_auth_file" "$image_pull_jobs" "$artifact_download_retries" \
+    "${active_load_images[@]}" <<'PY'
+import concurrent.futures
+import json
+import re
+import subprocess
+import sys
+
+manifest_path = sys.argv[1]
+auth_file = sys.argv[2]
+jobs = int(sys.argv[3])
+retries = int(sys.argv[4])
+target_images = sys.argv[5:]
+
+digest_re = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+with open(manifest_path, "r", encoding="utf-8") as fh:
+    manifest = json.load(fh)
+
+registry = manifest["registry"]
+namespace = manifest["namespace"]
+by_image = {entry["image"]: entry for entry in manifest["services"].values()}
+
+def inspect_local_image(ref):
+    proc = subprocess.run(
+        [
+            "docker", "image", "inspect", ref,
+            "--format", "{{.Os}}/{{.Architecture}}\n{{range .RepoDigests}}{{println .}}{{end}}",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return None, []
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        return None, []
+    return lines[0], lines[1:]
+
+def verify_local_digest(image_name, expected_ref, expected_digest):
+    platform, repo_digests = inspect_local_image(expected_ref)
+    if platform is None:
+        return False, "image not present locally"
+    if platform != "linux/amd64":
+        return False, f"unexpected image platform {platform} (expected linux/amd64)"
+    if expected_ref not in repo_digests:
+        return False, f"RepoDigests {repo_digests!r} do not contain trusted {expected_ref}"
+    return True, "ok"
+
+plan = []
+to_pull = []
+for image_name in target_images:
+    entry = by_image.get(image_name)
+    if not entry:
+        print(f"watch-henukit-actions: manifest missing selected image {image_name}", file=sys.stderr)
+        sys.exit(1)
+    expected_digest = entry["digest"]
+    expected_ref = entry["image_ref"]
+    expected_repo = f"{registry}/{namespace}/{image_name}"
+    if not digest_re.fullmatch(expected_digest) or expected_ref != f"{expected_repo}@{expected_digest}":
+        print(f"watch-henukit-actions: invalid digest entry for {image_name}", file=sys.stderr)
+        sys.exit(1)
+    plan.append((image_name, expected_ref, expected_digest))
+    ok, _ = verify_local_digest(image_name, expected_ref, expected_digest)
+    if ok:
+        print(f"watch-henukit-actions: image {image_name}: verified locally ({expected_digest}); 0 pull")
+    else:
+        to_pull.append((image_name, expected_ref, expected_digest))
+
+if to_pull:
+    creds = {}
+    with open(auth_file, "r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                v = v[1:-1]
+            creds[k] = v
+    username = (creds.get("ACR_USERNAME") or creds.get("HENUKIT_ACR_USERNAME") or "").strip()
+    password = (creds.get("ACR_PASSWORD") or creds.get("HENUKIT_ACR_PASSWORD") or "").strip()
+    if not username or not password or any(c.isspace() for c in username):
+        print("watch-henukit-actions: HENUKIT_ACR_AUTH_FILE is missing valid ACR_USERNAME/ACR_PASSWORD", file=sys.stderr)
+        sys.exit(1)
+    login = subprocess.run(
+        ["docker", "login", registry, "--username", username, "--password-stdin"],
+        input=password + "\n",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if login.returncode != 0:
+        print(f"watch-henukit-actions: docker login failed for {registry}", file=sys.stderr)
+        sys.exit(1)
+
+    def pull_one(item):
+        image_name, expected_ref, expected_digest = item
+        last_err = ""
+        for attempt in range(1, retries + 1):
+            proc = subprocess.run(
+                ["docker", "pull", expected_ref],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            if proc.returncode == 0:
+                ok, detail = verify_local_digest(image_name, expected_ref, expected_digest)
+                if not ok:
+                    return (
+                        image_name,
+                        f"SECURITY: ACR RepoDigest mismatch for {image_name}: {detail}",
+                    )
+                print(f"watch-henukit-actions: image {image_name}: pulled and verified {expected_digest}")
+                return (image_name, None)
+            last_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+            if attempt < retries:
+                subprocess.run(["sleep", str(min(2 ** (attempt - 1), 8))], check=False)
+        return (image_name, f"docker pull failed for {expected_ref}: {last_err}")
+
+    failures = []
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(to_pull))) as pool:
+            for image_name, err in pool.map(pull_one, to_pull):
+                if err is not None:
+                    failures.append(err)
+    finally:
+        subprocess.run(
+            ["docker", "logout", registry],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    if failures:
+        for err in failures:
+            print(f"watch-henukit-actions: {err}", file=sys.stderr)
+        sys.exit(1)
+
+# Final fail-closed re-verification across every selected image before activation.
+for image_name, expected_ref, expected_digest in plan:
+    ok, detail = verify_local_digest(image_name, expected_ref, expected_digest)
+    if not ok:
+        print(
+            f"watch-henukit-actions: SECURITY: post-pull RepoDigest verification failed for {image_name}: {detail}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+PY
+}
+
+checksum_file_digest() {
+  local artifact_dir="$1"
+  local archive="$2"
+  local checksum_file="$artifact_dir/${archive}.sha256"
+  local recorded_digest recorded_name extra
+  [[ -f "$checksum_file" && -r "$checksum_file" && ! -L "$checksum_file" ]] || return 1
+  [[ "$(wc -l < "$checksum_file" | tr -d '[:space:]')" == "1" ]] || return 1
+  read -r recorded_digest recorded_name extra < "$checksum_file"
+  recorded_name="${recorded_name#\*}"
+  [[ -z "${extra:-}" && "$recorded_digest" =~ ^[0-9a-f]{64}$ && "$recorded_name" == "$archive" ]] || return 1
+  printf '%s' "$recorded_digest"
+}
+
+render_artifact_inventory() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local image archive digest
+  printf 'format=henukit-artifact-inventory-v1\n'
+  printf 'release_sha=%s\n' "$release_sha"
+  for image in "${images[@]}"; do
+    if image_is_skipped "$image"; then
+      printf 'image\t%s\tskipped (not enabled on target host)\t-\t-\n' "$image"
+    else
+      archive="${image}-${release_sha}.docker.tar.gz"
+      digest="$(checksum_file_digest "$artifact_dir" "$archive")" || return 1
+      printf 'image\t%s\tincluded\t%s\t%s\n' "$image" "$archive" "$digest"
+    fi
+  done
+  archive="henukit-runtime-${release_sha}.tar.gz"
+  digest="$(checksum_file_digest "$artifact_dir" "$archive")" || return 1
+  printf 'runtime\thenukit-runtime\tincluded\t%s\t%s\n' "$archive" "$digest"
+}
+
+verify_artifact_inventory() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local signature_policy="${3:-unsigned}"
+  local inventory_file="$artifact_dir/ARTIFACT_INVENTORY"
+  local expected
+  [[ "$signature_policy" == "unsigned" ]] || return 0
+  if [[ ! -e "$inventory_file" && ! -L "$inventory_file" ]]; then
+    if ((${#skipped_images[@]} == 0)); then
+      return 0
+    fi
+    die "artifact set is missing ARTIFACT_INVENTORY for skipped optional images"
+  fi
+  [[ -f "$inventory_file" && -r "$inventory_file" && ! -L "$inventory_file" ]] ||
+    die "ARTIFACT_INVENTORY must be a readable regular non-symlink file"
+  expected="$(render_artifact_inventory "$artifact_dir" "$release_sha")" ||
+    die "could not compute expected artifact inventory"
+  printf '%s\n' "$expected" | cmp -s - "$inventory_file" ||
+    die "ARTIFACT_INVENTORY does not match the verified artifact set"
+}
+
+verify_artifact_dir_contents() {
   local artifact_dir="$1"
   local release_sha="$2"
   local signature_policy="${3:-unsigned}"
   local image name file base directory manifest
+  local -a verify_images=()
 
   [[ "$signature_policy" == "unsigned" || "$signature_policy" == "signed" ]] ||
     die "unknown artifact signature policy"
+  if [[ "$signature_policy" == "signed" ]]; then
+    verify_images=("${images[@]}")
+  else
+    verify_images=("${selected_images[@]}")
+  fi
 
   [[ -s "$artifact_dir/RELEASE_SHA" ]] || die "artifact set has no RELEASE_SHA marker"
   while IFS= read -r -d '' file; do
@@ -508,12 +1169,15 @@ verify_artifact_dir() {
     if [[ "$base" == "RELEASE_SHA" ]]; then
       [[ "$(tr -d '[:space:]' < "$file")" == "$release_sha" ]] ||
         die "artifact cache RELEASE_SHA does not match"
+    elif [[ "$signature_policy" == "unsigned" && "$base" == "ARTIFACT_INVENTORY" ]]; then
+      [[ -f "$file" && -r "$file" && ! -L "$file" ]] ||
+        die "ARTIFACT_INVENTORY must be a readable regular non-symlink file"
     else
       expected_name "$base" "$release_sha" "$signature_policy" || die "unexpected artifact file $base"
     fi
   done < <(find "$artifact_dir" -type f -print0)
 
-  for image in "${images[@]}"; do
+  for image in "${verify_images[@]}"; do
     name="${image}-${release_sha}.docker.tar.gz"
     [[ -s "$artifact_dir/$name" ]] || die "artifact set is missing $name"
     [[ -s "$artifact_dir/$name.sha256" ]] || die "artifact set is missing $name.sha256"
@@ -529,11 +1193,59 @@ verify_artifact_dir() {
 
   (
     cd "$artifact_dir"
-    for image in "${images[@]}"; do
+    for image in "${verify_images[@]}"; do
       sha256sum -c "${image}-${release_sha}.docker.tar.gz.sha256" || exit 1
     done
     sha256sum -c "henukit-runtime-${release_sha}.tar.gz.sha256" || exit 1
   ) >&2 || die "artifact checksum verification failed"
+}
+
+verify_artifact_dir() {
+  local artifact_dir="$1"
+  local release_sha="$2"
+  local signature_policy="${3:-unsigned}"
+  verify_artifact_dir_contents "$artifact_dir" "$release_sha" "$signature_policy"
+  verify_artifact_inventory "$artifact_dir" "$release_sha" "$signature_policy"
+}
+
+# Return the configured image reference (tag or full repo@sha256:digest) for
+# every running container. Real Docker truncates untagged @sha256: references
+# to a 12-hex-char image ID in ps .Image output, whereas inspecting
+# .Config.Image preserves the exact reference.
+list_running_images() {
+  local ids
+  ids="$(docker ps -q)" || return 1
+  [[ -n "$ids" ]] || return 0
+  # shellcheck disable=SC2086
+  docker inspect --format '{{.Config.Image}}' $ids
+}
+
+verify_skipped_images_not_enabled_on_target_host() {
+  local release_sha="$1"
+  local index image service state running
+  if ((${#skipped_images[@]} == 0)); then
+    return 0
+  fi
+  running="$(list_running_images)" ||
+    die "could not inspect running containers while verifying skipped optional images"
+  for ((index = 0; index < ${#skipped_images[@]}; index++)); do
+    image="${skipped_images[$index]}"
+    service="${skipped_services[$index]}"
+    if release_has_service "$release_sha" "$service"; then
+      state=0
+    else
+      state=$?
+    fi
+    case "$state" in
+      0) die "cannot skip optional image $image: release $release_sha Compose contract requires service $service" ;;
+      1) ;;
+      *) die "cannot verify whether release $release_sha Compose contract requires service $service" ;;
+    esac
+    if grep -Eq "(^|/)${image}(:|@sha256:)" <<<"$running"; then
+      die "cannot skip optional image $image: target host is running a local $image container"
+    fi
+    log "verified optional image $image: skipped (not enabled on target host)"
+  done
 }
 
 verify_workflow_continuation_gate_receipt() {
@@ -554,29 +1266,410 @@ verify_workflow_continuation_gate_receipt() {
     die "continuation gate receipt does not match the packaged runtime"
 }
 
-download_artifacts() {
-  local run_id="$1"
-  local release_sha="$2"
-  local final_dir="$staging_root/$release_sha"
-  local incoming file base target
-
-  if [[ -d "$final_dir" ]]; then
-    verify_artifact_dir "$final_dir" "$release_sha"
-    downloaded_artifact_dir="$final_dir"
-    return
+local_cache_search_dirs() {
+  local entry
+  if [[ -n "$artifact_cache_dir" && -d "$artifact_cache_dir" && ! -L "$artifact_cache_dir" ]]; then
+    printf '%s\n' "$artifact_cache_dir"
   fi
+  if [[ "$artifact_reuse_staging_cache" == "1" ]]; then
+    if [[ -d "$staging_root/.cache" && ! -L "$staging_root/.cache" ]]; then
+      printf '%s\n' "$staging_root/.cache"
+    fi
+    printf '%s\n' "$staging_root"
+    for entry in "$staging_root"/*; do
+      [[ -d "$entry" && ! -L "$entry" ]] || continue
+      printf '%s\n' "$entry"
+    done
+  fi
+}
 
-  incoming="$(mktemp -d "$staging_root/.${release_sha}.incoming.XXXXXX")"
-  scratch_dirs+=("$incoming")
-  gh run download "$run_id" --repo "$repo" --dir "$incoming" >&2
+local_cache_has_any_candidate() {
+  local release_sha="$1"
+  local dir image candidate
+  while IFS= read -r dir; do
+    [[ -n "$dir" ]] || continue
+    for image in "${selected_images[@]}"; do
+      candidate="$dir/${image}-${release_sha}.docker.tar.gz"
+      if [[ -f "$candidate" && -r "$candidate" && ! -L "$candidate" ]]; then
+        return 0
+      fi
+    done
+  done < <(local_cache_search_dirs)
+  return 1
+}
 
+validate_trusted_checksum_manifest() {
+  local manifest_file="$1"
+  local release_sha="$2"
+  local expected_runtime_digest="$3"
+  local line digest filename runtime_found=0 image archive matched
+  local -a seen_names=()
+
+  [[ -f "$manifest_file" && -r "$manifest_file" && -s "$manifest_file" && ! -L "$manifest_file" ]] || return 1
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    [[ "$line" =~ ^([0-9a-f]{64})[[:space:]][[:space:]]([A-Za-z0-9._-]+)$ ]] || return 1
+    digest="${BASH_REMATCH[1]}"
+    filename="${BASH_REMATCH[2]}"
+    for matched in "${seen_names[@]-}"; do
+      [[ "$matched" != "$filename" ]] || return 1
+    done
+    seen_names+=("$filename")
+    if [[ "$filename" == "henukit-runtime-${release_sha}.tar.gz" ]]; then
+      [[ "$digest" == "$expected_runtime_digest" ]] || return 1
+      runtime_found=1
+    elif [[ "$filename" == henukit-*-"${release_sha}.docker.tar.gz" ]]; then
+      :
+    else
+      return 1
+    fi
+  done < "$manifest_file"
+  [[ "$runtime_found" == "1" ]] || return 1
+
+  for image in "${selected_images[@]}"; do
+    archive="${image}-${release_sha}.docker.tar.gz"
+    matched=0
+    for filename in "${seen_names[@]}"; do
+      if [[ "$filename" == "$archive" ]]; then
+        matched=1
+        break
+      fi
+    done
+    [[ "$matched" == "1" ]] || return 1
+  done
+  return 0
+}
+
+trusted_manifest_digest() {
+  local manifest_file="$1"
+  local archive="$2"
+  awk -v target="$archive" '$2 == target { print $1; exit }' "$manifest_file"
+}
+
+try_reuse_local_cached_archive() {
+  local archive="$1"
+  local expected_digest="$2"
+  local incoming="$3"
+  local final_dir="$4"
+  local dir candidate actual actual_second dest cand_mode cand_owner
+
+  dest="$incoming/$archive"
+  while IFS= read -r dir; do
+    [[ -n "$dir" && "$dir" != "$final_dir" && "$dir" != "$incoming" ]] || continue
+    candidate="$dir/$archive"
+    [[ -f "$candidate" && -r "$candidate" && ! -L "$candidate" ]] || continue
+    actual="$(sha256sum "$candidate" | awk '{print $1}')" || continue
+    if [[ "$actual" != "$expected_digest" ]]; then
+      log "artifact $archive: local cache candidate at $candidate failed SHA-256 check (expected $expected_digest, got $actual); rejecting reuse"
+      continue
+    fi
+    cand_mode="$(file_mode "$candidate" 2>/dev/null || true)"
+    cand_owner="$(file_owner "$candidate" 2>/dev/null || true)"
+    if [[ "$cand_owner" == "$(id -u)" && ( "$cand_mode" == "400" || "$cand_mode" == "444" ) ]]; then
+      ln "$candidate" "$dest" 2>/dev/null || { cp "$candidate" "$dest" && chmod 0400 "$dest"; }
+    else
+      cp "$candidate" "$dest"
+      chmod 0400 "$dest"
+    fi
+    actual_second="$(sha256sum "$dest" | awk '{print $1}')" || {
+      rm -f -- "$dest"
+      continue
+    }
+    if [[ "$actual_second" != "$expected_digest" ]]; then
+      rm -f -- "$dest"
+      log "artifact $archive: local cache copy failed secondary SHA-256 check; rejecting reuse"
+      continue
+    fi
+    printf '%s  %s\n' "$expected_digest" "$archive" > "$incoming/${archive}.sha256"
+    chmod 0400 "$incoming/${archive}.sha256"
+    log "artifact $archive: reused from verified local cache"
+    return 0
+  done < <(local_cache_search_dirs)
+  return 1
+}
+
+download_github_artifacts_concurrent() {
+  local run_id="$1"
+  local work_root="$2"
+  shift 2
+  local -a names=("$@")
+  ((${#names[@]} > 0)) || return 0
+
+  python3 -I - \
+    "$run_id" "$repo" "$work_root" "$artifact_download_jobs" "$artifact_download_retries" \
+    "${names[@]}" <<'PY' >&2
+import concurrent.futures
+import os
+import shutil
+import subprocess
+import sys
+
+run_id = sys.argv[1]
+repo = sys.argv[2]
+work_root = sys.argv[3]
+jobs = int(sys.argv[4])
+retries = int(sys.argv[5])
+names = sys.argv[6:]
+
+def fetch_one(index_and_name):
+    idx, name = index_and_name
+    part_dir = os.path.join(work_root, f".gh-part-{idx}")
+    last_stderr = ""
+    for attempt in range(1, retries + 1):
+        shutil.rmtree(part_dir, ignore_errors=True)
+        os.makedirs(part_dir, mode=0o700, exist_ok=True)
+        proc = subprocess.run(
+            ["gh", "run", "download", run_id, "--repo", repo, "--dir", part_dir, "--name", name],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if proc.returncode == 0:
+            return None
+        last_stderr = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        if attempt < retries:
+            subprocess.run(["sleep", str(min(2 ** (attempt - 1), 8))], check=False)
+    return f"{name}: {last_stderr}"
+
+failures = []
+with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(names))) as pool:
+    for err in pool.map(fetch_one, enumerate(names)):
+        if err is not None:
+            failures.append(err)
+
+if failures:
+    for err in failures:
+        print(f"watch-henukit-actions: GitHub artifact download failed for {err}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+download_oss_mirror_artifacts_concurrent() {
+  local release_sha="$1"
+  local incoming="$2"
+  local plan_file="$3"
+  local result_file="$4"
+
+  python3 -I - \
+    "$artifact_mirror_endpoint" \
+    "$artifact_mirror_bucket" \
+    "$artifact_mirror_prefix" \
+    "$release_sha" \
+    "$artifact_mirror_access_key_file" \
+    "$incoming" \
+    "$plan_file" \
+    "$result_file" \
+    "$artifact_download_jobs" \
+    "$artifact_download_retries" <<'PY' >&2
+import base64
+import concurrent.futures
+import email.utils
+import hashlib
+import hmac
+import http.client
+import os
+import ssl
+import subprocess
+import sys
+import urllib.parse
+
+endpoint_raw = sys.argv[1].strip()
+bucket = sys.argv[2].strip()
+prefix = sys.argv[3].strip().strip("/")
+release_sha = sys.argv[4].strip()
+key_file = sys.argv[5]
+incoming = sys.argv[6]
+plan_file = sys.argv[7]
+result_file = sys.argv[8]
+jobs = int(sys.argv[9])
+retries = int(sys.argv[10])
+
+if "://" not in endpoint_raw:
+    endpoint_raw = f"https://{endpoint_raw}"
+parsed = urllib.parse.urlsplit(endpoint_raw)
+scheme = parsed.scheme
+host = parsed.hostname
+port = parsed.port
+is_loopback = host in ("127.0.0.1", "localhost")
+if (
+    scheme not in ("https", "http")
+    or not host
+    or parsed.username
+    or parsed.password
+    or parsed.path not in ("", "/")
+    or parsed.query
+    or parsed.fragment
+    or (scheme == "http" and not is_loopback)
+):
+    print("watch-henukit-actions: invalid OSS mirror endpoint", file=sys.stderr)
+    sys.exit(1)
+
+creds = {}
+with open(key_file, "r", encoding="utf-8") as handle:
+    for raw in handle:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if (len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"')):
+            v = v[1:-1]
+        creds[k] = v
+
+access_key_id = (
+    creds.get("OSS_ACCESS_KEY_ID")
+    or creds.get("HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_ID")
+    or ""
+).strip()
+access_key_secret = (
+    creds.get("OSS_ACCESS_KEY_SECRET")
+    or creds.get("HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_SECRET")
+    or ""
+).strip()
+if (
+    not access_key_id
+    or not access_key_secret
+    or any(ch.isspace() for ch in access_key_id)
+    or any(ch.isspace() for ch in access_key_secret)
+):
+    print("watch-henukit-actions: OSS mirror access key file is missing valid credentials", file=sys.stderr)
+    sys.exit(1)
+
+plan = []
+with open(plan_file, "r", encoding="utf-8") as handle:
+    for raw in handle:
+        line = raw.rstrip("\n")
+        if not line:
+            continue
+        image, archive, expected = line.split("\t")
+        plan.append((image, archive, expected))
+
+def sign_get(date_header, canonical_resource):
+    sts = f"GET\n\n\n{date_header}\n{canonical_resource}"
+    digest = hmac.new(access_key_secret.encode("utf-8"), sts.encode("utf-8"), hashlib.sha1).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+def download_one(item):
+    image, archive, expected_sha = item
+    object_key = f"{prefix}/{release_sha}/{archive}"
+    encoded_key = urllib.parse.quote(object_key, safe="/-_.~")
+    if is_loopback:
+        connect_host = host
+        request_path = f"/{bucket}/{encoded_key}"
+        host_header = f"{host}:{port}" if port else host
+    else:
+        connect_host = f"{bucket}.{host}"
+        request_path = f"/{encoded_key}"
+        host_header = f"{connect_host}:{port}" if port else connect_host
+    canonical_resource = f"/{bucket}/{object_key}"
+    tmp_path = os.path.join(incoming, f".oss-part-{archive}")
+    final_path = os.path.join(incoming, archive)
+    checksum_path = os.path.join(incoming, f"{archive}.sha256")
+
+    last_status = "error"
+    last_detail = "unknown"
+    for attempt in range(1, retries + 1):
+        conn = None
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            date_header = email.utils.formatdate(usegmt=True)
+            signature = sign_get(date_header, canonical_resource)
+            headers = {
+                "Host": host_header,
+                "Date": date_header,
+                "Authorization": f"OSS {access_key_id}:{signature}",
+            }
+            if scheme == "https":
+                conn = http.client.HTTPSConnection(
+                    connect_host, port=port, timeout=180, context=ssl.create_default_context()
+                )
+            else:
+                conn = http.client.HTTPConnection(connect_host, port=port, timeout=180)
+            conn.request("GET", request_path, headers=headers)
+            resp = conn.getresponse()
+            if resp.status == 404:
+                resp.read(1024)
+                return ("missing", image, archive, "http-404")
+            if resp.status != 200:
+                resp.read(1024)
+                last_status = "error"
+                last_detail = f"http-{resp.status}"
+                if resp.status < 500 and resp.status != 429:
+                    return (last_status, image, archive, last_detail)
+            else:
+                expected_len_raw = resp.getheader("Content-Length")
+                expected_len = int(expected_len_raw) if (expected_len_raw and expected_len_raw.isdigit()) else None
+                bytes_read = 0
+                hasher = hashlib.sha256()
+                fd = os.open(tmp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o400)
+                try:
+                    with os.fdopen(fd, "wb") as out:
+                        while True:
+                            chunk = resp.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            bytes_read += len(chunk)
+                            hasher.update(chunk)
+                            out.write(chunk)
+                except Exception:
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+                    raise
+                if expected_len is not None and bytes_read != expected_len:
+                    os.unlink(tmp_path)
+                    raise RuntimeError("truncated-response")
+                actual_sha = hasher.hexdigest()
+                if actual_sha != expected_sha:
+                    os.unlink(tmp_path)
+                    return ("checksum_mismatch", image, archive, actual_sha)
+                os.replace(tmp_path, final_path)
+                chk_fd = os.open(checksum_path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o400)
+                with os.fdopen(chk_fd, "w", encoding="utf-8") as chk:
+                    chk.write(f"{expected_sha}  {archive}\n")
+                return ("ok", image, archive, expected_sha)
+        except Exception as exc:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            last_status = "error"
+            last_detail = type(exc).__name__
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        if attempt < retries:
+            subprocess.run(["sleep", str(min(2 ** (attempt - 1), 8))], check=False)
+    return (last_status, image, archive, last_detail)
+
+results = []
+if plan:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(plan))) as pool:
+        results = list(pool.map(download_one, plan))
+
+with open(result_file, "w", encoding="utf-8") as out:
+    for status, image, archive, detail in results:
+        out.write(f"{status}\t{image}\t{archive}\t{detail}\n")
+PY
+}
+
+flatten_github_download_tree() {
+  local source_root="$1"
+  local incoming="$2"
+  local release_sha="$3"
+  local file base target
   while IFS= read -r -d '' file; do
     base="$(basename "$file")"
-    # The WSL handoff has its own attested artifact pair. The production
-    # watcher downloads the complete run for the fixed-SHA Compose release,
-    # but does not consume that pair; remove only these two exact, known names
-    # before the ordinary production artifact contract is checked.
-    if is_getwork_provenance_file "$base" "$release_sha"; then
+    if ((${#skipped_images[@]} == 0)) && is_getwork_provenance_file "$base" "$release_sha"; then
+      rm -f -- "$file"
+      continue
+    fi
+    if is_release_checksums_file "$base" "$release_sha"; then
       rm -f -- "$file"
       continue
     fi
@@ -586,11 +1679,240 @@ download_artifacts() {
       [[ ! -e "$target" ]] || die "duplicate artifact file $base"
       mv "$file" "$target"
     fi
-  done < <(find "$incoming" -type f -print0)
-  find "$incoming" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+  done < <(find "$source_root" -type f -print0)
+}
+
+download_artifacts() {
+  local run_id="$1"
+  local release_sha="$2"
+  local final_dir="$staging_root/$release_sha"
+  local incoming image archive expected_digest runtime_digest
+  local trust_dir manifest_file oss_plan_file oss_result_file gh_work_dir
+  local status res_image res_archive res_detail fallback_digest
+  local use_trusted_manifest=0
+  local -a gh_anchor_names=()
+  local -a unresolved_images=()
+  local -a gh_image_names=()
+
+  [[ ! -L "$final_dir" ]] ||
+    die "artifact staging directory must not be a symlink: $final_dir"
+  if [[ -d "$final_dir" ]]; then
+    if [[ -f "$final_dir/henukit-release-digest-manifest-${release_sha}.json" ]]; then
+      verify_digest_artifact_dir "$final_dir" "$release_sha"
+    else
+      verify_artifact_dir "$final_dir" "$release_sha"
+    fi
+    log "reusing verified staging artifact set at $final_dir"
+    if ((${#skipped_images[@]} > 0)); then
+      for image in "${skipped_images[@]}"; do
+        log "artifact ${image}-${release_sha}.docker.tar.gz: skipped (not enabled on target host)"
+      done
+    fi
+    downloaded_artifact_dir="$final_dir"
+    return
+  fi
+
+  incoming="$(mktemp -d "$staging_root/.${release_sha}.incoming.XXXXXX")"
+  scratch_dirs+=("$incoming")
+  if ((${#skipped_images[@]} > 0)); then
+    for image in "${skipped_images[@]}"; do
+      log "artifact ${image}-${release_sha}.docker.tar.gz: skipped (not enabled on target host)"
+    done
+  fi
+
+  if [[ "$artifact_delivery_mode" == "acr-digest" ||
+        ( "$artifact_delivery_mode" == "auto" && -n "$acr_registry" ) ]]; then
+    trust_dir="$incoming/.trust-digest"
+    mkdir -m 0700 "$trust_dir"
+    if gh run download "$run_id" --repo "$repo" --dir "$trust_dir" \
+        --name "henukit-release-digest-manifest-${release_sha}" >/dev/null 2>&1; then
+      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-digest-manifest-${release_sha}.json" | head -n 1)"
+      [[ -n "$manifest_file" && -s "$manifest_file" ]] ||
+        die "GitHub Actions digest manifest artifact is empty for $release_sha"
+      mv "$manifest_file" "$incoming/henukit-release-digest-manifest-${release_sha}.json"
+      chmod 0400 "$incoming/henukit-release-digest-manifest-${release_sha}.json"
+      rm -rf -- "$trust_dir"
+
+      trust_dir="$incoming/.trust"
+      mkdir -m 0700 "$trust_dir"
+      gh_anchor_names=(
+        "henukit-runtime-${release_sha}"
+        "henukit-oauth-continuation-gate-${release_sha}"
+      )
+      download_github_artifacts_concurrent "$run_id" "$trust_dir" "${gh_anchor_names[@]}"
+      flatten_github_download_tree "$trust_dir" "$incoming" "$release_sha"
+      rm -rf -- "$trust_dir"
+
+      [[ -s "$incoming/henukit-runtime-${release_sha}.tar.gz" &&
+         -s "$incoming/henukit-runtime-${release_sha}.tar.gz.sha256" ]] ||
+        die "digest artifact set is missing henukit-runtime-${release_sha}.tar.gz"
+      (
+        cd "$incoming"
+        sha256sum -c "henukit-runtime-${release_sha}.tar.gz.sha256"
+      ) >&2 || die "runtime artifact checksum verification failed"
+      runtime_digest="$(checksum_file_digest "$incoming" "henukit-runtime-${release_sha}.tar.gz")" ||
+        die "could not read verified runtime checksum digest"
+      validate_trusted_digest_manifest \
+        "$incoming/henukit-release-digest-manifest-${release_sha}.json" \
+        "$release_sha" \
+        "$runtime_digest" ||
+        die "GitHub-trusted release digest manifest failed validation for $release_sha"
+
+      printf '%s\n' "$release_sha" > "$incoming/RELEASE_SHA"
+      render_digest_artifact_inventory "$incoming" "$release_sha" > "$incoming/ARTIFACT_INVENTORY" ||
+        die "could not write digest ARTIFACT_INVENTORY"
+      chmod 0400 "$incoming/ARTIFACT_INVENTORY"
+      verify_digest_artifact_dir "$incoming" "$release_sha"
+      mv "$incoming" "$final_dir"
+      downloaded_artifact_dir="$final_dir"
+      log "staged GitHub-trusted ACR digest manifest for $release_sha (0 image tarballs downloaded)"
+      return
+    else
+      rm -rf -- "$trust_dir"
+      if [[ "$artifact_delivery_mode" == "acr-digest" ]]; then
+        die "GitHub Actions run $run_id has no trusted henukit-release-digest-manifest-${release_sha} artifact and acr-digest mode is fail-closed"
+      fi
+      log "GitHub Actions run $run_id has no henukit-release-digest-manifest-${release_sha} artifact; falling back to tarball/OSS delivery"
+    fi
+  fi
+
+  if [[ "$artifact_mirror_type" == "oss" ]] || local_cache_has_any_candidate "$release_sha"; then
+    trust_dir="$incoming/.trust"
+    mkdir -m 0700 "$trust_dir"
+    gh_anchor_names=(
+      "henukit-runtime-${release_sha}"
+      "henukit-oauth-continuation-gate-${release_sha}"
+    )
+    download_github_artifacts_concurrent "$run_id" "$trust_dir" "${gh_anchor_names[@]}"
+    flatten_github_download_tree "$trust_dir" "$incoming" "$release_sha"
+    rm -rf -- "$trust_dir"
+
+    [[ -s "$incoming/henukit-runtime-${release_sha}.tar.gz" &&
+       -s "$incoming/henukit-runtime-${release_sha}.tar.gz.sha256" ]] ||
+      die "artifact set is missing henukit-runtime-${release_sha}.tar.gz"
+    (
+      cd "$incoming"
+      sha256sum -c "henukit-runtime-${release_sha}.tar.gz.sha256"
+    ) >&2 || die "runtime artifact checksum verification failed"
+    runtime_digest="$(checksum_file_digest "$incoming" "henukit-runtime-${release_sha}.tar.gz")" ||
+      die "could not read verified runtime checksum digest"
+
+    trust_dir="$incoming/.trust-manifest"
+    mkdir -m 0700 "$trust_dir"
+    if gh run download "$run_id" --repo "$repo" --dir "$trust_dir" \
+        --name "henukit-release-checksums-${release_sha}" >/dev/null 2>&1; then
+      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-checksums-${release_sha}.sha256" | head -n 1)"
+      if [[ -n "$manifest_file" ]] &&
+         validate_trusted_checksum_manifest "$manifest_file" "$release_sha" "$runtime_digest"; then
+        use_trusted_manifest=1
+      else
+        log "GitHub Actions checksum manifest henukit-release-checksums-${release_sha}.sha256 failed validation; ignoring mirror/cache acceleration"
+      fi
+    else
+      log "GitHub Actions run $run_id has no trusted henukit-release-checksums-${release_sha} artifact; falling back to direct concurrent GitHub Actions download"
+    fi
+
+    if [[ "$use_trusted_manifest" == "0" ]]; then
+      rm -rf -- "$trust_dir"
+      if [[ "$artifact_mirror_type" == "oss" && "$artifact_mirror_fallback" == "never" ]]; then
+        die "trusted GitHub Actions checksum manifest henukit-release-checksums-${release_sha} is unavailable and mirror fallback is disabled"
+      fi
+      gh_work_dir="$incoming/.gh-download"
+      mkdir -m 0700 "$gh_work_dir"
+      for image in "${selected_images[@]}"; do
+        gh_image_names+=("${image}-${release_sha}")
+      done
+      download_github_artifacts_concurrent "$run_id" "$gh_work_dir" "${gh_image_names[@]}"
+      flatten_github_download_tree "$gh_work_dir" "$incoming" "$release_sha"
+      rm -rf -- "$gh_work_dir"
+    else
+      for image in "${selected_images[@]}"; do
+        archive="${image}-${release_sha}.docker.tar.gz"
+        expected_digest="$(trusted_manifest_digest "$manifest_file" "$archive")"
+        if ! try_reuse_local_cached_archive "$archive" "$expected_digest" "$incoming" "$final_dir"; then
+          unresolved_images+=("$image")
+        fi
+      done
+
+      if [[ "$artifact_mirror_type" == "oss" && "${#unresolved_images[@]}" -gt 0 ]]; then
+        oss_plan_file="$trust_dir/oss.plan"
+        oss_result_file="$trust_dir/oss.result"
+        : > "$oss_plan_file"
+        for image in "${unresolved_images[@]}"; do
+          archive="${image}-${release_sha}.docker.tar.gz"
+          expected_digest="$(trusted_manifest_digest "$manifest_file" "$archive")"
+          printf '%s\t%s\t%s\n' "$image" "$archive" "$expected_digest" >> "$oss_plan_file"
+        done
+        download_oss_mirror_artifacts_concurrent "$release_sha" "$incoming" "$oss_plan_file" "$oss_result_file"
+        unresolved_images=()
+        while IFS=$'\t' read -r status res_image res_archive res_detail; do
+          case "$status" in
+            ok)
+              log "artifact $res_archive: downloaded from OSS mirror and verified against GitHub checksum"
+              ;;
+            checksum_mismatch)
+              log "SECURITY: artifact $res_archive: OSS mirror checksum mismatch (got $res_detail); rejecting tampered mirror file"
+              if [[ "$artifact_mirror_fallback" == "never" ]]; then
+                die "OSS mirror checksum mismatch for $res_archive; refusing tampered artifact"
+              fi
+              log "artifact $res_archive: falling back to GitHub Actions after OSS checksum mismatch"
+              unresolved_images+=("$res_image")
+              ;;
+            missing|error)
+              log "artifact $res_archive: OSS mirror unavailable ($res_detail); falling back to GitHub Actions"
+              if [[ "$artifact_mirror_fallback" == "never" ]]; then
+                die "OSS mirror download failed for $res_archive ($res_detail) and fallback is disabled"
+              fi
+              unresolved_images+=("$res_image")
+              ;;
+            *)
+              die "unexpected OSS mirror download status for $res_archive: $status"
+              ;;
+          esac
+        done < "$oss_result_file"
+      fi
+
+      if ((${#unresolved_images[@]} > 0)); then
+        gh_work_dir="$incoming/.gh-download"
+        mkdir -m 0700 "$gh_work_dir"
+        for image in "${unresolved_images[@]}"; do
+          gh_image_names+=("${image}-${release_sha}")
+        done
+        download_github_artifacts_concurrent "$run_id" "$gh_work_dir" "${gh_image_names[@]}"
+        flatten_github_download_tree "$gh_work_dir" "$incoming" "$release_sha"
+        rm -rf -- "$gh_work_dir"
+        for image in "${unresolved_images[@]}"; do
+          archive="${image}-${release_sha}.docker.tar.gz"
+          expected_digest="$(trusted_manifest_digest "$manifest_file" "$archive")"
+          fallback_digest="$(checksum_file_digest "$incoming" "$archive")" ||
+            die "GitHub fallback artifact is missing a valid checksum file for $archive"
+          [[ "$fallback_digest" == "$expected_digest" ]] ||
+            die "GitHub fallback checksum for $archive disagrees with trusted release checksum manifest"
+        done
+      fi
+      rm -rf -- "$trust_dir"
+    fi
+  else
+    gh_work_dir="$incoming/.gh-download"
+    mkdir -m 0700 "$gh_work_dir"
+    for image in "${selected_images[@]}"; do
+      gh_image_names+=("${image}-${release_sha}")
+    done
+    gh_image_names+=(
+      "henukit-runtime-${release_sha}"
+      "henukit-oauth-continuation-gate-${release_sha}"
+    )
+    download_github_artifacts_concurrent "$run_id" "$gh_work_dir" "${gh_image_names[@]}"
+    flatten_github_download_tree "$gh_work_dir" "$incoming" "$release_sha"
+    rm -rf -- "$gh_work_dir"
+  fi
 
   printf '%s\n' "$release_sha" > "$incoming/RELEASE_SHA"
-  verify_artifact_dir "$incoming" "$release_sha"
+  verify_artifact_dir_contents "$incoming" "$release_sha" unsigned
+  render_artifact_inventory "$incoming" "$release_sha" > "$incoming/ARTIFACT_INVENTORY" ||
+    die "could not write ARTIFACT_INVENTORY"
+  chmod 0400 "$incoming/ARTIFACT_INVENTORY"
+  verify_artifact_inventory "$incoming" "$release_sha" unsigned
   mv "$incoming" "$final_dir"
   downloaded_artifact_dir="$final_dir"
 }
@@ -644,10 +1966,26 @@ stage_local_artifacts() {
   downloaded_artifact_dir="$final_dir"
 }
 
+release_expected_image_ref() {
+  local release_sha="$1"
+  local image="$2"
+  local manifest_file="$release_root/$release_sha/release-digest-manifest.json"
+  local resolved
+  if [[ -f "$manifest_file" && -r "$manifest_file" && ! -L "$manifest_file" ]]; then
+    resolved="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .image_ref' "$manifest_file" 2>/dev/null | head -n 1)"
+    [[ -n "$resolved" ]] || return 1
+    printf '%s\n' "$resolved"
+    return 0
+  fi
+  printf '%s:%s\n' "$image" "$release_sha"
+}
+
 active_release_matches() {
   local release_sha="$1"
-  local running image index service tagged_image
-  running="$(docker ps --format '{{.Image}}')"
+  local running image index service tagged_image expected_ref manifest_file
+  local -a allowed_refs=()
+  running="$(list_running_images)" || return 1
+  manifest_file="$release_root/$release_sha/release-digest-manifest.json"
   for image in "${base_images[@]}"; do
     if [[ "$image" == "henukit-portal-summary" ]]; then
       if release_has_service "$release_sha" "portal-summary"; then
@@ -658,7 +1996,9 @@ active_release_matches() {
         return 1
       fi
     fi
-    grep -Fqx "${image}:${release_sha}" <<<"$running" || return 1
+    expected_ref="$(release_expected_image_ref "$release_sha" "$image")" || return 1
+    allowed_refs+=("$expected_ref")
+    grep -Fqx "$expected_ref" <<<"$running" || return 1
   done
   # Conditional owners are asserted only when the extracted fixed-SHA Compose
   # contract includes them. That preserves rollback to older runtimes while
@@ -666,16 +2006,35 @@ active_release_matches() {
   for ((index = 0; index < ${#conditional_services[@]}; index++)); do
     service="${conditional_services[$index]}"
     if release_has_service "$release_sha" "$service"; then
-      grep -Fqx "${conditional_images[$index]}:${release_sha}" <<<"$running" || return 1
+      expected_ref="$(release_expected_image_ref "$release_sha" "${conditional_images[$index]}")" || return 1
+      allowed_refs+=("$expected_ref")
+      grep -Fqx "$expected_ref" <<<"$running" || return 1
     fi
   done
   getwork_relay_matches "$release_sha" || return 1
+  if release_has_service "$release_sha" "getwork-mcp-relay"; then
+    expected_ref="$(release_expected_image_ref "$release_sha" "henukit-career-opportunities")" || return 1
+    allowed_refs+=("$expected_ref")
+  fi
   # A previous release is not exact when a partial candidate switch left any
-  # additional HENU image on a different SHA. This prevents rollback from
-  # treating a mixed runtime as an already-healthy previous release.
-  while IFS= read -r tagged_image; do
-    [[ "${tagged_image##*:}" == "$release_sha" ]] || return 1
-  done < <(grep -E '^henukit-[a-z0-9-]+:[0-9a-f]{40}$' <<<"$running" || true)
+  # additional HENU image on a different SHA or digest. This prevents rollback
+  # from treating a mixed runtime as an already-healthy previous release.
+  if [[ -f "$manifest_file" && -r "$manifest_file" && ! -L "$manifest_file" ]]; then
+    while IFS= read -r tagged_image; do
+      local matched=0 ref
+      for ref in "${allowed_refs[@]}"; do
+        if [[ "$tagged_image" == "$ref" ]]; then
+          matched=1
+          break
+        fi
+      done
+      [[ "$matched" == "1" ]] || return 1
+    done < <(grep -E '(^|/)henukit-[a-z0-9-]+(:[0-9a-f]{40}|@sha256:[0-9a-f]{64})$' <<<"$running" || true)
+  else
+    while IFS= read -r tagged_image; do
+      [[ "${tagged_image##*:}" == "$release_sha" ]] || return 1
+    done < <(grep -E '^henukit-[a-z0-9-]+:[0-9a-f]{40}$' <<<"$running" || true)
+  fi
 }
 
 degraded_baseline_matches() {
@@ -690,7 +2049,7 @@ degraded_baseline_matches() {
 }
 
 degraded_baseline_images_match() {
-  local release_sha="$1" image index service container actual_image
+  local release_sha="$1" image index service container actual_image expected_ref
   for image in "${base_images[@]}"; do
     if [[ "$image" == "henukit-portal-summary" ]]; then
       if release_has_service "$release_sha" "portal-summary"; then
@@ -702,15 +2061,17 @@ degraded_baseline_images_match() {
       fi
     fi
     container="henukit-${image#henukit-}-1"
+    expected_ref="$(release_expected_image_ref "$release_sha" "$image")" || return 1
     actual_image="$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null)" || return 1
-    [[ "$actual_image" == "${image}:${release_sha}" ]] || return 1
+    [[ "$actual_image" == "$expected_ref" ]] || return 1
   done
   for ((index = 0; index < ${#conditional_services[@]}; index++)); do
     service="${conditional_services[$index]}"
     if release_has_service "$release_sha" "$service"; then
       container="henukit-${service}-1"
+      expected_ref="$(release_expected_image_ref "$release_sha" "${conditional_images[$index]}")" || return 1
       actual_image="$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null)" || return 1
-      [[ "$actual_image" == "${conditional_images[$index]}:${release_sha}" ]] || return 1
+      [[ "$actual_image" == "$expected_ref" ]] || return 1
     fi
   done
   getwork_relay_matches "$release_sha" || return 1
@@ -757,7 +2118,9 @@ getwork_relay_matches() {
   case "$state" in
     0)
       actual_image="$(docker inspect --format '{{.Config.Image}}' henukit-getwork-mcp-relay-1 2>/dev/null)" || return 1
-      [[ "$actual_image" == "henukit-career-opportunities:${release_sha}" ]] || return 1
+      local expected_relay_image
+      expected_relay_image="$(release_expected_image_ref "$release_sha" "henukit-career-opportunities")" || return 1
+      [[ "$actual_image" == "$expected_relay_image" ]] || return 1
       network_mode="$(docker inspect --format '{{.HostConfig.NetworkMode}}' henukit-getwork-mcp-relay-1 2>/dev/null)" ||
         return 1
       [[ "$network_mode" == host ]] || return 1
@@ -931,8 +2294,19 @@ legacy_runtime_is_absent() {
 }
 
 current_release_sha() {
-  local running image line found_sha image_sha
-  running="$(docker ps --format '{{.Image}}')" || return 1
+  local running image line found_sha image_sha recorded_sha
+  if [[ -f "$state_root/last-activated-sha" && -r "$state_root/last-activated-sha" && ! -L "$state_root/last-activated-sha" ]]; then
+    recorded_sha="$(tr -d '[:space:]' < "$state_root/last-activated-sha")"
+    if [[ "$recorded_sha" =~ ^[0-9a-f]{40}$ &&
+          -f "$release_root/$recorded_sha/release-digest-manifest.json" &&
+          ! -L "$release_root/$recorded_sha/release-digest-manifest.json" ]]; then
+      if active_release_matches "$recorded_sha"; then
+        printf '%s\n' "$recorded_sha"
+        return 0
+      fi
+    fi
+  fi
+  running="$(list_running_images)" || return 1
   found_sha=""
   # The first Account Portfolio release must be able to roll back to the
   # preceding eight-image runtime, and a Notice/Food release must be able to
@@ -1477,6 +2851,13 @@ prepare_backup() {
   local account_backup_file account_backup_sha account_backup_size account_schema_present account_restored_counts
   local marker_incoming
 
+  # The host PG16 owner is not covered by either Compose dump. Run its
+  # installed oneshot even on recovery paths that reuse a prepared marker.
+  if [[ -n "$(environment_value QUIZCRAFT_V2_DATABASE_URL)" ]]; then
+    systemctl start henukit-quizcraft-backup.service ||
+      die "host QuizCraft PostgreSQL 16 backup verification failed"
+  fi
+
   if [[ "$refresh" != "yes" && ( -e "$marker" || -L "$marker" ) ]]; then
     trusted_root_file "$marker" "prepared backup marker"
     [[ -s "$marker" ]] || die "prepared backup marker is empty"
@@ -1675,6 +3056,32 @@ require_activation_disk_headroom() {
 
 github_branch_head() {
   gh api "repos/$repo/branches/$branch" --jq '.commit.sha'
+}
+
+verify_release_is_branch_ancestor() {
+  local candidate_sha="$1"
+  local branch_head compare_row compare_status behind_by base_sha merge_base_sha
+  [[ "$candidate_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    die "target release SHA must be a full lowercase Git SHA"
+  branch_head="$(github_branch_head)" ||
+    die "could not determine current $branch head SHA from GitHub"
+  [[ "$branch_head" =~ ^[0-9a-f]{40}$ ]] ||
+    die "GitHub returned an invalid $branch head SHA"
+  if [[ "$branch_head" == "$candidate_sha" ]]; then
+    return 0
+  fi
+  compare_row="$(
+    gh api "repos/$repo/compare/${candidate_sha}...${branch}?per_page=1" \
+      --jq '[(.status // ""), ((.behind_by // -1) | tostring), (.base_commit.sha // ""), (.merge_base_commit.sha // "")] | @tsv'
+  )" || die "requested release $candidate_sha could not be verified as an ancestor of $branch"
+  IFS=$'\t' read -r compare_status behind_by base_sha merge_base_sha <<< "$compare_row"
+  if [[ ( "$compare_status" == "identical" || "$compare_status" == "ahead" ) &&
+        "$behind_by" == "0" &&
+        "$base_sha" == "$candidate_sha" &&
+        "$merge_base_sha" == "$candidate_sha" ]]; then
+    return 0
+  fi
+  die "requested release $candidate_sha is not an ancestor of $branch (compare status: ${compare_status:-unknown})"
 }
 
 rollback_contract_previous_sha=""
@@ -2082,6 +3489,10 @@ rollback_contract_is_ready() {
   trusted_rollback_file "$previous_compose" || return 1
   trusted_rollback_file "$previous_materials" || return 1
   trusted_rollback_file "$candidate_materials" || return 1
+  if [[ -e "$previous_dir/docker-compose.henukit.digests.yml" || -L "$previous_dir/docker-compose.henukit.digests.yml" ]]; then
+    trusted_rollback_file "$previous_dir/docker-compose.henukit.digests.yml" || return 1
+    trusted_rollback_file "$previous_dir/release-digest-manifest.json" || return 1
+  fi
   [[ "$(tr -d '[:space:]' < "$previous_dir/RELEASE_SHA")" == "$previous_sha" ]] || return 1
   materials_manifest_is_valid "$previous_dir/materials-runtime" || return 1
   materials_manifest_is_valid "$candidate_dir/materials-runtime" || return 1
@@ -2147,6 +3558,10 @@ degraded_rollback_contract_is_ready() {
   trusted_rollback_file "$previous_dir/docker-compose.henukit.release.yml" || return 1
   trusted_rollback_file "$previous_dir/materials-runtime/SHA256SUMS" || return 1
   trusted_rollback_file "$candidate_dir/materials-runtime/SHA256SUMS" || return 1
+  if [[ -e "$previous_dir/docker-compose.henukit.digests.yml" || -L "$previous_dir/docker-compose.henukit.digests.yml" ]]; then
+    trusted_rollback_file "$previous_dir/docker-compose.henukit.digests.yml" || return 1
+    trusted_rollback_file "$previous_dir/release-digest-manifest.json" || return 1
+  fi
   [[ "$(tr -d '[:space:]' < "$previous_dir/RELEASE_SHA")" == "$previous_sha" ]] || return 1
   materials_manifest_is_valid "$previous_dir/materials-runtime" || return 1
   materials_manifest_is_valid "$candidate_dir/materials-runtime" || return 1
@@ -2216,6 +3631,9 @@ rollback_release() {
   [[ "$portal_deployed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
   export PORTAL_DEPLOYED_AT="$portal_deployed_at"
   rollback_compose=(docker compose --env-file "$rollback_env_file" -f "$previous_compose")
+  if [[ -f "$previous_dir/docker-compose.henukit.digests.yml" && ! -L "$previous_dir/docker-compose.henukit.digests.yml" ]]; then
+    rollback_compose+=(-f "$previous_dir/docker-compose.henukit.digests.yml")
+  fi
   "${rollback_compose[@]}" config --quiet || return 1
   "${rollback_compose[@]}" up -d --remove-orphans || return 1
   restore_materials_runtime_backup "$candidate_sha" || return 1
@@ -2431,6 +3849,24 @@ deploy_release() {
   fi
   verify_account_boundary_manifest "$release_dir" "$release_sha"
   verify_preservation "$release_sha" candidate || die "candidate configuration cannot preserve existing authority"
+verify_skipped_images_not_enabled_on_target_host "$release_sha"
+
+  local digest_manifest_src="$artifact_dir/henukit-release-digest-manifest-${release_sha}.json"
+  if [[ -z "$artifact_override" && -f "$digest_manifest_src" && ! -L "$digest_manifest_src" ]]; then
+    local runtime_digest_verify
+    runtime_digest_verify="$(checksum_file_digest "$artifact_dir" "henukit-runtime-${release_sha}.tar.gz")" ||
+      die "could not read verified runtime checksum digest"
+    validate_trusted_digest_manifest "$digest_manifest_src" "$release_sha" "$runtime_digest_verify" ||
+      die "staged release digest manifest failed re-verification"
+    if [[ -f "$release_dir/release-digest-manifest.json" ]]; then
+      cmp -s "$digest_manifest_src" "$release_dir/release-digest-manifest.json" ||
+        die "existing release digest manifest disagrees with staged GitHub-trusted manifest"
+    else
+      install -m 0400 "$digest_manifest_src" "$release_dir/release-digest-manifest.json"
+    fi
+    render_digest_compose_override "$release_dir" "$release_dir/release-digest-manifest.json"
+  fi
+
 
   if ! release_is_approved "$release_sha"; then
     prepared_backup_file=""
@@ -2480,8 +3916,12 @@ deploy_release() {
     prepare_backup "$release_sha" yes
   fi
   log "release $release_sha has a fresh verified pre-activation backup $prepared_backup_file"
-  [[ "$(github_branch_head)" == "$release_sha" ]] ||
-    die "GitHub branch head changed during preparation; refusing stale activation"
+  if [[ -n "$target_release_sha" || "$mode" == "--local-artifacts" ]]; then
+    verify_release_is_branch_ancestor "$release_sha"
+  else
+    [[ "$(github_branch_head)" == "$release_sha" ]] ||
+      die "GitHub branch head changed during preparation; refusing stale activation"
+  fi
   if [[ -n "$recovery_baseline_sha" ]]; then
     ensure_degraded_recovery_audit \
       "$release_sha" "$previous_sha" authorized authorized "$prepared_backup_file"
@@ -2491,10 +3931,18 @@ deploy_release() {
     die "candidate relay ingress could not be restricted to the HENUKit network"
   verify_preservation "$release_sha" candidate || die "preservation authority changed before approval consumption"
   consume_approval "$release_sha"
-  for image in "${load_images[@]}"; do
-    log "loading ${image}:${release_sha}"
-    gzip -dc "$artifact_dir/${image}-${release_sha}.docker.tar.gz" | docker load >/dev/null
-  done
+  if [[ -z "$artifact_override" && -f "$digest_manifest_src" && ! -L "$digest_manifest_src" ]]; then
+    pull_and_verify_acr_images "$release_dir/release-digest-manifest.json" "$release_sha"
+  else
+    for image in "${load_images[@]}"; do
+      if image_is_skipped "$image"; then
+        log "loading ${image}:${release_sha}: skipped (not enabled on target host)"
+        continue
+      fi
+      log "loading ${image}:${release_sha}"
+      gzip -dc "$artifact_dir/${image}-${release_sha}.docker.tar.gz" | docker load >/dev/null
+    done
+  fi
 
   if ! quiesce_materials_control_plane; then
     restore_materials_control_plane ||
@@ -2639,6 +4087,33 @@ check_once() {
   fi
   reconcile_pending_rollback_contract
   [[ "$rollback_reconciliation_handled" == "0" ]] || return 0
+  if [[ -n "$target_release_sha" ]]; then
+    verify_release_is_branch_ancestor "$target_release_sha"
+    run_row="$(
+      gh run list \
+        --repo "$repo" \
+        --workflow "$workflow" \
+        --branch "$branch" \
+        --event push \
+        --commit "$target_release_sha" \
+        --limit 20 \
+        --json databaseId,attempt,headSha,status,conclusion,url \
+        --jq 'first(.[] | select(.status == "completed" and .conclusion == "success")) | [(.databaseId|tostring),(.attempt|tostring),.headSha,.status,.conclusion,.url] | @tsv'
+    )" || die "GitHub workflow lookup failed for target release $target_release_sha"
+    [[ -n "$run_row" ]] ||
+      die "target release $target_release_sha has no completed successful $workflow run on $branch"
+    IFS=$'\t' read -r run_id run_attempt release_sha run_status run_conclusion run_url <<<"$run_row"
+    [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || die "GitHub returned an invalid workflow run id"
+    [[ "$run_attempt" =~ ^[1-9][0-9]*$ ]] || die "GitHub returned an invalid workflow run attempt"
+    [[ "$release_sha" == "$target_release_sha" && "$run_status" == "completed" && "$run_conclusion" == "success" ]] ||
+      die "target release $target_release_sha has no completed successful $workflow run on $branch"
+    if [[ -n "${HENUKIT_EXPECTED_ACTIONS_IDENTITY:-}" &&
+          "$HENUKIT_EXPECTED_ACTIONS_IDENTITY" != "actions:${run_id}:${run_attempt}" ]]; then
+      die "release Actions identity differs from the automatic authorization"
+    fi
+    deploy_release "$run_id" "$release_sha" "$run_url" "" "$run_attempt"
+    return
+  fi
   run_row="$(
     gh run list \
       --repo "$repo" \
@@ -2674,15 +4149,11 @@ check_once() {
 }
 
 check_local_artifacts() {
-  local branch_head
   [[ ! -e "$state_root/scoped-food-release" && ! -L "$state_root/scoped-food-release" ]] ||
     die "scoped Food release must be rolled back before full activation"
   reconcile_pending_rollback_contract
   [[ "$rollback_reconciliation_handled" == "0" ]] || return 0
-  branch_head="$(github_branch_head)"
-  [[ "$branch_head" =~ ^[0-9a-f]{40}$ ]] || die "GitHub returned an invalid $branch head SHA"
-  [[ "$branch_head" == "$local_release_sha" ]] ||
-    die "local artifact SHA is no longer the current $branch head"
+  verify_release_is_branch_ancestor "$local_release_sha"
   stage_local_artifacts "$local_artifact_dir" "$local_release_sha"
   deploy_release \
     "local-${local_release_sha}" \

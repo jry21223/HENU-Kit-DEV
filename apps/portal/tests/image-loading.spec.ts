@@ -281,6 +281,33 @@ test("/campus requests a below-the-fold card image only once it is scrolled near
   await expect(lastImage).toHaveJSProperty("complete", true);
 });
 
+test("a failed Food thumbnail degrades independently without hiding readable entries", async ({ page }) => {
+  await mockFood(page, foodPosts(1));
+  await page.route(`**/api/v1/food/posts/${foodPosts(1)[0].id}/images/0`, (route) => route.abort());
+
+  await page.goto("/food");
+  await settle(page);
+
+  const first = page.locator("main ol li").first();
+  await expect(first).toContainText("夯档店铺 1");
+  await expect(first).toContainText("暂无图片");
+  await expect(page.locator("main ol li").last()).toContainText("拉完了档店铺 1");
+});
+
+test("a failed Mutual Aid thumbnail degrades independently without breaking other entries", async ({ page }) => {
+  await mockCampus(page);
+  await page.route(`**/campus/${CAMPUS_ITEMS[0].id}.png`, (route) => route.abort());
+
+  await page.goto("/campus");
+  await settle(page);
+
+  const first = page.locator(`main a[href="/campus/item/${CAMPUS_ITEMS[0].id}"]`);
+  await expect(first).toContainText("互助单子 1");
+  await expect(first).toContainText("暂无图片");
+  await expect(page.locator(`main a[href="/campus/item/${CAMPUS_ITEMS[1].id}"]`)).toContainText("互助单子 2");
+  await expect(page.locator(`img[src="${CAMPUS_ITEMS[1].images[0]}"]`)).toHaveJSProperty("complete", true);
+});
+
 test("detail pages load the lead photo right away and leave the rest of the gallery lazy", async ({ page }) => {
   await mockDetails(page);
 

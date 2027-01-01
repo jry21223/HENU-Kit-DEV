@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { Chapter } from './Chapter';
+import type { CommunityDifficultySummary } from './CommunityDifficultySummary';
+import type { ObjectiveDifficultySummary } from './ObjectiveDifficultySummary';
 export type BankVersion = {
     /**
      * Stable across every version of this bank.
@@ -17,4 +19,6 @@ export type BankVersion = {
     content_sha256: string;
     question_count: number;
     chapters: Array<Chapter>;
+    objective_difficulty?: ObjectiveDifficultySummary;
+    community_difficulty?: CommunityDifficultySummary;
 };

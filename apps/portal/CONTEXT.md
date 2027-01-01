@@ -57,10 +57,14 @@ owner façade for the selected material ID. It never constructs `/materials/`
 or OSS URLs from `storage_key`, stores a signed URL in component state, counts a
 click locally, or treats a failed grant as a successful download.
 
-ADR-0031 keeps the complete public materials UI download-only. Portal renders
-no online reader, Slides viewer, or preview action; both legacy `/library/read/`
-and `/library/slides/` routes return users to the material detail, whose only
-file capability is the owner download route.
+ADR-0031 keeps activation conversion-free and redirects both legacy
+`/library/read/` and `/library/slides/` routes to `/library/item/{id}`.
+ADR-0064 amends ADR-0031 to provide a same-origin online multi-page PDF preview
+modal (`GET /api/v1/library/materials/{material_id}/preview`) from Library
+cards, material detail pages, and the cover lightbox without recording Download
+Starts or embedding material bytes in static bundles; non-PDF formats display
+the cover, metadata/summary/tags, an explicit PDF-only preview notice, and
+one-click download.
 
 The Library homepage reads one complete active owner snapshot through Portal
 Gateway. Its collection count comes from that full snapshot and its cumulative

@@ -65,13 +65,13 @@ func TestRankingsUseGeneratedQuizCraftContract(t *testing.T) {
 		switch request.URL.Path {
 		case OverallRankingPath:
 			assertPortalReadRequest(t, request, AnonymousCatalogActor, "req_ranking_overall", OverallRankingPath)
-			if request.URL.RawQuery != "period=weekly" {
+			if request.URL.RawQuery != "include_accuracy=true&period=weekly" {
 				t.Fatalf("overall ranking query = %q", request.URL.RawQuery)
 			}
 			_ = json.NewEncoder(writer).Encode(RankingEnvelope{RequestID: "req_core_overall", Data: RankingPage{Scope: "overall", Period: RankingPeriodWeekly, Metric: "correct_answer_count", Entries: []RankingEntry{{Rank: 1, UserID: &userID, CorrectAnswerCount: 12}}}})
 		case strings.Replace(BankRankingPath, "{bank_id}", bankID, 1):
 			assertPortalReadRequest(t, request, "user-123", "req_ranking_bank", strings.Replace(BankRankingPath, "{bank_id}", bankID, 1))
-			if request.URL.RawQuery != "period=lifetime" {
+			if request.URL.RawQuery != "include_accuracy=true&period=lifetime" {
 				t.Fatalf("bank ranking query = %q", request.URL.RawQuery)
 			}
 			_ = json.NewEncoder(writer).Encode(RankingEnvelope{RequestID: "req_core_bank", Data: RankingPage{Scope: "bank", BankID: bankID, Period: RankingPeriodLifetime, Metric: "correct_answer_count", Entries: []RankingEntry{}}})
@@ -206,6 +206,12 @@ func TestRankingsRejectEntryWithoutUserIDOrLegacyShape(t *testing.T) {
 			name: "non-uuid user_id is rejected",
 			body: `{"request_id":"req_core_bad_id","data":{"scope":"overall","period":"weekly","metric":"correct_answer_count","entries":[{"rank":1,"user_id":"must-not-cross-gateway","correct_answer_count":3}]}}`,
 		},
+	}
+	for _, value := range []string{"-1", "101", "null", "0.5"} {
+		tests = append(tests, struct{ name, body string }{
+			name: "invalid accuracy " + value,
+			body: `{"request_id":"req_core_invalid","data":{"scope":"overall","period":"weekly","metric":"correct_answer_count","entries":[{"rank":1,"user_id":"305e78c4-dfac-4fce-957e-a895074fc5ae","guest_key":null,"correct_answer_count":3,"accuracy":` + value + `}]}}`,
+		})
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -506,6 +512,34 @@ func TestFeedbackStatusUsesGeneratedQuizCraftContract(t *testing.T) {
 	}
 }
 
+func TestFeedbackStatusAcceptsExpandedAndLegacyCategories(t *testing.T) {
+	for _, category := range []string{
+		"wrong_answer", "explanation_issue", "question_issue", "media_or_formula",
+		"ambiguous", "typo", "outdated", "other",
+	} {
+		t.Run(category, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				assertFeedbackStatusRequest(t, request, testStatsUserID, "req_feedback_cat", testFeedbackID)
+				writer.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(writer).Encode(FeedbackStatusEnvelope{
+					RequestID: "req_core_feedback_cat",
+					Data: FeedbackStatus{
+						FeedbackID: testFeedbackID, BankID: "10ca9b18-c303-4b7a-ab14-1241e41b665a",
+						QuestionID: "55555555-5555-4555-8555-555555555555", QuestionVersionID: "66666666-6666-4666-8666-666666666666",
+						Category: category, Status: "pending", CreatedAt: "2026-08-01T02:00:00Z", UpdatedAt: "2026-08-01T02:00:00Z",
+					},
+				})
+			}))
+			defer server.Close()
+
+			result, err := testCatalogClient(t, server).FeedbackStatus(context.Background(), testStatsUserID, "req_feedback_cat", testFeedbackID)
+			if err != nil || result.Data.Category != category {
+				t.Fatalf("FeedbackStatus(%q) = %+v, %v", category, result, err)
+			}
+		})
+	}
+}
+
 func TestFeedbackStatusRejectsForeignOrMockShapedCoreData(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -525,6 +559,11 @@ func TestFeedbackStatusRejectsForeignOrMockShapedCoreData(t *testing.T) {
 		{
 			name:    "invalid processing status",
 			body:    `{"request_id":"req_core_feedback_status","data":{"feedback_id":"88888888-8888-4888-8888-888888888888","bank_id":"10ca9b18-c303-4b7a-ab14-1241e41b665a","question_id":"55555555-5555-4555-8555-555555555555","question_version_id":"66666666-6666-4666-8666-666666666666","category":"wrong_answer","status":"solved","created_at":"2026-08-01T02:00:00Z","updated_at":"2026-08-01T02:00:00Z"}}`,
+			wantErr: true,
+		},
+		{
+			name:    "unknown feedback category",
+			body:    `{"request_id":"req_core_feedback_status","data":{"feedback_id":"88888888-8888-4888-8888-888888888888","bank_id":"10ca9b18-c303-4b7a-ab14-1241e41b665a","question_id":"55555555-5555-4555-8555-555555555555","question_version_id":"66666666-6666-4666-8666-666666666666","category":"unknown_category","status":"pending","created_at":"2026-08-01T02:00:00Z","updated_at":"2026-08-01T02:00:00Z"}}`,
 			wantErr: true,
 		},
 	}

@@ -107,19 +107,8 @@ func VerifyPracticeFlow(ctx context.Context, database *pgxpool.Pool) (PracticePr
 			if err != nil {
 				return PracticeProbeReport{}, fmt.Errorf("load practice probe question: %w", err)
 			}
-			var expected any
-			if err := json.Unmarshal(loaded.Answer, &expected); err != nil {
-				return PracticeProbeReport{}, fmt.Errorf("decode stored practice answer: %w", err)
-			}
-			submitted, ok := practiceProbeSubmission(loaded.Type, expected)
+			submitted, ok := scorableSubmission(loaded.Type, loaded.Answer, loaded.Options)
 			if !ok {
-				continue
-			}
-			var options []any
-			if (loaded.Type == "single" || loaded.Type == "multi") && json.Unmarshal(loaded.Options, &options) != nil {
-				continue
-			}
-			if !scoreAnswer(loaded.Type, submitted, expected, options) {
 				continue
 			}
 			encodedSubmitted, err := json.Marshal(submitted)
@@ -137,7 +126,7 @@ func VerifyPracticeFlow(ctx context.Context, database *pgxpool.Pool) (PracticePr
 		}
 	}
 	if !foundScorable {
-		return PracticeProbeReport{}, errors.New("no published QuizCraft bank has a scorable practice question")
+		return PracticeProbeReport{}, ErrNoScorableBank
 	}
 	attemptID := uuid.New()
 	responseBody := `{"probe":true}`
@@ -200,4 +189,22 @@ func practiceProbeSubmission(kind string, expected any) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+var ErrNoScorableBank = errors.New("no published QuizCraft bank has a scorable practice question")
+
+func scorableSubmission(kind string, answer, rawOptions []byte) (any, bool) {
+	var expected any
+	if json.Unmarshal(answer, &expected) != nil {
+		return nil, false
+	}
+	submitted, ok := practiceProbeSubmission(kind, expected)
+	if !ok {
+		return nil, false
+	}
+	var options []any
+	if (kind == "single" || kind == "multi") && json.Unmarshal(rawOptions, &options) != nil {
+		return nil, false
+	}
+	return submitted, scoreAnswer(kind, submitted, expected, options)
 }

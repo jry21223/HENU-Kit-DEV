@@ -25,6 +25,7 @@ export default function SecurityPage() {
   const [pending, setPending] = useState(false);
   const [csrf, setCsrf] = useState("");
   const csrfBootstrap = useRef<Promise<string> | null>(null);
+  const sendingCode = useRef(false);
   const [cd, setCd] = useState(0);
 
   useEffect(() => {
@@ -53,11 +54,13 @@ export default function SecurityPage() {
   };
 
   const sendCode = async () => {
+    if (pending || cd > 0 || sendingCode.current) return;
     setError("");
     if (!EMAIL_RE.test(email)) {
       setError("请输入绑定的 @henu.edu.cn 邮箱");
       return;
     }
+    sendingCode.current = true;
     setPending(true);
     try {
       const token = await ensureCsrf();
@@ -71,12 +74,22 @@ export default function SecurityPage() {
       if (cause instanceof AccountCenterError && cause.code === "CSRF") {
         setCsrf("");
       }
+      if (
+        cause instanceof AccountCenterError &&
+        cause.code === "RATE_LIMITED" &&
+        cause.retryAfterSeconds !== undefined &&
+        cause.retryAfterSeconds <= 120
+      ) {
+        const retryAfter = cause.retryAfterSeconds;
+        setCd((current) => Math.max(current, retryAfter));
+      }
       setError(
         cause instanceof AccountCenterError
           ? cause.message
           : "验证码发送失败，请稍后重试"
       );
     } finally {
+      sendingCode.current = false;
       setPending(false);
     }
   };

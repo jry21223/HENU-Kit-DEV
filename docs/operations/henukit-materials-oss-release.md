@@ -22,7 +22,13 @@ repository change does not itself upload or activate a production release.
    root with only `--release-id` and `--receipt-sha256`. The wrapper fixes the
    publisher binary, root-owned configuration, Beijing Bucket authority, and a
    clean IMDSv2-only environment. Keep its `release-commit.json`; per-object
-   receipts are not activation evidence.
+   receipts are not activation evidence. Unchanged objects matching a verified
+   prior committed release by SHA-256 and byte length are copied server-side
+   within Bucket `henukit` via `CopyObject` (with `HeadObject` metadata and
+   anonymous-denial verification) so only new or changed objects cross the
+   network via `PutObject` and full read-back verification. Transient transport
+   and 5xx errors are retried with bounded exponential backoff under bounded
+   concurrency, and existing per-object receipts resume without re-uploading.
 2. Inspect the commit: every reviewed non-`待复核` manifest path must have its
    size, SHA-256, derived Object key, and exact OSS VersionId. A complete release
    supports up to 1,000 reviewed materials, subject to the existing metadata,

@@ -19,6 +19,14 @@ type QuizcraftBank struct {
 	LifecycleVersion int64              `json:"lifecycle_version"`
 }
 
+type QuizcraftBankDifficultyRating struct {
+	BankID    uuid.UUID          `json:"bank_id"`
+	UserID    uuid.UUID          `json:"user_id"`
+	Rating    int16              `json:"rating"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type QuizcraftBankVersion struct {
 	ID            uuid.UUID          `json:"id"`
 	BankID        uuid.UUID          `json:"bank_id"`
@@ -322,18 +330,28 @@ type QuizcraftShadowGateReport struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 }
 
+type QuizcraftSubjectNameBackup000012 struct {
+	ID           uuid.UUID `json:"id"`
+	BankKey      string    `json:"bank_key"`
+	OriginalName string    `json:"original_name"`
+	AppliedName  string    `json:"applied_name"`
+}
+
 type QuizcraftWorkshopAuditEvent struct {
-	ID               uuid.UUID          `json:"id"`
-	ActorUserID      uuid.UUID          `json:"actor_user_id"`
-	PermissionCode   string             `json:"permission_code"`
-	Action           string             `json:"action"`
-	BankID           uuid.UUID          `json:"bank_id"`
-	BankVersionID    uuid.NullUUID      `json:"bank_version_id"`
-	ExpectedVersion  int64              `json:"expected_version"`
-	ResultingVersion int64              `json:"resulting_version"`
-	RequestID        string             `json:"request_id"`
-	Note             string             `json:"note"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                 uuid.UUID          `json:"id"`
+	ActorUserID        uuid.UUID          `json:"actor_user_id"`
+	PermissionCode     string             `json:"permission_code"`
+	Action             string             `json:"action"`
+	BankID             uuid.UUID          `json:"bank_id"`
+	BankVersionID      uuid.NullUUID      `json:"bank_version_id"`
+	ExpectedVersion    int64              `json:"expected_version"`
+	ResultingVersion   int64              `json:"resulting_version"`
+	RequestID          string             `json:"request_id"`
+	Note               string             `json:"note"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	ActorTokenID       uuid.NullUUID      `json:"actor_token_id"`
+	ActorTokenName     string             `json:"actor_token_name"`
+	ActorOperatorLabel string             `json:"actor_operator_label"`
 }
 
 type QuizcraftWorkshopVersionState struct {

@@ -86,7 +86,7 @@ function validateOptions(options) {
   for (const forbidden of ["ALIBABA_CLOUD_ACCESS_KEY_ID", "ALIBABA_CLOUD_ACCESS_KEY_SECRET", "ALIBABA_CLOUD_SECURITY_TOKEN", "LIBRARY_OSS_BUCKET", "LIBRARY_OSS_REGION", "LIBRARY_OSS_INTERNAL_ENDPOINT", "LIBRARY_OSS_PUBLIC_ENDPOINT", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
     if (process.env[forbidden]) fail(`forbidden activation environment: ${forbidden}`);
   }
-  if (!process.env.LIBRARY_DATABASE_URL || !process.env.LIBRARY_OSS_ECS_RAM_ROLE) fail("fixed Library activation configuration is incomplete");
+  if (!process.env.LIBRARY_DATABASE_URL || (!process.env.LIBRARY_OSS_ECS_RAM_ROLE && !process.env.HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE)) fail("fixed Library activation configuration is incomplete");
 }
 
 function assertDirectory(path, label, owner) {
@@ -713,6 +713,17 @@ function main() {
   if (state.receipt_sha256 !== options.receiptSha256) fail("activation journal receipt does not match approval");
   if (state.oss_commit_sha256 !== bundleEvidence.oss_commit_sha256 || state.library_bundle_sha256 !== bundleEvidence.bundle_sha256) fail("activation journal does not match the complete OSS release bundle");
 
+  const libraryEnvironment = {
+    PATH: "/usr/bin:/bin",
+    LIBRARY_DATABASE_URL: process.env.LIBRARY_DATABASE_URL,
+    HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE: process.env.HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE,
+    HENUKIT_MATERIALS_OSS_ENDPOINT: process.env.HENUKIT_MATERIALS_OSS_ENDPOINT,
+    LIBRARY_OSS_ECS_RAM_ROLE: process.env.LIBRARY_OSS_ECS_RAM_ROLE,
+  };
+  if (!existingJournal) {
+    run(options.libraryActivator, ["--check-db"], { env: libraryEnvironment });
+  }
+
   const fence = ensureFence(options.publicRoot);
   if (!existingJournal) writeJournal(options.publicRoot, state);
   let phase = state.phase;
@@ -727,11 +738,6 @@ function main() {
       writeJournal(options.publicRoot, { ...state, phase });
     }
     if (phase === "library_running") {
-      const libraryEnvironment = {
-        PATH: "/usr/bin:/bin",
-        LIBRARY_DATABASE_URL: process.env.LIBRARY_DATABASE_URL,
-        LIBRARY_OSS_ECS_RAM_ROLE: process.env.LIBRARY_OSS_ECS_RAM_ROLE,
-      };
       const libraryResponse = parseJSON(run(options.libraryActivator, ["--bundle", libraryBundle], { env: libraryEnvironment }), "Library activation response");
       const previousReleaseMatches = libraryResponse?.replayed === true
         ? libraryResponse.previous_release_id === ""

@@ -13,6 +13,19 @@ import (
 	quizcraft "henukit.dev/quizcraft"
 )
 
+func TestJSONPrecheckIsReadOnlyAndMatchesImportRules(t *testing.T) {
+	service := &quizcraft.Service{}
+	valid, err := service.PrecheckJSON(context.Background(), "precheck-bank", []byte(validBank), uuid.Nil, strings.Repeat("a", 64))
+	if err != nil || !valid.Safe || valid.RulesVersion != quizcraft.ImportRulesVersion || valid.QuestionCount != 4 || valid.Questions[0].Position != 1 || valid.Questions[3].Position != 4 {
+		t.Fatalf("valid precheck = %+v / %v", valid, err)
+	}
+	invalid := []byte(`{"meta":{"name":"坏题库"},"questions":[{"id":"dup","type":"single","content":"缺答案","chapter":"第一章"},{"id":"dup","type":"essay","content":"非法类型","chapter":"第二章","answer":"x"}]}`)
+	bad, err := service.PrecheckJSON(context.Background(), "precheck-bank", invalid, uuid.Nil, strings.Repeat("b", 64))
+	if err == nil || bad.Safe || bad.QuestionCount != 2 || len(bad.Errors) < 3 || bad.Errors[0].Path == "" {
+		t.Fatalf("invalid precheck = %+v / %v", bad, err)
+	}
+}
+
 func TestDirectBootstrapActivationIsDisabledByDefault(t *testing.T) {
 	pool := practicePool(t)
 	service, err := quizcraft.New(quizcraft.Config{Database: pool})

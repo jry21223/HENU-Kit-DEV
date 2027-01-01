@@ -314,8 +314,10 @@ sudo HENUKIT_ENV_FILE=/opt/henukit/.env.henukit \
   --execute
 ```
 
-This is not watch mode: the activation entry rechecks the branch head and
-newest successful workflow before preparation and again before activation. The
+This is not watch mode: the activation entry verifies that the requested SHA is
+identical to or a strict ancestor of `main` and has a `completed/success`
+workflow run for that exact commit before preparation and again before
+activation. The
 signed local-builder fallback instead carries the same exact baseline through
 the WSL transport; both preflight and execute name it:
 
@@ -462,7 +464,8 @@ window, backup reviewer, rollback owner, and signing-key authorization explicit
 before the approval command.
 
 The existing activation entry then prepares and restores backups before it
-creates its single-use approval. It rechecks the current GitHub `main` head,
+creates its single-use approval. It verifies via GitHub API that the requested
+SHA is identical to or a strict ancestor of `main`,
 verifies the signed bundle with the trusted `allowed-signers` file, applies the
 same Account/EPay gates, and uses the existing smoke checks and rollback:
 
@@ -476,11 +479,12 @@ sudo GH_TOKEN_FILE=/etc/henukit/github-actions-read.token \
     --execute
 ```
 
-Do not run this command until the target SHA is confirmed as the current
-`origin/main` equivalent, the signature trust root is installed, the prepared
-backup/restore evidence is reviewed, and an operator is available to own the
-rollback. The production host still needs its read-only GitHub token to verify
-that exact branch head; local artifacts never relax the main-only check.
+Do not run this command until the target SHA is confirmed on `origin/main`
+(current `main` head or a strict ancestor commit), the signature trust root is
+installed, the prepared backup/restore evidence is reviewed, and an operator is
+available to own the rollback. The production host still needs its read-only
+GitHub token to verify `main` ancestry; local artifacts never relax the
+main-only check.
 
 ## Server-side GitHub Actions watcher
 
@@ -493,14 +497,59 @@ The production host can poll GitHub Actions and download successful `main`
 artifacts directly. The watcher never checks out the repository and never runs
 `docker build`, package managers, or language compilers.
 
-It deploys only the newest completed, successful `push` run of
-`deploy-henukit.yml` on `main`. Before activation it:
+In its default unattended latest-chasing mode (`watch-henukit-actions --once`
+without an explicit target SHA, or `--watch`), it deploys only the newest
+completed, successful `push` run of `deploy-henukit.yml` on `main` whose commit
+still equals the current `main` branch head.
 
-1. downloads the exact full-SHA artifact set with `gh`;
-2. rejects missing, duplicate, unexpected, or checksum-invalid files;
-   the exact-SHA getWork WSL manifest and attestation bundle are the one
-   documented exception: the production-only cache discards that pair because
-   WSL verifies it independently;
+For an explicit operator-targeted or approved exact-SHA release
+(`activate-henukit-release <full-main-sha> --execute`,
+`watch-henukit-actions --once --sha <full-main-sha>`, or
+`HENUKIT_TARGET_RELEASE_SHA=<full-main-sha> watch-henukit-actions --once`),
+advancing `main` or starting a newer `main` workflow run while artifacts are
+downloading or awaiting approval no longer invalidates the target release.
+Instead, both the activator and watcher enforce three hard safety invariants
+fail-closed:
+
+1. **Main-branch ancestry**: `<full-main-sha>` must be a 40-character lowercase
+   Git commit SHA verified via the GitHub API (`branches/main` fast path, or
+   `compare/<sha>...main?per_page=1` requiring `status` in `identical`/`ahead`,
+   `behind_by == 0`, and `base_commit.sha == merge_base_commit.sha == <sha>`).
+   Unmerged branches, diverged/behind commits, and unknown SHAs are refused.
+2. **Exact-commit successful release build**: for GitHub Actions releases,
+   `<full-main-sha>` itself must have a `completed/success` `push` run of
+   `deploy-henukit.yml` on `main` (queried by `--commit <full-main-sha>` /
+   `head_sha=<full-main-sha>`) whose `actions:<run_id>:<run_attempt>` identity
+   remains consistent across Pass 1 and Pass 2 (and matches
+   `HENUKIT_EXPECTED_ACTIONS_IDENTITY` when set). When Pass 1 has already
+   populated `/opt/henukit-staging/<full-main-sha>`, Pass 2 re-verifies every
+   file, SHA-256 checksum, and `ARTIFACT_INVENTORY` byte-for-byte and reuses
+   that staging directory without re-downloading.
+3. **Full production gate parity**: root exclusive locks, `ARTIFACT_INVENTORY`
+   and SHA-256 verification, `HENUKIT_SKIP_OPTIONAL_IMAGES` allowlist and
+   host-usage guards, QuizCraft blocker #166, EasyPay gateway patches, DB
+   backups and isolated restore tests, activation disk headroom, single-use
+   exact-SHA approval consumption, deterministic smoke checks, and automatic
+   rollback remain mandatory and unchanged. `HENUKIT_TARGET_RELEASE_SHA` is
+   refused in `--watch` and `--notice-url` modes.
+
+Before activation it:
+
+1. downloads the exact full-SHA artifact set with `gh` (all inventory images by
+   default, or the selected non-skipped subset plus `henukit-runtime-<sha>` and
+   `henukit-oauth-continuation-gate-<sha>` when
+   `HENUKIT_SKIP_OPTIONAL_IMAGES` explicitly lists an inventory-approved
+   optional image such as `henukit-getwork-mcp` that is not enabled on the
+   target host);
+2. rejects missing, duplicate, unexpected, or checksum-invalid files, and
+   verifies `<staging>/<sha>/ARTIFACT_INVENTORY` (recording every included
+   archive's SHA-256 and any skipped optional image as
+   `skipped (not enabled on target host)`). On a full download, the exact-SHA
+   getWork WSL manifest and attestation bundle are the one documented
+   exception: the production-only cache discards that pair because WSL verifies
+   it independently. Any attempt to skip a non-optional or unknown image, or an
+   image required by the extracted release Compose contract or running locally
+   on the host, fails closed;
 3. verifies the runtime `RELEASE_SHA` and its exact-SHA Account production
    boundary manifest. The manifest follows Account's local import graph,
    rejects user-reachable Portal/Gateway fixtures and fake-success sources,
@@ -823,3 +872,331 @@ comma-separated Platform Core migration filenames with
 `HENUKIT_PLATFORM_MIGRATIONS` for that deployment and remove the setting
 afterward. The singular `HENUKIT_PLATFORM_MIGRATION` remains a compatibility
 alias for older one-migration releases.
+
+### Accelerated artifact downloads (OSS mirror, concurrent GitHub pulls, and verified cache)
+
+Direct single-stream downloads from GitHub Actions (overseas Azure Blob) to a
+mainland China production host can stall at tens of KB/s. The release pipeline
+accelerates downloads in two layers without relaxing any cryptographic or
+governance gate:
+
+#### Trust model
+
+- **GitHub Actions remains the sole cryptographic trust anchor.** Every build
+  publishes a tiny (~2 KB) `henukit-release-checksums-<sha>` artifact beside
+  `henukit-runtime-<sha>` and `henukit-oauth-continuation-gate-<sha>`.
+- **Aliyun OSS is strictly an untrusted high-speed transport mirror.** The
+  watcher always downloads `henukit-runtime-<sha>`,
+  `henukit-oauth-continuation-gate-<sha>`, and `henukit-release-checksums-<sha>`
+  directly from GitHub Actions first, verifies the runtime tarball against its
+  GitHub `.sha256`, and verifies that the checksum manifest agrees byte-for-byte
+  with the verified runtime digest and covers every selected image.
+- **Every mirrored or cached `.docker.tar.gz` is checked byte-for-byte against
+  the GitHub-trusted SHA-256.** Checksum `.sha256` files stored on OSS are never
+  trusted by the watcher.
+- **Fail-closed fallback:** If an OSS object is missing, fails to download, or
+  fails SHA-256 verification (tampered/corrupted), the watcher immediately
+  deletes the bad/partial file and logs an explicit security warning. With the
+  default `HENUKIT_ARTIFACT_MIRROR_FALLBACK=github`, it falls back to
+  downloading that exact artifact from GitHub Actions and cross-verifies it
+  against the GitHub checksum manifest (failing closed if GitHub also fails or
+  mismatches). Set `HENUKIT_ARTIFACT_MIRROR_FALLBACK=never` to abort
+  immediately without fallback.
+- **Zero-config acceleration:** Even when no OSS mirror is configured, the
+  watcher downloads artifacts concurrently per artifact name
+  (`HENUKIT_ARTIFACT_DOWNLOAD_JOBS=4`, retries via
+  `HENUKIT_ARTIFACT_DOWNLOAD_RETRIES=3`) instead of a single serial stream, and
+  can safely reuse any local `.docker.tar.gz` matching the exact filename and
+  GitHub-trusted SHA-256 (verified twice before and after link/copy) from
+  `HENUKIT_ARTIFACT_CACHE_DIR` or `HENUKIT_STAGING_ROOT`.
+
+#### Minimum Aliyun RAM permissions
+
+Use two separate least-privilege RAM sub-users scoped strictly to the release
+prefix `acs:oss:*:*:<bucket>/<prefix>/*` (for example,
+`acs:oss:*:*:henukit-release-mirror/henukit-releases/*`). Never attach
+bucket-wide admin or `oss:DeleteObject` permissions to either user:
+
+1. **CI publisher RAM user (GitHub Actions only — write-only):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["oss:PutObject"],
+         "Resource": ["acs:oss:*:*:<bucket>/<prefix>/*"]
+       }
+     ]
+   }
+   ```
+
+2. **Production host puller RAM user (production host only — read-only):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["oss:GetObject"],
+         "Resource": ["acs:oss:*:*:<bucket>/<prefix>/*"]
+       }
+     ]
+   }
+   ```
+
+#### GitHub Actions configuration (optional)
+
+Configure these repository Variables / Secrets in GitHub (`Settings -> Secrets
+and variables -> Actions`). When any of the four required values is unset,
+`deploy-henukit.yml` smoothly skips the OSS mirror step while still publishing
+`henukit-release-checksums-<sha>` to GitHub Actions:
+
+- Repository Variable (or Secret) `HENUKIT_RELEASE_OSS_BUCKET`: private bucket name
+- Repository Variable (or Secret) `HENUKIT_RELEASE_OSS_ENDPOINT`: e.g. `https://oss-cn-beijing.aliyuncs.com` (HTTPS required)
+- Repository Variable (or Secret) `HENUKIT_RELEASE_OSS_PREFIX` (optional, default `henukit-releases`)
+- Repository Secret `HENUKIT_RELEASE_OSS_ACCESS_KEY_ID`: CI publisher RAM AccessKey ID
+- Repository Secret `HENUKIT_RELEASE_OSS_ACCESS_KEY_SECRET`: CI publisher RAM AccessKey Secret
+
+Only non-PR runs on `refs/heads/main` mirror objects to OSS. Pull requests
+never receive or upload to production OSS credentials.
+
+#### Production host configuration (`/etc/henukit/`)
+
+1. Store the read-only puller RAM credentials in a root-only `0400` file (never
+   commit it or place it in world-readable paths):
+
+   ```bash
+   sudo install -d -o root -g root -m 0700 /etc/henukit
+   sudo sh -c 'umask 077; cat > /etc/henukit/artifact-mirror-oss.env' <<'EOF'
+   OSS_ACCESS_KEY_ID=<read-only-ram-access-key-id>
+   OSS_ACCESS_KEY_SECRET=<read-only-ram-access-key-secret>
+   EOF
+   sudo chown root:root /etc/henukit/artifact-mirror-oss.env
+   sudo chmod 0400 /etc/henukit/artifact-mirror-oss.env
+   ```
+
+2. Enable the OSS mirror and download tuning in `/etc/henukit/actions-watch.env`:
+
+   ```bash
+   HENUKIT_ARTIFACT_MIRROR_TYPE=oss
+   HENUKIT_ARTIFACT_MIRROR_ENDPOINT=https://oss-cn-beijing.aliyuncs.com
+   HENUKIT_ARTIFACT_MIRROR_BUCKET=<bucket>
+   HENUKIT_ARTIFACT_MIRROR_PREFIX=henukit-releases
+   HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE=/etc/henukit/artifact-mirror-oss.env
+   HENUKIT_ARTIFACT_MIRROR_FALLBACK=github
+   HENUKIT_ARTIFACT_DOWNLOAD_JOBS=6
+   # Optional read-only local verified archive cache directory:
+   # HENUKIT_ARTIFACT_CACHE_DIR=/opt/henukit-artifact-cache
+   ```
+
+The watcher refuses non-root ownership, symlinks, or permissions broader than
+`0400`/`0600` on `HENUKIT_ARTIFACT_MIRROR_ACCESS_KEY_FILE`, refuses plaintext
+non-loopback endpoints, and continues honoring `HENUKIT_SKIP_OPTIONAL_IMAGES`
+so skipped optional images (such as `henukit-getwork-mcp`) are neither fetched
+from OSS nor downloaded from GitHub Actions.
+
+### Aliyun ACR incremental digest delivery (recommended fast lane)
+
+For 1–2 minute releases on GitHub-hosted runners (or 30–60 seconds on a
+self-hosted Buildx runner), HENU Kit supports **incremental service builds +
+Aliyun ACR layered push + immutable `@sha256:` Release Digest Manifest**.
+Instead of rebuilding all 20 images and shipping multi-GB `.docker.tar.gz`
+archives via `docker save` / `gzip` / `docker load`, CI builds only services
+whose exact dependency graph or deterministic `source_hash` changed, inherits
+verified `@sha256:` digests from the previous successful `main` Release Digest
+Manifest for unchanged services, and publishes a lightweight (<10 KB)
+GitHub-trusted `henukit-release-digest-manifest-<sha>.json`.
+
+#### Region & edition selection
+
+- Production (`124.220.0.112`) runs in Shanghai alongside
+  `oss://henukit-release-artifacts` (`oss-cn-shanghai`). Prefer **East China 2
+  (Shanghai / `cn-shanghai`)** for ACR (`registry.cn-shanghai.aliyuncs.com`) to
+  minimize push/pull latency.
+- **ACR Personal Edition**: low-cost starting point (namespace limit applies).
+  The account owner must sign in to the Aliyun Container Registry console once
+  to enable the instance, set a fixed **Registry Login Password**, and create
+  the namespace (e.g. `henukit`). Note: starting 2024-09-09, newly created
+  Personal Edition instances are assigned dedicated per-instance endpoints
+  (`<instance-id>.<region>.personal.cr.aliyuncs.com` for public access and
+  `<instance-id>-vpc.<region>.personal.cr.aliyuncs.com` for VPC access; the
+  legacy shared `registry.<region>.aliyuncs.com` host returns `403 Forbidden`
+  for these instances). Always copy the exact login domain shown on the
+  instance **Overview** / **Access Credentials** page into
+  `HENUKIT_ACR_REGISTRY`. Personal Edition shares one fixed login
+  password across repositories, so treat it carefully and migrate to ACR
+  Enterprise Edition with RAM-scoped credentials when stronger credential
+  isolation is required.
+- **ACR Enterprise Edition**: recommended for least-privilege RAM isolation,
+  dedicated VPC/public ACLs, and per-account push vs pull policies.
+
+#### Minimal RAM policies (ACR Enterprise Edition)
+
+1. **CI publisher RAM user (GitHub Actions `main` only — push + metadata):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": [
+           "cr:GetAuthorizationToken",
+           "cr:GetInstance",
+           "cr:ListRepository",
+           "cr:CreateRepository",
+           "cr:PushRepository",
+           "cr:PullRepository"
+         ],
+         "Resource": [
+           "acs:cr:cn-shanghai:<account-id>:instance/<instance-id>",
+           "acs:cr:cn-shanghai:<account-id>:repository/<instance-id>/<namespace>/*"
+         ]
+       }
+     ]
+   }
+   ```
+
+2. **Production host puller RAM user (production host only — read-only pull):**
+
+   ```json
+   {
+     "Version": "1",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": [
+           "cr:GetAuthorizationToken",
+           "cr:PullRepository"
+         ],
+         "Resource": [
+           "acs:cr:cn-shanghai:<account-id>:instance/<instance-id>",
+           "acs:cr:cn-shanghai:<account-id>:repository/<instance-id>/<namespace>/*"
+         ]
+       }
+     ]
+   }
+   ```
+
+#### GitHub Actions configuration
+
+Configure these Variables and Secrets under `Settings -> Secrets and variables ->
+Actions`. When both `HENUKIT_ACR_REGISTRY` and `HENUKIT_ACR_NAMESPACE` are
+unset, `deploy-henukit.yml` cleanly stays on the legacy `tar`/OSS path. When
+either is set, configuration is **fail-closed** (both variables and both
+secrets must be valid and non-empty). Pull requests never receive ACR push
+credentials or self-hosted builder assignments.
+
+- Variable `HENUKIT_ACR_REGISTRY`: e.g. `registry.cn-shanghai.aliyuncs.com`
+- Variable `HENUKIT_ACR_NAMESPACE`: e.g. `henukit`
+- Secret `HENUKIT_ACR_USERNAME`: ACR login username (CI publisher)
+- Secret `HENUKIT_ACR_PASSWORD`: ACR login password or Enterprise Edition token
+- Variable `HENUKIT_ACR_ENABLE_REGISTRY_CACHE` (optional): set `true` to also
+  use `:buildcache` registry cache alongside GitHub-hosted `type=gha` cache
+- Variable `HENUKIT_USE_SELF_HOSTED_BUILDER` (optional): set `true` to route
+  `build-image-acr` to `["self-hosted","linux","x64","henukit-builder"]`
+  (default remains `ubuntu-24.04`)
+- Variable `HENUKIT_BUILD_RUNNER_JSON` (optional): custom runner label string or
+  non-empty JSON array overriding `HENUKIT_USE_SELF_HOSTED_BUILDER`
+
+#### CI gates and `workflow_dispatch` overrides
+
+- **`pull_request`**: keeps **100%** of existing contract tests, unit tests,
+  `portal-responsive`, `portal-practice-and-binding`, and `oauth-continuation`
+  Chromium E2E gates.
+- **`push` to `main`**: skips reinstalling Chromium for duplicate E2E suites
+  already passed on the merged PR; runs fast `validate-release-contract` plus
+  `oauth-continuation-main-receipt`, then plans incremental builds, pushes
+  changed images to ACR, and emits `henukit-release-digest-manifest-<sha>.json`.
+- **`workflow_dispatch` inputs**:
+  - `full_rebuild=true`: bypasses baseline digest inheritance and rebuilds all
+    20 images.
+  - `run_full_e2e=true`: runs all three Chromium E2E suites on `main` before
+    publishing release artifacts.
+
+#### Production host configuration (`/etc/henukit/`)
+
+1. Store read-only ACR pull credentials in a root-only `0400` file:
+
+   ```bash
+   sudo install -d -o root -g root -m 0700 /etc/henukit
+   sudo sh -c 'umask 077; cat > /etc/henukit/acr-pull.env' <<'EOF'
+   ACR_USERNAME=<read-only-acr-username>
+   ACR_PASSWORD=<read-only-acr-password>
+   EOF
+   sudo chown root:root /etc/henukit/acr-pull.env
+   sudo chmod 0400 /etc/henukit/acr-pull.env
+   ```
+
+2. Enable the digest-manifest fast lane in `/etc/henukit/actions-watch.env`:
+
+   ```bash
+   # Use "auto" during rollout (uses ACR digest manifest when present, falls
+   # back to tar/OSS for older pre-ACR SHAs), then switch to strict "acr-digest"
+   # (fail-closed if the GitHub-trusted digest manifest is missing).
+   HENUKIT_ARTIFACT_DELIVERY_MODE=auto
+   HENUKIT_ACR_REGISTRY=registry.cn-shanghai.aliyuncs.com
+   HENUKIT_ACR_NAMESPACE=henukit
+   HENUKIT_ACR_AUTH_FILE=/etc/henukit/acr-pull.env
+   HENUKIT_IMAGE_PULL_JOBS=6
+   ```
+
+Security guarantees preserved in ACR digest mode:
+
+- The watcher validates `henukit-release-digest-manifest-<sha>.json` against
+  the exact GitHub Actions run SHA, expected registry/namespace, canonical
+  20-service inventory, and verified `henukit-runtime-<sha>.tar.gz` SHA-256
+  before backup or approval.
+- Only missing or changed `@sha256:` images are pulled concurrently (via
+  `docker pull <repo>@sha256:<digest>`). After pulling, the watcher verifies
+  that local `RepoDigests` contains the exact GitHub-trusted digest and that
+  platform is `linux/amd64`; any mismatch fails closed before touching running
+  containers, and `docker logout` always runs in a `finally` block.
+- Unchanged services stay pinned to their already-running immutable `@sha256:`
+  digest via the read-only `0400` `docker-compose.henukit.digests.yml` override
+  (`pull_policy: never`, zero `build:` directives allowed), resulting in **0
+  restarts** for unchanged containers.
+- `.env.henukit` zero-drift verification, PG backups before SQL migrations, and
+  `HENUKIT_SKIP_OPTIONAL_IMAGES` (e.g. `henukit-getwork-mcp`) remain enforced.
+
+#### Rollback in ACR digest mode
+
+Each activated release keeps its immutable `release-digest-manifest.json` and
+`docker-compose.henukit.digests.yml` (`0400`) inside
+`/opt/henukit-releases/<sha>/`. On candidate failure (or manual rollback), the
+watcher passes the previous release's preserved
+`docker-compose.henukit.digests.yml` alongside
+`docker-compose.henukit.release.yml` to restore every container to the exact
+previous `@sha256:` digests within seconds (no image reload required).
+
+#### Optional `jerry-wsl` self-hosted Buildx runner setup
+
+When `jerry-wsl` (Linux `x86_64`, 8 vCPU, 35 GiB RAM, Docker `29.1.3`, Buildx
+`v0.36.0`) is approved as an optional builder for `main` releases, install the
+GitHub Actions runner in a dedicated directory using a short-lived registration
+token from `Settings -> Actions -> Runners -> New self-hosted runner`:
+
+```bash
+mkdir -p ~/actions-runner-henukit && cd ~/actions-runner-henukit
+# Download the latest linux-x64 tarball & verify its official SHA-256 from GitHub:
+# curl -o actions-runner-linux-x64.tar.gz -L https://github.com/actions/runner/releases/download/v<VER>/actions-runner-linux-x64-<VER>.tar.gz
+# echo "<SHA256>  actions-runner-linux-x64.tar.gz" | sha256sum -c
+tar xzf actions-runner-linux-x64.tar.gz
+./config.sh \
+  --url https://github.com/jry21223/HENU-Kit-DEV \
+  --token <SHORT_LIVED_REGISTRATION_TOKEN> \
+  --name jerry-wsl-builder \
+  --labels self-hosted,linux,x64,henukit-builder \
+  --unattended
+# Bypass the local proxy for Aliyun ACR image pushes (direct latency ~0.2s):
+echo "NO_PROXY=localhost,127.0.0.1,::1,.cn,.aliyuncs.com,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10" >> .env
+sudo ./svc.sh install
+sudo ./svc.sh start
+```
+
+Then set repository variable `HENUKIT_USE_SELF_HOSTED_BUILDER=true` (revert by
+setting it to `false` or deleting it). Pull requests never run on this
+self-hosted runner.

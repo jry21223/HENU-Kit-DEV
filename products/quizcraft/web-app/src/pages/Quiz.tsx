@@ -1856,11 +1856,11 @@ function QuizFeedbackDialog({ controller }: { controller: QuizController }) {
               disabled={controller.feedbackSubmitting}
               className="mt-1 w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 outline-none transition-colors focus:border-primary-300 focus:ring-2 focus:ring-primary-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              <option value="wrong_answer">正确答案或解析错误</option>
-              <option value="ambiguous">题意或选项歧义</option>
-              <option value="typo">错别字或排版问题</option>
-              <option value="outdated">内容已过时</option>
-              <option value="other">其他建议</option>
+              <option value="wrong_answer">答案有误</option>
+              <option value="explanation_issue">修改 / 补充解析</option>
+              <option value="question_issue">题干 / 选项有误</option>
+              <option value="media_or_formula">缺图 / 公式异常</option>
+              <option value="other">其他 / 内容过时</option>
             </select>
           </div>
         )}

@@ -130,3 +130,60 @@ test("derived online-preview assets fail when preview is disabled", () => {
   assert.match(result.stderr, /online preview is disabled/);
   assert.equal(existsSync(output), false);
 });
+
+test("catalog budget accounts for asset intro and tags on expanded releases", () => {
+  const buildExpanded = (introText, tags) => {
+    const root = mkdtempSync(join(tmpdir(), "henukit-library-bundle-budget-"));
+    const sealed = join(root, "sealed");
+    const installed = join(root, "installed");
+    const audit = join(root, "audit");
+    mkdirSync(join(installed, "slides"), { recursive: true });
+    mkdirSync(sealed, { recursive: true });
+    mkdirSync(audit, { recursive: true });
+    const sourceSHA = "4".repeat(40);
+    const assetBody = Buffer.from("public material\n");
+    const assetSHA = hash(assetBody);
+    const count = 520;
+    const manifestAssets = [];
+    for (let i = 0; i < count; i += 1) {
+      manifestAssets.push({
+        role: "复习讲义",
+        title: `离散数学讲义_${i}`,
+        publicPath: `离散数学/复习讲义/讲义_${i}.pdf`,
+        bytes: assetBody.length,
+        sha256: assetSHA,
+        intro: introText,
+        tags,
+      });
+    }
+    const manifest = Buffer.from(JSON.stringify({ version: 1, subjects: [{ name: "离散数学", assets: manifestAssets }] }));
+    const releaseID = `${sourceSHA}-${hash(manifest).slice(0, 16)}`;
+    const receipt = Buffer.from(JSON.stringify({ version: 1, release_id: releaseID, manifest_sha256: hash(manifest), inventory_sha256: "2".repeat(64), tree_sha256: "3".repeat(64), reviewed_assets: count, slides: { status: "disabled", source_slide_assets: 0 } }));
+    const receiptSHA = hash(receipt);
+    const derived = canonical({ version: 1, release_id: releaseID, assets: [] });
+    const commitAssets = manifestAssets.map((a) => ({
+      public_path: a.publicPath,
+      sha256: assetSHA,
+      bytes: assetBody.length,
+      object_key: `releases/${releaseID}/receipts/${receiptSHA}/objects/${assetSHA}/${a.publicPath}`,
+      object_version_id: "version-1",
+    }));
+    const commit = Buffer.from(JSON.stringify({ version: 1, state: "release_committed_not_activated", release_id: releaseID, receipt_sha256: receiptSHA, manifest_sha256: hash(manifest), inventory_sha256: "2".repeat(64), tree_sha256: "3".repeat(64), asset_count: count, assets: commitAssets }));
+    for (const [path, bytes] of [[join(sealed, "manifest.json"), manifest], [join(sealed, "sealed-release.json"), receipt], [join(installed, "derived-inventory.json"), derived], [join(audit, "release-commit.json"), commit]]) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, bytes, { mode: 0o400 });
+      chmodSync(path, 0o400);
+    }
+    return { root, sealed, installed, audit, releaseID, receiptSHA };
+  };
+
+  const normal = buildExpanded("面向离散数学课程，梳理命题逻辑、集合论与图论核心考点，供期末复习。", ["命题逻辑", "集合论", "图论", "期末复习"]);
+  const okRun = run(normal);
+  assert.equal(okRun.result.status, 0, okRun.result.stderr);
+
+  const oversized = buildExpanded("介".repeat(2500), ["标".repeat(500)]);
+  const failRun = run(oversized);
+  assert.notEqual(failRun.result.status, 0);
+  assert.match(failRun.result.stderr, /4 MiB encoded response budget/);
+  assert.equal(existsSync(failRun.output), false);
+});

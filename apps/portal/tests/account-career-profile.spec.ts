@@ -601,3 +601,19 @@ test("/career renders the ready view for a lifetime member with a complete profi
   const history = page.getByRole("link", { name: "全部历史 →" });
   await expect(history).toHaveAttribute("href", "/career/history");
 });
+
+test("resume upload failure links to a ticket without the file name", async ({ page }) => {
+  await mockSession(page);
+  await page.route("**/api/v1/career/profile", (route) => route.fulfill({ json: { profile } }));
+  await page.route("**/api/v1/career/profile/extractions", (route) => route.fulfill({
+    status: 503, json: { error: "career_unavailable", request_id: "req_upload" },
+  }));
+  await page.goto("/account/profile");
+  await page.locator("#career-resume-upload").setInputFiles({
+    name: "resume.txt", mimeType: "text/plain", buffer: Buffer.from("resume"),
+  });
+  await page.getByRole("button", { name: "上传并识别" }).click();
+  await expect(page.getByRole("link", { name: "提交工单" })).toHaveAttribute(
+    "href", "/account/tickets?source=%2Faccount%2Fprofile&request_id=req_upload"
+  );
+});

@@ -87,7 +87,14 @@ func (service *practiceHTTP) workshopActor(writer http.ResponseWriter, request *
 			writeError(writer, http.StatusForbidden, "scope_denied", "Console management permission or bank scope is denied")
 			return practiceActor{}, nil, false
 		}
-		actor := practiceActor{userID: &identity.actorID, key: "user:" + identity.actorID.String(), platformProductScope: bankID == nil}
+		actor := practiceActor{
+			userID:               &identity.actorID,
+			key:                  "user:" + identity.actorID.String(),
+			platformProductScope: bankID == nil,
+			tokenID:              identity.tokenID,
+			tokenName:            identity.tokenName,
+			operatorLabel:        identity.operatorLabel,
+		}
 		return actor, nil, true
 	}
 
@@ -300,7 +307,7 @@ func (service *practiceHTTP) createWorkshopBank(writer http.ResponseWriter, requ
 		if err != nil || result.RowsAffected() != 1 {
 			return workshopHTTPError{http.StatusConflict, "bank_conflict", "bank key already exists"}
 		}
-		return insertWorkshopAudit(ctx, tx, *actor.userID, "quizcraft.workshop.write", "create_bank", bankID, uuid.Nil, 0, requestID, "")
+		return insertWorkshopAudit(ctx, tx, actor, "quizcraft.workshop.write", "create_bank", bankID, uuid.Nil, 0, requestID, "")
 	})
 }
 
@@ -376,6 +383,48 @@ func (service *practiceHTTP) createWorkshopVersion(writer http.ResponseWriter, r
 		return
 	}
 	service.importWorkshopDraft(writer, request, raw, input.ExpectedVersion, "create_bank_version", "create_version", "", input.Questions)
+}
+
+func (service *practiceHTTP) precheckWorkshopVersion(writer http.ResponseWriter, request *http.Request) {
+	bankID, err := uuid.Parse(chi.URLParam(request, "bank_id"))
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid_bank_id", "bank_id must be a UUID")
+		return
+	}
+	if _, _, ok := service.workshopActor(writer, request, "quizcraft.workshop.read", &bankID, false); !ok {
+		return
+	}
+	var input importWorkshopVersionRequest
+	if _, err := decodeBody(request, &input); err != nil || input.ExpectedVersion == nil || *input.ExpectedVersion < 0 || !sha256Pattern.MatchString(input.SourceSHA256) || len(input.Questions) == 0 {
+		writeError(writer, http.StatusBadRequest, "invalid_request", "Workshop precheck body is invalid")
+		return
+	}
+	var bankKey, name string
+	if err := service.database.QueryRow(request.Context(), `SELECT bank_key,name FROM quizcraft_banks WHERE id=$1`, bankID).Scan(&bankKey, &name); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(writer, http.StatusNotFound, "bank_not_found", "Workshop bank was not found")
+		} else {
+			writeError(writer, http.StatusServiceUnavailable, "database_unavailable", "QuizCraft Workshop is temporarily unavailable")
+		}
+		return
+	}
+	documentQuestions := make([]map[string]any, 0, len(input.Questions))
+	for _, question := range input.Questions {
+		documentQuestions = append(documentQuestions, map[string]any{"id": question.SourceQuestionID, "type": question.Type, "chapter_id": question.ChapterID, "chapter": question.Chapter, "content": question.Content, "options": question.Options, "answer": question.Answer, "analysis": question.Analysis})
+	}
+	source, _ := json.Marshal(map[string]any{"meta": map[string]any{"name": name, "version": "workshop"}, "questions": documentQuestions})
+	core := &Service{}
+	report, precheckErr := core.PrecheckJSON(request.Context(), bankKey, source, bankID, input.SourceSHA256)
+	if precheckErr != nil {
+		var validationError ImportValidationError
+		if errors.As(precheckErr, &validationError) {
+			writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: report})
+			return
+		}
+		writeError(writer, http.StatusServiceUnavailable, "precheck_unavailable", "QuizCraft precheck is temporarily unavailable")
+		return
+	}
+	writeJSON(writer, http.StatusOK, responseEnvelope{RequestID: requestID(), Data: report})
 }
 
 func (service *practiceHTTP) importWorkshopVersion(writer http.ResponseWriter, request *http.Request) {
@@ -460,7 +509,7 @@ func (service *practiceHTTP) importWorkshopDraft(writer http.ResponseWriter, req
 			return err
 		}
 		outerRequestID := requestID()
-		if err := insertWorkshopAudit(request.Context(), tx, *actor.userID, "quizcraft.workshop.write", action, bankID, versionID, effectiveExpected, outerRequestID, ""); err != nil {
+		if err := insertWorkshopAudit(request.Context(), tx, actor, "quizcraft.workshop.write", action, bankID, versionID, effectiveExpected, outerRequestID, ""); err != nil {
 			return err
 		}
 		if action == "import_version" {
@@ -543,7 +592,7 @@ func (service *practiceHTTP) workshopVersionCommand(writer http.ResponseWriter, 
 		if _, err := tx.Exec(ctx, `UPDATE quizcraft_banks SET lifecycle_version=lifecycle_version+1,updated_at=now() WHERE id=$1`, bankID); err != nil {
 			return err
 		}
-		return insertWorkshopAudit(ctx, tx, *actor.userID, permission, action, bankID, versionID, input.ExpectedVersion, requestID, input.Note)
+		return insertWorkshopAudit(ctx, tx, actor, permission, action, bankID, versionID, input.ExpectedVersion, requestID, input.Note)
 	})
 }
 
@@ -571,7 +620,7 @@ func (service *practiceHTTP) rollbackWorkshopBank(writer http.ResponseWriter, re
 		if err != nil || result.RowsAffected() != 1 {
 			return workshopHTTPError{http.StatusConflict, "rollback_conflict", "rollback target is not a validated version of this bank"}
 		}
-		return insertWorkshopAudit(ctx, tx, *actor.userID, "quizcraft.workshop.publish", "rollback_bank", bankID, input.TargetBankVersionID, input.ExpectedVersion, requestID, input.Note)
+		return insertWorkshopAudit(ctx, tx, actor, "quizcraft.workshop.publish", "rollback_bank", bankID, input.TargetBankVersionID, input.ExpectedVersion, requestID, input.Note)
 	})
 }
 
@@ -636,12 +685,17 @@ func requireLifecycleVersion(ctx context.Context, tx pgx.Tx, bankID uuid.UUID, e
 	return nil
 }
 
-func insertWorkshopAudit(ctx context.Context, tx pgx.Tx, actorID uuid.UUID, permission, action string, bankID, versionID uuid.UUID, expected int64, requestID, note string) error {
+func insertWorkshopAudit(ctx context.Context, tx pgx.Tx, actor practiceActor, permission, action string, bankID, versionID uuid.UUID, expected int64, requestID, note string) error {
 	var nullableVersion any
 	if versionID != uuid.Nil {
 		nullableVersion = versionID
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO quizcraft_workshop_audit_events(id,actor_user_id,permission_code,action,bank_id,bank_version_id,expected_version,resulting_version,request_id,note) VALUES($1,$2,$3,$4,$5,$6,$7::bigint,$7::bigint+1,$8,$9)`, uuid.New(), actorID, permission, action, bankID, nullableVersion, expected, requestID, note)
+	var nullableTokenID any
+	if actor.tokenID != nil && *actor.tokenID != uuid.Nil {
+		nullableTokenID = *actor.tokenID
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO quizcraft_workshop_audit_events(id,actor_user_id,permission_code,action,bank_id,bank_version_id,expected_version,resulting_version,request_id,note,actor_token_id,actor_token_name,actor_operator_label) VALUES($1,$2,$3,$4,$5,$6,$7::bigint,$7::bigint+1,$8,$9,$10,$11,$12)`,
+		uuid.New(), *actor.userID, permission, action, bankID, nullableVersion, expected, requestID, note, nullableTokenID, actor.tokenName, actor.operatorLabel)
 	return err
 }
 
@@ -900,5 +954,10 @@ func feedbackStatusResponse(feedback feedbackStatusProjection) map[string]any {
 }
 
 func validFeedbackCategory(value string) bool {
-	return value == "wrong_answer" || value == "ambiguous" || value == "typo" || value == "outdated" || value == "other"
+	switch value {
+	case "wrong_answer", "explanation_issue", "question_issue", "media_or_formula", "ambiguous", "typo", "outdated", "other":
+		return true
+	default:
+		return false
+	}
 }

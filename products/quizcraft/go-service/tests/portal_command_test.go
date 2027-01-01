@@ -14,6 +14,8 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -293,6 +295,364 @@ func TestPortalGuestFavoriteCommandsRequireASignedInActor(t *testing.T) {
 	guestSessionStatus, guestSessionBody, _ := sendPortalPracticeCommand(t, newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, fmt.Sprintf("/api/v1/portal/practice/banks/%s/favorites/practice-sessions", report.BankID), []byte(`{}`), "", "portal-favorites-session-guest-0001"))
 	if guestSessionStatus != http.StatusUnauthorized || !bytes.Contains(guestSessionBody, []byte(`"code":"authentication_required"`)) {
 		t.Fatalf("guest Portal favorites session = %d %s", guestSessionStatus, guestSessionBody)
+	}
+}
+
+func TestPortalPracticeAnswerTruncatedReceiptRetryAndConcurrentDedup(t *testing.T) {
+	pool := practicePool(t)
+	report := importPracticeBank(t, pool, "portal-answer-receipt-drop-"+uuid.NewString())
+	handler, err := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{
+		Database:              pool,
+		AuthHMACSecret:        []byte(practiceAuthSecret),
+		CatalogClientID:       portalCatalogClientID,
+		CatalogKeys:           map[string]string{portalCatalogKeyID: portalCatalogSecret},
+		PortalCommandsEnabled: true,
+		PortalCommandClientID: portalCommandClientID,
+		PortalCommandKeys:     map[string]string{portalCommandKeyID: portalCommandSecret},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify the rollback probe leaves zero persisted residue before the real
+	// isolated submission drill starts.
+	if _, err := quizcraft.VerifyPracticeFlow(context.Background(), pool); err != nil {
+		t.Fatalf("rollback probe failed: %v", err)
+	}
+	var probeAttempts int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM quizcraft_practice_attempts WHERE bank_id=$1`, report.BankID).Scan(&probeAttempts); err != nil || probeAttempts != 0 {
+		t.Fatalf("rollback probe left %d attempts (err=%v)", probeAttempts, err)
+	}
+
+	var dropNextAnswer atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if dropNextAnswer.CompareAndSwap(true, false) {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusOK {
+				t.Errorf("truncated target did not commit 200 OK: %d %s", recorder.Code, recorder.Body.String())
+			}
+			hijacker, ok := writer.(http.Hijacker)
+			if !ok {
+				t.Errorf("test server ResponseWriter does not implement http.Hijacker")
+				return
+			}
+			conn, rw, hijackErr := hijacker.Hijack()
+			if hijackErr != nil {
+				t.Errorf("hijack connection: %v", hijackErr)
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 512\r\n\r\n{\"request_id\":\"req_trunc")
+			_ = rw.Flush()
+			_ = conn.Close()
+			return
+		}
+		handler.ServeHTTP(writer, request)
+	}))
+	defer server.Close()
+
+	actorID := uuid.NewString()
+	sessionPayload := mustJSON(map[string]any{
+		"bank_id": report.BankID, "bank_version_id": report.BankVersionID, "mode": "random", "question_count": 1,
+	})
+	sessionStatus, sessionBody, _ := sendPortalPracticeCommand(t, newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, "/api/v1/portal/practice/sessions", sessionPayload, actorID, "portal-drop-session-0001"))
+	if sessionStatus != http.StatusCreated {
+		t.Fatalf("create signed-in session = %d %s", sessionStatus, sessionBody)
+	}
+	var session apiEnvelope[practiceSessionResponse]
+	decodeJSON(t, sessionBody, &session)
+	if len(session.Data.Questions) != 1 {
+		t.Fatalf("signed-in session questions = %d, want 1", len(session.Data.Questions))
+	}
+	question := session.Data.Questions[0]
+	correctAnswer := correctAnswerFor(question)
+	answerPath := "/api/v1/portal/practice/sessions/" + session.Data.SessionID + "/answers"
+	const answerKey = "portal-drop-answer-0001"
+
+	// Read baseline personal stats before submitting.
+	beforeStatsReq := newPersonalStatsRequest(t, server.URL, actorID)
+	beforeStatsReq.Header.Set("X-Request-Id", "req_hk721_before_stats")
+	beforeStatus, beforeBody, _ := sendCatalogRequestWithHeaders(t, beforeStatsReq)
+	if beforeStatus != http.StatusOK {
+		t.Fatalf("before stats = %d %s", beforeStatus, beforeBody)
+	}
+	var beforeStats apiEnvelope[personalStatsResponse]
+	decodeJSON(t, beforeBody, &beforeStats)
+	if beforeStats.Data.TotalAnswers != 0 || beforeStats.Data.CorrectAnswers != 0 {
+		t.Fatalf("before stats = %+v, want zero", beforeStats.Data)
+	}
+
+	// First submission commits to PostgreSQL, then the HTTP response is
+	// truncated before the caller receives a complete receipt.
+	firstPayload := mustJSON(map[string]any{
+		"question_id": question.QuestionID, "question_version_id": question.QuestionVersionID, "answer": correctAnswer,
+	})
+	firstReq := newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, answerPath, firstPayload, actorID, answerKey)
+	oldNonce := firstReq.Header.Get("X-Nonce")
+	oldTimestamp := firstReq.Header.Get("X-Timestamp")
+	oldSignature := firstReq.Header.Get("X-Signature")
+	dropNextAnswer.Store(true)
+	if resp, reqErr := http.DefaultClient.Do(firstReq); reqErr == nil {
+		_, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr == nil {
+			t.Fatal("expected truncated response error on first submit")
+		}
+	}
+
+	// Confirm the database committed exactly one Scored Attempt despite the
+	// dropped HTTP receipt.
+	var attempts, statAttempts, statCorrect, learningAttempts, learningCorrect int64
+	readCounts := func() {
+		t.Helper()
+		if err := pool.QueryRow(context.Background(), `
+			SELECT (SELECT count(*) FROM quizcraft_practice_attempts WHERE session_id=$1 AND question_id=$2),
+			       COALESCE((SELECT attempt_count FROM quizcraft_question_stats WHERE question_id=$2), 0),
+			       COALESCE((SELECT correct_count FROM quizcraft_question_stats WHERE question_id=$2), 0),
+			       COALESCE((SELECT attempt_count FROM quizcraft_learning_state WHERE user_id=$3 AND question_id=$2), 0),
+			       COALESCE((SELECT correct_count FROM quizcraft_learning_state WHERE user_id=$3 AND question_id=$2), 0)
+		`, session.Data.SessionID, question.QuestionID, actorID).Scan(&attempts, &statAttempts, &statCorrect, &learningAttempts, &learningCorrect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readCounts()
+	if attempts != 1 || statAttempts != 1 || statCorrect != 1 || learningAttempts != 1 || learningCorrect != 1 {
+		t.Fatalf("post-drop DB counts = attempts:%d stat:%d/%d learning:%d/%d, want all 1", attempts, statAttempts, statCorrect, learningAttempts, learningCorrect)
+	}
+
+	// Replaying the old signature / nonce must be rejected with 409 service_replay.
+	oldReplayReq, err := http.NewRequest(http.MethodPost, server.URL+answerPath, bytes.NewReader(firstPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldReplayReq.SetBasicAuth(portalCommandClientID, portalCommandSecret)
+	oldReplayReq.Header.Set("Content-Type", "application/json")
+	oldReplayReq.Header.Set("Idempotency-Key", answerKey)
+	oldReplayReq.Header.Set("X-Service-Id", portalCommandClientID)
+	oldReplayReq.Header.Set("X-Key-Id", portalCommandKeyID)
+	oldReplayReq.Header.Set("X-Actor-User-Id", actorID)
+	oldReplayReq.Header.Set("X-Timestamp", oldTimestamp)
+	oldReplayReq.Header.Set("X-Nonce", oldNonce)
+	oldReplayReq.Header.Set("X-Signature", oldSignature)
+	oldReplayStatus, oldReplayBody, _ := sendPortalPracticeCommand(t, oldReplayReq)
+	if oldReplayStatus != http.StatusConflict || !bytes.Contains(oldReplayBody, []byte(`"code":"service_replay"`)) {
+		t.Fatalf("old signature replay = %d %s", oldReplayStatus, oldReplayBody)
+	}
+
+	// Retrying with the same business idempotency key, semantically identical
+	// JSON (different key order/whitespace), and a NEW service signature/nonce
+	// returns the committed result without double-counting.
+	reorderedPayload := []byte(fmt.Sprintf(`{ "answer": %s, "question_version_id": %q, "question_id": %q }`, string(mustJSON(correctAnswer)), question.QuestionVersionID, question.QuestionID))
+	retryReq := newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, answerPath, reorderedPayload, actorID, answerKey)
+	retryStatus, retryBody, _ := sendPortalPracticeCommand(t, retryReq)
+	if retryStatus != http.StatusOK {
+		t.Fatalf("same-key retry = %d %s", retryStatus, retryBody)
+	}
+	var retryResult apiEnvelope[answerResultResponse]
+	decodeJSON(t, retryBody, &retryResult)
+	if !retryResult.Data.Correct || retryResult.Data.Replayed || retryResult.Data.QuestionID != question.QuestionID {
+		t.Fatalf("same-key retry result = %+v", retryResult)
+	}
+
+	// Reusing the same idempotency key with different answer content conflicts.
+	conflictPayload := mustJSON(map[string]any{
+		"question_id": question.QuestionID, "question_version_id": question.QuestionVersionID, "answer": "definitely-wrong-conflict",
+	})
+	conflictStatus, conflictBody, _ := sendPortalPracticeCommand(t, newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, answerPath, conflictPayload, actorID, answerKey))
+	if conflictStatus != http.StatusConflict || !bytes.Contains(conflictBody, []byte(`"code":"idempotency_conflict"`)) {
+		t.Fatalf("same-key different-content conflict = %d %s", conflictStatus, conflictBody)
+	}
+
+	// Concurrent submissions with different idempotency keys and fresh service
+	// signatures for the same session question still leave only one Scored Attempt.
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for index := 0; index < workers; index++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			req := newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, answerPath, firstPayload, actorID, fmt.Sprintf("portal-concurrent-diff-%04d", index))
+			resp, reqErr := http.DefaultClient.Do(req)
+			if reqErr != nil {
+				errs <- reqErr
+				return
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr != nil {
+				errs <- readErr
+				return
+			}
+			if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"replayed":true`)) {
+				errs <- fmt.Errorf("worker %d = %d %s", index, resp.StatusCode, body)
+			}
+		}(index)
+	}
+	wg.Wait()
+	close(errs)
+	for workerErr := range errs {
+		if workerErr != nil {
+			t.Fatal(workerErr)
+		}
+	}
+
+	readCounts()
+	if attempts != 1 || statAttempts != 1 || statCorrect != 1 || learningAttempts != 1 || learningCorrect != 1 {
+		t.Fatalf("post-retry/concurrent DB counts = attempts:%d stat:%d/%d learning:%d/%d, want all 1", attempts, statAttempts, statCorrect, learningAttempts, learningCorrect)
+	}
+
+	// Read back signed-in personal stats on a fresh signed request and verify
+	// it matches the isolated database counts.
+	afterStatsReq := newPersonalStatsRequest(t, server.URL, actorID)
+	afterStatsReq.Header.Set("X-Request-Id", "req_hk721_after_first_session")
+	afterStatus, afterBody, _ := sendCatalogRequestWithHeaders(t, afterStatsReq)
+	if afterStatus != http.StatusOK {
+		t.Fatalf("after stats = %d %s", afterStatus, afterBody)
+	}
+	var afterStats apiEnvelope[personalStatsResponse]
+	decodeJSON(t, afterBody, &afterStats)
+	if afterStats.Data.TotalAnswers != 1 || afterStats.Data.CorrectAnswers != 1 || afterStats.Data.Accuracy != 100 {
+		t.Fatalf("after first session stats = %+v", afterStats.Data)
+	}
+
+	// A new Practice Session for the same signed-in user scores again.
+	secondSessionStatus, secondSessionBody, _ := sendPortalPracticeCommand(t, newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, "/api/v1/portal/practice/sessions", sessionPayload, actorID, "portal-drop-session-0002"))
+	if secondSessionStatus != http.StatusCreated {
+		t.Fatalf("create second session = %d %s", secondSessionStatus, secondSessionBody)
+	}
+	var secondSession apiEnvelope[practiceSessionResponse]
+	decodeJSON(t, secondSessionBody, &secondSession)
+	secondQ := secondSession.Data.Questions[0]
+	secondAnswerPath := "/api/v1/portal/practice/sessions/" + secondSession.Data.SessionID + "/answers"
+	secondAnswerPayload := mustJSON(map[string]any{
+		"question_id": secondQ.QuestionID, "question_version_id": secondQ.QuestionVersionID, "answer": correctAnswerFor(secondQ),
+	})
+
+	// Reusing the first session's idempotency key on the second session conflicts.
+	crossSessionConflictStatus, crossSessionConflictBody, _ := sendPortalPracticeCommand(t, newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, secondAnswerPath, secondAnswerPayload, actorID, answerKey))
+	if crossSessionConflictStatus != http.StatusConflict || !bytes.Contains(crossSessionConflictBody, []byte(`"code":"idempotency_conflict"`)) {
+		t.Fatalf("cross-session same-key conflict = %d %s", crossSessionConflictStatus, crossSessionConflictBody)
+	}
+
+	secondAnswerStatus, secondAnswerBody, _ := sendPortalPracticeCommand(t, newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, secondAnswerPath, secondAnswerPayload, actorID, "portal-drop-answer-0002"))
+	if secondAnswerStatus != http.StatusOK {
+		t.Fatalf("second session submit = %d %s", secondAnswerStatus, secondAnswerBody)
+	}
+	var secondAnswerResult apiEnvelope[answerResultResponse]
+	decodeJSON(t, secondAnswerBody, &secondAnswerResult)
+	if !secondAnswerResult.Data.Correct || secondAnswerResult.Data.Replayed {
+		t.Fatalf("second session answer result = %+v", secondAnswerResult)
+	}
+
+	finalStatsReq := newPersonalStatsRequest(t, server.URL, actorID)
+	finalStatsReq.Header.Set("X-Request-Id", "req_hk721_after_second_session")
+	finalStatus, finalBody, _ := sendCatalogRequestWithHeaders(t, finalStatsReq)
+	if finalStatus != http.StatusOK {
+		t.Fatalf("final stats = %d %s", finalStatus, finalBody)
+	}
+	var finalStats apiEnvelope[personalStatsResponse]
+	decodeJSON(t, finalBody, &finalStats)
+	if finalStats.Data.TotalAnswers != 2 || finalStats.Data.CorrectAnswers != 2 || finalStats.Data.Accuracy != 100 {
+		t.Fatalf("after second session stats = %+v, want 2/2", finalStats.Data)
+	}
+}
+
+func TestPortalPracticeGuestAnswerTruncatedReceiptRetryDoesNotWriteLearningState(t *testing.T) {
+	pool := practicePool(t)
+	report := importPracticeBank(t, pool, "portal-guest-drop-"+uuid.NewString())
+	handler, err := quizcraft.NewPracticeHTTP(quizcraft.PracticeHTTPConfig{
+		Database:              pool,
+		AuthHMACSecret:        []byte(practiceAuthSecret),
+		PortalCommandsEnabled: true,
+		PortalCommandClientID: portalCommandClientID,
+		PortalCommandKeys:     map[string]string{portalCommandKeyID: portalCommandSecret},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var dropNextAnswer atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if dropNextAnswer.CompareAndSwap(true, false) {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			hijacker := writer.(http.Hijacker)
+			conn, rw, hijackErr := hijacker.Hijack()
+			if hijackErr != nil {
+				t.Errorf("hijack guest response: %v", hijackErr)
+				return
+			}
+			_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 256\r\n\r\n{\"request_id\":")
+			_ = rw.Flush()
+			_ = conn.Close()
+			return
+		}
+		handler.ServeHTTP(writer, request)
+	}))
+	defer server.Close()
+
+	sessionPayload := mustJSON(map[string]any{
+		"bank_id": report.BankID, "bank_version_id": report.BankVersionID, "mode": "random", "question_count": 1,
+	})
+	sessionStatus, sessionBody, guestCookies := sendPortalPracticeCommand(t, newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, "/api/v1/portal/practice/sessions", sessionPayload, "", "portal-guest-drop-session-0001"))
+	if sessionStatus != http.StatusCreated {
+		t.Fatalf("guest session = %d %s", sessionStatus, sessionBody)
+	}
+	guestCookie := findCookie(t, guestCookies, "quizcraft_anonymous")
+	var session apiEnvelope[practiceSessionResponse]
+	decodeJSON(t, sessionBody, &session)
+	question := session.Data.Questions[0]
+	answerPath := "/api/v1/portal/practice/sessions/" + session.Data.SessionID + "/answers"
+	answerPayload := mustJSON(map[string]any{
+		"question_id": question.QuestionID, "question_version_id": question.QuestionVersionID, "answer": correctAnswerFor(question),
+	})
+
+	// Drop response after DB commit, then retry with same Idempotency-Key +
+	// same quizcraft_anonymous cookie + new 5-part HMAC signature.
+	firstReq := newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, answerPath, answerPayload, "", "portal-guest-drop-answer-0001")
+	firstReq.AddCookie(guestCookie)
+	dropNextAnswer.Store(true)
+	if resp, reqErr := http.DefaultClient.Do(firstReq); reqErr == nil {
+		_, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr == nil {
+			t.Fatal("expected truncated response error on guest first submit")
+		}
+	}
+
+	retryReq := newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, answerPath, answerPayload, "", "portal-guest-drop-answer-0001")
+	retryReq.AddCookie(guestCookie)
+	retryStatus, retryBody, _ := sendPortalPracticeCommand(t, retryReq)
+	if retryStatus != http.StatusOK {
+		t.Fatalf("guest retry = %d %s", retryStatus, retryBody)
+	}
+	var retryResult apiEnvelope[answerResultResponse]
+	decodeJSON(t, retryBody, &retryResult)
+	if !retryResult.Data.Correct || retryResult.Data.Replayed {
+		t.Fatalf("guest retry result = %+v", retryResult)
+	}
+
+	// Nil UUID actor with a valid anonymous cookie must reject with 401 and
+	// never downgrade to guest.
+	nilActorReq := newPortalPracticeCommandRequest(t, http.MethodPost, server.URL, answerPath, answerPayload, uuid.Nil.String(), "portal-guest-nil-actor-0001")
+	nilActorReq.AddCookie(guestCookie)
+	nilActorStatus, nilActorBody, _ := sendPortalPracticeCommand(t, nilActorReq)
+	if nilActorStatus != http.StatusUnauthorized || !bytes.Contains(nilActorBody, []byte(`"code":"invalid_service_auth"`)) {
+		t.Fatalf("nil UUID actor with guest cookie = %d %s", nilActorStatus, nilActorBody)
+	}
+
+	var attempts, attemptsWithUser, statAttempts, learningRows int64
+	if err := pool.QueryRow(context.Background(), `
+		SELECT (SELECT count(*) FROM quizcraft_practice_attempts WHERE session_id=$1),
+		       (SELECT count(*) FROM quizcraft_practice_attempts WHERE session_id=$1 AND user_id IS NOT NULL),
+		       (SELECT attempt_count FROM quizcraft_question_stats WHERE question_id=$2),
+		       (SELECT count(*) FROM quizcraft_learning_state WHERE bank_id=$3)
+	`, session.Data.SessionID, question.QuestionID, report.BankID).Scan(&attempts, &attemptsWithUser, &statAttempts, &learningRows); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 || attemptsWithUser != 0 || statAttempts != 1 || learningRows != 0 {
+		t.Fatalf("guest isolated DB facts = attempts:%d with_user:%d stat:%d learning:%d", attempts, attemptsWithUser, statAttempts, learningRows)
 	}
 }
 

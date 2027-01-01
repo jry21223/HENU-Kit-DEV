@@ -17,6 +17,15 @@ rank; there is no opt-in/opt-out.
 
 ## Decision
 
+- **Optional public accuracy.** Live overall and bank entries may include
+  `accuracy`, the nearest integer percentage of scored attempts answered
+  correctly for that identity in that period and scope. Zero is valid.
+  Omit unavailable values. Keep the top 100 learners with at least one
+  correct answer, ranked and tied by `correct_answer_count` alone.
+  Attempt totals and guest keys stay private. Settlement snapshots are unchanged.
+  Gateway requests `include_accuracy=true` from Core so older strict readers
+  retain their original shape. New readers also accept responses without it.
+
 - **Nickname source.** The public ranking `nickname` is the Platform Core
   `users.display_name` (NULL or 1-80 characters), resolved in real time by
   Portal Gateway via the new read-only batch interface

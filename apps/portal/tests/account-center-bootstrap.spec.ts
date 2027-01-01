@@ -250,6 +250,9 @@ test("Account Center renders a retryable continuation service failure with reque
   await expect(page.getByRole("heading", { name: "登录暂时不可用" })).toBeVisible();
   await expect(page.getByText("暂时无法验证这次登录，请稍后重试。")).toBeVisible();
   await expect(page.getByText("请求编号：req_browser_continuation_service")).toBeVisible();
+  await expect(page.getByRole("link", { name: "提交工单" })).toHaveAttribute(
+    "href", "/account/tickets?source=%2Faccount%2Flogin&request_id=req_browser_continuation_service"
+  );
   await expect(page).toHaveURL(/\/account\/login$/);
   await expect(page.getByText("redis unavailable")).toHaveCount(0);
   await page.getByRole("button", { name: "重新尝试" }).click();

@@ -24,12 +24,26 @@ func main() {
 	ossBucket, ossRegion := os.Getenv("LIBRARY_OSS_BUCKET"), os.Getenv("LIBRARY_OSS_REGION")
 	ossInternalEndpoint, ossPublicEndpoint, ossRAMRole := os.Getenv("LIBRARY_OSS_INTERNAL_ENDPOINT"), os.Getenv("LIBRARY_OSS_PUBLIC_ENDPOINT"), os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
 	// ADR-0037: STUDY_LEGACY_API_URL / STUDY_LEGACY_ADMIN_TOKEN removed with the adapter.
-	if databaseURL == "" || redisURL == "" || clientID == "" || keyID == "" || secret == "" || downloadClientID == "" || downloadKeyID == "" || downloadSecret == "" || ossBucket == "" || ossRegion == "" || ossInternalEndpoint == "" || ossPublicEndpoint == "" || ossRAMRole == "" {
+	if databaseURL == "" || redisURL == "" || clientID == "" || keyID == "" || secret == "" || downloadClientID == "" || downloadKeyID == "" || downloadSecret == "" || ossBucket == "" || ossRegion == "" || ossInternalEndpoint == "" || ossPublicEndpoint == "" {
 		log.Fatal("Library service configuration is incomplete")
 	}
-	downloadStore, err := library.NewAliyunDownloadStore(library.DownloadOSSConfig{Bucket: ossBucket, Region: ossRegion, InternalEndpoint: ossInternalEndpoint, PublicEndpoint: ossPublicEndpoint, ECSRAMRole: ossRAMRole})
+	ossConfig := library.DownloadOSSConfig{AccessKeyFile: os.Getenv("LIBRARY_OSS_ACCESS_KEY_FILE"), Bucket: ossBucket, Region: ossRegion, InternalEndpoint: ossInternalEndpoint, PublicEndpoint: ossPublicEndpoint, ECSRAMRole: ossRAMRole}
+	downloadStore, err := library.NewAliyunDownloadStore(ossConfig)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if ossConfig.AccessKeyFile != "" && os.Getenv("LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED") != "1" {
+		log.Fatal("static OSS downloads require LIBRARY_DOWNLOAD_ACCESS_KEY_GRANTS_ENABLED=1")
+	}
+	var submissions library.SubmissionObjectStore
+	var covers library.CoverObjectStore
+	ossConfig.AccessKeyFile = os.Getenv("LIBRARY_OSS_WRITE_ACCESS_KEY_FILE")
+	if ossConfig.AccessKeyFile != "" || ossRAMRole != "" {
+		writer, writeErr := library.NewAliyunWriteStore(ossConfig, downloadStore)
+		if writeErr != nil {
+			log.Fatal(writeErr)
+		}
+		submissions, covers = writer, writer
 	}
 	pool, err := pgxpool.New(context.Background(), databaseURL)
 	if err != nil {
@@ -52,19 +66,46 @@ func main() {
 			Token:        dispatchToken,
 		})
 	}
+	var coverWorkerClientID string
+	var coverWorkerKeys map[string]string
+	var nodeEligibility library.NodeEligibilityChecker
+	// Pilot-only opt-in: remains disabled by default until ADR-0031/0061 exceptions are approved.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LIBRARY_COVER_PILOT_ENABLED")), "true") {
+		workerClientID := strings.TrimSpace(os.Getenv("LIBRARY_COVER_WORKER_CLIENT_ID"))
+		workerKeyID := strings.TrimSpace(os.Getenv("LIBRARY_COVER_WORKER_KEY_ID"))
+		workerSecret := strings.TrimSpace(os.Getenv("LIBRARY_COVER_WORKER_SECRET"))
+		if workerClientID == "" || workerKeyID == "" || workerSecret == "" {
+			log.Fatal("LIBRARY_COVER_PILOT_ENABLED requires independent cover worker credentials")
+		}
+		coverWorkerClientID = workerClientID
+		coverWorkerKeys = map[string]string{workerKeyID: workerSecret}
+		if nodeURL := strings.TrimSpace(os.Getenv("LIBRARY_NODE_ELIGIBILITY_URL")); nodeURL != "" {
+			nodeEligibility = &library.PlatformCoreNodeChecker{
+				BaseURL:   nodeURL,
+				AuthToken: strings.TrimSpace(os.Getenv("LIBRARY_NODE_ELIGIBILITY_TOKEN")),
+			}
+		}
+	}
 	handler, err := library.New(library.Config{
-		Database:                 pool,
-		Redis:                    redisClient,
-		ClientID:                 clientID,
-		Keys:                     map[string]string{keyID: secret},
-		DownloadClientID:         downloadClientID,
-		DownloadKeys:             map[string]string{downloadKeyID: downloadSecret},
-		DownloadStore:            downloadStore,
-		SubmissionStore:          downloadStore,
-		WorkflowDispatcher:       dispatcher,
-		SubmissionCallbackSecret: os.Getenv("HENUKIT_SUBMISSION_CALLBACK_SECRET"),
-		LeaderboardSalt:          os.Getenv("LIBRARY_LEADERBOARD_SALT"),
-		ExposeCatalogAttribution: strings.EqualFold(strings.TrimSpace(os.Getenv("LIBRARY_CATALOG_EXPOSE_ATTRIBUTION")), "true"),
+		Database:                  pool,
+		Redis:                     redisClient,
+		ClientID:                  clientID,
+		Keys:                      map[string]string{keyID: secret},
+		DownloadClientID:          downloadClientID,
+		DownloadKeys:              map[string]string{downloadKeyID: downloadSecret},
+		DownloadStore:             downloadStore,
+		SubmissionStore:           submissions,
+		CoverStore:                covers,
+		NodeEligibility:           nodeEligibility,
+		CoverWorkerClientID:       coverWorkerClientID,
+		CoverWorkerKeys:           coverWorkerKeys,
+		WorkflowDispatcher:        dispatcher,
+		SubmissionCallbackSecret:  os.Getenv("HENUKIT_SUBMISSION_CALLBACK_SECRET"),
+		LeaderboardSalt:           os.Getenv("LIBRARY_LEADERBOARD_SALT"),
+		ExposeCatalogAttribution:  strings.EqualFold(strings.TrimSpace(os.Getenv("LIBRARY_CATALOG_EXPOSE_ATTRIBUTION")), "true"),
+		ReleaseEvidenceProjection: os.Getenv("LIBRARY_RELEASE_EVIDENCE_PROJECTION_PATH"),
+		AppVersion:                os.Getenv("HENUKIT_APP_VERSION"),
+		MaterialsToolVersion:      os.Getenv("HENUKIT_MATERIALS_TOOL_VERSION"),
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -76,6 +117,11 @@ func main() {
 	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	seedCtx, seedCancel := context.WithTimeout(ctx, 10*time.Second)
+	if err := library.SeedExamScopes(seedCtx, pool); err != nil {
+		log.Printf("exam scope seed skipped: %v", err)
+	}
+	seedCancel()
 	notifyCfg := library.InternalNotifyConfig{
 		URL:      os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_URL"),
 		ClientID: os.Getenv("ACCOUNT_PORTFOLIO_INTERNAL_NOTIFY_CLIENT_ID"),

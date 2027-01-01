@@ -59,10 +59,10 @@ func run() error {
 	region := os.Getenv("HENUKIT_MATERIALS_OSS_REGION")
 	endpoint := os.Getenv("HENUKIT_MATERIALS_OSS_ENDPOINT")
 	ramRole := os.Getenv("HENUKIT_MATERIALS_OSS_RAM_ROLE")
-	if sealedRoot == "" || auditRoot == "" || bucket == "" || region == "" || endpoint == "" || ramRole == "" {
+	if sealedRoot == "" || auditRoot == "" || bucket == "" || region == "" || endpoint == "" {
 		return errors.New("fixed OSS publication configuration is incomplete")
 	}
-	store, err := materialsoss.NewAliyunStore(bucket, region, "https://"+endpoint, ramRole)
+	store, err := materialsoss.NewAliyunStore(bucket, region, "https://"+endpoint, ramRole, os.Getenv("HENUKIT_MATERIALS_OSS_ACCESS_KEY_FILE"))
 	if err != nil {
 		return err
 	}

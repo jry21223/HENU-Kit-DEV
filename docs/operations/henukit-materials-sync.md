@@ -37,6 +37,54 @@ OSS publish 和 Library activation。C0 仍按 authenticated SHA 独立拉取并
 `.audit` 只保留 locator 与 release/receipt 的相关性。因此 runner 空闲时
 `/var/lib/henukit-materials-webhook/candidates` 应为空。
 
+### 资料准备对照（仅证据，不发布）
+
+审核员可以把获准节点产生的 `remote-prepared` evidence 与云端原流程产生的
+`cloud-original` evidence 交给 `scripts/ops/compare-henukit-materials.mjs`。两份证据都必须
+绑定同一 repository、完整 `refs/heads/...`、精确 SHA 和 manifest SHA-256，并记录各自独立拉取
+的网络字节与临时磁盘字节；清单逐项核对路径、字节、SHA-256、资料类型、隐私级别和教材许可。
+ref 漂移、漏项、多项、异常/重复路径、相同内容换路径或摘要变化都会拒绝或列入差异清单。
+
+比较器只读取 JSON 证据并输出 `materials-preparation-comparison`，明确记录云端仍需独立重拉
+和复核，且 `formal_publish_requested`、`activation_requested` 均为 `false`。它不接收候选目录，
+不读产品数据库或发布锁，也不调用 seal、OSS publish、activate；因此云端独立校验、正式发布
+和既有 previous-receipt rollback 边界保持不变。对照结果不是发布凭证，必须由现有云端 prepare →
+seal → complete OSS publish → activate 流程重新核验。
+
+### 受控准备结果接驳（默认关闭，仅隔离验证）
+
+隔离环境可通过 `services/deploy-webhook/internal/prepbridge` 与
+`scripts/ops/intake-henukit-materials-preparation.mjs` 验证以受控准备证据替代无特权准备步骤
+（见草案 `docs/adr/0062-controlled-materials-preparation-intake.md`）：
+
+- **默认关闭与获准样本**：试验路径默认关闭（Node 接驳脚本需显式同时传入
+  `--enable-experimental-remote-prep` 与 `HENUKIT_EXPERIMENTAL_CONTROLLED_REMOTE_PREP=1`，
+  Go 协调器 `Config.Enabled` 默认为 `false`）；未启用时保持原云端 `prepare-henukit-materials.mjs`
+  链路完全不变。生产已签名 runtime 与配置文件不作改动。
+- **真实交付对账与互斥**：桥接只接受经 GitHub HMAC 验签并进入 `materials-latest-arrival`
+  队列的真实 delivery（保留一运行一等待及 `superseded/` 终态），断电恢复不伪造交付；存在未决
+  `admin-resync/active` 或 `--admin-request` 时拒绝进入试验路径。
+- **无全局锁等待与按代次收回**：协调器不持有 `/opt/henukit-materials/orchestration.lock` 等待
+  远端节点；节点离线或回执过期时立即递增 `routing_generation` 并收回准备权，此后只允许云端原路径
+  接管，旧代次迟到回执被拒绝。
+- **严校验与独立封存激活**：接驳端严格拒绝未知字段（含候选目录路径与消息指定的发布目标）、
+  摘要篡改、越界/重复路径、非获准节点或样本、来源/ref/SHA/manifest 漂移与未通过的 `#738` 对照报告。
+  通过后仅产出受限 `.attempt.<10 位字母数字>` 关联句柄；正式 `seal-henukit-materials.mjs`
+  仍独立拉取固定源，`materialsoss.PublishRelease` 写齐 `release-commit.json` 精确版本后才允许
+  `activate-henukit-materials.mjs` 与 Library owner 激活（仅有单对象回执或旧 ref 时保持原活动目录）。
+- **切换中断保护与前向回滚验证（#740）**：当 `public/.maintenance` 或
+  `public/activation-journal.json` 存在未决切换恢复标记时，配置了 `PublicRoot` 的 Go 协调器
+  （返回 `ErrActivationRecoveryPending`）与传入 `--public-root` 的接驳脚本均 fail-closed，
+  保留维护围栏和 journal 不变，禁止切换其他目标或对 `materials-latest-arrival` 执行通用重试；
+  发布者必须按原激活手册以同一 `release_id` 和 `receipt_sha256` 恢复。隔离回归验证
+  （`scripts/ops/tests/materials-switch-interruption-rollback.test.mjs`、
+  `services/deploy-webhook/internal/prepbridge/interruption_rollback_test.go` 与
+  `services/library/activation_recovery_test.go`）覆盖：维护前拒绝（数据库不可达、跨挂载
+  `EXDEV`、超过 1,000 份、超过 500 份且编码响应超 4 MiB、部分 OSS 回执）及合规边界样本
+  （0 / 509 / 1,000 份）；Library 可能已提交时丢响应后的同身份恢复与目录/静态树/指针/计数/
+  原件摘要/审计六维对账；以及保留上一版本的前向回滚与再恢复期间，投稿贡献净额随在架状态变化、
+  原赛季保持不变、重复与乱序回调不重发首次发布通知、未审核投稿不计分且历史 OSS 对象与回执不删除。
+
 ## 启用前
 
 1. 只使用 `docs/operations/henukit-artifact-deployment.md` 的正式流程部署签名 runtime；生产侧

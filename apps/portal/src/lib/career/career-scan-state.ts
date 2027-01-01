@@ -85,7 +85,10 @@ export function careerScanStageLabel(stage: CareerSearchStage | string | null | 
  * （无堆栈/凭据），不保证可读，因此前端统一给出可理解话术，
  * 不把内部细节透出给用户。
  */
-export function careerScanFailedMessage(): string {
+export function careerScanFailedMessage(errorCode?: string): string {
+  if (errorCode === "JOB_SOURCE_DISABLED") {
+    return "岗位来源已停用，本次扫描未执行。已有扫描记录仍可查看";
+  }
   return "扫描未能完成，请稍后重试";
 }
 

@@ -28,7 +28,7 @@ the read path to the Go core.
   (`services/portal-api/internal/practice/db.go` and its five router entries)
   is a transition state only and is deleted after cutover.
 - **Privacy contract is mandatory.** Public ranking responses contain only
-  `rank / nickname / system_avatar / correct_answer_count`; user UUIDs never
+  `rank / nickname / system_avatar / correct_answer_count` and optional `accuracy` (0–100). User UUIDs never
   appear. Learners without a visible profile are absent from the ranking;
   empty nicknames render the neutral label `匿名学习者`. Question answers and
   analysis are delivered only from the session answer response (ADR-0018
@@ -74,5 +74,7 @@ contract may carry a nullable `user_id`, Portal Gateway derives
 `nickname`/`system_avatar` itself and remains the single stripping point;
 "learners without a visible profile are absent" and the `匿名学习者` label are
 replaced by "guests and learners without a display name rank with the neutral
-`游客x` label". The browser-facing response shape is unchanged.
+`游客x` label". The browser may also receive the rounded percentage of correct attempts for
+the same identity, period and scope (all banks or one bank). Only the correct
+count determines rank and ties. Neither total attempts nor guest keys are public.
 

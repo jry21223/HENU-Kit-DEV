@@ -44,12 +44,6 @@ var materialTypeLabels = map[string]string{
 	"textbook": "电子版教材",
 }
 
-var seasonStatusLabels = map[string]string{
-	"draft":  "草稿",
-	"active": "进行中",
-	"ended":  "已结束",
-}
-
 // Handler is the Library MCP HTTP handler.
 type Handler struct {
 	client         *libraryclient.Client
@@ -143,7 +137,16 @@ func NewHandler(options Options) (*Handler, error) {
 	if options.PublicReadOnly {
 		handler.limiter = newIPRateLimiter(options.RateLimitRPM)
 	}
-	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "henukit-library", Version: "1.0.0"}, nil)
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "henukit-library", Version: "1.0.0"}, &mcpsdk.ServerOptions{
+		Instructions: "河南大学公开课程资料库与期末范围墙 MCP（资料库提供只读检索与下载链接，不提供在线全文预览）。" +
+			"推荐复习闭环：当用户说「带我复习某门课」时，1) 先调用 exam_scope_get（不确定 slug/课程名时先调 exam_scope_list）获取考纲题型、key_chapters（重点章节）与 excluded_topics（已确认不考减负项）；" +
+			"2) 用返回的 linked_library_subject 调用 search_library_materials 检索对应往年真题（exam）、复习讲义（handout）、课件（slides）与笔记，并主动避开 excluded_topics；" +
+			"3) 结合真题与讲义为用户梳理复习重点，并附上完整链接（https://henukit.cn + practice_url 直达对应科目刷题，https://henukit.cn + library_url 查阅筛选资料）引导进入刷题或讲错题。" +
+			"检索时可直接传 subject（支持常见课程简称如高数/大物/计网，以及全半角括号）或 query；不确定精确科目名时可先调用 list_library_subjects。" +
+			"备考推荐优先关注 handout（复习讲义/题型）和 exam（往年真题），slides（课件）与 textbook（电子版教材）通常体积较大，仅作查漏补缺参考。" +
+			"向用户展示链接时，请提供 download_page_url（网页详情页）或 download_api_url（直接下载），并提醒含「回忆版」「待复核」「外部索引」的资料注意核实来源。" +
+			"同时提供受控投稿工具 exam_scope_submit（仅写入待人工审核队列，自动拦截隐私信息）。",
+	})
 	handler.mcpServer = server
 	if err := handler.registerTools(server); err != nil {
 		return nil, err
@@ -157,6 +160,10 @@ func NewHandler(options Options) (*Handler, error) {
 // Handler returns an HTTP handler exposing unauthenticated GET /healthz and
 // Streamable HTTP /mcp (Bearer-authenticated by default, or rate-limited
 // anonymous read-only when PublicReadOnly is enabled).
+type mcpContextKey string
+
+const callerKeyContextKey mcpContextKey = "mcp-caller-key"
+
 func (h *Handler) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -169,8 +176,10 @@ func (h *Handler) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
 	})
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callerKey := clientRateLimitKey(r)
+		r = r.WithContext(context.WithValue(r.Context(), callerKeyContextKey, callerKey))
 		if h.publicReadOnly {
-			if ok, retryAfter := h.limiter.allow(clientRateLimitKey(r), time.Now()); !ok {
+			if ok, retryAfter := h.limiter.allow(callerKey, time.Now()); !ok {
 				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 				return
@@ -244,7 +253,7 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "search_library_materials",
-		Description: "按关键词、科目或资料类型检索当前公开资料库（仅限只读元数据与下载链接，不提供在线全文预览）。支持按 relevance/downloads/title 排序，最多返回 50 条。",
+		Description: "按关键词、科目或资料类型检索当前公开资料库（仅限只读元数据与下载链接，不提供在线全文预览）。复习某门课时建议先调 exam_scope_get 获取考纲范围与已确认不考项，再用其返回的 linked_library_subject 传给 subject 检索真题（exam）与讲义（handout），并避开 excluded_topics。支持全半角与常见课程简称（如高数/大物/计网）匹配；默认按相关性与备考优先级排序，也支持 downloads/title 排序，最多返回 50 条。",
 		Annotations: readOnlyAnnotations("检索公开资料"),
 		InputSchema: searchSchema,
 	}, h.searchMaterials)
@@ -291,19 +300,23 @@ func (h *Handler) registerTools(server *mcpsdk.Server) error {
 	}
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_library_leaderboard",
-		Description: "查询公开资料贡献榜，返回当前活跃赛季信息、赛季榜/总榜排名（含匿名处理）及历史致谢名单。",
+		Description: "查询公开资料贡献历史总榜与贡献者致谢名单，保留匿名代号。",
 		Annotations: readOnlyAnnotations("查询资料贡献榜"),
 		InputSchema: leaderboardSchema,
 	}, h.getLeaderboard)
+
+	if err := h.registerExamScopeTools(server); err != nil {
+		return err
+	}
 
 	return nil
 }
 
 type searchMaterialsInput struct {
-	Query        string `json:"query,omitempty" jsonschema:"搜索关键词（可选，空格分词不区分大小写匹配标题、科目、文件名或贡献者署名）"`
-	Subject      string `json:"subject,omitempty" jsonschema:"科目筛选（可选，不区分大小写包含匹配）"`
+	Query        string `json:"query,omitempty" jsonschema:"搜索关键词（可选，支持空格分词、常见课程简称及资料类型词，不区分大小写与全半角，匹配标题、科目、知识点标签、资料简介、文件名、类型或贡献者署名）"`
+	Subject      string `json:"subject,omitempty" jsonschema:"科目筛选（可选，支持不区分大小写/全半角及常见课程简称包含匹配）"`
 	MaterialType string `json:"material_type,omitempty" jsonschema:"资料类型筛选（可选）：handout|exam|slides|exercise|answer|note|textbook"`
-	Sort         string `json:"sort,omitempty" jsonschema:"排序方式（可选，默认 relevance）：relevance|downloads|title"`
+	Sort         string `json:"sort,omitempty" jsonschema:"排序方式（可选，默认 relevance）：relevance（相关度与讲义/真题优先）|downloads|title"`
 	Limit        *int   `json:"limit,omitempty" jsonschema:"返回条数上限（可选，1-50，默认 10）"`
 }
 
@@ -314,20 +327,25 @@ type materialResult struct {
 	Type              string                             `json:"type"`
 	Role              string                             `json:"role"`
 	FileName          string                             `json:"file_name"`
+	FileFormat        string                             `json:"file_format,omitempty"`
 	FileSize          int64                              `json:"file_size"`
 	Downloads         int64                              `json:"downloads"`
 	DownloadAvailable bool                               `json:"download_available"`
+	Intro             string                             `json:"intro,omitempty"`
+	Tags              []string                           `json:"tags,omitempty"`
 	Attribution       *libraryclient.MaterialAttribution `json:"attribution,omitempty"`
+	CoverURL          string                             `json:"cover_url,omitempty" jsonschema:"资料首页封面的公开 HTTPS 地址，无封面时省略"`
 	DownloadPageURL   string                             `json:"download_page_url"`
 	DownloadAPIURL    string                             `json:"download_api_url"`
 }
 
 type searchMaterialsOutput struct {
-	ReleaseID     *string          `json:"release_id"`
-	TotalMatches  int              `json:"total_matches"`
-	ReturnedCount int              `json:"returned_count"`
-	DownloadOnly  bool             `json:"download_only"`
-	Materials     []materialResult `json:"materials"`
+	ReleaseID         *string          `json:"release_id"`
+	TotalMatches      int              `json:"total_matches"`
+	ReturnedCount     int              `json:"returned_count"`
+	DownloadOnly      bool             `json:"download_only"`
+	MatchedTypeCounts map[string]int64 `json:"matched_type_counts,omitempty"`
+	Materials         []materialResult `json:"materials"`
 }
 
 type getMaterialInput struct {
@@ -360,7 +378,7 @@ type listSubjectsOutput struct {
 }
 
 type getLeaderboardInput struct {
-	Scope string `json:"scope,omitempty" jsonschema:"榜单范围（可选）：season|all_time，留空返回两份榜单"`
+	Scope string `json:"scope,omitempty" jsonschema:"可省略，查询历史总榜与贡献者致谢"`
 	Limit *int   `json:"limit,omitempty" jsonschema:"返回排名条数上限（可选，1-50，默认 10）"`
 }
 
@@ -394,26 +412,35 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 		return nil, searchMaterialsOutput{}, upstreamMessage(err)
 	}
 
-	subjectFilter := strings.ToLower(strings.TrimSpace(input.Subject))
-	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(input.Query)))
+	subjectVariants := expandNormalizedVariants(normalizeSearchText(input.Subject))
+	tokens := tokenizeQuery(input.Query)
 
 	type scoredMaterial struct {
 		material libraryclient.PublicMaterial
 		score    int
+		priority int
 	}
 	matches := make([]scoredMaterial, 0, len(catalog.Materials))
+	matchedTypeCounts := make(map[string]int64)
 	for _, m := range catalog.Materials {
 		if materialType != "" && strings.ToLower(m.Type) != materialType {
 			continue
 		}
-		if subjectFilter != "" && !strings.Contains(strings.ToLower(m.Subject), subjectFilter) {
+		if !matchesSubjectFilter(m.Subject, subjectVariants) {
 			continue
 		}
 		score, ok := matchScore(m, tokens)
 		if !ok {
 			continue
 		}
-		matches = append(matches, scoredMaterial{material: m, score: score})
+		if typeKey := strings.ToLower(strings.TrimSpace(m.Type)); typeKey != "" {
+			matchedTypeCounts[typeKey]++
+		}
+		matches = append(matches, scoredMaterial{
+			material: m,
+			score:    score,
+			priority: studyPriority(m),
+		})
 	}
 
 	sort.Slice(matches, func(i, j int) bool {
@@ -430,6 +457,9 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 		default: // relevance
 			if a.score != b.score {
 				return a.score > b.score
+			}
+			if a.priority != b.priority {
+				return a.priority > b.priority
 			}
 			if a.material.Downloads != b.material.Downloads {
 				return a.material.Downloads > b.material.Downloads
@@ -451,23 +481,48 @@ func (h *Handler) searchMaterials(ctx context.Context, _ *mcpsdk.CallToolRequest
 	for idx, entry := range matches {
 		item := toMaterialResult(h.client, entry.material)
 		results = append(results, item)
-		lines = append(lines, fmt.Sprintf("%d. [%s] %s（%s，%s，下载 %d 次）\n   页面: %s\n   下载链接: %s",
-			idx+1, item.Subject, item.Title, formatMaterialTypeLabel(item.Type), item.FileName, item.Downloads, item.DownloadPageURL, item.DownloadAPIURL))
+		metaParts := []string{formatMaterialTypeLabel(item.Type)}
+		if item.FileFormat != "" {
+			metaParts = append(metaParts, strings.ToUpper(item.FileFormat))
+		}
+		metaParts = append(metaParts, formatFileSize(item.FileSize))
+		entryLines := []string{
+			fmt.Sprintf("%d. [%s] %s（%s，下载 %d 次）", idx+1, item.Subject, item.Title, strings.Join(metaParts, " · "), item.Downloads),
+		}
+		if item.Intro != "" {
+			entryLines = append(entryLines, fmt.Sprintf("   简介: %s", item.Intro))
+		}
+		if len(item.Tags) > 0 {
+			entryLines = append(entryLines, fmt.Sprintf("   标签: %s", strings.Join(item.Tags, "、")))
+		}
+		entryLines = append(entryLines,
+			fmt.Sprintf("   页面: %s", item.DownloadPageURL),
+			fmt.Sprintf("   下载链接: %s", item.DownloadAPIURL),
+		)
+		lines = append(lines, strings.Join(entryLines, "\n"))
 	}
 
 	out := searchMaterialsOutput{
-		ReleaseID:     catalog.ReleaseID,
-		TotalMatches:  totalMatches,
-		ReturnedCount: len(results),
-		DownloadOnly:  true,
-		Materials:     results,
+		ReleaseID:         catalog.ReleaseID,
+		TotalMatches:      totalMatches,
+		ReturnedCount:     len(results),
+		DownloadOnly:      true,
+		MatchedTypeCounts: nonEmptyTypeCounts(matchedTypeCounts),
+		Materials:         results,
 	}
 
-	summary := fmt.Sprintf("共匹配 %d 份公开资料（返回 %d 份；仅支持下载阅读，不提供在线全文预览）：", totalMatches, len(results))
+	var summary string
 	if len(lines) == 0 {
 		summary = "未找到符合条件的公开资料。"
 	} else {
-		summary = summary + "\n" + strings.Join(lines, "\n")
+		header := fmt.Sprintf("共匹配 %d 份公开资料（返回 %d 份；", totalMatches, len(results))
+		if totalMatches > len(results) {
+			if dist := formatMatchedTypeSummary(matchedTypeCounts); dist != "" {
+				header += "全部匹配分布：" + dist + "；"
+			}
+		}
+		header += "仅支持下载阅读，不提供在线全文预览）："
+		summary = header + "\n" + strings.Join(lines, "\n")
 	}
 	return textResult(summary), out, nil
 }
@@ -504,6 +559,12 @@ func (h *Handler) getMaterial(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 			fmt.Sprintf("文件名：%s（%s，下载 %d 次）", item.FileName, formatFileSize(item.FileSize), item.Downloads),
 		}
 		detailLines = append(detailLines, formatAttributionLines(item.Attribution)...)
+		if item.Intro != "" {
+			detailLines = append(detailLines, fmt.Sprintf("简介：%s", item.Intro))
+		}
+		if len(item.Tags) > 0 {
+			detailLines = append(detailLines, fmt.Sprintf("知识点标签：%s", strings.Join(item.Tags, "、")))
+		}
 		detailLines = append(detailLines,
 			fmt.Sprintf("详情页：%s", item.DownloadPageURL),
 			fmt.Sprintf("下载链接：%s", item.DownloadAPIURL),
@@ -596,7 +657,7 @@ func (h *Handler) listSubjects(ctx context.Context, _ *mcpsdk.CallToolRequest, i
 func (h *Handler) getLeaderboard(ctx context.Context, _ *mcpsdk.CallToolRequest, input getLeaderboardInput) (*mcpsdk.CallToolResult, getLeaderboardOutput, error) {
 	scope := strings.ToLower(strings.TrimSpace(input.Scope))
 	if scope != "" && scope != "season" && scope != "all_time" {
-		return nil, getLeaderboardOutput{}, errors.New("scope 必须是 season 或 all_time")
+		return nil, getLeaderboardOutput{}, errors.New("请省略 scope 或使用 all_time")
 	}
 	limit, err := parseLimit(input.Limit)
 	if err != nil {
@@ -620,20 +681,10 @@ func (h *Handler) getLeaderboard(ctx context.Context, _ *mcpsdk.CallToolRequest,
 		out.AllTimeRankings = truncateRankings(lb.AllTimeRankings, limit)
 	}
 
-	var parts []string
-	if lb.Season != nil {
-		parts = append(parts, fmt.Sprintf("当前赛季：%s（状态：%s）", lb.Season.Name, formatSeasonStatusLabel(lb.Season.Status)))
-	} else {
-		parts = append(parts, "当前无活跃赛季")
-	}
-	if scope == "" || scope == "season" {
-		parts = append(parts, formatRankingSection("赛季榜", out.SeasonRankings))
-	}
-	if scope == "" || scope == "all_time" {
-		parts = append(parts, formatRankingSection("历史总榜", out.AllTimeRankings))
-	}
-	if len(lb.HistoricalAcknowledgements) > 0 {
-		parts = append(parts, fmt.Sprintf("历史致谢共 %d 位贡献者", len(lb.HistoricalAcknowledgements)))
+	// Keep legacy scope filtering in structured results only.
+	parts := []string{
+		formatRankingSection("历史总榜", truncateRankings(lb.AllTimeRankings, limit)),
+		fmt.Sprintf("贡献者致谢：共 %d 位", len(lb.HistoricalAcknowledgements)),
 	}
 	return textResult(strings.Join(parts, "\n")), out, nil
 }
@@ -648,48 +699,28 @@ func parseLimit(raw *int) (int, error) {
 	return *raw, nil
 }
 
-func matchScore(m libraryclient.PublicMaterial, tokens []string) (int, bool) {
-	if len(tokens) == 0 {
-		return 0, true
+func nonEmptyTypeCounts(counts map[string]int64) map[string]int64 {
+	if len(counts) == 0 {
+		return nil
 	}
-	title := strings.ToLower(m.Title)
-	subject := strings.ToLower(m.Subject)
-	fileName := strings.ToLower(m.FileName)
-	var attrParts []string
-	if m.Attribution != nil {
-		attrParts = append(attrParts, m.Attribution.Authors...)
-		attrParts = append(attrParts, m.Attribution.Collectors...)
-	}
-	attrText := strings.ToLower(strings.Join(attrParts, " "))
+	return counts
+}
 
-	score := 0
-	for _, tok := range tokens {
-		tokenScore := 0
-		if title == tok {
-			tokenScore += 100
-		} else if strings.HasPrefix(title, tok) {
-			tokenScore += 60
-		} else if strings.Contains(title, tok) {
-			tokenScore += 40
+func formatMatchedTypeSummary(counts map[string]int64) string {
+	var parts []string
+	for _, t := range validMaterialTypes {
+		if n := counts[t]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", formatMaterialTypeLabel(t), n))
 		}
-		if strings.Contains(subject, tok) {
-			tokenScore += 25
-		}
-		if strings.Contains(fileName, tok) {
-			tokenScore += 15
-		}
-		if strings.Contains(attrText, tok) {
-			tokenScore += 10
-		}
-		if tokenScore == 0 {
-			return 0, false
-		}
-		score += tokenScore
 	}
-	return score, true
+	return strings.Join(parts, "、")
 }
 
 func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMaterial) materialResult {
+	var tags []string
+	if len(m.Tags) > 0 {
+		tags = slices.Clone(m.Tags)
+	}
 	return materialResult{
 		ID:                m.ID,
 		Title:             m.Title,
@@ -697,10 +728,14 @@ func toMaterialResult(client *libraryclient.Client, m libraryclient.PublicMateri
 		Type:              m.Type,
 		Role:              m.Role,
 		FileName:          m.FileName,
+		FileFormat:        extractFileFormat(m.FileName),
 		FileSize:          m.FileSize,
 		Downloads:         m.Downloads,
 		DownloadAvailable: m.DownloadAvailable,
+		Intro:             m.Intro,
+		Tags:              tags,
 		Attribution:       m.Attribution,
+		CoverURL:          client.CoverURL(m),
 		DownloadPageURL:   client.DownloadPageURL(m.ID),
 		DownloadAPIURL:    client.DownloadAPIURL(m.ID),
 	}
@@ -731,13 +766,6 @@ func isCanonicalUUID(raw string) bool {
 
 func formatMaterialTypeLabel(raw string) string {
 	if label, ok := materialTypeLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
-		return label
-	}
-	return raw
-}
-
-func formatSeasonStatusLabel(raw string) string {
-	if label, ok := seasonStatusLabels[strings.ToLower(strings.TrimSpace(raw))]; ok {
 		return label
 	}
 	return raw

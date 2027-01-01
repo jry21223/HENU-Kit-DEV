@@ -34,6 +34,27 @@ func (h *Handler) getQuizCraftCatalog(w http.ResponseWriter, r *http.Request) {
 		for _, chapter := range bank.Chapters {
 			chapters = append(chapters, contract.QuizCraftCatalogChapter{ID: chapter.ID, Name: chapter.Name})
 		}
+		var objective *contract.PracticeObjectiveDifficulty
+		if bank.ObjectiveDifficulty != nil {
+			objective = &contract.PracticeObjectiveDifficulty{
+				Level:       bank.ObjectiveDifficulty.Level,
+				CorrectRate: bank.ObjectiveDifficulty.CorrectRate,
+				SampleCount: bank.ObjectiveDifficulty.SampleCount,
+			}
+		}
+		var community *contract.PracticeCommunityDifficulty
+		if bank.CommunityDifficulty != nil {
+			community = &contract.PracticeCommunityDifficulty{
+				SummaryLevel: bank.CommunityDifficulty.SummaryLevel,
+				AverageScore: bank.CommunityDifficulty.AverageScore,
+				RatingCount:  bank.CommunityDifficulty.RatingCount,
+				Distribution: contract.PracticeDifficultyDistribution{
+					Easy:   bank.CommunityDifficulty.Distribution.Easy,
+					Medium: bank.CommunityDifficulty.Distribution.Medium,
+					Hard:   bank.CommunityDifficulty.Distribution.Hard,
+				},
+			}
+		}
 		banks = append(banks, contract.QuizCraftCatalogBank{
 			BankID:        bank.BankID,
 			BankVersionID: bank.BankVersionID,
@@ -42,8 +63,10 @@ func (h *Handler) getQuizCraftCatalog(w http.ResponseWriter, r *http.Request) {
 			// The Core contract contains only published bank versions. A
 			// published version is available to start; it is never invented
 			// from Portal-owned fallback data.
-			Available: true,
-			Chapters:  chapters,
+			Available:           true,
+			Chapters:            chapters,
+			ObjectiveDifficulty: objective,
+			CommunityDifficulty: community,
 		})
 	}
 	writeJSON(w, http.StatusOK, contract.QuizCraftCatalogResponse{

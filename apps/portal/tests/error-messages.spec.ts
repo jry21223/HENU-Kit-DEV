@@ -245,3 +245,30 @@ for (const failure of UNAVAILABLE_PAGES) {
     await expect(page.locator("main")).not.toContainText(LEAKS);
   });
 }
+
+test("a library failure opens an editable ticket with only the path and error number", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await breakLibraryCatalog(page, 404);
+  await page.route("**/api/v1/session", (route) => route.fulfill({
+    json: { user_id: "11111111-1111-4111-8111-111111111111", display_name: "同学", expires_at: "2030-01-01T00:00:00Z" },
+  }));
+  await page.route("**/api/v1/account/tickets", (route) => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: { data: { tickets: [] }, request_id: "req_list" } });
+  });
+  await page.goto("/library?search=private#section");
+  const alert = page.locator("main").getByRole("alert");
+  await expect(alert.getByRole("button", { name: "重试" })).toBeVisible();
+  await alert.getByRole("link", { name: "提交工单" }).click();
+  await expect(page).toHaveURL(/\/account\/tickets\?source=%2Flibrary&request_id=req_edge404$/);
+  await expect(page.getByLabel("问题说明")).toHaveValue("出错页面：/library\n错误编号：req_edge404\n\n");
+  await page.getByLabel("标题").fill("无法查看资料");
+  await expect(page.getByLabel("标题")).toHaveValue("无法查看资料");
+});
+
+test("ticket sign-in keeps the error context but drops unrelated parameters", async ({ page }) => {
+  await page.route("**/api/v1/session", (route) => route.fulfill({ status: 401, json: {} }));
+  await page.goto("/account/tickets?source=%2Flibrary&request_id=req_edge404&extra=private");
+  await expect(page).toHaveURL((url) => url.pathname === "/account/login" &&
+    url.searchParams.get("next") === "/account/tickets?source=%2Flibrary&request_id=req_edge404");
+});
