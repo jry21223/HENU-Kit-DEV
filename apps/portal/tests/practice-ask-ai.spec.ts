@@ -717,6 +717,11 @@ test("Mobile compact 390x664 (iOS Safari height): Ask AI pill clears Option D an
   await page.setViewportSize({ width: 390, height: 664 });
   await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
   await expect(page.getByRole("heading", { name: "组卷设置" })).toBeVisible();
+  const attributionDialog = page.getByTestId("political-quiz-attribution-dialog");
+  if (await attributionDialog.isVisible().catch(() => false)) {
+    await page.getByTestId("political-quiz-attribution-dismiss").click();
+    await expect(attributionDialog).toBeHidden();
+  }
   await page.getByLabel("题数 / COUNT").fill("1");
   await page.getByTestId("practice-session-start").click();
   await expect(page.getByTestId("practice-question-card")).toBeVisible();
