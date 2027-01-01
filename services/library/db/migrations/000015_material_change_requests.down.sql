@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS library_material_change_request_audit_events;
+DROP TABLE IF EXISTS library_material_change_request_items;
+DROP TABLE IF EXISTS library_material_change_requests;
