@@ -14,16 +14,26 @@ export function LibraryAuditPanel() {
   const [page, setPage] = useState<ConsoleLibraryAuditPage>();
   const [cursorHistory, setCursorHistory] = useState<Array<string | undefined>>([undefined]);
   const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const controllerRef = useRef<AbortController | undefined>(undefined);
   const currentCursor = cursorHistory[cursorHistory.length - 1];
 
-  useEffect(() => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
     mountedRef.current = false;
+    controllerRef.current?.abort();
+    };
   }, []);
 
   const load = useCallback((cursor?: string) => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setState("loading");
-    void fetchConsoleLibraryAudit({ limit: 20, cursor }).then((result) => {
-      if (!mountedRef.current) return;
+    void fetchConsoleLibraryAudit({ limit: 20, cursor, signal: controller.signal }).then((result) => {
+      if (!mountedRef.current || controller.signal.aborted || seq !== loadSeqRef.current) return;
       if (result.state === "authenticated") {
         setPage(result.page);
         setState(result.page.events.length === 0 ? "empty" : "ready");
@@ -40,8 +50,8 @@ export function LibraryAuditPanel() {
   const restart = useCallback(() => {
     setCursorHistory([undefined]);
     setPage(undefined);
-    load();
-  }, [load]);
+    if (currentCursor === undefined) load();
+  }, [currentCursor, load]);
 
   const nextPage = () => {
     if (page?.next_cursor && state === "ready") {
@@ -67,7 +77,10 @@ export function LibraryAuditPanel() {
       <Drawer
         open={open}
         title="资料库审计（只读）"
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          controllerRef.current?.abort();
+          setOpen(false);
+        }}
         size="large"
         styles={{ wrapper: { maxWidth: "100vw" } }}
       >

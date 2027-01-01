@@ -51,7 +51,6 @@ export interface CatalogReadiness {
     courses_write?: boolean;
     materials_write?: boolean;
     review?: boolean;
-    publish?: boolean;
     releases_read?: boolean;
   };
 }

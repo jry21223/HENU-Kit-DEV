@@ -49,7 +49,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "3bda1ac8ab36db431ce41096c49916b7788c71d78fd3faa1503a7bbe6fc49928"
+	SourceSHA256                        = "58fb8acd8f9b21277fcccb7aaa10fff556d9da2afafd36c4bc5c5fbf9f5ea046"
 )
 
 type ConsoleAccessContext struct {
@@ -834,7 +834,6 @@ type LibraryReadiness struct {
 		CoursesWrite     *bool `json:"courses_write,omitempty"`
 		MaterialsWrite   *bool `json:"materials_write,omitempty"`
 		OperationResults bool  `json:"operation_results"`
-		Publish          *bool `json:"publish,omitempty"`
 		ReleasesRead     *bool `json:"releases_read,omitempty"`
 		Review           *bool `json:"review,omitempty"`
 		Workspace        bool  `json:"workspace"`

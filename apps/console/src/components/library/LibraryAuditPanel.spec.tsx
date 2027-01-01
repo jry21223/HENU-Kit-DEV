@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LibraryAuditPanel } from "./LibraryAuditPanel";
 import { consoleTheme } from "@/theme";
@@ -97,5 +98,59 @@ describe("Library audit panel", () => {
     expect(screen.getAllByText(/只读/).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain("object_key");
     expect(document.body.textContent).not.toContain("signed_url");
+  });
+
+  it("ignores a stale response after the drawer request is superseded", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((resolve) => {
+      pending.push(resolve);
+    }));
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /查看审计/ }));
+    expect(pending).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(screen.getByRole("button", { name: /查看审计/ }));
+    expect(pending).toHaveLength(2);
+
+    const event = {
+      event_id: EVENT,
+      event_type: "release_activated",
+      occurred_at: "2027-01-01T05:57:00Z",
+      outcome: "succeeded",
+      release_id: RELEASE,
+      previous_release_id: null,
+      activation_digest: DIGEST,
+      material_count: 2,
+      summary: "fresh response",
+    };
+    pending[0](jsonResponse(page([{ ...event, summary: "stale response" }])));
+    pending[1](jsonResponse(page([event])));
+    expect(await screen.findByText("fresh response")).toBeTruthy();
+    expect(screen.queryByText("stale response")).toBeNull();
+  });
+
+  it("keeps the audit result under React StrictMode remounts", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(page([
+      {
+        event_id: EVENT,
+        event_type: "release_activated",
+        occurred_at: "2027-01-01T05:57:00Z",
+        outcome: "succeeded",
+        release_id: RELEASE,
+        previous_release_id: null,
+        activation_digest: DIGEST,
+        material_count: 2,
+        summary: "strict mode response",
+      },
+    ])));
+    render(
+      <StrictMode>
+        <ConfigProvider locale={zhCN} theme={{ ...consoleTheme, token: { ...consoleTheme.token, motion: false } }}>
+          <LibraryAuditPanel />
+        </ConfigProvider>
+      </StrictMode>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /查看审计/ }));
+    expect(await screen.findByText("strict mode response")).toBeTruthy();
   });
 });

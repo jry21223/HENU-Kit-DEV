@@ -298,7 +298,6 @@ func (h *service) consoleReadiness(w http.ResponseWriter, r *http.Request) {
 			"courses_write":     true,
 			"materials_write":   true,
 			"review":            true,
-			"publish":           true,
 			"releases_read":     true,
 		},
 		"checked_at": h.now(),

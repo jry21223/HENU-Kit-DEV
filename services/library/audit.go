@@ -40,6 +40,7 @@ type consoleAuditActiveRelease struct {
 	ReceiptSHA256    string                     `json:"receipt_sha256"`
 	ActivationDigest string                     `json:"activation_digest"`
 	ActivatedAt      time.Time                  `json:"activated_at"`
+	DownloadStarts   int                        `json:"-"`
 	MaterialCounts   consoleAuditMaterialCounts `json:"material_counts"`
 }
 
@@ -129,6 +130,8 @@ func (h *service) listConsoleAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	activeFact := consoleAuditReleaseFact(active)
+	evidence := h.consoleAuditEvidenceSummary(ctx, activeID, activeFact, true)
 	events, err := readConsoleAuditEvents(ctx, tx, limit+1, cursor)
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库审计投影暂时不可用，请稍后重试")
@@ -172,7 +175,7 @@ func (h *service) listConsoleAudit(w http.ResponseWriter, r *http.Request) {
 
 	writeData(w, r, http.StatusOK, consoleAuditPage{
 		ReadOnly: true, ReleaseID: releaseID, NextCursor: nextCursor, CheckedAt: h.now().UTC(), ActiveRelease: active,
-		ReleaseEvidence: h.consoleAuditEvidenceSummary(ctx, activeID), Events: projectedEvents,
+		ReleaseEvidence: evidence, Events: projectedEvents,
 	})
 }
 
@@ -180,6 +183,7 @@ func readConsoleAuditActiveRelease(ctx context.Context, tx pgx.Tx) (*consoleAudi
 	var result consoleAuditActiveRelease
 	err := tx.QueryRow(ctx, `
 		SELECT r.release_id, r.receipt_sha256, r.activation_digest, r.activated_at,
+			(SELECT count(*) FROM library_download_start_events e WHERE e.release_id=r.release_id)::int,
 			COUNT(m.material_id)::int,
 			COUNT(m.material_id) FILTER (WHERE m.status='published')::int,
 			COUNT(m.material_id) FILTER (WHERE m.status='withdrawn')::int,
@@ -193,6 +197,7 @@ func readConsoleAuditActiveRelease(ctx context.Context, tx pgx.Tx) (*consoleAudi
 		ORDER BY r.activated_at DESC
 		LIMIT 1`).Scan(
 		&result.ReleaseID, &result.ReceiptSHA256, &result.ActivationDigest, &result.ActivatedAt,
+		&result.DownloadStarts,
 		&result.MaterialCounts.Total, &result.MaterialCounts.Published, &result.MaterialCounts.Withdrawn,
 		&result.MaterialCounts.PublicFree, &result.MaterialCounts.Authenticated, &result.MaterialCounts.Restricted,
 	)
@@ -323,8 +328,18 @@ func decodeConsoleAuditCursor(value string, keys map[string]string) (consoleAudi
 	return cursor, nil
 }
 
-func (h *service) consoleAuditEvidenceSummary(ctx context.Context, activeReleaseID string) consoleAuditEvidenceSummary {
-	snapshot := h.buildReleaseEvidenceSnapshot(ctx, maxReleaseEvidenceLimit)
+func consoleAuditReleaseFact(active *consoleAuditActiveRelease) *ReleaseActivationFact {
+	if active == nil {
+		return nil
+	}
+	return &ReleaseActivationFact{
+		ReleaseID: active.ReleaseID, State: "active", ReceiptSHA256: active.ReceiptSHA256,
+		ActivatedAt: active.ActivatedAt, DownloadStarts: active.DownloadStarts,
+	}
+}
+
+func (h *service) consoleAuditEvidenceSummary(ctx context.Context, activeReleaseID string, activeFact *ReleaseActivationFact, reconcile bool) consoleAuditEvidenceSummary {
+	snapshot := h.buildReleaseEvidenceSnapshotWithFact(ctx, maxReleaseEvidenceLimit, activeFact, reconcile, true)
 	result := consoleAuditEvidenceSummary{
 		ProjectionStatus: snapshot.ProjectionStatus,
 		ProjectionNote:   truncateAuditText(snapshot.ProjectionNote, 400),
@@ -336,7 +351,7 @@ func (h *service) consoleAuditEvidenceSummary(ctx context.Context, activeRelease
 		if delivery.WebhookSucceededNotPublished {
 			result.WebhookSucceededNotPublished = true
 		}
-		if delivery.ReleaseID == activeReleaseID || result.ActiveDeliveryID == "" {
+		if activeReleaseID != "" && delivery.ReleaseID == activeReleaseID {
 			if releaseEvidenceDeliveryIDPattern.MatchString(delivery.DeliveryID) {
 				result.ActiveDeliveryID = delivery.DeliveryID
 			}

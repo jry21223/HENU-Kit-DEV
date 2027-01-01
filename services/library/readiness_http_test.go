@@ -86,7 +86,7 @@ func TestConsoleReadinessHTTP(t *testing.T) {
 	if envelope.Data.Management != "ready" || envelope.Data.Reason != "native_catalog_ready" || envelope.Data.CheckedAt.IsZero() {
 		t.Fatalf("readiness = %+v", envelope.Data)
 	}
-	for _, capability := range []string{"workspace", "commands", "operation_results", "courses_write", "materials_write", "review", "publish", "releases_read"} {
+	for _, capability := range []string{"workspace", "commands", "operation_results", "courses_write", "materials_write", "review", "releases_read"} {
 		available, present := envelope.Data.Capabilities[capability]
 		if !present || !available {
 			t.Fatalf("%s capability = %v/%v", capability, available, present)

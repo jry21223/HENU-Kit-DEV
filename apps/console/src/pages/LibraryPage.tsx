@@ -161,7 +161,6 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
   const courseWrite = manage && capabilities.courses_write !== false;
   const materialWrite = manage && capabilities.materials_write !== false;
   const canReview = review && capabilities.review !== false;
-  const canPublish = canReview && capabilities.publish === true && hasConsoleAccess(permissions, scopes, "library.publish", "library");
   const submissions = new Set(workspace.submissions.map((item) => item.id));
   const materials = [...workspace.materials, ...workspace.submissions.filter((item) => !workspace.materials.some((material) => material.id === item.id))];
   const items = [
@@ -185,7 +184,7 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
             <Tag>{MATERIAL_STATUS[material.status] ?? "未知状态"}</Tag>
             {materialWrite && <Button onClick={() => setEditor({ kind: "material", value: material })}>编辑资料</Button>}
             {canReview && (material.status === "pending_review" || submissions.has(material.id)) && <>
-              {canPublish && <Button onClick={() => setEditor({ kind: "approve", value: material })}>通过</Button>}
+              <Button onClick={() => setEditor({ kind: "approve", value: material })}>通过</Button>
               <Button danger onClick={() => setEditor({ kind: "reject", value: material })}>驳回</Button>
             </>}
           </Space>

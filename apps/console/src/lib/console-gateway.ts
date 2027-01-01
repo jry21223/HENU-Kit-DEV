@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 3bda1ac8ab36db431ce41096c49916b7788c71d78fd3faa1503a7bbe6fc49928); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 58fb8acd8f9b21277fcccb7aaa10fff556d9da2afafd36c4bc5c5fbf9f5ea046); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -783,7 +783,6 @@ export interface LibraryReadiness {
   courses_write?: boolean;
   materials_write?: boolean;
   operation_results: boolean;
-  publish?: boolean;
   releases_read?: boolean;
   review?: boolean;
   workspace: boolean;
@@ -1598,7 +1597,7 @@ function isLibraryOperationResult(value: unknown): value is LibraryOperationResu
 }
 
 function isLibraryReadiness(value: unknown): value is LibraryReadiness {
-  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && (!("courses_write" in value["capabilities"]) || typeof value["capabilities"]["courses_write"] === "boolean") && (!("materials_write" in value["capabilities"]) || typeof value["capabilities"]["materials_write"] === "boolean") && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && (!("publish" in value["capabilities"]) || typeof value["capabilities"]["publish"] === "boolean") && (!("releases_read" in value["capabilities"]) || typeof value["capabilities"]["releases_read"] === "boolean") && (!("review" in value["capabilities"]) || typeof value["capabilities"]["review"] === "boolean") && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["commands","courses_write","materials_write","operation_results","publish","releases_read","review","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","native_catalog_ready","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
+  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && (!("courses_write" in value["capabilities"]) || typeof value["capabilities"]["courses_write"] === "boolean") && (!("materials_write" in value["capabilities"]) || typeof value["capabilities"]["materials_write"] === "boolean") && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && (!("releases_read" in value["capabilities"]) || typeof value["capabilities"]["releases_read"] === "boolean") && (!("review" in value["capabilities"]) || typeof value["capabilities"]["review"] === "boolean") && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["commands","courses_write","materials_write","operation_results","releases_read","review","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","native_catalog_ready","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
 }
 
 function isLibrarySubmissionAttributionMode(value: unknown): value is LibrarySubmissionAttributionMode {

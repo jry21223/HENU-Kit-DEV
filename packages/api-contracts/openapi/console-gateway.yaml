@@ -1681,7 +1681,6 @@ components:
             materials_write: { type: boolean }
             review: { type: boolean }
             releases_read: { type: boolean }
-            publish: { type: boolean }
         checked_at: { type: string, format: date-time }
     FoodOperationOutcome:
       oneOf:
