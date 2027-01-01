@@ -95,6 +95,7 @@ func TestMaterialChangeClaimContractGuardsExpiryAndAlignsChildren(t *testing.T) 
 	for _, fragment := range []string{
 		"status = 'pending'",
 		"expires_at > now()",
+		"pg_advisory_xact_lock(484821409, 334)",
 		"state = 'active'",
 		"receipt_sha256 = claimed.expected_release_sha256",
 		"snapshot.object_version_id <> item.expected_revision",
