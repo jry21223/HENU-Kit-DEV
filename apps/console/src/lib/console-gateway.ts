@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 975620915442ef9b4731ec1a6b032a04f3571f5bcd2e36c3df5e49277559d368); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 a8aec11a1611fb7f771385bec84236d3ed9709a59d369d08d2d3b639d5b7155d); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -1206,6 +1206,54 @@ export interface PlatformWorkerProcess {
   version: string;
 }
 
+export interface ReleaseChangeConfirmRequest {
+  confirmation_token: string;
+  expected_active_receipt_sha256: string;
+  expected_active_release_id: string;
+  expected_retained_receipt_sha256: string;
+  expected_retained_release_id: string;
+  operation: "replacement" | "restore";
+}
+
+export interface ReleaseChangeDryRun {
+  all_match: boolean;
+  confirmation_expires_at?: string;
+  confirmation_token?: string;
+  current_active_receipt_sha256?: string;
+  current_active_release_id?: string;
+  expected_active_receipt_sha256: string;
+  expected_active_release_id: string;
+  expected_retained_receipt_sha256: string;
+  expected_retained_release_id: string;
+  operation: "replacement" | "restore";
+  ready: boolean;
+  retained_release_present: boolean;
+}
+
+export interface ReleaseChangeRequestInput {
+  expected_active_receipt_sha256: string;
+  expected_active_release_id: string;
+  expected_retained_receipt_sha256: string;
+  expected_retained_release_id: string;
+  operation: "replacement" | "restore";
+}
+
+export interface ReleaseChangeRequestStatus {
+  claimed_at?: string;
+  completed_at?: string;
+  completion_reason?: string;
+  completion_result?: "succeeded" | "failed" | "conflict" | "needs_reconcile";
+  created_at?: string;
+  expected_active_receipt_sha256?: string;
+  expected_active_release_id?: string;
+  expected_retained_receipt_sha256?: string;
+  expected_retained_release_id?: string;
+  expires_at?: string;
+  operation?: "replacement" | "restore";
+  request_id?: string;
+  status: "pending" | "claimed" | "confirmed" | "conflict" | "expired" | "failed" | "unknown";
+}
+
 export interface RetryCoverTaskRequest {
   expected_version: number;
   reason: string;
@@ -1864,6 +1912,22 @@ function isPlatformScope(value: unknown): value is PlatformScope {
 
 function isPlatformWorkerProcess(value: unknown): value is PlatformWorkerProcess {
   return isRecord(value) && (!("active_leases" in value) || typeof value["active_leases"] === "number" && Number.isSafeInteger(value["active_leases"]) && value["active_leases"] >= 0) && "capability" in value && typeof value["capability"] === "string" && Array.from(value["capability"]).length >= 1 && Array.from(value["capability"]).length <= 120 && "desired_state" in value && typeof value["desired_state"] === "string" && ["running","paused","draining","revoked","unknown"].includes(value["desired_state"]) && (!("desired_state_reason" in value) || typeof value["desired_state_reason"] === "string" && Array.from(value["desired_state_reason"]).length >= 1 && Array.from(value["desired_state_reason"]).length <= 200) && (!("desired_state_updated_at" in value) || isDateTime(value["desired_state_updated_at"])) && "id" in value && typeof value["id"] === "string" && Array.from(value["id"]).length >= 1 && Array.from(value["id"]).length <= 120 && (!("last_heartbeat_at" in value) || isDateTime(value["last_heartbeat_at"])) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && (!("revision" in value) || typeof value["revision"] === "number" && Number.isSafeInteger(value["revision"]) && value["revision"] >= 1) && "slots_total" in value && typeof value["slots_total"] === "number" && Number.isSafeInteger(value["slots_total"]) && value["slots_total"] >= 0 && "slots_used" in value && typeof value["slots_used"] === "number" && Number.isSafeInteger(value["slots_used"]) && value["slots_used"] >= 0 && (!("source_at" in value) || isDateTime(value["source_at"])) && "status" in value && typeof value["status"] === "string" && ["online","draining","drained","disconnected","unknown"].includes(value["status"]) && "version" in value && typeof value["version"] === "string" && Array.from(value["version"]).length >= 1 && Array.from(value["version"]).length <= 120 && Object.keys(value).every((key) => ["active_leases","capability","desired_state","desired_state_reason","desired_state_updated_at","id","last_heartbeat_at","name","revision","slots_total","slots_used","source_at","status","version"].includes(key));
+}
+
+function isReleaseChangeConfirmRequest(value: unknown): value is ReleaseChangeConfirmRequest {
+  return isRecord(value) && "confirmation_token" in value && typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096 && "expected_active_receipt_sha256" in value && typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"]) && "expected_active_release_id" in value && typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"]) && "expected_retained_receipt_sha256" in value && typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"]) && "expected_retained_release_id" in value && typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"]) && "operation" in value && typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"]) && Object.keys(value).every((key) => ["confirmation_token","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","operation"].includes(key));
+}
+
+function isReleaseChangeDryRun(value: unknown): value is ReleaseChangeDryRun {
+  return isRecord(value) && "all_match" in value && typeof value["all_match"] === "boolean" && (!("confirmation_expires_at" in value) || isDateTime(value["confirmation_expires_at"])) && (!("confirmation_token" in value) || typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096) && (!("current_active_receipt_sha256" in value) || typeof value["current_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["current_active_receipt_sha256"])) && (!("current_active_release_id" in value) || typeof value["current_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["current_active_release_id"])) && "expected_active_receipt_sha256" in value && typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"]) && "expected_active_release_id" in value && typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"]) && "expected_retained_receipt_sha256" in value && typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"]) && "expected_retained_release_id" in value && typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"]) && "operation" in value && typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"]) && "ready" in value && typeof value["ready"] === "boolean" && "retained_release_present" in value && typeof value["retained_release_present"] === "boolean" && Object.keys(value).every((key) => ["all_match","confirmation_expires_at","confirmation_token","current_active_receipt_sha256","current_active_release_id","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","operation","ready","retained_release_present"].includes(key));
+}
+
+function isReleaseChangeRequestInput(value: unknown): value is ReleaseChangeRequestInput {
+  return isRecord(value) && "expected_active_receipt_sha256" in value && typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"]) && "expected_active_release_id" in value && typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"]) && "expected_retained_receipt_sha256" in value && typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"]) && "expected_retained_release_id" in value && typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"]) && "operation" in value && typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"]) && Object.keys(value).every((key) => ["expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","operation"].includes(key));
+}
+
+function isReleaseChangeRequestStatus(value: unknown): value is ReleaseChangeRequestStatus {
+  return isRecord(value) && (!("claimed_at" in value) || isDateTime(value["claimed_at"])) && (!("completed_at" in value) || isDateTime(value["completed_at"])) && (!("completion_reason" in value) || typeof value["completion_reason"] === "string" && Array.from(value["completion_reason"]).length <= 500) && (!("completion_result" in value) || typeof value["completion_result"] === "string" && ["succeeded","failed","conflict","needs_reconcile"].includes(value["completion_result"])) && (!("created_at" in value) || isDateTime(value["created_at"])) && (!("expected_active_receipt_sha256" in value) || typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"])) && (!("expected_active_release_id" in value) || typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"])) && (!("expected_retained_receipt_sha256" in value) || typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"])) && (!("expected_retained_release_id" in value) || typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"])) && (!("expires_at" in value) || isDateTime(value["expires_at"])) && (!("operation" in value) || typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"])) && (!("request_id" in value) || isUUID(value["request_id"])) && "status" in value && typeof value["status"] === "string" && ["pending","claimed","confirmed","conflict","expired","failed","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["claimed_at","completed_at","completion_reason","completion_result","created_at","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","expires_at","operation","request_id","status"].includes(key));
 }
 
 function isRetryCoverTaskRequest(value: unknown): value is RetryCoverTaskRequest {

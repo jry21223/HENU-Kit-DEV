@@ -49,7 +49,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "975620915442ef9b4731ec1a6b032a04f3571f5bcd2e36c3df5e49277559d368"
+	SourceSHA256                        = "a8aec11a1611fb7f771385bec84236d3ed9709a59d369d08d2d3b639d5b7155d"
 )
 
 type ConsoleAccessContext struct {
@@ -1255,6 +1255,54 @@ type PlatformWorkerProcess struct {
 	SourceAt              *time.Time `json:"source_at,omitempty"`
 	Status                string     `json:"status"`
 	Version               string     `json:"version"`
+}
+
+type ReleaseChangeConfirmRequest struct {
+	ConfirmationToken             string `json:"confirmation_token"`
+	ExpectedActiveReceiptSha256   string `json:"expected_active_receipt_sha256"`
+	ExpectedActiveReleaseID       string `json:"expected_active_release_id"`
+	ExpectedRetainedReceiptSha256 string `json:"expected_retained_receipt_sha256"`
+	ExpectedRetainedReleaseID     string `json:"expected_retained_release_id"`
+	Operation                     string `json:"operation"`
+}
+
+type ReleaseChangeDryRun struct {
+	AllMatch                      bool       `json:"all_match"`
+	ConfirmationExpiresAt         *time.Time `json:"confirmation_expires_at,omitempty"`
+	ConfirmationToken             *string    `json:"confirmation_token,omitempty"`
+	CurrentActiveReceiptSha256    *string    `json:"current_active_receipt_sha256,omitempty"`
+	CurrentActiveReleaseID        *string    `json:"current_active_release_id,omitempty"`
+	ExpectedActiveReceiptSha256   string     `json:"expected_active_receipt_sha256"`
+	ExpectedActiveReleaseID       string     `json:"expected_active_release_id"`
+	ExpectedRetainedReceiptSha256 string     `json:"expected_retained_receipt_sha256"`
+	ExpectedRetainedReleaseID     string     `json:"expected_retained_release_id"`
+	Operation                     string     `json:"operation"`
+	Ready                         bool       `json:"ready"`
+	RetainedReleasePresent        bool       `json:"retained_release_present"`
+}
+
+type ReleaseChangeRequestInput struct {
+	ExpectedActiveReceiptSha256   string `json:"expected_active_receipt_sha256"`
+	ExpectedActiveReleaseID       string `json:"expected_active_release_id"`
+	ExpectedRetainedReceiptSha256 string `json:"expected_retained_receipt_sha256"`
+	ExpectedRetainedReleaseID     string `json:"expected_retained_release_id"`
+	Operation                     string `json:"operation"`
+}
+
+type ReleaseChangeRequestStatus struct {
+	ClaimedAt                     *time.Time `json:"claimed_at,omitempty"`
+	CompletedAt                   *time.Time `json:"completed_at,omitempty"`
+	CompletionReason              *string    `json:"completion_reason,omitempty"`
+	CompletionResult              *string    `json:"completion_result,omitempty"`
+	CreatedAt                     *time.Time `json:"created_at,omitempty"`
+	ExpectedActiveReceiptSha256   *string    `json:"expected_active_receipt_sha256,omitempty"`
+	ExpectedActiveReleaseID       *string    `json:"expected_active_release_id,omitempty"`
+	ExpectedRetainedReceiptSha256 *string    `json:"expected_retained_receipt_sha256,omitempty"`
+	ExpectedRetainedReleaseID     *string    `json:"expected_retained_release_id,omitempty"`
+	ExpiresAt                     *time.Time `json:"expires_at,omitempty"`
+	Operation                     *string    `json:"operation,omitempty"`
+	RequestID                     *string    `json:"request_id,omitempty"`
+	Status                        string     `json:"status"`
 }
 
 type RetryCoverTaskRequest struct {

@@ -275,6 +275,18 @@ func (f *fakeLibrary) GetCoverTaskRetryOperation(_ context.Context, actor, key s
 	f.actor, f.key = actor, key
 	return f.result, nil
 }
+func (f *fakeLibrary) DryRunReleaseChangeRequest(_ context.Context, actor string, _ []byte) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
+func (f *fakeLibrary) ConfirmReleaseChangeRequest(_ context.Context, actor, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) GetReleaseChangeRequest(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
 
 func (f *fakeNotice) Snapshot(_ context.Context, actor string) (json.RawMessage, error) {
 	f.actor = actor
