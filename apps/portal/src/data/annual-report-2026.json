@@ -1,0 +1,731 @@
+{
+  "generated_at": "2027-01-01T11:02:00+08:00",
+  "esa_range": "2026-12-02..2026-12-31",
+  "esa_total_requests": 613891,
+  "esa_total_traffic_bytes": 8166539943,
+  "esa_daily": [
+    {
+      "date": "2026-12-01",
+      "requests": 5632,
+      "traffic_bytes": 41391004
+    },
+    {
+      "date": "2026-12-02",
+      "requests": 2892,
+      "traffic_bytes": 26453763
+    },
+    {
+      "date": "2026-12-03",
+      "requests": 3602,
+      "traffic_bytes": 52272333
+    },
+    {
+      "date": "2026-12-04",
+      "requests": 1886,
+      "traffic_bytes": 22800837
+    },
+    {
+      "date": "2026-12-05",
+      "requests": 5572,
+      "traffic_bytes": 58505117
+    },
+    {
+      "date": "2026-12-06",
+      "requests": 5297,
+      "traffic_bytes": 50164793
+    },
+    {
+      "date": "2026-12-07",
+      "requests": 5638,
+      "traffic_bytes": 51035312
+    },
+    {
+      "date": "2026-12-08",
+      "requests": 4369,
+      "traffic_bytes": 42399383
+    },
+    {
+      "date": "2026-12-09",
+      "requests": 7717,
+      "traffic_bytes": 74898530
+    },
+    {
+      "date": "2026-12-10",
+      "requests": 2870,
+      "traffic_bytes": 32709738
+    },
+    {
+      "date": "2026-12-11",
+      "requests": 2541,
+      "traffic_bytes": 17453606
+    },
+    {
+      "date": "2026-12-12",
+      "requests": 7272,
+      "traffic_bytes": 65130507
+    },
+    {
+      "date": "2026-12-13",
+      "requests": 13753,
+      "traffic_bytes": 128058425
+    },
+    {
+      "date": "2026-12-14",
+      "requests": 56459,
+      "traffic_bytes": 484926734
+    },
+    {
+      "date": "2026-12-15",
+      "requests": 39012,
+      "traffic_bytes": 462288443
+    },
+    {
+      "date": "2026-12-16",
+      "requests": 11934,
+      "traffic_bytes": 138031275
+    },
+    {
+      "date": "2026-12-17",
+      "requests": 19412,
+      "traffic_bytes": 260075103
+    },
+    {
+      "date": "2026-12-18",
+      "requests": 28144,
+      "traffic_bytes": 290106169
+    },
+    {
+      "date": "2026-12-19",
+      "requests": 18127,
+      "traffic_bytes": 230185299
+    },
+    {
+      "date": "2026-12-20",
+      "requests": 30040,
+      "traffic_bytes": 382687416
+    },
+    {
+      "date": "2026-12-21",
+      "requests": 35105,
+      "traffic_bytes": 474605567
+    },
+    {
+      "date": "2026-12-22",
+      "requests": 33069,
+      "traffic_bytes": 471610227
+    },
+    {
+      "date": "2026-12-23",
+      "requests": 25785,
+      "traffic_bytes": 350979633
+    },
+    {
+      "date": "2026-12-24",
+      "requests": 37015,
+      "traffic_bytes": 491525702
+    },
+    {
+      "date": "2026-12-25",
+      "requests": 35398,
+      "traffic_bytes": 577878202
+    },
+    {
+      "date": "2026-12-26",
+      "requests": 22288,
+      "traffic_bytes": 351736529
+    },
+    {
+      "date": "2026-12-27",
+      "requests": 27842,
+      "traffic_bytes": 361244139
+    },
+    {
+      "date": "2026-12-28",
+      "requests": 44372,
+      "traffic_bytes": 810232271
+    },
+    {
+      "date": "2026-12-29",
+      "requests": 41549,
+      "traffic_bytes": 809302956
+    },
+    {
+      "date": "2026-12-30",
+      "requests": 32176,
+      "traffic_bytes": 440966207
+    },
+    {
+      "date": "2026-12-31",
+      "requests": 7123,
+      "traffic_bytes": 114884723
+    }
+  ],
+  "quiz_hourly": [
+    {
+      "hour": 0,
+      "attempts": 759
+    },
+    {
+      "hour": 1,
+      "attempts": 190
+    },
+    {
+      "hour": 2,
+      "attempts": 179
+    },
+    {
+      "hour": 3,
+      "attempts": 3
+    },
+    {
+      "hour": 5,
+      "attempts": 1
+    },
+    {
+      "hour": 7,
+      "attempts": 29
+    },
+    {
+      "hour": 8,
+      "attempts": 573
+    },
+    {
+      "hour": 9,
+      "attempts": 1298
+    },
+    {
+      "hour": 10,
+      "attempts": 946
+    },
+    {
+      "hour": 11,
+      "attempts": 858
+    },
+    {
+      "hour": 12,
+      "attempts": 1028
+    },
+    {
+      "hour": 13,
+      "attempts": 1194
+    },
+    {
+      "hour": 14,
+      "attempts": 6062
+    },
+    {
+      "hour": 15,
+      "attempts": 1227
+    },
+    {
+      "hour": 16,
+      "attempts": 1912
+    },
+    {
+      "hour": 17,
+      "attempts": 1651
+    },
+    {
+      "hour": 18,
+      "attempts": 1813
+    },
+    {
+      "hour": 19,
+      "attempts": 1177
+    },
+    {
+      "hour": 20,
+      "attempts": 1389
+    },
+    {
+      "hour": 21,
+      "attempts": 1355
+    },
+    {
+      "hour": 22,
+      "attempts": 1318
+    },
+    {
+      "hour": 23,
+      "attempts": 1136
+    }
+  ],
+  "quiz_monthly": [
+    {
+      "month": "2026-08",
+      "attempts": 422,
+      "users": 5
+    },
+    {
+      "month": "2026-09",
+      "attempts": 618,
+      "users": 5
+    },
+    {
+      "month": "2026-10",
+      "attempts": 269,
+      "users": 4
+    },
+    {
+      "month": "2026-11",
+      "attempts": 237,
+      "users": 3
+    },
+    {
+      "month": "2026-12",
+      "attempts": 23838,
+      "users": 36
+    },
+    {
+      "month": "2027-01",
+      "attempts": 714,
+      "users": 3
+    }
+  ],
+  "quiz_dec_daily": [
+    {
+      "date": "2026-12-01",
+      "attempts": 2
+    },
+    {
+      "date": "2026-12-07",
+      "attempts": 83
+    },
+    {
+      "date": "2026-12-08",
+      "attempts": 61
+    },
+    {
+      "date": "2026-12-09",
+      "attempts": 21
+    },
+    {
+      "date": "2026-12-10",
+      "attempts": 2
+    },
+    {
+      "date": "2026-12-11",
+      "attempts": 7
+    },
+    {
+      "date": "2026-12-14",
+      "attempts": 5
+    },
+    {
+      "date": "2026-12-15",
+      "attempts": 121
+    },
+    {
+      "date": "2026-12-16",
+      "attempts": 56
+    },
+    {
+      "date": "2026-12-17",
+      "attempts": 20
+    },
+    {
+      "date": "2026-12-19",
+      "attempts": 5369
+    },
+    {
+      "date": "2026-12-20",
+      "attempts": 308
+    },
+    {
+      "date": "2026-12-21",
+      "attempts": 708
+    },
+    {
+      "date": "2026-12-22",
+      "attempts": 466
+    },
+    {
+      "date": "2026-12-23",
+      "attempts": 441
+    },
+    {
+      "date": "2026-12-24",
+      "attempts": 733
+    },
+    {
+      "date": "2026-12-25",
+      "attempts": 2141
+    },
+    {
+      "date": "2026-12-26",
+      "attempts": 1554
+    },
+    {
+      "date": "2026-12-27",
+      "attempts": 1055
+    },
+    {
+      "date": "2026-12-28",
+      "attempts": 1969
+    },
+    {
+      "date": "2026-12-29",
+      "attempts": 4538
+    },
+    {
+      "date": "2026-12-30",
+      "attempts": 2038
+    },
+    {
+      "date": "2026-12-31",
+      "attempts": 2140
+    }
+  ],
+  "dl_monthly": [
+    {
+      "month": "2026-08",
+      "downloads": 133
+    },
+    {
+      "month": "2026-09",
+      "downloads": 502
+    },
+    {
+      "month": "2026-10",
+      "downloads": 701
+    },
+    {
+      "month": "2026-11",
+      "downloads": 439
+    },
+    {
+      "month": "2026-12",
+      "downloads": 3508
+    },
+    {
+      "month": "2027-01",
+      "downloads": 7
+    }
+  ],
+  "dl_dec_daily": [
+    {
+      "date": "2026-12-01",
+      "downloads": 28
+    },
+    {
+      "date": "2026-12-02",
+      "downloads": 29
+    },
+    {
+      "date": "2026-12-03",
+      "downloads": 37
+    },
+    {
+      "date": "2026-12-04",
+      "downloads": 30
+    },
+    {
+      "date": "2026-12-05",
+      "downloads": 5
+    },
+    {
+      "date": "2026-12-06",
+      "downloads": 18
+    },
+    {
+      "date": "2026-12-07",
+      "downloads": 26
+    },
+    {
+      "date": "2026-12-08",
+      "downloads": 67
+    },
+    {
+      "date": "2026-12-09",
+      "downloads": 27
+    },
+    {
+      "date": "2026-12-10",
+      "downloads": 20
+    },
+    {
+      "date": "2026-12-12",
+      "downloads": 2
+    },
+    {
+      "date": "2026-12-13",
+      "downloads": 30
+    },
+    {
+      "date": "2026-12-14",
+      "downloads": 241
+    },
+    {
+      "date": "2026-12-15",
+      "downloads": 218
+    },
+    {
+      "date": "2026-12-16",
+      "downloads": 224
+    },
+    {
+      "date": "2026-12-17",
+      "downloads": 56
+    },
+    {
+      "date": "2026-12-18",
+      "downloads": 136
+    },
+    {
+      "date": "2026-12-19",
+      "downloads": 83
+    },
+    {
+      "date": "2026-12-20",
+      "downloads": 623
+    },
+    {
+      "date": "2026-12-21",
+      "downloads": 137
+    },
+    {
+      "date": "2026-12-22",
+      "downloads": 106
+    },
+    {
+      "date": "2026-12-23",
+      "downloads": 303
+    },
+    {
+      "date": "2026-12-24",
+      "downloads": 187
+    },
+    {
+      "date": "2026-12-25",
+      "downloads": 215
+    },
+    {
+      "date": "2026-12-26",
+      "downloads": 141
+    },
+    {
+      "date": "2026-12-27",
+      "downloads": 72
+    },
+    {
+      "date": "2026-12-28",
+      "downloads": 90
+    },
+    {
+      "date": "2026-12-29",
+      "downloads": 145
+    },
+    {
+      "date": "2026-12-30",
+      "downloads": 123
+    },
+    {
+      "date": "2026-12-31",
+      "downloads": 89
+    },
+    {
+      "date": "2027-01-01",
+      "downloads": 7
+    }
+  ],
+  "lib_releases_growth": [
+    {
+      "date": "2026-08-14",
+      "materials": 349
+    },
+    {
+      "date": "2026-08-23",
+      "materials": 364
+    },
+    {
+      "date": "2026-09-10",
+      "materials": 405
+    },
+    {
+      "date": "2026-09-10",
+      "materials": 451
+    },
+    {
+      "date": "2026-09-10",
+      "materials": 449
+    },
+    {
+      "date": "2026-09-10",
+      "materials": 450
+    },
+    {
+      "date": "2026-10-13",
+      "materials": 454
+    },
+    {
+      "date": "2026-10-18",
+      "materials": 471
+    },
+    {
+      "date": "2026-10-20",
+      "materials": 480
+    },
+    {
+      "date": "2026-11-26",
+      "materials": 489
+    },
+    {
+      "date": "2026-12-04",
+      "materials": 500
+    },
+    {
+      "date": "2026-12-13",
+      "materials": 509
+    },
+    {
+      "date": "2026-12-13",
+      "materials": 599
+    },
+    {
+      "date": "2026-12-14",
+      "materials": 599
+    },
+    {
+      "date": "2026-12-20",
+      "materials": 610
+    },
+    {
+      "date": "2026-12-22",
+      "materials": 614
+    },
+    {
+      "date": "2026-12-23",
+      "materials": 617
+    },
+    {
+      "date": "2026-12-25",
+      "materials": 633
+    },
+    {
+      "date": "2026-12-26",
+      "materials": 633
+    },
+    {
+      "date": "2026-12-26",
+      "materials": 636
+    },
+    {
+      "date": "2026-12-30",
+      "materials": 642
+    }
+  ],
+  "summary": {
+    "materials": 642,
+    "subjects": 62,
+    "materials_gb": 3.52,
+    "releases": 21,
+    "material_types": {
+      "slides": 252,
+      "handout": 104,
+      "note": 103,
+      "exam": 80,
+      "exercise": 58,
+      "textbook": 36,
+      "answer": 9
+    },
+    "downloads_total": 5290,
+    "downloads_dec": 3508,
+    "downloads_peak_day": {
+      "date": "2026-12-20",
+      "count": 623
+    },
+    "top_dl_subjects": [
+      {
+        "name": "大学物理实验",
+        "count": 611
+      },
+      {
+        "name": "线性代数",
+        "count": 481
+      },
+      {
+        "name": "Python程序设计",
+        "count": 397
+      },
+      {
+        "name": "数据结构",
+        "count": 294
+      },
+      {
+        "name": "高等数学A（二）",
+        "count": 276
+      }
+    ],
+    "top_dl_files": [
+      {
+        "title": "Python程序设计_复习讲义_期末复习知识点梳理",
+        "count": 226
+      },
+      {
+        "title": "C语言程序设计_样卷_模拟试题A含答案",
+        "count": 181
+      },
+      {
+        "title": "数据结构_笔记_期末复习总结_2026",
+        "count": 179
+      }
+    ],
+    "submissions": 19,
+    "contributors": 20,
+    "exam_scopes": 17,
+    "banks": 22,
+    "questions": 5592,
+    "attempts_total": 26056,
+    "correct_attempts": 16149,
+    "accuracy_pct": 62.0,
+    "sessions_total": 2555,
+    "attempts_dec": 23838,
+    "attempts_peak_day": {
+      "date": "2026-12-19",
+      "count": 5369
+    },
+    "top_quiz_banks": [
+      {
+        "name": "中国近现代史纲要",
+        "count": 10779
+      },
+      {
+        "name": "毛概",
+        "count": 3595
+      },
+      {
+        "name": "马原",
+        "count": 2648
+      },
+      {
+        "name": "数据结构",
+        "count": 1166
+      },
+      {
+        "name": "专业英语（计算机基础）",
+        "count": 1109
+      }
+    ],
+    "favorites": 535,
+    "feedbacks_total": 224,
+    "feedbacks_resolved": 199,
+    "feedbacks_archived": 24,
+    "feedbacks_pending": 1,
+    "registered_users": 99,
+    "active_quiz_learners": 45,
+    "food_posts": 22,
+    "campus_items": 4,
+    "github_commits": 1494,
+    "github_commits_split": {
+      "HENU-Kit-DEV": 1179,
+      "HENU-Final-Review": 230,
+      "henubot": 85
+    },
+    "github_merged_prs": 462,
+    "github_prs_split": {
+      "HENU-Kit-DEV": 342,
+      "HENU-Final-Review": 72,
+      "henubot": 48
+    }
+  }
+}

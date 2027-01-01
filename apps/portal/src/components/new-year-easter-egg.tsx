@@ -226,30 +226,37 @@ function CornerFlipStats({
   onAnnounce: (message: string) => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [previousIndex, setPreviousIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [flipping, setFlipping] = useState(false);
+  const flipTimerRef = useRef<number | null>(null);
 
   const total = NEW_YEAR_FLIP_STATS.length;
   const activeStat = NEW_YEAR_FLIP_STATS[activeIndex % total];
+  const previousStat = NEW_YEAR_FLIP_STATS[previousIndex % total];
+
+  const advance = useCallback(() => {
+    const nextIndex = getNextFlipStatIndex(activeIndex, total);
+    setPreviousIndex(activeIndex);
+    setActiveIndex(nextIndex);
+    setFlipping(true);
+    if (flipTimerRef.current !== null) window.clearTimeout(flipTimerRef.current);
+    flipTimerRef.current = window.setTimeout(() => {
+      setFlipping(false);
+      flipTimerRef.current = null;
+    }, 720);
+    onAnnounce(NEW_YEAR_FLIP_STATS[nextIndex].ariaText);
+  }, [activeIndex, onAnnounce, total]);
+
+  useEffect(() => () => {
+    if (flipTimerRef.current !== null) window.clearTimeout(flipTimerRef.current);
+  }, []);
 
   useEffect(() => {
-    if (paused || total <= 1 || prefersReducedMotion()) {
-      return;
-    }
-
-    const timerId = window.setInterval(() => {
-      setActiveIndex((prev) => getNextFlipStatIndex(prev, total));
-    }, NEW_YEAR_FLIP_INTERVAL_MS);
-
-    return () => {
-      window.clearInterval(timerId);
-    };
-  }, [paused, total]);
-
-  const handleManualNext = () => {
-    const nextIndex = getNextFlipStatIndex(activeIndex, total);
-    setActiveIndex(nextIndex);
-    onAnnounce(NEW_YEAR_FLIP_STATS[nextIndex].ariaText);
-  };
+    if (paused || total <= 1 || prefersReducedMotion()) return;
+    const timerId = window.setInterval(advance, NEW_YEAR_FLIP_INTERVAL_MS);
+    return () => window.clearInterval(timerId);
+  }, [advance, paused, total]);
 
   return (
     <div
@@ -261,61 +268,37 @@ function CornerFlipStats({
       className="absolute top-[54.5%] left-[8.4%] z-10 w-[39%] max-w-[162px] min-w-[132px]"
     >
       <p className="mb-1 flex items-center gap-1 font-mono text-xs leading-none text-ink/65 dark:text-paper/65">
-        <span>公开统计</span>
-        <span aria-hidden="true" className="text-ink/35 dark:text-paper/35">·</span>
+        <span>公开统计</span><span aria-hidden="true" className="text-ink/35 dark:text-paper/35">·</span>
         <span className="tracking-wider">{NEW_YEAR_STATS_AS_OF_LABEL}</span>
       </p>
-
       <button
         type="button"
-        onClick={handleManualNext}
+        onClick={advance}
         data-new-year-flip-trigger=""
         aria-label={`当前${activeStat.ariaText}，点击切换下一条公开统计`}
-        className="group relative block w-full overflow-hidden rounded-none border border-ink/20 bg-paper/92 text-left transition-colors hover:border-ink/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring dark:border-paper/25 dark:bg-ink/88 dark:hover:border-paper/55"
+        className="group relative block w-full overflow-hidden rounded-none border border-ink/20 bg-paper/92 text-left [perspective:520px] transition-colors hover:border-ink/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring dark:border-paper/25 dark:bg-ink/88 dark:hover:border-paper/55"
       >
-        {/* 机械翻牌子中轴折痕（纯装饰） */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px -translate-y-1/2 bg-ink/14 dark:bg-paper/18"
-        />
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-ink/5 dark:bg-paper/5"
-        />
-
-        <div
-          key={activeStat.id}
-          aria-live="off"
-          className="ny-flap-enter relative z-0 flex min-h-14 flex-col justify-center px-2.5 py-2"
-        >
-          <span className="truncate text-xs leading-none font-medium text-ink/75 dark:text-paper/75">
-            {activeStat.label}
+        <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 z-30 h-px -translate-y-1/2 bg-ink/25 dark:bg-paper/30" />
+        <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1/2 bg-ink/5 dark:bg-paper/5" />
+        <span aria-hidden="true" className="pointer-events-none absolute inset-x-1 top-1/2 z-40 h-px bg-paper/70 mix-blend-screen dark:bg-ink/70" />
+        <span className="relative block min-h-14 [transform-style:preserve-3d]" aria-live="off">
+          <span className="absolute inset-x-0 top-0 z-20 flex h-1/2 origin-bottom items-end overflow-hidden border-b border-ink/10 bg-paper px-2.5 pb-1 [backface-visibility:hidden] dark:border-paper/10 dark:bg-ink">
+            <span className="translate-y-1/2 text-xs leading-none font-medium text-ink/75 dark:text-paper/75">{activeStat.label}</span>
           </span>
-          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
-            <span className="font-mono text-lg leading-none font-bold tabular-nums text-ink dark:text-paper">
-              {activeStat.value}
+          <span className="absolute inset-x-0 bottom-0 z-10 flex h-1/2 origin-top items-start overflow-hidden bg-paper px-2.5 pt-1 dark:bg-ink">
+            <span className="-translate-y-1/2 flex items-baseline gap-1 whitespace-nowrap">
+              <span className="font-mono text-lg leading-none font-bold tabular-nums text-ink dark:text-paper">{activeStat.value}</span>
+              <span className="text-xs leading-none text-ink/70 dark:text-paper/70">{activeStat.unit}</span>
             </span>
-            <span className="text-xs leading-none text-ink/70 dark:text-paper/70">
-              {activeStat.unit}
-            </span>
-          </div>
-        </div>
+          </span>
+          {flipping ? <>
+            <span className="ny-flip-old-top absolute inset-x-0 top-0 z-30 flex h-1/2 origin-bottom items-end overflow-hidden border-b border-ink/10 bg-paper px-2.5 pb-1 dark:border-paper/10 dark:bg-ink"><span className="translate-y-1/2 text-xs leading-none font-medium text-ink/75 dark:text-paper/75">{previousStat.label}</span></span>
+            <span className="ny-flip-new-bottom absolute inset-x-0 bottom-0 z-25 flex h-1/2 origin-top items-start overflow-hidden border-t border-ink/10 bg-paper px-2.5 pt-1 dark:border-paper/10 dark:bg-ink"><span className="-translate-y-1/2 flex items-baseline gap-1 whitespace-nowrap"><span className="font-mono text-lg leading-none font-bold tabular-nums text-ink dark:text-paper">{activeStat.value}</span><span className="text-xs leading-none text-ink/70 dark:text-paper/70">{activeStat.unit}</span></span></span>
+          </> : null}
+        </span>
       </button>
-
-      <div
-        aria-hidden="true"
-        className="mt-1.5 flex items-center gap-1"
-      >
-        {NEW_YEAR_FLIP_STATS.map((item, idx) => (
-          <span
-            key={item.id}
-            className={
-              idx === activeIndex
-                ? "h-0.5 w-3.5 bg-accent transition-all motion-reduce:transition-none"
-                : "h-0.5 w-1.5 bg-ink/20 transition-all motion-reduce:transition-none dark:bg-paper/25"
-            }
-          />
-        ))}
+      <div aria-hidden="true" className="mt-1.5 flex items-center gap-1">
+        {NEW_YEAR_FLIP_STATS.map((item, idx) => <span key={item.id} className={idx === activeIndex ? "h-0.5 w-3.5 bg-accent transition-all motion-reduce:transition-none" : "h-0.5 w-1.5 bg-ink/20 transition-all motion-reduce:transition-none dark:bg-paper/25"} />)}
       </div>
     </div>
   );

@@ -174,6 +174,9 @@ describe("2027 New Year web-only corner flip stats snapshot", () => {
     expect(source).toContain('event.key === "Escape"');
     expect(source).toContain('media="(prefers-color-scheme: dark)"');
     expect(source).toContain("focus-visible:outline-focus-ring");
+    expect(source).toContain("ny-flip-old-top");
+    expect(source).toContain("ny-flip-new-bottom");
+    expect(source).toContain("[transform-style:preserve-3d]");
     expect(source).not.toContain("focus-visible:outline-accent");
   });
 });
