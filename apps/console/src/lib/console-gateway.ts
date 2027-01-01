@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 3bda1ac8ab36db431ce41096c49916b7788c71d78fd3faa1503a7bbe6fc49928); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 7f9845f25ee30abd4e01d836bfcac8069bdc6c2ccccabcbb5d50f7c7d448ea96); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -824,6 +824,67 @@ export interface MaterialArchiveCommand {
   resource_id: string;
 }
 
+export interface MaterialChangeCandidateDiff {
+  current_revision?: string;
+  current_sha256?: string;
+  current_status?: string;
+  expected_revision: string;
+  expected_sha256: string;
+  material_id: string;
+  reason?: string;
+  result: "match" | "missing" | "conflict";
+}
+
+export interface MaterialChangeConfirmRequest {
+  confirmation_token: string;
+  expected_release_id: string;
+  expected_release_sha256: string;
+  materials: Array<MaterialChangeRequestItem>;
+  operation: "withdraw";
+}
+
+export interface MaterialChangeDryRun {
+  all_match: boolean;
+  all_present: boolean;
+  candidate_diffs: Array<MaterialChangeCandidateDiff>;
+  confirmation_expires_at?: string;
+  confirmation_token?: string;
+  current_release_id?: string;
+  current_release_sha256?: string;
+  expected_release_id: string;
+  expected_release_sha256: string;
+  operation: "withdraw";
+  ready: boolean;
+}
+
+export interface MaterialChangeRequestInput {
+  expected_release_id: string;
+  expected_release_sha256: string;
+  materials: Array<MaterialChangeRequestItem>;
+  operation: "withdraw";
+}
+
+export interface MaterialChangeRequestItem {
+  expected_revision: string;
+  expected_sha256: string;
+  material_id: string;
+}
+
+export interface MaterialChangeRequestItemStatus {
+  material_id: string;
+  reason?: string;
+  status: "pending" | "confirmed" | "rejected" | "conflict";
+}
+
+export interface MaterialChangeRequestStatus {
+  created_at?: string;
+  expires_at?: string;
+  items: Array<MaterialChangeRequestItemStatus>;
+  operation?: "withdraw";
+  request_id?: string;
+  status: "pending" | "confirmed" | "expired" | "rejected" | "conflict" | "unknown";
+}
+
 export interface MaterialCreateCommand {
   kind: "material_create";
   payload: MaterialCreatePayload;
@@ -1631,6 +1692,34 @@ function isLibraryWorkspace(value: unknown): value is LibraryWorkspace {
 
 function isMaterialArchiveCommand(value: unknown): value is MaterialArchiveCommand {
   return isRecord(value) && "expected_version" in value && isDateTime(value["expected_version"]) && "kind" in value && value["kind"] === "material_archive" && "payload" in value && isEmptyPayload(value["payload"]) && "resource_id" in value && isUUID(value["resource_id"]) && Object.keys(value).every((key) => ["expected_version","kind","payload","resource_id"].includes(key));
+}
+
+function isMaterialChangeCandidateDiff(value: unknown): value is MaterialChangeCandidateDiff {
+  return isRecord(value) && (!("current_revision" in value) || typeof value["current_revision"] === "string" && Array.from(value["current_revision"]).length <= 1024) && (!("current_sha256" in value) || typeof value["current_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["current_sha256"])) && (!("current_status" in value) || typeof value["current_status"] === "string" && Array.from(value["current_status"]).length <= 32) && "expected_revision" in value && typeof value["expected_revision"] === "string" && Array.from(value["expected_revision"]).length >= 1 && Array.from(value["expected_revision"]).length <= 1024 && "expected_sha256" in value && typeof value["expected_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_sha256"]) && "material_id" in value && isUUID(value["material_id"]) && (!("reason" in value) || typeof value["reason"] === "string" && Array.from(value["reason"]).length <= 64) && "result" in value && typeof value["result"] === "string" && ["match","missing","conflict"].includes(value["result"]) && Object.keys(value).every((key) => ["current_revision","current_sha256","current_status","expected_revision","expected_sha256","material_id","reason","result"].includes(key));
+}
+
+function isMaterialChangeConfirmRequest(value: unknown): value is MaterialChangeConfirmRequest {
+  return isRecord(value) && "confirmation_token" in value && typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096 && "expected_release_id" in value && typeof value["expected_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_release_id"]) && "expected_release_sha256" in value && typeof value["expected_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_release_sha256"]) && "materials" in value && Array.isArray(value["materials"]) && value["materials"].length >= 1 && value["materials"].length <= 100 && value["materials"].every((item) => isMaterialChangeRequestItem(item)) && "operation" in value && value["operation"] === "withdraw" && Object.keys(value).every((key) => ["confirmation_token","expected_release_id","expected_release_sha256","materials","operation"].includes(key));
+}
+
+function isMaterialChangeDryRun(value: unknown): value is MaterialChangeDryRun {
+  return isRecord(value) && "all_match" in value && typeof value["all_match"] === "boolean" && "all_present" in value && typeof value["all_present"] === "boolean" && "candidate_diffs" in value && Array.isArray(value["candidate_diffs"]) && value["candidate_diffs"].length <= 100 && value["candidate_diffs"].every((item) => isMaterialChangeCandidateDiff(item)) && (!("confirmation_expires_at" in value) || isDateTime(value["confirmation_expires_at"])) && (!("confirmation_token" in value) || typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096) && (!("current_release_id" in value) || typeof value["current_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["current_release_id"])) && (!("current_release_sha256" in value) || typeof value["current_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["current_release_sha256"])) && "expected_release_id" in value && typeof value["expected_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_release_id"]) && "expected_release_sha256" in value && typeof value["expected_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_release_sha256"]) && "operation" in value && value["operation"] === "withdraw" && "ready" in value && typeof value["ready"] === "boolean" && Object.keys(value).every((key) => ["all_match","all_present","candidate_diffs","confirmation_expires_at","confirmation_token","current_release_id","current_release_sha256","expected_release_id","expected_release_sha256","operation","ready"].includes(key));
+}
+
+function isMaterialChangeRequestInput(value: unknown): value is MaterialChangeRequestInput {
+  return isRecord(value) && "expected_release_id" in value && typeof value["expected_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_release_id"]) && "expected_release_sha256" in value && typeof value["expected_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_release_sha256"]) && "materials" in value && Array.isArray(value["materials"]) && value["materials"].length >= 1 && value["materials"].length <= 100 && value["materials"].every((item) => isMaterialChangeRequestItem(item)) && "operation" in value && value["operation"] === "withdraw" && Object.keys(value).every((key) => ["expected_release_id","expected_release_sha256","materials","operation"].includes(key));
+}
+
+function isMaterialChangeRequestItem(value: unknown): value is MaterialChangeRequestItem {
+  return isRecord(value) && "expected_revision" in value && typeof value["expected_revision"] === "string" && Array.from(value["expected_revision"]).length >= 1 && Array.from(value["expected_revision"]).length <= 1024 && "expected_sha256" in value && typeof value["expected_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_sha256"]) && "material_id" in value && isUUID(value["material_id"]) && Object.keys(value).every((key) => ["expected_revision","expected_sha256","material_id"].includes(key));
+}
+
+function isMaterialChangeRequestItemStatus(value: unknown): value is MaterialChangeRequestItemStatus {
+  return isRecord(value) && "material_id" in value && isUUID(value["material_id"]) && (!("reason" in value) || typeof value["reason"] === "string" && Array.from(value["reason"]).length <= 64) && "status" in value && typeof value["status"] === "string" && ["pending","confirmed","rejected","conflict"].includes(value["status"]) && Object.keys(value).every((key) => ["material_id","reason","status"].includes(key));
+}
+
+function isMaterialChangeRequestStatus(value: unknown): value is MaterialChangeRequestStatus {
+  return isRecord(value) && (!("created_at" in value) || isDateTime(value["created_at"])) && (!("expires_at" in value) || isDateTime(value["expires_at"])) && "items" in value && Array.isArray(value["items"]) && value["items"].length <= 100 && value["items"].every((item) => isMaterialChangeRequestItemStatus(item)) && (!("operation" in value) || value["operation"] === "withdraw") && (!("request_id" in value) || isUUID(value["request_id"])) && "status" in value && typeof value["status"] === "string" && ["pending","confirmed","expired","rejected","conflict","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["created_at","expires_at","items","operation","request_id","status"].includes(key));
 }
 
 function isMaterialCreateCommand(value: unknown): value is MaterialCreateCommand {

@@ -48,6 +48,8 @@ type Config struct {
 	ReleaseEvidenceStaleAfter time.Duration
 	AppVersion                string
 	MaterialsToolVersion      string
+	ManagementReady           *bool
+	ChangeRequestsReady       *bool
 }
 
 type service struct {
@@ -76,6 +78,8 @@ type service struct {
 	releaseEvidenceStaleAfter time.Duration
 	appVersion                string
 	materialsToolVersion      string
+	managementReady           bool
+	changeRequestReady        bool
 }
 
 type actor struct{ userID, permission string }
@@ -172,6 +176,8 @@ func New(config Config) (http.Handler, error) {
 		releaseEvidenceStaleAfter: config.ReleaseEvidenceStaleAfter,
 		appVersion:                strings.TrimSpace(config.AppVersion),
 		materialsToolVersion:      strings.TrimSpace(config.MaterialsToolVersion),
+		managementReady:           boolConfig(config.ManagementReady, true),
+		changeRequestReady:        boolConfig(config.ChangeRequestsReady, false),
 	}
 	router := chi.NewRouter()
 	router.Use(h.requestContext)
@@ -208,6 +214,7 @@ func New(config Config) (http.Handler, error) {
 		protected.Get(contract.ConsoleMaterialsRoute, h.listConsoleMaterials)
 		protected.Get(contract.ConsoleMaterialAccessStatusRoute, h.getConsoleMaterialAccessStatus)
 		protected.Get(contract.ConsoleAuditRoute, h.listConsoleAudit)
+		h.registerMaterialChangeRoutes(protected)
 		protected.Get(consoleExamScopeSubmissionsRoute, h.listConsoleExamScopeSubmissions)
 		protected.Post(consoleExamScopeApproveRoute, h.approveConsoleExamScopeSubmission)
 		protected.Post(consoleExamScopeRejectRoute, h.rejectConsoleExamScopeSubmission)
@@ -255,6 +262,13 @@ func keyRingsOverlap(first, second map[string]string) bool {
 	return false
 }
 
+func boolConfig(value *bool, fallback bool) bool {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}
+
 func validKeyRing(ring map[string]string) bool {
 	for keyID, secret := range ring {
 		if keyID == "" || len(secret) < 32 {
@@ -289,20 +303,30 @@ func (h *service) consoleReadiness(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.require(w, r, "library.read"); !ok {
 		return
 	}
+	management := "ready"
+	reason := "native_catalog_ready"
+	if !h.managementReady {
+		management = "not_ready"
+		reason = "management_not_ready"
+	}
 	writeData(w, r, http.StatusOK, map[string]any{
-		"management": "ready", "reason": "native_catalog_ready",
+		"management": management, "reason": reason,
 		"capabilities": map[string]bool{
-			"workspace":         true,
-			"commands":          true,
-			"operation_results": true,
-			"courses_write":     true,
-			"materials_write":   true,
-			"review":            true,
-			"publish":           true,
-			"releases_read":     true,
+			"workspace":         h.managementReady,
+			"commands":          h.managementReady,
+			"operation_results": h.managementReady,
+			"courses_write":     h.managementReady,
+			"materials_write":   h.managementReady,
+			"review":            h.managementReady,
+			"publish":           h.managementReady && h.changeRequestReady,
+			"releases_read":     h.managementReady,
 		},
 		"checked_at": h.now(),
 	})
+}
+
+func (h *service) changeRequestsReady() bool {
+	return h.managementReady && h.changeRequestReady
 }
 
 func (h *service) consoleSummary(w http.ResponseWriter, r *http.Request) {
