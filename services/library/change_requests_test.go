@@ -1,8 +1,13 @@
 package library
 
 import (
+	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestMaterialChangeRequestInputRejectsDuplicateAndUnsafeItems(t *testing.T) {
@@ -46,5 +51,59 @@ func TestMaterialChangeRequestsRemainDisabledWithoutExplicitReadiness(t *testing
 	}
 	if !h.managementReady {
 		t.Fatal("management readiness changed unexpectedly")
+	}
+}
+
+func TestMaterialChangeUnknownStatusOmitsUnsetFields(t *testing.T) {
+	raw, err := json.Marshal(materialChangeRequestResponse{Status: "unknown", Items: []materialChangeRequestItemState{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := value["request_id"]; ok {
+		t.Fatalf("unknown status leaked request_id: %s", raw)
+	}
+	if _, ok := value["operation"]; ok {
+		t.Fatalf("unknown status leaked operation: %s", raw)
+	}
+	if value["status"] != "unknown" {
+		t.Fatalf("status = %v", value["status"])
+	}
+}
+
+func TestMaterialChangeItemsMatchRejectsMissingRequestedRow(t *testing.T) {
+	materialID := uuid.MustParse("11111111-1111-4111-8111-111111111111")
+	current := []materialChangeSnapshot{{MaterialID: materialID, Status: "published", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Revision: "v1"}}
+	expected := []materialChangeRequestItemInput{
+		{MaterialID: materialID.String(), ExpectedSHA256: current[0].SHA256, ExpectedRevision: "v1"},
+		{MaterialID: "22222222-2222-4222-8222-222222222222", ExpectedSHA256: current[0].SHA256, ExpectedRevision: "v1"},
+	}
+	if materialChangeItemsMatch(current, expected) {
+		t.Fatal("missing requested material unexpectedly matched")
+	}
+}
+
+func TestMaterialChangeClaimContractGuardsExpiryAndAlignsChildren(t *testing.T) {
+	raw, err := os.ReadFile("db/migrations/000015_material_change_requests.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(raw)
+	for _, fragment := range []string{
+		"status = 'pending'",
+		"expires_at > now()",
+		"state = 'active'",
+		"receipt_sha256 = claimed.expected_release_sha256",
+		"snapshot.object_version_id <> item.expected_revision",
+		"SET outcome = 'confirmed'",
+		"SET outcome = 'conflict'",
+		"material_change_request_claim",
+	} {
+		if !strings.Contains(sql, fragment) {
+			t.Fatalf("claim contract missing %q", fragment)
+		}
 	}
 }

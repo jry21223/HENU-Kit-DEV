@@ -84,11 +84,11 @@ type materialChangeDryRunResponse struct {
 }
 
 type materialChangeRequestResponse struct {
-	RequestID string                           `json:"request_id"`
-	Operation string                           `json:"operation"`
+	RequestID string                           `json:"request_id,omitempty"`
+	Operation string                           `json:"operation,omitempty"`
 	Status    string                           `json:"status"`
-	ExpiresAt time.Time                        `json:"expires_at"`
-	CreatedAt time.Time                        `json:"created_at"`
+	ExpiresAt *time.Time                       `json:"expires_at,omitempty"`
+	CreatedAt *time.Time                       `json:"created_at,omitempty"`
 	Items     []materialChangeRequestItemState `json:"items"`
 }
 
@@ -191,8 +191,13 @@ func (h *service) confirmMaterialChangeRequest(w http.ResponseWriter, r *http.Re
 	}
 	bodyDigest := sha256.Sum256(canonical)
 	bodySHA := hex.EncodeToString(bodyDigest[:])
+	tokenDigest := sha256.Sum256([]byte(input.ConfirmationToken))
+	tokenHash := hex.EncodeToString(tokenDigest[:])
 
-	tx, err := h.database.BeginTx(r.Context(), pgx.TxOptions{IsoLevel: pgx.Serializable})
+	// READ COMMITTED gives the idempotency INSERT and its replay SELECT a fresh
+	// snapshot after a concurrent winner commits. Row-level locks below still
+	// keep the active snapshot revalidation and queue insert atomic.
+	tx, err := h.database.BeginTx(r.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
 		return
@@ -219,7 +224,7 @@ func (h *service) confirmMaterialChangeRequest(w http.ResponseWriter, r *http.Re
 			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
 			return
 		}
-		existing = materialChangeRequestResponse{RequestID: existingID.String(), Operation: existingOperation, Status: normalizeMaterialChangeStatus(existingStatus, existingExpires, h.now()), ExpiresAt: existingExpires, CreatedAt: existingCreated, Items: items}
+		existing = materialChangeRequestResponse{RequestID: existingID.String(), Operation: existingOperation, Status: normalizeMaterialChangeStatus(existingStatus, existingExpires, h.now()), ExpiresAt: timePointer(existingExpires), CreatedAt: timePointer(existingCreated), Items: items}
 		if err := tx.Commit(r.Context()); err != nil {
 			writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
 			return
@@ -235,6 +240,18 @@ func (h *service) confirmMaterialChangeRequest(w http.ResponseWriter, r *http.Re
 		writeError(w, r, http.StatusConflict, tokenErr.code, tokenErr.message)
 		return
 	}
+	var consumedRequestID uuid.UUID
+	consumedErr := tx.QueryRow(r.Context(), `
+		SELECT id FROM library_material_change_requests
+		WHERE confirmation_token_hash=$1`, tokenHash).Scan(&consumedRequestID)
+	if consumedErr == nil {
+		writeError(w, r, http.StatusConflict, "CONFIRMATION_TOKEN_CONSUMED", "确认令牌已使用，请重新执行校验")
+		return
+	}
+	if !errors.Is(consumedErr, pgx.ErrNoRows) {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
+		return
+	}
 
 	current, currentReleaseID, currentReleaseSHA, err := h.inspectMaterialChangeRequestTx(r.Context(), tx, base, true)
 	if err != nil {
@@ -246,23 +263,60 @@ func (h *service) confirmMaterialChangeRequest(w http.ResponseWriter, r *http.Re
 	auditOutcome := "attempted"
 	if currentReleaseID != base.ExpectedReleaseID || currentReleaseSHA != base.ExpectedReleaseSHA {
 		status, itemStatus, auditOutcome = "conflict", "conflict", "failed"
-	} else {
-		for _, item := range current {
-			if item.Status != "published" || item.SHA256 != findExpected(item.MaterialID, base.Materials).ExpectedSHA256 || item.Revision != findExpected(item.MaterialID, base.Materials).ExpectedRevision {
-				status, itemStatus, auditOutcome = "rejected", "rejected", "failed"
-				break
-			}
-		}
+	} else if !materialChangeItemsMatch(current, base.Materials) {
+		status, itemStatus, auditOutcome = "rejected", "rejected", "failed"
 	}
 	requestID := uuid.New()
 	expiresAt := h.now().UTC().Add(materialChangeRequestPendingTTL)
-	if _, err := tx.Exec(r.Context(), `
+	var insertedRequestID uuid.UUID
+	insertErr := tx.QueryRow(r.Context(), `
 		INSERT INTO library_material_change_requests
-		(id,actor_user_id,operation,idempotency_key,request_sha256,expected_release_id,expected_release_sha256,status,expires_at,created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, requestID, actorValue.userID, base.Operation, idempotencyKey, bodySHA, base.ExpectedReleaseID, base.ExpectedReleaseSHA, status, expiresAt, h.now().UTC()); err != nil {
+		(id,actor_user_id,operation,idempotency_key,request_sha256,confirmation_token_hash,expected_release_id,expected_release_sha256,status,expires_at,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT DO NOTHING
+		RETURNING id`, requestID, actorValue.userID, base.Operation, idempotencyKey, bodySHA, tokenHash, base.ExpectedReleaseID, base.ExpectedReleaseSHA, status, expiresAt, h.now().UTC()).Scan(&insertedRequestID)
+	if errors.Is(insertErr, pgx.ErrNoRows) {
+		var replayID uuid.UUID
+		var replayHash, replayOperation, replayStatus string
+		var replayExpires, replayCreated time.Time
+		replayErr := tx.QueryRow(r.Context(), `
+			SELECT id,request_sha256,operation,status,expires_at,created_at
+			FROM library_material_change_requests
+			WHERE actor_user_id=$1 AND idempotency_key=$2`, actorValue.userID, idempotencyKey).
+			Scan(&replayID, &replayHash, &replayOperation, &replayStatus, &replayExpires, &replayCreated)
+		if replayErr == nil {
+			if replayHash != bodySHA {
+				writeError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "Idempotency-Key 已用于另一份请求")
+				return
+			}
+			items, itemErr := loadMaterialChangeRequestItems(r.Context(), tx, replayID)
+			if itemErr != nil {
+				writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
+				return
+			}
+			if err := tx.Commit(r.Context()); err != nil {
+				writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
+				return
+			}
+			writeData(w, r, http.StatusOK, materialChangeRequestResponse{RequestID: replayID.String(), Operation: replayOperation, Status: normalizeMaterialChangeStatus(replayStatus, replayExpires, h.now()), ExpiresAt: timePointer(replayExpires), CreatedAt: timePointer(replayCreated), Items: items})
+			return
+		}
+		if errors.Is(replayErr, pgx.ErrNoRows) {
+			var consumedID uuid.UUID
+			consumedErr := tx.QueryRow(r.Context(), `SELECT id FROM library_material_change_requests WHERE confirmation_token_hash=$1`, tokenHash).Scan(&consumedID)
+			if consumedErr == nil {
+				writeError(w, r, http.StatusConflict, "CONFIRMATION_TOKEN_CONSUMED", "确认令牌已使用，请重新执行校验")
+				return
+			}
+		}
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
 		return
 	}
+	if insertErr != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
+		return
+	}
+	requestID = insertedRequestID
 	for _, item := range base.Materials {
 		observed := findSnapshot(current, item.MaterialID)
 		reason := ""
@@ -293,7 +347,8 @@ func (h *service) confirmMaterialChangeRequest(w http.ResponseWriter, r *http.Re
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
 		return
 	}
-	response := materialChangeRequestResponse{RequestID: requestID.String(), Operation: base.Operation, Status: status, ExpiresAt: expiresAt, CreatedAt: h.now().UTC(), Items: make([]materialChangeRequestItemState, 0, len(base.Materials))}
+	createdAt := h.now().UTC()
+	response := materialChangeRequestResponse{RequestID: requestID.String(), Operation: base.Operation, Status: status, ExpiresAt: timePointer(expiresAt), CreatedAt: timePointer(createdAt), Items: make([]materialChangeRequestItemState, 0, len(base.Materials))}
 	for _, item := range base.Materials {
 		reason := ""
 		if status == "conflict" {
@@ -357,7 +412,7 @@ func (h *service) getMaterialChangeRequest(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
 		return
 	}
-	writeData(w, r, http.StatusOK, materialChangeRequestResponse{RequestID: requestID.String(), Operation: operation, Status: normalizeMaterialChangeStatus(status, expiresAt, h.now()), ExpiresAt: expiresAt, CreatedAt: createdAt, Items: items})
+	writeData(w, r, http.StatusOK, materialChangeRequestResponse{RequestID: requestID.String(), Operation: operation, Status: normalizeMaterialChangeStatus(status, expiresAt, h.now()), ExpiresAt: timePointer(expiresAt), CreatedAt: timePointer(createdAt), Items: items})
 }
 
 type materialChangeTokenError struct{ code, message string }
@@ -539,13 +594,21 @@ func (h *service) inspectMaterialChangeRequestTx(ctx context.Context, tx pgx.Tx,
 	return items, releaseID, releaseSHA, nil
 }
 
-func findExpected(id uuid.UUID, items []materialChangeRequestItemInput) materialChangeRequestItemInput {
-	for _, item := range items {
-		if item.MaterialID == id.String() {
-			return item
+func materialChangeItemsMatch(current []materialChangeSnapshot, expected []materialChangeRequestItemInput) bool {
+	if len(current) != len(expected) {
+		return false
+	}
+	for _, requested := range expected {
+		id, err := uuid.Parse(requested.MaterialID)
+		if err != nil {
+			return false
+		}
+		item := findSnapshot(current, id.String())
+		if item == nil || item.Status != "published" || item.SHA256 != requested.ExpectedSHA256 || item.Revision != requested.ExpectedRevision {
+			return false
 		}
 	}
-	return materialChangeRequestItemInput{}
+	return true
 }
 
 func findSnapshot(items []materialChangeSnapshot, id string) *materialChangeSnapshot {
@@ -586,4 +649,8 @@ func normalizeMaterialChangeStatus(status string, expiresAt, now time.Time) stri
 		return "expired"
 	}
 	return status
+}
+
+func timePointer(value time.Time) *time.Time {
+	return &value
 }

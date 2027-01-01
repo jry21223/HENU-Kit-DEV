@@ -35,7 +35,8 @@ func TestConsoleReadinessHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	const secret = "library-readiness-test-secret-at-least-32-bytes"
-	handler, err := New(Config{Database: &pgxpool.Pool{}, Redis: redisClient, ClientID: "console-gateway", Keys: map[string]string{"test": secret}, DownloadClientID: "portal-gateway", DownloadKeys: map[string]string{"test": "independent-download-test-secret-at-least-32-bytes"}, DownloadStore: unusedReadinessStore{}})
+	changeRequestsReady := true
+	handler, err := New(Config{Database: &pgxpool.Pool{}, Redis: redisClient, ClientID: "console-gateway", Keys: map[string]string{"test": secret}, DownloadClientID: "portal-gateway", DownloadKeys: map[string]string{"test": "independent-download-test-secret-at-least-32-bytes"}, DownloadStore: unusedReadinessStore{}, ChangeRequestsReady: &changeRequestsReady})
 	if err != nil {
 		t.Fatal(err)
 	}
