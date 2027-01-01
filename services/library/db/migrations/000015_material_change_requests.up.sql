@@ -65,6 +65,7 @@ DECLARE
     active_release_matches boolean;
     item_mismatch boolean;
 BEGIN
+    PERFORM pg_advisory_xact_lock(484821409, 334);
     SELECT * INTO claimed
     FROM library_material_change_requests
     WHERE id = p_request_id
