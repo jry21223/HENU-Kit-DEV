@@ -119,6 +119,29 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- The root runner may poll the oldest pending request without choosing a
+-- request outside the owner queue. The same advisory lock and claim function
+-- perform the receipt revalidation and audit append.
+CREATE OR REPLACE FUNCTION library_claim_next_release_change_request()
+RETURNS SETOF library_release_change_requests AS $$
+DECLARE
+    next_request_id uuid;
+BEGIN
+    PERFORM pg_advisory_xact_lock(484821409, 334);
+    SELECT id INTO next_request_id
+    FROM library_release_change_requests
+    WHERE status = 'pending'
+      AND expires_at > now()
+    ORDER BY created_at ASC, id ASC
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT * FROM library_claim_release_change_request(next_request_id);
+END;
+$$ LANGUAGE plpgsql;
+
 -- Completion is the only runner-side transition after a successful claim.
 -- The function records the result under the activation lock and never activates
 -- a release or writes any catalog/material/object state.
