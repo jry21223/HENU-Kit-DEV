@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS library_release_change_requests (
     expected_active_receipt_sha256 text NOT NULL CHECK (expected_active_receipt_sha256 ~ '^[0-9a-f]{64}$'),
     expected_retained_release_id text NOT NULL CHECK (expected_retained_release_id ~ '^[a-f0-9]{40}-[a-f0-9]{16}$'),
     expected_retained_receipt_sha256 text NOT NULL CHECK (expected_retained_receipt_sha256 ~ '^[a-f0-9]{64}$'),
-    status text NOT NULL CHECK (status IN ('pending', 'claimed', 'confirmed', 'conflict', 'expired', 'failed', 'unknown')),
+    status text NOT NULL CHECK (status IN ('pending', 'claimed', 'confirmed', 'conflict', 'expired', 'failed', 'needs_reconcile', 'unknown')),
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     claimed_at timestamptz,
@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS library_release_change_requests (
     UNIQUE (actor_user_id, idempotency_key),
     UNIQUE (confirmation_token_hash)
 );
+
+-- Keep repeated migration application compatible with the Stage 4D schema
+-- that was already created before the explicit reconciliation status existed.
+ALTER TABLE library_release_change_requests
+    DROP CONSTRAINT IF EXISTS library_release_change_requests_status_check;
+ALTER TABLE library_release_change_requests
+    ADD CONSTRAINT library_release_change_requests_status_check
+    CHECK (status IN ('pending', 'claimed', 'confirmed', 'conflict', 'expired', 'failed', 'needs_reconcile', 'unknown'));
 
 CREATE INDEX IF NOT EXISTS library_release_change_requests_status_idx
     ON library_release_change_requests (status, created_at DESC);
@@ -119,6 +127,29 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- The root runner may poll the oldest pending request without choosing a
+-- request outside the owner queue. The same advisory lock and claim function
+-- perform the receipt revalidation and audit append.
+CREATE OR REPLACE FUNCTION library_claim_next_release_change_request()
+RETURNS SETOF library_release_change_requests AS $$
+DECLARE
+    next_request_id uuid;
+BEGIN
+    PERFORM pg_advisory_xact_lock(484821409, 334);
+    SELECT id INTO next_request_id
+    FROM library_release_change_requests
+    WHERE status = 'pending'
+      AND expires_at > now()
+    ORDER BY created_at ASC, id ASC
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT * FROM library_claim_release_change_request(next_request_id);
+END;
+$$ LANGUAGE plpgsql;
+
 -- Completion is the only runner-side transition after a successful claim.
 -- The function records the result under the activation lock and never activates
 -- a release or writes any catalog/material/object state.
@@ -153,7 +184,7 @@ BEGIN
         WHEN 'succeeded' THEN 'confirmed'
         WHEN 'failed' THEN 'failed'
         WHEN 'conflict' THEN 'conflict'
-        ELSE 'unknown'
+        ELSE 'needs_reconcile'
     END;
 
     UPDATE library_release_change_requests

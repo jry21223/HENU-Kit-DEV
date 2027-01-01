@@ -1,4 +1,4 @@
-// Code generated from library.yaml (SHA256 dcc99bfa078dc7cab4629835ae7f16db097e21242f9adf538a69678191333a03); DO NOT EDIT.
+// Code generated from library.yaml (SHA256 906b7093810626ee60a9a4f4890bc86036b3756cc9b89e9726058c841a0ec02a); DO NOT EDIT.
 package library
 
 const (

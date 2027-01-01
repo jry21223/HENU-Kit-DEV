@@ -27,6 +27,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LibraryAuditPanel } from "@/components/library/LibraryAuditPanel";
+import { LibraryReleaseChangePanel } from "@/components/library/LibraryReleaseChangePanel";
 import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { ModuleStateView } from "@/components/ModuleStateView";
 import {
@@ -58,7 +59,11 @@ type AccessStatusDrawerState =
   | { kind: "signed_out"; materialId: string }
   | { kind: "unavailable"; materialId: string };
 
-export function LibraryMaterialsReadOnlyPanel() {
+export interface LibraryMaterialsReadOnlyPanelProps {
+  changeRequestsReady?: boolean;
+}
+
+export function LibraryMaterialsReadOnlyPanel({ changeRequestsReady = false }: LibraryMaterialsReadOnlyPanelProps) {
   const screens = Grid.useBreakpoint();
   const isCompact = !(screens.md ?? true);
 
@@ -564,8 +569,15 @@ export function LibraryMaterialsReadOnlyPanel() {
 
   const evidenceTabBody = (
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
+      <Alert
+        type="info"
+        showIcon
+        title="只读审计与发布证据入口"
+        description="下方已接入只读资料发布证据追踪投影（不阻塞发布）。资料管理操作审计日志将在后续开放管理写能力后接入。"
+      />
       <LibraryAuditPanel />
       <MaterialsReleaseEvidencePanel />
+      <LibraryReleaseChangePanel changeRequestsReady={changeRequestsReady} />
     </Space>
   );
 
