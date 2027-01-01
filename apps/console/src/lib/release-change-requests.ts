@@ -2,8 +2,9 @@ import { consoleRequest, readConsoleJSON } from "./console-session";
 
 /**
  * Stage 4C is newer than the generated console-gateway client on this branch.
- * Keep the contract in this typed boundary until contract generation publishes
- * the release-change operations to the browser client.
+ * These are browser-facing Gateway paths. The Gateway proxy routes are a
+ * follow-up dependency, and the UI keeps its change_requests_ready gate false
+ * until those routes and the root runner are enabled.
  */
 
 export type ReleaseChangeOperation = "replacement" | "restore";
@@ -179,7 +180,7 @@ export function dryRunReleaseChangeRequest(
   input: ReleaseChangeRequestInput,
 ): Promise<ReleaseChangeReadResult<ReleaseChangeDryRun>> {
   if (!isReleaseChangeRequestInput(input)) return Promise.resolve({ state: "invalid", code: "INVALID_REQUEST" });
-  return sendJSON<ReleaseChangeDryRun>("/api/v1/console/release-change-requests/dry-run", {
+  return sendJSON<ReleaseChangeDryRun>("/api/v1/library/release-change-requests/dry-run", {
     method: "POST",
     credentials: "same-origin",
     headers: requestHeaders,
@@ -194,7 +195,7 @@ export function queueReleaseChangeRequest(
   if (!isReleaseChangeRequestInput(input) || input.confirmation_token.length < 32 || idempotencyKey.trim().length < 8) {
     return Promise.resolve({ state: "invalid", code: "INVALID_REQUEST" });
   }
-  return sendJSON<ReleaseChangeRequestStatus>("/api/v1/console/release-change-requests", {
+  return sendJSON<ReleaseChangeRequestStatus>("/api/v1/library/release-change-requests", {
     method: "POST",
     credentials: "same-origin",
     headers: { ...requestHeaders, "Idempotency-Key": idempotencyKey },
@@ -207,7 +208,7 @@ export function fetchReleaseChangeRequestStatus(
 ): Promise<ReleaseChangeReadResult<ReleaseChangeRequestStatus>> {
   if (!UUID_PATTERN.test(requestID.trim())) return Promise.resolve({ state: "invalid", code: "INVALID_REQUEST" });
   return sendJSON<ReleaseChangeRequestStatus>(
-    `/api/v1/console/release-change-requests/${encodeURIComponent(requestID.trim())}`,
+    `/api/v1/library/release-change-requests/${encodeURIComponent(requestID.trim())}`,
     { credentials: "same-origin", headers: { Accept: "application/json" } },
     isRequestStatus,
   );

@@ -52,7 +52,7 @@ describe("Stage 4C release change typed boundary", () => {
 
     const result = await dryRunReleaseChangeRequest(input);
     expect(result.state).toBe("authenticated");
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/console/release-change-requests/dry-run", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/library/release-change-requests/dry-run", expect.objectContaining({ method: "POST" }));
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual(input);
   });
 
