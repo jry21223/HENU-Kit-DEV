@@ -22,6 +22,26 @@ export type ChangelogEntry = {
  */
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    issue: "NO.11",
+    date: "2027-01-01",
+    shortDate: "01.01",
+    label: "新年彩蛋",
+    stats: ["2027 新年彩蛋", "海报一键分享", "支持下载 PNG"],
+    title: "上线 2027 新年彩蛋，支持生成与分享 HENU Kit 新年海报",
+    summary:
+      "新年期间，首页、资料库与刷题页上线限时新年彩蛋；同时放大新年明信片，支持在浏览器中生成海报、复制分享链接或下载 PNG 图片。",
+    items: [
+      {
+        kind: "new",
+        text: "2026 年 12 月 31 日 23:30 至 2027 年 1 月 3 日 23:59（Asia/Shanghai）期间，首页、资料库与刷题页可看到限时 2027 新年彩蛋；刷题答题页与校园账号绑定页不受打扰。",
+      },
+      {
+        kind: "improved",
+        text: "新年明信片升级为更完整的 2027 海报，支持在浏览器中生成 PNG、下载图片与复制 henukit.cn 分享链接，方便保存或转发给同学。",
+      },
+    ],
+  },
+  {
     issue: "NO.10",
     date: "2026-12-31",
     shortDate: "12.31",
