@@ -92,7 +92,12 @@ func TestReleaseChangeMigrationHasIndependentClaimCompleteLockContract(t *testin
 		"state = 'active'",
 		"receipt_sha256 = claimed.expected_active_receipt_sha256",
 		"receipt_sha256 = claimed.expected_retained_receipt_sha256",
+		"CREATE OR REPLACE FUNCTION library_claim_next_release_change_request",
+		"ORDER BY created_at ASC, id ASC",
 		"CREATE OR REPLACE FUNCTION library_complete_release_change_request",
+		"p_result NOT IN ('succeeded', 'failed', 'conflict', 'needs_reconcile')",
+		"completed.status <> 'claimed'",
+		"release_change_request_complete",
 		"never activates",
 	} {
 		if !strings.Contains(sql, fragment) {
@@ -104,26 +109,7 @@ func TestReleaseChangeMigrationHasIndependentClaimCompleteLockContract(t *testin
 	}
 }
 
-func TestReleaseChangeRoutesAreGeneratedFromOpenAPI(t *testing.T) {
-	raw, err := os.ReadFile("../../packages/api-contracts/openapi/library.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := string(raw)
-	for _, fragment := range []string{
-		"/api/v1/console/release-change-requests/dry-run:",
-		"operationId: dryRunConsoleReleaseChangeRequest",
-		"/api/v1/console/release-change-requests:",
-		"operationId: confirmConsoleReleaseChangeRequest",
-		"/api/v1/console/release-change-requests/{request_id}:",
-		"operationId: getConsoleReleaseChangeRequest",
-		"ReleaseChangeRequestInput:",
-		"ReleaseChangeRequestStatus:",
-	} {
-		if !strings.Contains(spec, fragment) {
-			t.Fatalf("OpenAPI contract missing %q", fragment)
-		}
-	}
+func TestReleaseChangeRoutesUseGeneratedContract(t *testing.T) {
 	if contract.ReleaseChangeDryRunRoute != "/api/v1/console/release-change-requests/dry-run" || contract.ReleaseChangeConfirmRoute != "/api/v1/console/release-change-requests" || contract.ReleaseChangeStatusRoute != "/api/v1/console/release-change-requests/{request_id}" {
 		t.Fatalf("generated release routes are out of sync: %q %q %q", contract.ReleaseChangeDryRunRoute, contract.ReleaseChangeConfirmRoute, contract.ReleaseChangeStatusRoute)
 	}

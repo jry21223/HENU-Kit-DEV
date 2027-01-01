@@ -21,6 +21,7 @@ func main() {
 	databaseURL, redisURL := os.Getenv("LIBRARY_DATABASE_URL"), os.Getenv("LIBRARY_REDIS_URL")
 	clientID, keyID, secret := os.Getenv("LIBRARY_SERVICE_CLIENT_ID"), os.Getenv("LIBRARY_SERVICE_KEY_ID"), os.Getenv("LIBRARY_SERVICE_SECRET")
 	downloadClientID, downloadKeyID, downloadSecret := os.Getenv("LIBRARY_DOWNLOAD_SERVICE_CLIENT_ID"), os.Getenv("LIBRARY_DOWNLOAD_SERVICE_KEY_ID"), os.Getenv("LIBRARY_DOWNLOAD_SERVICE_SECRET")
+	rootRunnerClientID, rootRunnerKeyID, rootRunnerSecret := os.Getenv("LIBRARY_ROOT_RUNNER_CLIENT_ID"), os.Getenv("LIBRARY_ROOT_RUNNER_KEY_ID"), os.Getenv("LIBRARY_ROOT_RUNNER_SECRET")
 	ossBucket, ossRegion := os.Getenv("LIBRARY_OSS_BUCKET"), os.Getenv("LIBRARY_OSS_REGION")
 	ossInternalEndpoint, ossPublicEndpoint, ossRAMRole := os.Getenv("LIBRARY_OSS_INTERNAL_ENDPOINT"), os.Getenv("LIBRARY_OSS_PUBLIC_ENDPOINT"), os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
 	changeRequestsReady := optionalBoolEnv("LIBRARY_CHANGE_REQUESTS_READY")
@@ -95,6 +96,8 @@ func main() {
 		DownloadClientID:          downloadClientID,
 		DownloadKeys:              map[string]string{downloadKeyID: downloadSecret},
 		DownloadStore:             downloadStore,
+		RootRunnerClientID:        rootRunnerClientID,
+		RootRunnerKeys:            optionalKeyRing(rootRunnerKeyID, rootRunnerSecret),
 		SubmissionStore:           submissions,
 		CoverStore:                covers,
 		NodeEligibility:           nodeEligibility,
@@ -141,6 +144,13 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+func optionalKeyRing(keyID, secret string) map[string]string {
+	if strings.TrimSpace(keyID) == "" && strings.TrimSpace(secret) == "" {
+		return nil
+	}
+	return map[string]string{keyID: secret}
 }
 
 // optionalBoolEnv keeps the guarded change-request queue disabled unless the

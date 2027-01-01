@@ -35,6 +35,8 @@ type Config struct {
 	NodeEligibility           NodeEligibilityChecker
 	CoverWorkerClientID       string
 	CoverWorkerKeys           map[string]string
+	RootRunnerClientID        string
+	RootRunnerKeys            map[string]string
 	CoverRouteGeneration      int
 	WorkflowDispatcher        WorkflowDispatcher
 	SubmissionCallbackSecret  string
@@ -67,6 +69,8 @@ type service struct {
 	nodeEligibility           NodeEligibilityChecker
 	coverWorkerClientID       string
 	coverWorkerKeys           map[string]string
+	rootRunnerClientID        string
+	rootRunnerKeys            map[string]string
 	coverRouteGeneration      int
 	workflowDispatcher        WorkflowDispatcher
 	submissionCallbackSecret  string
@@ -112,6 +116,17 @@ func New(config Config) (http.Handler, error) {
 		}
 		if keyRingsOverlap(config.CoverWorkerKeys, config.Keys) || keyRingsOverlap(config.CoverWorkerKeys, config.DownloadKeys) {
 			return nil, errors.New("library cover worker secret must be independent")
+		}
+	}
+	if config.RootRunnerClientID != "" || len(config.RootRunnerKeys) > 0 {
+		if config.RootRunnerClientID == "" || len(config.RootRunnerKeys) == 0 || len(config.RootRunnerKeys) > 2 || !validKeyRing(config.RootRunnerKeys) {
+			return nil, errors.New("library root runner key ring is invalid")
+		}
+		if config.RootRunnerClientID == config.ClientID || config.RootRunnerClientID == config.DownloadClientID || config.RootRunnerClientID == config.CoverWorkerClientID {
+			return nil, errors.New("library root runner capability must be independent")
+		}
+		if keyRingsOverlap(config.RootRunnerKeys, config.Keys) || keyRingsOverlap(config.RootRunnerKeys, config.DownloadKeys) || keyRingsOverlap(config.RootRunnerKeys, config.CoverWorkerKeys) {
+			return nil, errors.New("library root runner secret must be independent")
 		}
 	}
 	nowFn := config.Now
@@ -165,6 +180,8 @@ func New(config Config) (http.Handler, error) {
 		nodeEligibility:           config.NodeEligibility,
 		coverWorkerClientID:       config.CoverWorkerClientID,
 		coverWorkerKeys:           config.CoverWorkerKeys,
+		rootRunnerClientID:        config.RootRunnerClientID,
+		rootRunnerKeys:            config.RootRunnerKeys,
 		coverRouteGeneration:      routeGen,
 		workflowDispatcher:        config.WorkflowDispatcher,
 		submissionCallbackSecret:  strings.TrimSpace(config.SubmissionCallbackSecret),
@@ -226,6 +243,12 @@ func New(config Config) (http.Handler, error) {
 		worker.Post(internalCoverTaskClaimRoute, h.claimCoverTask)
 		worker.Post(internalCoverTaskRenewRoute, h.renewCoverTaskLease)
 		worker.Post(internalCoverTaskCommitRoute, h.commitCoverTask)
+	})
+	router.Group(func(root chi.Router) {
+		root.Use(h.authenticateRootRunner)
+		root.Post(internalRootReleaseChangeClaimNextRoute, h.claimNextRootReleaseChangeRequest)
+		root.Post(internalRootReleaseChangeClaimRoute, h.claimRootReleaseChangeRequest)
+		root.Post(internalRootReleaseChangeCompleteRoute, h.completeRootReleaseChangeRequest)
 	})
 	router.Group(func(download chi.Router) {
 		download.Use(h.authenticateDownload)
