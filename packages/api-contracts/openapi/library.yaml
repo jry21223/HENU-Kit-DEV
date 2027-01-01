@@ -1036,6 +1036,75 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/materials:
+    get:
+      tags: [Library]
+      operationId: getConsoleMaterials
+      summary: Read a read-only paged projection of the active Library materials
+      description: >-
+        Requires library.read in the Library product Scope. Results are drawn from
+        the active public release snapshot and expose only stable material identity,
+        release identity, public revision, SHA-256, status, access level, and
+        preview/download capability. Continuation cursors are opaque, signed, and
+        bound to the active release. A release change returns 409 so a client must
+        restart from the first page. Object keys and signed URLs are never returned.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: One active-release material page with an opaque continuation cursor
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ConsoleMaterialPage" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/materials/{material_id}/access-status:
+    get:
+      tags: [Library]
+      operationId: getConsoleMaterialAccessStatus
+      summary: Read one active Library material access status
+      description: >-
+        Requires library.read in the Library product Scope. Returns the active
+        snapshot's stable material identity, release identity, public revision,
+        SHA-256, status, access level, and capability booleans. It never issues a
+        download or preview grant and never returns an object key or signed URL.
+      parameters:
+        - $ref: "#/components/parameters/MaterialID"
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: Current active snapshot access status
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ConsoleMaterialProjection" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/console/release-evidence:
     get:
       tags: [Library]
@@ -2176,6 +2245,40 @@ components:
         operation: { $ref: "#/components/schemas/LibraryCommandKind" }
         resource_id: { type: string, format: uuid }
         state: { type: string, enum: [succeeded, unknown] }
+    ConsoleMaterialCapabilities:
+      type: object
+      additionalProperties: false
+      required: [preview, download]
+      properties:
+        preview: { type: boolean }
+        download: { type: boolean }
+    ConsoleMaterialProjection:
+      type: object
+      additionalProperties: false
+      required: [material_id, release_id, revision, sha256, status, access_level, capabilities]
+      properties:
+        material_id: { type: string, format: uuid }
+        release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        revision: { type: string, minLength: 1, maxLength: 1024 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        status: { type: string, enum: [published, withdrawn] }
+        access_level: { type: string, enum: [public_free, authenticated, restricted] }
+        capabilities: { $ref: "#/components/schemas/ConsoleMaterialCapabilities" }
+    ConsoleMaterialPage:
+      type: object
+      additionalProperties: false
+      required: [materials, release_id, next_cursor, checked_at]
+      properties:
+        materials: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ConsoleMaterialProjection" } }
+        release_id:
+          oneOf:
+            - { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+            - { type: "null" }
+        next_cursor:
+          oneOf:
+            - { type: string, minLength: 1, maxLength: 512 }
+            - { type: "null" }
+        checked_at: { type: string, format: date-time }
     MaterialsReleaseProjectionStatus:
       type: string
       enum: [ok, missing, unreadable, stale]

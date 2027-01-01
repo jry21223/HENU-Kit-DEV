@@ -26,6 +26,8 @@ const (
 	LibraryWorkspaceRoute               = "/api/v1/library"
 	LibraryCommandRoute                 = "/api/v1/library/commands"
 	LibraryOperationRoute               = "/api/v1/library/operations/{operation}"
+	LibraryMaterialsRoute               = "/api/v1/library/materials"
+	LibraryMaterialAccessStatusRoute    = "/api/v1/library/materials/{material_id}/access-status"
 	FoodFactsRoute                      = "/api/v1/food/facts"
 	FoodWorkspaceRoute                  = "/api/v1/food"
 	FoodCommandRoute                    = "/api/v1/food/commands"
@@ -46,7 +48,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "00dc332aeb863d87b850b94d407b8697dad9b553fbfc7e34c2faf623d38c47a1"
+	SourceSHA256                        = "4fce575c9dd970a67f4b1fed67cdd2cab5d2d5e25a14857986e83e0bb8d1485f"
 )
 
 type ConsoleAccessContext struct {
@@ -240,6 +242,28 @@ type ConsoleLookedUpAccount struct {
 	Email       string  `json:"email"`
 	ID          string  `json:"id"`
 	Status      string  `json:"status"`
+}
+
+type ConsoleMaterialCapabilities struct {
+	Download bool `json:"download"`
+	Preview  bool `json:"preview"`
+}
+
+type ConsoleMaterialPage struct {
+	CheckedAt  time.Time                   `json:"checked_at"`
+	Materials  []ConsoleMaterialProjection `json:"materials"`
+	NextCursor any                         `json:"next_cursor"`
+	ReleaseID  any                         `json:"release_id"`
+}
+
+type ConsoleMaterialProjection struct {
+	AccessLevel  string                      `json:"access_level"`
+	Capabilities ConsoleMaterialCapabilities `json:"capabilities"`
+	MaterialID   string                      `json:"material_id"`
+	ReleaseID    string                      `json:"release_id"`
+	Revision     string                      `json:"revision"`
+	Sha256       string                      `json:"sha256"`
+	Status       string                      `json:"status"`
 }
 
 type ConsoleMembershipAccountPage struct {
