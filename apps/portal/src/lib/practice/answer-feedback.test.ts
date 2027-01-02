@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { choiceOptionState, judgeOptionState } from "./answer-feedback";
+import {
+  ANSWER_SHEET_RESULT_CLASS,
+  choiceOptionState,
+  judgeOptionState,
+  OPTION_FEEDBACK_CLASS,
+  VERDICT_BADGE_CLASS,
+} from "./answer-feedback";
 
 const options = ["甲", "乙", "丙", "丁"];
 
@@ -35,5 +41,49 @@ describe("judgeOptionState", () => {
   it("shows a right judge pick as correct and leaves the other side neutral", () => {
     expect(judgeOptionState({ selected: true, expectedAnswer: true, value: true })).toBe("correct");
     expect(judgeOptionState({ selected: false, expectedAnswer: true, value: false })).toBe("neutral");
+  });
+});
+
+describe("wrong-answer Swiss editorial outline classes", () => {
+  it("styles wrong option rows with a 2px accent outline, subtle warm tint, ink text, and zero solid bg-accent fill", () => {
+    const tokens = OPTION_FEEDBACK_CLASS.wrong.split(/\s+/);
+    expect(tokens).toContain("border-accent");
+    expect(tokens).toContain("ring-1");
+    expect(tokens).toContain("ring-inset");
+    expect(tokens).toContain("ring-accent");
+    expect(tokens).toContain("bg-accent/5");
+    expect(tokens).toContain("text-ink");
+    expect(tokens).not.toContain("bg-accent");
+  });
+
+  it("styles the wrong verdict badge with crisp accent border, subtle warm tint, deep accent-text, and zero solid bg-accent fill", () => {
+    const tokens = VERDICT_BADGE_CLASS.wrong.split(/\s+/);
+    expect(tokens).toContain("border-accent");
+    expect(tokens).toContain("bg-accent/5");
+    expect(tokens).toContain("text-accent-text");
+    expect(tokens).not.toContain("bg-accent");
+  });
+
+  it("styles wrong answer-sheet cells with the same restrained outline and zero solid bg-accent fill", () => {
+    const tokens = ANSWER_SHEET_RESULT_CLASS.wrong.split(/\s+/);
+    expect(tokens).toContain("border-accent");
+    expect(tokens).toContain("ring-1");
+    expect(tokens).toContain("ring-inset");
+    expect(tokens).toContain("ring-accent");
+    expect(tokens).toContain("bg-accent/5");
+    expect(tokens).toContain("text-accent-text");
+    expect(tokens).not.toContain("bg-accent");
+  });
+
+  it("keeps correct and missed option states clearly distinguishable in deep ink", () => {
+    expect(OPTION_FEEDBACK_CLASS.correct.split(/\s+/)).toEqual(
+      expect.arrayContaining(["border-ink", "bg-ink", "text-paper"])
+    );
+    expect(OPTION_FEEDBACK_CLASS.missed.split(/\s+/)).toEqual(
+      expect.arrayContaining(["border-ink", "bg-paper", "text-ink", "ring-1", "ring-inset", "ring-ink"])
+    );
+    expect(VERDICT_BADGE_CLASS.correct.split(/\s+/)).toEqual(
+      expect.arrayContaining(["border-ink", "bg-ink", "text-paper"])
+    );
   });
 });
