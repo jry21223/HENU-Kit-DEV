@@ -76,7 +76,7 @@ export default function Footer({ copyrightYear }: { copyrightYear: number }) {
   return (
     <footer
       ref={sectionRef}
-      className="snap-screen relative overflow-hidden border-t border-line bg-paper"
+      className="snap-screen relative scroll-mt-16 overflow-hidden border-t border-line bg-paper"
     >
       {/* 环境装饰：背景刻度盘 */}
       <AmbientSvg
@@ -84,7 +84,7 @@ export default function Footer({ copyrightYear }: { copyrightYear: number }) {
         className="absolute -right-10 top-1/2 hidden -translate-y-1/2 text-ink/20 md:block"
       />
 
-      <div className="mx-auto flex max-w-site flex-col px-5 pt-14 md:min-h-svh md:px-8 md:pt-24">
+      <div className="mx-auto flex max-w-site flex-col px-5 pt-20 md:min-h-svh md:px-8 md:pt-24">
         <div className="flex flex-1 items-center">
           <p
             ref={giantRef}

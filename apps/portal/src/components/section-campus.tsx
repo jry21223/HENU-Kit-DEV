@@ -138,8 +138,8 @@ export default function SectionCampus() {
   );
 
   return (
-    <section ref={sectionRef} className="snap-screen border-t border-line bg-paper">
-      <div className="mx-auto grid max-w-site items-center gap-8 px-5 py-14 md:min-h-svh md:grid-cols-2 md:gap-12 md:px-8 md:py-24">
+    <section ref={sectionRef} className="snap-screen scroll-mt-16 border-t border-line bg-paper">
+      <div className="mx-auto grid max-w-site items-center gap-8 px-5 pt-20 pb-14 md:min-h-svh md:grid-cols-2 md:gap-12 md:px-8 md:py-24">
         <div>
           <SectionHeading index="04" en="CAMPUS MUTUAL AID" title="互助平台" />
           <p className="mt-4 inline-block border border-accent px-2 py-0.5 font-mono text-xs text-accent-text">

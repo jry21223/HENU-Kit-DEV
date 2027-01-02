@@ -14,8 +14,8 @@ const FEATURES = [
 
 export default function SectionCareer() {
   return (
-    <section className="snap-screen border-t border-line bg-paper">
-      <div className="mx-auto grid max-w-site items-center gap-8 px-5 py-14 md:min-h-svh md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] md:gap-12 md:px-8 md:py-24">
+    <section className="snap-screen scroll-mt-16 border-t border-line bg-paper">
+      <div className="mx-auto grid max-w-site items-center gap-8 px-5 pt-20 pb-14 md:min-h-svh md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] md:gap-12 md:px-8 md:py-24">
         <div>
           <SectionHeading index="05" en="WORK RADAR" title="求职雷达" />
           <p className="mt-4 max-w-md text-sm leading-7 text-ink/70 md:mt-6">

@@ -160,8 +160,8 @@ export default function SectionFood() {
   );
 
   return (
-    <section ref={sectionRef} className="snap-screen border-t border-line bg-paper">
-      <div className="mx-auto grid max-w-site items-center gap-8 px-5 py-14 md:min-h-svh md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-12 md:px-8 md:py-24">
+    <section ref={sectionRef} className="snap-screen scroll-mt-16 border-t border-line bg-paper">
+      <div className="mx-auto grid max-w-site items-center gap-8 px-5 pt-20 pb-14 md:min-h-svh md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-12 md:px-8 md:py-24">
         <div>
           <SectionHeading index="03" en="FOOD RANKING" title="美食排行榜" />
           <p className="mt-4 font-display text-xl font-medium text-accent-text md:mt-6">

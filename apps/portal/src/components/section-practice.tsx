@@ -174,14 +174,14 @@ export default function SectionPractice() {
   return (
     <section
       ref={sectionRef}
-      className="snap-screen relative border-t border-line-dark bg-ink text-paper"
+      className="snap-screen relative scroll-mt-16 border-t border-line-dark bg-ink text-paper"
     >
       <div aria-hidden className="bg-blueprint-dark absolute inset-0 opacity-40" />
       <AmbientSvg
         variant="dial"
         className="absolute right-10 top-24 hidden text-paper/25 lg:block"
       />
-      <div className="relative mx-auto grid max-w-site items-center gap-8 px-5 py-14 md:min-h-svh md:grid-cols-2 md:gap-12 md:px-8 md:py-24">
+      <div className="relative mx-auto grid max-w-site items-center gap-8 px-5 pt-20 pb-14 md:min-h-svh md:grid-cols-2 md:gap-12 md:px-8 md:py-24">
         {/* 左侧文案 */}
         <div>
           <SectionHeading index="02" en="PRACTICE" title="智能刷题" dark />

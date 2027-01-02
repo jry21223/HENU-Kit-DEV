@@ -189,9 +189,9 @@ export default function SectionLibrary() {
   return (
     <section
       ref={sectionRef}
-      className="snap-screen relative border-t border-line bg-paper"
+      className="snap-screen relative scroll-mt-16 border-t border-line bg-paper"
     >
-      <div className="mx-auto flex max-w-site flex-col justify-center px-5 py-14 md:min-h-svh md:px-8 md:py-24">
+      <div className="mx-auto flex max-w-site flex-col justify-center px-5 pt-20 pb-14 md:min-h-svh md:px-8 md:py-24">
         <div className="grid gap-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:items-end md:gap-8">
           <div>
             <SectionHeading index="01" en="LIBRARY" title="资料库" />
