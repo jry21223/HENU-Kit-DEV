@@ -20,8 +20,12 @@ import (
 )
 
 const (
-	CampusBindPath   = "/internal/portal/campus-account/bind"
-	maxResponseBytes = 1 << 20
+	CampusBindPath         = "/internal/portal/campus-account/bind"
+	ElectricityPath        = "/internal/portal/electricity"
+	ElectricityCatalogPath = "/internal/portal/electricity/catalog"
+	ElectricityBindPath    = "/internal/portal/electricity/bind"
+	ElectricityUnbindPath  = "/internal/portal/electricity/unbind"
+	maxResponseBytes       = 1 << 20
 )
 
 type Actor struct {
@@ -56,13 +60,21 @@ func NewClient(baseURL, secret string) (*Client, error) {
 	}, nil
 }
 
+func requestTimeout(path string) time.Duration {
+	if path == CampusBindPath || path == ElectricityBindPath {
+		return 20 * time.Second
+	}
+	if path == ElectricityCatalogPath || strings.HasPrefix(path, ElectricityCatalogPath+"?") {
+		return 15 * time.Second
+	}
+	return 8 * time.Second
+}
+
 // Do sends a signed request to an internal route chosen by the Gateway.
 func (c *Client) Do(ctx context.Context, method, path string, actor Actor, body []byte) (int, []byte, error) {
-	if path != CampusBindPath {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
-		defer cancel()
-	}
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, requestTimeout(path))
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, errors.New("could not build HenuBot Portal API request")

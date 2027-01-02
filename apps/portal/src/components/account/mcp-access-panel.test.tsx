@@ -345,4 +345,161 @@ describe("Account Console MCP access", () => {
     expect(requireLogin).toHaveBeenCalledOnce();
     expect(container.querySelector("form")).toBeNull();
   });
+
+  it("renders dormitory electricity not_configured and account_unbound states cleanly", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({
+      ...snapshot,
+      campus_account: unbound,
+      electricity: { provider_configured: false, account_bound: false, bound: false },
+    })));
+    await open();
+    expect(container.textContent).toContain("宿舍电表绑定");
+    expect(container.textContent).toContain("宿舍电表查询暂未开通");
+    expect(container.textContent).not.toContain("学生自主运营");
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({
+      ...snapshot,
+      campus_account: unbound,
+      electricity: { provider_configured: true, account_bound: false, bound: false },
+    })));
+    await open();
+    expect(container.textContent).toContain("需先绑定校园账号");
+    await act(async () => getButton("前往绑定校园账号").click());
+    expect(document.activeElement).toBe(getInput("username"));
+  });
+
+  it("cascades campus/building/floor/room selection, binds dual meters, shows closed-set errors, and unbinds", async () => {
+    const boundElectricity = {
+      provider_configured: true,
+      account_bound: true,
+      bound: true,
+      campus: "金明校区",
+      building: "东苑26号公寓",
+      floor: "6层",
+      room: "638房间",
+      dorm_label: "金明校区 · 东苑26号公寓 6层 638房间",
+      meters: [
+        { meter: "aircon", label: "空调表" },
+        { meter: "lighting", label: "照明表" },
+      ],
+      bound_at: "2027-01-02T03:00:00Z",
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === path) {
+        return Response.json({
+          ...snapshot,
+          campus_account: { bound: true, degraded: false, warning: "" },
+          electricity: { provider_configured: true, account_bound: true, bound: false },
+        });
+      }
+      if (url.includes("/electricity/catalog?level=campus")) {
+        return Response.json({ level: "campus", items: [{ id: "jm", name: "金明校区" }, { id: "lzh", name: "龙子湖校区" }] });
+      }
+      if (url.includes("/electricity/catalog?level=building&area_id=jm")) {
+        return Response.json({ level: "building", items: [{ id: "b26", name: "东苑26号公寓" }] });
+      }
+      if (url.includes("/electricity/catalog?level=floor&area_id=jm&build_id=b26")) {
+        return Response.json({ level: "floor", items: [{ id: "f6", name: "6层" }] });
+      }
+      if (url.includes("/electricity/catalog?level=room&area_id=jm&build_id=b26&level_id=f6")) {
+        return Response.json({ level: "room", items: [{ id: "r638", name: "638房间" }] });
+      }
+      if (url === `${path}/electricity/bind`) {
+        expect(init?.method).toBe("POST");
+        expect(JSON.parse(String(init?.body))).toEqual({
+          area_id: "jm", build_id: "b26", level_id: "f6", room: "638房间",
+        });
+        return Response.json({ electricity: boundElectricity, message: "宿舍电表已绑定。" });
+      }
+      if (url === `${path}/electricity/unbind`) {
+        expect(JSON.parse(String(init?.body))).toEqual({});
+        return Response.json({ electricity: { provider_configured: true, account_bound: true, bound: false } });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await open();
+
+    const pick = async (id: string, label: string) => {
+      const trigger = container.querySelector<HTMLButtonElement>(`#${id}`);
+      if (!trigger) throw new Error(`Missing select #${id}`);
+      await act(async () => trigger.click());
+      const option = Array.from(document.querySelectorAll<HTMLElement>("[role='option']"))
+        .find((el) => el.textContent?.trim() === label);
+      if (!option) throw new Error(`Missing option ${label} in #${id}`);
+      await act(async () => option.click());
+    };
+
+    await pick("electricity-campus", "金明校区");
+    await pick("electricity-building", "东苑26号公寓");
+    await pick("electricity-floor", "6层");
+    await pick("electricity-room", "638房间");
+    expect(container.textContent).toContain("将自动同时关联两块电表");
+    await act(async () => getButton("绑定宿舍电表").click());
+
+    expect(container.textContent).toContain("金明校区 · 东苑26号公寓 6层 638房间");
+    expect(container.textContent).toContain("空调表");
+    expect(container.textContent).toContain("照明表");
+    expect(container.textContent).not.toContain("roomverify");
+
+    await act(async () => getButton("解除电表绑定").click());
+    expect(container.textContent).toContain("已解除宿舍电表绑定。");
+  });
+
+  it("shows closed-set ELECTRICITY_SESSION_EXPIRED error without leaking raw upstream text", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === path) {
+        return Response.json({
+          ...snapshot,
+          campus_account: { bound: true, degraded: false, warning: "" },
+          electricity: { provider_configured: true, account_bound: true, bound: false },
+        });
+      }
+      if (url.includes("/electricity/catalog?level=campus")) {
+        return Response.json({ level: "campus", items: [{ id: "jm", name: "金明校区" }] });
+      }
+      if (url.includes("/electricity/catalog?level=building")) {
+        return Response.json({ level: "building", items: [{ id: "b26", name: "东苑26号公寓" }] });
+      }
+      if (url.includes("/electricity/catalog?level=floor")) {
+        return Response.json({ level: "floor", items: [{ id: "f6", name: "6层" }] });
+      }
+      if (url.includes("/electricity/catalog?level=room")) {
+        return Response.json({ level: "room", items: [{ id: "r638", name: "638房间" }] });
+      }
+      if (url === `${path}/electricity/bind`) {
+        return Response.json(
+          { error: "ELECTRICITY_SESSION_EXPIRED", message: "raw cookie secret", request_id: "req_maint_01" },
+          { status: 503 },
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await open();
+    const pick = async (id: string, label: string) => {
+      const trigger = container.querySelector<HTMLButtonElement>(`#${id}`);
+      await act(async () => trigger?.click());
+      const option = Array.from(document.querySelectorAll<HTMLElement>("[role='option']"))
+        .find((el) => el.textContent?.trim() === label);
+      await act(async () => option?.click());
+    };
+    await pick("electricity-campus", "金明校区");
+    await pick("electricity-building", "东苑26号公寓");
+    await pick("electricity-floor", "6层");
+    await pick("electricity-room", "638房间");
+    await act(async () => getButton("绑定宿舍电表").click());
+
+    const alert = container.querySelector('[data-electricity-error="ELECTRICITY_SESSION_EXPIRED"]');
+    expect(alert?.textContent).toContain("无需重新绑定校园账号");
+    expect(alert?.textContent).toContain("req_maint_01");
+    expect(alert?.textContent).not.toContain("raw cookie secret");
+  });
 });

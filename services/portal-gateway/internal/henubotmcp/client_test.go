@@ -79,3 +79,24 @@ func TestClientRefusesRedirect(t *testing.T) {
 		t.Fatal("redirect did not fail the request")
 	}
 }
+
+func TestRequestTimeoutBudgets(t *testing.T) {
+	cases := []struct {
+		path string
+		want time.Duration
+	}{
+		{CampusBindPath, 20 * time.Second},
+		{ElectricityBindPath, 20 * time.Second},
+		{ElectricityCatalogPath, 15 * time.Second},
+		{ElectricityCatalogPath + "?level=building&area_id=1", 15 * time.Second},
+		{ElectricityPath, 8 * time.Second},
+		{ElectricityUnbindPath, 8 * time.Second},
+		{"/internal/portal/me", 8 * time.Second},
+		{"/internal/portal/electricity/catalogx", 8 * time.Second},
+	}
+	for _, tc := range cases {
+		if got := requestTimeout(tc.path); got != tc.want {
+			t.Errorf("requestTimeout(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
