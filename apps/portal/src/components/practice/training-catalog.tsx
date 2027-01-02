@@ -67,22 +67,63 @@ export default function TrainingCatalog() {
 
   return (
     <main className="mx-auto max-w-site px-5 py-8 md:px-8 md:py-12">
-      <div className="max-w-3xl">
-        <p className="font-mono text-xs tracking-[0.2em] text-accent-text">ENGLISH / LISTENING</p>
-        <h1 className="mt-3 font-display text-3xl font-bold md:text-5xl">英语听力训练</h1>
-        <p className="mt-4 text-sm leading-7 text-ink/70">通用英语练习：听完录音并提交整组答案后，可逐句复听，查看英文原文和中文译文。训练结果单独记录。</p>
-        <Button asChild variant="outline" className="mt-5"><Link href="/practice/training/review">待复习训练</Link></Button>
+      <div className="max-w-4xl">
+        <p className="font-mono text-xs text-ink/60">
+          <span className="tracking-[0.3em] text-accent-text">01</span>
+          <span aria-hidden="true" className="mx-2">/</span>
+          <span className="tracking-[0.3em]">LISTENING</span>
+        </p>
+        <h1 className="mt-3 font-display text-4xl font-bold tracking-tight md:text-5xl">英语听力训练</h1>
+        <p className="mt-3 max-w-2xl text-sm leading-7 text-ink/70">通用英语练习：听完录音并提交整组答案后，可逐句复听，查看英文原文和中文译文。训练结果单独记录。</p>
+        <div className="mt-5">
+          <Button asChild variant="outline" size="sm" className="border-ink/30 bg-paper-raised dark:border-line">
+            <Link href="/practice/training/review">
+              <span>待复习训练</span>
+              <span aria-hidden="true">→</span>
+            </Link>
+          </Button>
+        </div>
         {error && <ErrorBanner message={error} className="mt-6" onRetry={starting ? undefined : retryUnit ? () => void start(retryUnit) : () => void load()} />}
-        {loading ? <div className="mt-8"><LoadingBlock label="加载听力材料" /></div> : units.length === 0 && !error ? <div className="mt-8"><EmptyBlock label="暂时没有可练习的听力材料。" action={{ label: "返回题库", href: "/practice" }} /></div> : (
-          <div className="mt-8 divide-y divide-line border-y border-line">
-            {units.map(unit => <article key={unit.unit_version_id} className="py-6">
-              <p className="font-mono text-xs text-ink/60">听力 · {unit.question_count} 题</p>
-              <h2 className="mt-2 font-display text-2xl font-bold">{unit.title}</h2>
-              <Button className="mt-5" variant="accent" disabled={starting !== null} onClick={() => void start(unit)}>{starting === unit.unit_version_id ? "正在开始…" : "开始听力训练"}</Button>
-              <TrainingAttributionList records={unit.attributions} />
-            </article>)}
+        <div className="mt-8 border-t border-line">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3 font-mono text-xs text-ink/60">
+            <p>
+              <span className="tracking-[0.3em] text-accent-text">02</span>
+              <span aria-hidden="true" className="mx-2">/</span>
+              <span className="tracking-[0.3em]">MATERIALS</span>
+            </p>
+            {!loading && !error && units.length > 0 && (
+              <p className="tabular-nums">{units.length} 组材料</p>
+            )}
           </div>
-        )}
+          {loading ? <div className="py-4"><LoadingBlock label="加载听力材料" /></div> : units.length === 0 && !error ? <div className="py-4"><EmptyBlock label="暂时没有可练习的听力材料。" action={{ label: "返回题库", href: "/practice" }} /></div> : (
+            <div className="grid items-start gap-5 pt-2 md:grid-cols-2">
+              {units.map((unit, index) => (
+                <article
+                  key={unit.unit_version_id}
+                  className="border border-ink/20 bg-paper-raised p-5 dark:border-line md:p-6"
+                >
+                  <div className="flex items-start justify-between gap-3 font-mono text-xs">
+                    <span className="text-accent-text">听力 {String(index + 1).padStart(2, "0")}</span>
+                    <span className="tabular-nums text-ink/60">{unit.question_count} 题</span>
+                  </div>
+                  <h2 className="mt-3 break-words font-display text-2xl font-bold leading-snug tracking-tight">{unit.title}</h2>
+                  <div className="mt-5 border-t border-line pt-4">
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={starting !== null}
+                      onClick={() => void start(unit)}
+                    >
+                      <span>{starting === unit.unit_version_id ? "正在开始…" : "开始听力训练"}</span>
+                      <span aria-hidden="true">→</span>
+                    </Button>
+                  </div>
+                  <TrainingAttributionList records={unit.attributions} />
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </main>
   );

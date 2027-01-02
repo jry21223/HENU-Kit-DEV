@@ -251,48 +251,84 @@ export default function ListeningSession({ sessionID }: { sessionID: string }) {
   return (
     <main className="mx-auto max-w-site px-5 py-6 md:px-8 md:py-8">
       <div className={complete ? "max-w-7xl" : "max-w-3xl"}>
-        <p className="font-mono text-xs tracking-[0.2em] text-accent-text">LISTENING</p>
-        <h1 className="mt-2 break-words font-display text-3xl font-bold leading-tight md:text-4xl">{session.unit.title}</h1>
+        <p className="font-mono text-xs text-ink/60">
+          <span className="tracking-[0.3em] text-accent-text">01</span>
+          <span aria-hidden="true" className="mx-2">/</span>
+          <span className="tracking-[0.3em]">LISTENING</span>
+        </p>
+        <h1 className="mt-2 break-words font-display text-3xl font-bold leading-tight tracking-tight md:text-4xl">{session.unit.title}</h1>
         {!complete && <p className="mt-2 text-sm leading-6 text-ink/70">{session.recovery_scope === "account" ? "已保存的答案记录在你的账号中。" : "同一浏览器保留站点数据时，可恢复已保存的答案。"} 提交后首次答案不可更改。</p>}
         <ListeningAudio key={sessionID} ref={audioRef} media={unit.media} segments={unit.segments ?? []} onSelection={setSelection} onClockStateChange={setClock} />
-        <p role="status" className={complete ? "sr-only" : "mt-3 text-sm text-ink/70"}>{complete ? "已完成" : "已保存"} {session.saved_count}/{session.total_count} 题{saving ? " · 正在保存…" : ""}</p>
-        {complete && <section ref={resultRef} tabIndex={-1} aria-label="训练结果" className="grid scroll-mt-32 items-center border-b border-line py-3 md:grid-cols-[1fr_auto] md:gap-x-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring">
+        <p role="status" className={complete ? "sr-only" : "mt-3 font-mono text-xs tabular-nums text-ink/70"}>{complete ? "已完成" : "已保存"} {session.saved_count}/{session.total_count} 题{saving ? " · 正在保存…" : ""}</p>
+        {complete && <section ref={resultRef} tabIndex={-1} aria-label="训练结果" className="mt-4 grid scroll-mt-32 items-center gap-3 border border-ink/20 bg-paper-raised px-4 py-3 dark:border-line md:grid-cols-[1fr_auto] md:gap-x-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring">
           <h2 className="sr-only">本组训练已完成</h2>
-          <p className="text-base font-medium leading-7">独立答对 {session.receipts.filter(item => item.outcome === "independent_correct").length} 题 · 需要复习 {session.receipts.filter(item => item.review_required).length} 题</p>
-          <p className="text-xs leading-6 text-ink/70 md:col-start-1">训练结果不计入普通刷题统计与排行榜。</p>
-          {reviewError || (snapshot && !review) ? <ErrorBanner className="mt-4" message={reviewError ?? "复盘与这次训练的版本不一致，请重新读取。"} onRetry={() => void loadReview()} /> : !review ? <div className="mt-4"><LoadingBlock label="加载复盘" /></div> : null}
-          <div className="-ml-3 flex flex-wrap md:col-start-2 md:row-span-2 md:row-start-1"><Button asChild size="sm" variant="ghost" className="text-ink"><Link href="/practice/training/review">查看待复习训练</Link></Button><Button asChild size="sm" variant="ghost"><Link href="/practice/training">返回听力目录</Link></Button></div>
-        </section>}
-        {review && <section aria-label="复盘文字" className="mt-4 flex flex-wrap items-center justify-between gap-x-5">
-          <div className="flex w-full flex-wrap items-center justify-between gap-3 md:w-auto">
-            <h2 className="font-display text-2xl font-bold">逐句精听</h2>
-            <Button type="button" size="sm" variant={chinese ? "ghost" : "accent"} aria-disabled={!!revealing || chinese} onClick={() => {
-              if (!revealing && !chinese) void reveal(english ? "chinese" : "english");
-            }}>{revealing ? "正在读取文字…" : chinese ? "文字已全部展开" : english ? "查看中文译文" : "查看英文原文"}</Button>
+          <p className="text-base font-medium leading-7 tabular-nums">独立答对 {session.receipts.filter(item => item.outcome === "independent_correct").length} 题 · 需要复习 {session.receipts.filter(item => item.review_required).length} 题</p>
+          <p className="text-xs leading-5 text-ink/70 md:col-start-1">训练结果不计入普通刷题统计与排行榜。</p>
+          {reviewError || (snapshot && !review) ? <ErrorBanner className="mt-2 md:col-span-full" message={reviewError ?? "复盘与这次训练的版本不一致，请重新读取。"} onRetry={() => void loadReview()} /> : !review ? <div className="mt-2 md:col-span-full"><LoadingBlock label="加载复盘" /></div> : null}
+          <div className="flex flex-wrap gap-2 md:col-start-2 md:row-span-2 md:row-start-1">
+            <Button asChild size="sm" variant="outline" className="border-ink/25 bg-paper dark:border-line"><Link href="/practice/training/review">查看待复习训练</Link></Button>
+            <Button asChild size="sm" variant="outline" className="border-line bg-transparent text-ink/75 hover:border-ink hover:text-ink dark:border-line"><Link href="/practice/training">返回听力目录</Link></Button>
           </div>
-          {revealError && revealGroup === null && <ErrorBanner className="mt-4" message={revealError} />}
-          <nav aria-label="按题精听" className="-mx-2 flex flex-wrap">
+        </section>}
+        {review && <section aria-label="复盘文字" className="mt-5 border-t border-line pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-bold tracking-tight md:text-2xl">逐句精听</h2>
+            <Button
+              type="button"
+              size="sm"
+              variant={chinese ? "outline" : "default"}
+              className={chinese ? "cursor-default border-line bg-paper-raised text-ink/60 hover:border-line active:scale-100 active:border-line active:bg-paper-raised dark:border-line" : undefined}
+              aria-disabled={!!revealing || chinese}
+              onClick={() => {
+                if (!revealing && !chinese) void reveal(english ? "chinese" : "english");
+              }}
+            >
+              {revealing ? "正在读取文字…" : chinese ? "文字已全部展开" : english ? "查看中文译文" : "查看英文原文"}
+            </Button>
+          </div>
+          {revealError && revealGroup === null && <ErrorBanner className="mt-3" message={revealError} />}
+          <nav aria-label="按题精听" className="mt-3 flex flex-wrap gap-2">
             {groups.map(({ first, last }) => {
               const label = first === last ? `${first}` : `${first}–${last}`;
-              return <Button key={first} type="button" size="sm" variant="ghost" className="min-w-11 px-2 text-sm text-ink/75" aria-label={`前往第 ${label} 题`} onClick={() => {
-                audioRef.current?.stopPlayback();
-                document.getElementById(`listening-${first}`)?.focus();
-              }}>第 {label} 题</Button>;
+              return (
+                <Button
+                  key={first}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="min-w-11 border-line bg-paper-raised px-3 font-mono text-xs text-ink/75 hover:border-ink hover:text-ink dark:border-line"
+                  aria-label={`前往第 ${label} 题`}
+                  onClick={() => {
+                    audioRef.current?.stopPlayback();
+                    document.getElementById(`listening-${first}`)?.focus();
+                  }}
+                >
+                  第 {label} 题
+                </Button>
+              );
             })}
           </nav>
         </section>}
-        {!complete && <p className="mt-4 text-sm text-ink/70">提交整组答案后，可逐句复听，查看英文原文和中文译文。</p>}
-        <form className="mt-3 divide-y divide-line border-t border-ink" onSubmit={event => { event.preventDefault(); void saveUnit(); }}>
+        {!complete && <p className="mt-3 text-sm text-ink/70">提交整组答案后，可逐句复听，查看英文原文和中文译文。</p>}
+        <form className="mt-4 space-y-5" onSubmit={event => { event.preventDefault(); void saveUnit(); }}>
           {groups.map(({ first, last, range }) => {
             const label = first === last ? `${first}` : `${first}–${last}`;
             const repeating = selection?.loop && selection.range.key === range?.key;
             return <div key={first} id={`listening-${first}`} tabIndex={-1}
-              className={review ? "grid scroll-mt-32 items-start gap-3 py-5 focus-visible:outline-focus-ring lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-12 lg:py-7" : "py-4"}>
+              className={review
+                ? "grid scroll-mt-32 items-start gap-5 border border-ink/20 bg-paper-raised p-4 dark:border-line md:p-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-8"
+                : "border border-ink/20 bg-paper-raised p-4 dark:border-line md:p-6"}>
               <div className="min-w-0 space-y-4">
-                {!complete && range && <div className="-ml-3 flex flex-wrap">
-                  <Button type="button" size="sm" variant="ghost" className="text-ink" onClick={() => audioRef.current?.playRange(range, false)}><PlaybackIcon />播放第 {label} 题</Button>
-                  <Button type="button" size="sm" variant="ghost" className="text-ink/75 aria-pressed:text-accent-text" aria-pressed={!!repeating}
-                    onClick={() => repeating ? audioRef.current?.stopPlayback() : audioRef.current?.playRange(range, true)}>
+                {!complete && range && <div className="flex flex-wrap gap-2 border-b border-line pb-3">
+                  <Button type="button" size="sm" variant="outline" className="border-line bg-paper text-ink hover:border-ink dark:border-line" onClick={() => audioRef.current?.playRange(range, false)}><PlaybackIcon />播放第 {label} 题</Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="border-line bg-paper text-ink/75 hover:border-ink hover:text-ink aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-paper dark:border-line"
+                    aria-pressed={!!repeating}
+                    onClick={() => repeating ? audioRef.current?.stopPlayback() : audioRef.current?.playRange(range, true)}
+                  >
                     <PlaybackIcon loop stop={!!repeating} />{repeating ? "停止循环" : `循环第 ${label} 题`}
                   </Button>
                 </div>}
@@ -303,68 +339,94 @@ export default function ListeningSession({ sessionID }: { sessionID: string }) {
                   const detail = complete ? review?.questions.find(item => item.question_id === question.question_id && item.question_version_id === question.question_version_id) : undefined;
                   return <fieldset key={question.question_id} className="min-w-0">
                     <legend className="w-full break-words text-lg font-semibold leading-7 md:text-xl md:leading-8">
-                      <span className="mb-2 block font-mono text-sm font-medium text-accent-text">{String(index + 1).padStart(2, "0")}</span>
+                      <span className="sr-only">第 {index + 1} 题：</span>
+                      <span aria-hidden="true" className="mb-2 flex items-center gap-2 font-mono text-xs font-normal text-ink/60">
+                        <span className="tracking-[0.2em] text-accent-text">{String(index + 1).padStart(2, "0")}</span>
+                        <span>/</span>
+                        <span className="tracking-[0.2em]">QUESTION</span>
+                      </span>
                       {question.content}
                     </legend>
-                    <div className="mt-3">
+                    <div className="mt-3 space-y-2">
                       {question.options.map((option, optionIndex) => {
                         const chosen = selected === optionIndex;
                         const correct = detail?.expected_answer === optionIndex;
                         const locked = !!receipt || saving || drafts[question.question_id]?.locked;
-                        const optionState = complete ? "" : saving ? "cursor-wait opacity-60" : locked ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-ink/5";
-                        return <label key={optionIndex} className={`flex min-h-11 items-start gap-3 py-2 text-base leading-7 ${optionState}`}>
+                        const cursorClass = complete ? "" : saving ? "cursor-wait opacity-60" : locked ? "cursor-not-allowed opacity-60" : "cursor-pointer";
+                        const boxClass = detail
+                          ? correct && chosen
+                            ? "border-ink bg-ink text-paper"
+                            : correct
+                              ? "border-ink bg-paper-raised text-ink shadow-[inset_0_0_0_1px_var(--color-ink)]"
+                              : chosen
+                                ? "border-accent bg-paper-raised text-ink shadow-[inset_0_0_0_1px_var(--color-accent)]"
+                                : "border-line bg-paper text-ink/60"
+                          : chosen
+                            ? "border-ink bg-paper-raised text-ink shadow-[inset_3px_0_0_var(--color-accent)] dark:bg-[color-mix(in_srgb,var(--color-paper-raised)_97%,var(--color-ink))]"
+                            : `border-line bg-paper text-ink ${!locked && !complete ? "hover:border-ink/40" : ""}`;
+                        return <label key={optionIndex} className={`relative flex min-h-11 items-start gap-3 border px-3.5 py-2.5 text-base leading-7 transition-colors has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-focus-ring ${cursorClass} ${boxClass}`}>
                           <input type="radio" disabled={locked} name={question.question_id} value={optionIndex} checked={chosen} onChange={() => {
                             if (selection && selection.range.key !== range?.key) audioRef.current?.stopPlayback();
                             choose(question.question_id, optionIndex);
-                          }} className="peer absolute size-7 cursor-[inherit] opacity-0" />
-                          <span className={`grid size-7 shrink-0 place-items-center rounded-full font-mono text-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus-ring ${chosen ? "bg-ink text-paper" : correct ? "border border-ink" : detail ? "text-ink/70" : "border border-ink/40"}`}>{String.fromCharCode(65 + optionIndex)}</span>
-                          <span className={`min-w-0 break-words ${chosen || correct ? "font-medium" : "text-ink/75"}`}>
+                          }} className="peer absolute inset-0 h-full w-full scroll-mt-32 cursor-[inherit] opacity-0" />
+                          <span className={`mt-0.5 w-4 shrink-0 font-mono text-xs font-medium ${detail && chosen && !correct ? "text-accent-text" : detail && correct && chosen ? "text-paper" : "text-ink/70"}`}>{String.fromCharCode(65 + optionIndex)}</span>
+                          <span className={`min-w-0 flex-1 break-words ${chosen || correct ? "font-medium" : ""}`}>
                             {option}
-                            {detail && (correct || chosen) && <span className={`ml-2 inline-block whitespace-nowrap text-sm ${correct ? "text-ink" : "text-accent-text"}`}>
+                            {detail && (correct || chosen) && <span className={`ml-2 inline-block whitespace-nowrap font-mono text-xs ${correct ? (chosen ? "text-paper" : "text-ink") : "text-accent-text"}`}>
                               {correct ? <><span aria-hidden="true">✓ </span>{chosen ? <><span className="sr-only">参考答案 · </span>答对</> : "参考答案"}</> : "你选的"}
                             </span>}
                           </span>
                         </label>;
                       })}
                     </div>
-                    {receipt && !detail && <p className="mt-2 text-sm text-ink/70">{complete ? outcomes[receipt.outcome] : "答案已保存"}</p>}
+                    {receipt && !detail && <p className="mt-2 font-mono text-xs text-ink/70">{complete ? outcomes[receipt.outcome] : "答案已保存"}</p>}
                   </fieldset>;
                 })}
               </div>
-              {review && <section aria-label={`第 ${label} 题精听`} tabIndex={-1} className="min-w-0 scroll-mt-32 focus-visible:outline-focus-ring lg:border-l lg:border-line lg:pl-8">
-                <div className="flex flex-wrap items-center justify-between">
-                  <h3 className="text-sm font-medium text-ink/75"><span className={first === last ? "sr-only" : undefined}>第 {label} 题 · </span>{english ? chinese ? "英中对照" : "英文原文" : "逐句精听"}</h3>
-                  {range && <div className="-mr-3 flex">
-                    <Button type="button" size="sm" variant="ghost" className="text-ink" onClick={() => audioRef.current?.playRange(range, false)}><PlaybackIcon />播放本段</Button>
-                    <Button type="button" size="sm" variant="ghost" className="text-ink/75 aria-pressed:text-accent-text" aria-pressed={!!repeating}
-                      onClick={() => repeating ? audioRef.current?.stopPlayback() : audioRef.current?.playRange(range, true)}>
+              {review && <section aria-label={`第 ${label} 题精听`} tabIndex={-1} className="min-w-0 scroll-mt-32 border-t border-line pt-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+                  <h3 className="font-mono text-xs font-medium text-ink/70"><span className={first === last ? "sr-only" : undefined}>第 {label} 题 · </span>{english ? chinese ? "英中对照" : "英文原文" : "逐句精听"}</h3>
+                  {range && <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" className="border-line bg-paper text-ink hover:border-ink dark:border-line" onClick={() => audioRef.current?.playRange(range, false)}><PlaybackIcon />播放本段</Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="border-line bg-paper text-ink/75 hover:border-ink hover:text-ink aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-paper dark:border-line"
+                      aria-pressed={!!repeating}
+                      onClick={() => repeating ? audioRef.current?.stopPlayback() : audioRef.current?.playRange(range, true)}
+                    >
                       <PlaybackIcon loop stop={!!repeating} />{repeating ? "停止循环" : "循环本段"}
                     </Button>
                   </div>}
                 </div>
-                {range && !chinese && <Button type="button" className="mt-3 w-full lg:hidden" variant="outline" disabled={!!revealing}
+                {range && !chinese && <Button type="button" size="sm" className="mb-3 w-full lg:hidden" variant="default" disabled={!!revealing}
                   onClick={event => {
                     localReveal.current = event.currentTarget.closest("section");
                     void reveal(english ? "chinese" : "english", first);
                   }}>{english ? "展开全组中文译文" : "展开全组英文原文"}</Button>}
-                {revealGroup === first && revealError && <ErrorBanner className="mt-3" message={revealError} />}
-                {!range ? <p className="mt-3 text-sm">本题暂无对应片段，可用上方播放器复听整段录音。</p> : <ol className="divide-y divide-line">
+                {revealGroup === first && revealError && <ErrorBanner className="mb-3" message={revealError} />}
+                {!range ? <p className="mt-2 text-sm text-ink/70">本题暂无对应片段，可用上方播放器复听整段录音。</p> : <ol className="divide-y divide-line border border-line bg-paper">
                   {range.sentenceNumbers.map(number => {
                     const { segment, englishText, chineseText } = rows[number - 1];
                     const sentence = sentencePlaybackRange(segment, number);
                     const active = clock.playing && clock.segmentID === segment.segment_id;
                     const looping = selection?.loop && selection.range.key === sentence.key;
                     const timing = `${timeLabel(segment.start_ms)}–${timeLabel(segment.end_ms)}`;
-                    return <li key={segment.segment_id} aria-current={active || undefined} className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-x-1 py-2 aria-current:bg-accent/5 aria-current:shadow-[inset_2px_0_var(--color-accent)] md:gap-x-2">
-                      <Button type="button" size="icon" variant="ghost" className="text-ink/80" title={`播放第 ${number} 句 · ${timing}`} onClick={() => audioRef.current?.playRange(sentence, false)}>
+                    return <li
+                      key={segment.segment_id}
+                      aria-current={active || undefined}
+                      className="grid grid-cols-[44px_minmax(0,1fr)] items-start gap-x-1 py-2 pr-2 transition-colors aria-current:bg-paper-raised aria-current:shadow-[inset_2px_0_0_var(--color-accent),inset_0_0_0_1px_var(--color-ink)] dark:aria-current:bg-[color-mix(in_srgb,var(--color-paper-raised)_97%,var(--color-ink))] dark:aria-current:shadow-[inset_2px_0_0_var(--color-accent),inset_0_0_0_1px_color-mix(in_srgb,var(--color-ink)_32%,transparent)] md:gap-x-2"
+                    >
+                      <Button type="button" size="icon" variant="ghost" className={active ? "text-accent-text hover:text-accent-text" : "text-ink/75 hover:text-ink"} title={`播放第 ${number} 句 · ${timing}`} onClick={() => audioRef.current?.playRange(sentence, false)}>
                         <PlaybackIcon /><span className="sr-only">{`播放第 ${number} 句`}</span>
                       </Button>
-                      {english && englishText ? <button type="button" className="row-span-2 min-h-11 break-words py-2 pr-2 text-left text-base leading-7 hover:underline focus-visible:outline-focus-ring md:text-lg md:leading-8" onClick={() => audioRef.current?.playRange(sentence, false)}>
+                      {english && englishText ? <button type="button" className="row-span-2 min-h-11 break-words py-2 pr-2 text-left text-base leading-7 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:text-lg md:leading-8" onClick={() => audioRef.current?.playRange(sentence, false)}>
                         <span lang="en">{englishText}</span>
                         {chinese && <span lang="zh-CN" className="mt-1 block text-base leading-7 text-ink/70">{chineseText || "本句暂无译文"}</span>}
-                        <span className="mt-1 block font-mono text-xs leading-5 text-ink/70">{timing}</span>
-                      </button> : <p className="flex min-h-11 items-center font-mono text-sm text-ink/70">{english ? "本句暂无原文" : `第 ${number} 句 · ${timing}`}</p>}
-                      <Button type="button" size="icon" variant="ghost" className={`text-ink/70 aria-pressed:text-accent-text ${english && englishText ? "col-start-1 row-start-2" : "col-start-3 row-start-1"}`} title={looping ? "停止循环" : "单句循环"} aria-label={looping ? `停止第 ${number} 句循环` : `循环第 ${number} 句`} aria-pressed={!!looping} onClick={() => looping ? audioRef.current?.stopPlayback() : audioRef.current?.playRange(sentence, true)}>
+                        <span className="mt-1.5 block font-mono text-xs leading-5 tabular-nums text-ink/60">{timing}</span>
+                      </button> : <p className="flex min-h-11 items-center font-mono text-xs tabular-nums text-ink/70">{english ? "本句暂无原文" : `第 ${number} 句 · ${timing}`}</p>}
+                      <Button type="button" size="icon" variant="ghost" className={`text-ink/60 hover:text-ink aria-pressed:text-accent-text ${english && englishText ? "col-start-1 row-start-2" : "col-start-3 row-start-1"}`} title={looping ? "停止循环" : "单句循环"} aria-label={looping ? `停止第 ${number} 句循环` : `循环第 ${number} 句`} aria-pressed={!!looping} onClick={() => looping ? audioRef.current?.stopPlayback() : audioRef.current?.playRange(sentence, true)}>
                         <PlaybackIcon loop stop={!!looping} />
                       </Button>
                     </li>;
@@ -374,7 +436,7 @@ export default function ListeningSession({ sessionID }: { sessionID: string }) {
             </div>;
           })}
           {error && !complete && <ErrorBanner message={error} />}
-          {!complete && <Button ref={retryRef} type="submit" variant="accent" disabled={!ready || saving}>{saving ? "正在保存…" : error || session.saved_count > 0 || Object.values(drafts).some(draft => draft.locked) ? "继续保存答案" : "提交整组答案"}</Button>}
+          {!complete && <div className="pt-1"><Button ref={retryRef} type="submit" variant="default" className="w-full sm:w-auto" disabled={!ready || saving}>{saving ? "正在保存…" : error || session.saved_count > 0 || Object.values(drafts).some(draft => draft.locked) ? "继续保存答案" : "提交整组答案"}</Button></div>}
         </form>
 
         <TrainingAttributionList records={session.unit.attributions} />

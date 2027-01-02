@@ -179,13 +179,16 @@ const ListeningAudio = forwardRef<
     : null;
 
   return (
-    <section aria-label="听力音频" className="mt-4 grid items-center gap-x-5 border-y border-line py-2 md:grid-cols-[minmax(0,1fr)_auto]">
+    <section
+      aria-label="听力音频"
+      className="mt-4 grid items-center gap-x-5 gap-y-2 border border-ink/20 bg-paper-raised p-3 dark:border-line md:grid-cols-[minmax(0,1fr)_auto] md:p-4"
+    >
       <audio
         ref={audioRef}
         controls
         preload="metadata"
         src={media.url}
-        className="w-full"
+        className="w-full [color-scheme:light] dark:[color-scheme:dark]"
         aria-label="听力音频播放器"
         onPlay={armBoundary}
         onPause={() => {
@@ -224,9 +227,9 @@ const ListeningAudio = forwardRef<
         onError={failed}
         onPlaying={() => setError(null)}
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex min-h-11 items-center gap-3 text-sm">
-          <span id={speedLabelID} className="shrink-0">播放速度</span>
+      <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-2 md:border-l md:border-t-0 md:pl-5 md:pt-0">
+        <div className="flex min-h-11 items-center gap-2.5 text-xs text-ink/70">
+          <span id={speedLabelID} className="shrink-0 font-mono">播放速度</span>
           <Select
             aria-labelledby={speedLabelID}
             value={speed}
@@ -238,23 +241,30 @@ const ListeningAudio = forwardRef<
               }
             }}
             options={SPEED_OPTIONS}
-            triggerClassName="w-28 font-mono text-sm"
+            triggerClassName="w-24 border-ink/25 bg-paper font-mono text-xs dark:border-line"
+            popoverClassName="bg-paper-raised dark:border-line"
           />
         </div>
         {active?.loop && (
-          <Button type="button" size="sm" variant="outline" onClick={() => { audioRef.current?.pause(); select(null); }}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="border-ink/30 bg-paper dark:border-line"
+            onClick={() => { audioRef.current?.pause(); select(null); }}
+          >
             {stopPlaybackLabel}
           </Button>
         )}
       </div>
       {statusText && (
-        <p role="status" className="col-span-full text-xs leading-6 text-ink/70">
+        <p role="status" className="col-span-full border-t border-line pt-2 font-mono text-xs leading-5 text-ink/70">
           {statusText}
         </p>
       )}
       {error && (
         <ErrorBanner
-          className="col-span-full mt-4"
+          className="col-span-full mt-2"
           message={error}
           onRetry={() => {
             setError(null);
