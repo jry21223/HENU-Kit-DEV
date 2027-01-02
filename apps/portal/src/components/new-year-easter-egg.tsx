@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
+import { cn } from "@/lib/cn";
 import Img from "@/components/ui/img";
 import {
   generateNewYearPosterPng,
@@ -32,8 +33,11 @@ export function shouldShowNewYearEasterEggOnPath(pathname: string): boolean {
 
 const noopSubscribe = () => () => {};
 
+// 本地存储不可写时，跨页切换入口也要保留当前文档内的关闭选择。
+let dismissedInDocument = false;
+
 function getClientEligibility(): boolean {
-  if (!isNewYearEasterEggActive(Date.now())) {
+  if (dismissedInDocument || !isNewYearEasterEggActive(Date.now())) {
     return false;
   }
   try {
@@ -208,8 +212,16 @@ function ConfettiBurst({ burstId, onDone }: { burstId: number; onDone: () => voi
   );
 }
 
-export default function NewYearEasterEgg() {
+export default function NewYearEasterEgg({ inLibraryFooter = false }: { inLibraryFooter?: boolean }) {
   const pathname = usePathname() ?? "/";
+  // 资料库列表复用声明行的留白，避免加载期间在页脚后另占一行。
+  if ((pathname === "/library") !== inLibraryFooter || !shouldShowNewYearEasterEggOnPath(pathname)) {
+    return null;
+  }
+  return <NewYearCard inline={inLibraryFooter} />;
+}
+
+function NewYearCard({ inline }: { inline: boolean }) {
   // Render null during SSR and outside the 2027 New Year window for zero hydration mismatch.
   const eligible = useSyncExternalStore(noopSubscribe, getClientEligibility, () => false);
   const [dismissed, setDismissed] = useState(false);
@@ -224,7 +236,7 @@ export default function NewYearEasterEgg() {
   const collapseRef = useRef<HTMLButtonElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
-  const visible = eligible && !dismissed && shouldShowNewYearEasterEggOnPath(pathname);
+  const visible = eligible && !dismissed;
 
   useEffect(() => {
     return () => {
@@ -244,7 +256,7 @@ export default function NewYearEasterEgg() {
     try {
       window.localStorage.setItem(NEW_YEAR_EASTER_EGG_DISMISSED_KEY, "1");
     } catch {
-      // Ignore storage quota or private-mode failures; session state still hides it.
+      dismissedInDocument = true;
     }
     setOpen(false);
     setBurstId(0);
@@ -354,7 +366,13 @@ export default function NewYearEasterEgg() {
     <div
       ref={containerRef}
       data-new-year-easter-egg=""
-      className="ml-auto mr-3 flex w-fit flex-col items-end pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:mr-5 print:hidden"
+      data-footer-trigger={inline && !open ? "" : undefined}
+      className={cn(
+        "ml-auto flex w-fit flex-col items-end print:hidden",
+        !inline && "mr-3 sm:mr-5",
+        inline && !open ? "peer max-md:-mt-1" : "pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]",
+        inline && open && "w-full"
+      )}
     >
       {open ? (
         <section
@@ -363,7 +381,7 @@ export default function NewYearEasterEgg() {
           onKeyDown={(event) => {
             if (event.key === "Escape") handleCloseCard();
           }}
-          className="relative isolate max-h-[calc(100svh-5.5rem-env(safe-area-inset-bottom,0px))] w-[min(420px,calc(100vw-24px))] overflow-y-auto rounded-none border border-ink bg-paper-raised text-ink shadow-[6px_6px_0_0_rgba(22,21,19,0.18)]"
+          className="relative isolate max-h-[calc(100svh-5.5rem-env(safe-area-inset-bottom,0px))] w-[min(420px,calc(100vw-24px))] max-w-full overflow-y-auto rounded-none border border-ink bg-paper-raised text-ink shadow-[6px_6px_0_0_rgba(22,21,19,0.18)]"
         >
           {burstId > 0 ? <ConfettiBurst burstId={burstId} onDone={handleConfettiDone} /> : null}
           <div aria-hidden="true" className="h-1 w-full bg-accent" />
@@ -484,13 +502,20 @@ export default function NewYearEasterEgg() {
           type="button"
           onClick={handleOpen}
           aria-label="打开 2027 新年祝福"
-          className="inline-flex min-h-11 items-center gap-2 rounded-none border border-ink bg-paper-raised px-3.5 text-xs leading-none text-ink shadow-[3px_3px_0_0_rgba(22,21,19,0.16)] transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+          className={cn(
+            "inline-flex min-h-11 items-center rounded-none border border-ink bg-paper-raised text-xs leading-none text-ink transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring",
+            inline
+              ? "gap-1 px-2 max-[375px]:px-1"
+              : "gap-2 px-3.5 shadow-[3px_3px_0_0_rgba(22,21,19,0.16)]"
+          )}
         >
-          <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
-          <span className="font-mono font-medium tracking-widest">2027</span>
-          <span aria-hidden="true" className="text-ink/60">·</span>
+          <span aria-hidden="true" className={cn("inline-flex items-center gap-[inherit]", inline && "max-[375px]:hidden")}>
+            <span className="size-2 shrink-0 bg-accent" />
+            <span className="font-mono font-medium tracking-widest">2027</span>
+          </span>
+          {!inline && <span aria-hidden="true" className="text-ink/60">·</span>}
           <span className="font-medium">新年快乐</span>
-          <span aria-hidden="true" className="font-mono text-accent-text">↗</span>
+          {!inline && <span aria-hidden="true" className="font-mono text-accent-text">↗</span>}
         </button>
       )}
     </div>

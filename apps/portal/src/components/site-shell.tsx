@@ -8,17 +8,22 @@ import SiteFooter from "@/components/site-footer";
  */
 export default function SiteShell({
   header,
+  footerAction,
   children,
   className,
   ...rest
-}: { header?: ReactNode; children: ReactNode } & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
+}: {
+  header?: ReactNode;
+  footerAction?: ReactNode;
+  children: ReactNode;
+} & Omit<HTMLAttributes<HTMLDivElement>, "children">) {
   // 直接拼接而不用 cn：tailwind-merge 会把自定义的 bg-blueprint（网格背景图）当成背景色，
   // 进而丢掉 bg-paper；两者在 CSS 里并不冲突。
   return (
     <div className={`flex min-h-svh flex-col bg-paper text-ink ${className ?? ""}`} {...rest}>
       {header}
       <div className="flex-1">{children}</div>
-      <SiteFooter />
+      <SiteFooter action={footerAction} />
     </div>
   );
 }
