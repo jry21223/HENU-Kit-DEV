@@ -13,6 +13,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -3180,6 +3181,239 @@ test("full watcher pauses before artifact or runtime mutations while a scoped re
   assert.doesNotMatch(calls, /docker load|pg_dump|deploy |iptables|gh run download/);
 });
 
+function preservationWatcherFixture(options = {}) {
+  const setup = fixture({ previousHasAccountPortfolio: true, failAccountGrant: true, ...options });
+  const bin = join(setup.root, "bin");
+  const helper = join(bin, "henukit-preserve-existing.py");
+  writeExecutable(helper, readFileSync(new URL("../henukit-preserve-existing.py", import.meta.url), "utf8"));
+  setup.command = join(bin, "watch-henukit-actions.sh");
+  writeExecutable(setup.command, readFileSync(script, "utf8"));
+  setup.env.HENUKIT_TRUST_ANCHOR = setup.root;
+  setup.env.HENUKIT_ROLLBACK_ENV_FILE = setup.env.HENUKIT_ENV_FILE;
+  setup.env.FAKE_ROLLBACK_ENV_FILE = setup.env.HENUKIT_ENV_FILE;
+  setup.env.FAKE_TRUSTED_VERIFIER = helper;
+  chmodSync(setup.env.HENUKIT_ENV_FILE, 0o600);
+  chmodSync(setup.state, 0o700);
+  chmodSync(join(setup.state, "prepared"), 0o700);
+  const baseline = join(setup.env.HENUKIT_RELEASE_ROOT, "b".repeat(40));
+  const patches = join(baseline, "infra/epay-gateway/patches");
+  mkdirSync(patches, { recursive: true });
+  for (const name of ["0001-henukit-query-and-notify-outbox.patch", "0002-henukit-close-refund-and-response-verification.patch", "0003-henukit-private-checkout-handle.patch"]) {
+    writeFileSync(join(patches, name), readFileSync(new URL(`../../../infra/epay-gateway/patches/${name}`, import.meta.url)));
+  }
+  setup.env.FAKE_PRESERVE_PATCHES = patches;
+  const gh = join(bin, "gh");
+  writeExecutable(gh, readFileSync(gh, "utf8").replace('tar -C "$runtime_tree" -czf', 'mkdir -p "$runtime_tree/infra/epay-gateway"\ncp -R "$FAKE_PRESERVE_PATCHES" "$runtime_tree/infra/epay-gateway/patches"\ntar -C "$runtime_tree" -czf'));
+  renameSync(join(bin, "docker"), join(bin, "docker-original"));
+  const config = { services: {
+    "portal-gateway": { environment: { QUIZCRAFT_CORE_URL: "http://quizcraft:10089" } },
+    "account-portfolio": { environment: {
+      ACCOUNT_PORTFOLIO_EASYPAY_ENABLED: "1", ACCOUNT_PORTFOLIO_EASYPAY_PID: "henukit-production",
+      ACCOUNT_PORTFOLIO_EASYPAY_KEY: "henukit-production-secret-32bytes",
+      ACCOUNT_PORTFOLIO_EASYPAY_BASE_URL: "https://metaview.top/epay",
+      ACCOUNT_PORTFOLIO_EASYPAY_NOTIFY_URL: "https://henukit.cn/api/v1/payment-providers/easypay/notifications",
+      ACCOUNT_PORTFOLIO_EASYPAY_RETURN_URL: "https://henukit.cn/account/membership",
+    } },
+  } };
+  const grants = { role: { code: "operations-operator", status: "active", revision: 1 },
+    permissions: ["account.tickets.read", "account.tickets.reply", "account.tickets.transition", "account.membership.write", "account.points.adjust", "account.orders.read", "account.orders.close", "account.orders.refund"], bindings: [], audit: [] };
+  writeFileSync(join(setup.root, "preserve-config.json"), JSON.stringify(config));
+  writeFileSync(join(setup.root, "preserve-grants.json"), JSON.stringify(grants));
+  setup.env.PRESERVE_FIXTURE_ROOT = setup.root;
+  writeExecutable(join(bin, "docker"), `#!/usr/bin/env python3
+import json,os,pathlib,sys
+r=pathlib.Path(os.environ['PRESERVE_FIXTURE_ROOT']);a=sys.argv[1:]
+c=json.loads((r/'preserve-config.json').read_text())
+if a[0]=='compose' and a[-3:]==['config','--format','json']:print(json.dumps(c))
+elif a[0]=='compose' and 'ps' in a:print(a[-1])
+elif a[0]=='inspect' and len(a)==2:print(json.dumps([{'Config':{'Env':[k+'='+v for k,v in c['services'][a[1]]['environment'].items()]}}]))
+elif a[0]=='exec' and a[1]=='-i' and 'psql -X -qAt' in a[-1]:
+ sql=sys.stdin.read();assert 'READ ONLY' in sql
+ print((r/'preserve-grants.json').read_text())
+else:os.execv(str(r/'bin/docker-original'),[str(r/'bin/docker-original'),*a])
+`);
+  writeExecutable(join(bin, "ssh"), `#!/usr/bin/env python3
+import json,sys
+source=sys.stdin.read();assert 'urlopen' in source and 'write_text' not in source
+print(json.dumps({'env':{'ino':1},'patches':{'ino':2}}))
+`);
+  const capture = spawnSync("python3", ["-I", helper, "capture", "--sha", releaseSha,
+    "--env-file", setup.env.HENUKIT_ENV_FILE, "--receipt", join(setup.state, "prepared", `${releaseSha}.preserve-existing.json`),
+    "--release-dir", baseline, "--role", setup.env.HENUKIT_ACCOUNT_OPERATOR_ROLE_CODE], { encoding: "utf8", env: setup.env });
+  assert.equal(capture.status, 0, capture.stderr);
+  return setup;
+}
+
+test("preservation activates through the real watcher with no grant or security mutation", () => {
+  const setup = preservationWatcherFixture();
+  const before = lstatSync(setup.env.HENUKIT_ENV_FILE);
+  const contents = readFileSync(setup.env.HENUKIT_ENV_FILE);
+  const result = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readFileSync(join(setup.state, "last-activated-sha"), "utf8").trim(), releaseSha);
+  assert.equal(lstatSync(setup.env.HENUKIT_ENV_FILE).ino, before.ino);
+  assert.deepEqual(readFileSync(setup.env.HENUKIT_ENV_FILE), contents);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /grant-account-operator-role|iptables|openssl|deploy-epay/);
+});
+
+test("preservation rollback keeps existing configuration and never replays a grant", () => {
+  const setup = preservationWatcherFixture({ failTargetHealth: true });
+  const before = lstatSync(setup.env.HENUKIT_ENV_FILE).ino;
+  const result = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /rolled back/);
+  assert.equal(readFileSync(setup.active, "utf8").trim(), "b".repeat(40));
+  assert.equal(lstatSync(setup.env.HENUKIT_ENV_FILE).ino, before);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /grant-account-operator-role|iptables|openssl|deploy-epay/);
+});
+
+test("a restarted preserved activation fails closed when its receipt disappears", () => {
+  const setup = preservationWatcherFixture();
+  const first = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  unlinkSync(join(setup.state, "prepared", `${releaseSha}.preserve-existing.json`));
+  const resumed = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(resumed.status, 0);
+  assert.match(resumed.stderr, /preservation/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /grant-account-operator-role/);
+});
+
+test("prepared preservation cannot downgrade after a crash before rollback capture", () => {
+  const setup = preservationWatcherFixture({ approved: false });
+  const first = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  unlinkSync(join(setup.state, "prepared", `${releaseSha}.preserve-existing.json`));
+  writeFileSync(join(setup.state, "approvals", releaseSha), `${releaseSha}\n`, { mode: 0o600 });
+  const resumed = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(resumed.status, 0);
+  assert.match(resumed.stderr, /preservation/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /grant-account-operator-role|docker load|deploy /);
+});
+
+test("a restarted preserved activation rejects a replaced same-byte receipt", () => {
+  const setup = preservationWatcherFixture();
+  const first = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const receipt = join(setup.state, "prepared", `${releaseSha}.preserve-existing.json`);
+  const incoming = `${receipt}.replacement`;
+  writeFileSync(incoming, readFileSync(receipt), { mode: 0o400 });
+  renameSync(incoming, receipt);
+  const resumed = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.notEqual(resumed.status, 0);
+  assert.match(resumed.stderr, /preservation/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /grant-account-operator-role/);
+ });
+
+test("prepared backup reuse refreshes when preservation binding is missing or duplicated and fails if binding fails", () => {
+  const setup = preservationWatcherFixture({ approved: false });
+  const first = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const marker = join(setup.state, "prepared", releaseSha);
+  const originalBackup = readFileSync(marker, "utf8").trim();
+  const originalMeta = readFileSync(`${originalBackup}.meta`, "utf8");
+  assert.match(originalMeta, /^preservation_mode=preserve-existing:[0-9a-f]{64}$/m);
+
+  // Strip preservation_mode from the prepared backup metadata; reuse must refresh it.
+  writeFileSync(`${originalBackup}.meta`, originalMeta.replace(/^preservation_mode=.*\n/m, ""), { mode: 0o600 });
+  const refreshed = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(refreshed.status, 0, refreshed.stdout + refreshed.stderr);
+  assert.match(refreshed.stdout, /prepared backup does not match the current preservation binding; refreshing it/);
+  const refreshedBackup = readFileSync(marker, "utf8").trim();
+  const refreshedMeta = readFileSync(`${refreshedBackup}.meta`, "utf8");
+  assert.match(refreshedMeta, /^preservation_mode=preserve-existing:[0-9a-f]{64}$/m);
+  assert.equal(
+    refreshedMeta.match(/^preservation_mode=.*$/gm)?.length,
+    1,
+    "refreshed backup meta must carry exactly one preservation_mode binding",
+  );
+
+  // Append a duplicate empty preservation_mode= line; reuse must NOT be fooled by trailing-newline stripping.
+  writeFileSync(`${refreshedBackup}.meta`, `${refreshedMeta}preservation_mode=\n`, { mode: 0o600 });
+  const dedupRefreshed = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(dedupRefreshed.status, 0, dedupRefreshed.stdout + dedupRefreshed.stderr);
+  assert.match(dedupRefreshed.stdout, /prepared backup does not match the current preservation binding; refreshing it/);
+  const dedupBackup = readFileSync(marker, "utf8").trim();
+  const dedupMeta = readFileSync(`${dedupBackup}.meta`, "utf8");
+  assert.equal(dedupMeta.match(/^preservation_mode=.*$/gm)?.length, 1);
+
+  // Exercise prepare_backup directly with a failing preservation_binding call so the reuse failure branch is hit.
+  const bin = join(setup.root, "bin");
+  const realPython = execFileSync("which", ["python3"], { encoding: "utf8" }).trim();
+  const fakePython = join(bin, "python3");
+  writeExecutable(fakePython, `#!/usr/bin/env bash
+if [[ "\${1:-}" == "-I" && "\${2:-}" == "-" && "\${3:-}" == *".preserve-existing.json" ]]; then
+  exit 17
+fi
+exec "${realPython}" "$@"
+`);
+  const sourceLines = readFileSync(script, "utf8");
+  const reuseProbe = spawnSync("bash", ["-Eeuo", "pipefail", "-c", `
+set -Eeuo pipefail
+source_root="$1"
+state_root="$2"
+backup_root="$3"
+release_sha="$4"
+die() { printf 'DIE:%s\\n' "$*" >&2; exit 1; }
+log() { printf 'LOG:%s\\n' "$*"; }
+trusted_root_file() { :; }
+file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+environment_value() { echo ""; }
+preservation_contract_modes() { echo ""; }
+${sourceLines.match(/^preservation_binding\(\) \{[\s\S]*?^\}/m)[0]}
+${sourceLines.match(/^preservation_enabled\(\) \{[\s\S]*?^\}/m)[0]}
+${sourceLines.match(/^prepare_backup\(\) \{[\s\S]*?^\}/m)[0]}
+prepare_backup "$release_sha"
+`, "--", setup.root, setup.state, setup.env.HENUKIT_BACKUP_ROOT, releaseSha], {
+    encoding: "utf8",
+    env: { ...setup.env, PATH: `${bin}:${setup.env.PATH}` },
+  });
+  assert.notEqual(reuseProbe.status, 0);
+  assert.match(reuseProbe.stderr, /could not calculate preservation binding for prepared backup reuse/);
+});
+
+test("digest manifest lookup with duplicate image entries and multi-file search avoid SIGPIPE (141)", () => {
+  const source = readFileSync(script, "utf8");
+  assert.doesNotMatch(source, /\|\s*head -n 1\b/);
+  const tempRoot = mkdtempSync(join(tmpdir(), "henukit-sigpipe-"));
+  try {
+    const manifest = join(tempRoot, "manifest.json");
+    const duplicateServices = [];
+    for (let i = 0; i < 400; i += 1) {
+      duplicateServices.push({
+        image: "henukit-portal",
+        image_ref: `registry.example/henukit/portal@sha256:${String(i).padStart(64, "0")}`,
+        digest: `sha256:${String(i).padStart(64, "0")}`,
+      });
+    }
+    writeFileSync(manifest, JSON.stringify({ services: duplicateServices }));
+    const jqResult = spawnSync(
+      "jq",
+      ["-r", "--arg", "img", "henukit-portal", "first(.services[] | select(.image == $img) | .image_ref) // empty", manifest],
+      { encoding: "utf8" },
+    );
+    assert.equal(jqResult.status, 0, jqResult.stderr);
+    assert.equal(jqResult.stdout.trim(), duplicateServices[0].image_ref);
+    const findResult = spawnSync("bash", [
+      "-Eeuo",
+      "pipefail",
+      "-c",
+      `mkdir -p "$1/a" "$1/b"; touch "$1/a/m.json" "$1/b/m.json"; out="$(find "$1" -type f -name m.json -print -quit)"; test -n "$out"`,
+      "--",
+      tempRoot,
+    ], { encoding: "utf8" });
+    assert.equal(findResult.status, 0, findResult.stderr);
+    const grepResult = spawnSync("bash", [
+      "-Eeuo",
+      "pipefail",
+      "-c",
+      `lines="$(printf 'henukit-portal:${"a".repeat(40)}\\n%.0s' {1..2000})"; match="$(grep -m 1 -E '^henukit-portal:[0-9a-f]{40}$' <<<"$lines")"; test "$match" = "henukit-portal:${"a".repeat(40)}"`,
+    ], { encoding: "utf8" });
+    assert.equal(grepResult.status, 0, grepResult.stderr);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
 test("explicit on-demand skip omits henukit-getwork-mcp download and load even when CAREER_GETWORK_ENABLED=1", () => {
   const setup = fixture({
     careerGetWorkEnabled: "1",
@@ -4078,4 +4312,5 @@ test("explicit target ancestor SHA fails closed before approval consumption if m
   assert.match(result.stderr, /not an ancestor of main \(compare status: diverged\)/i);
   assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), true);
   assert.doesNotMatch(calls, /docker load|^deploy /m);
+
 });

@@ -813,8 +813,8 @@ render_digest_artifact_inventory() {
     if image_is_skipped "$image"; then
       printf 'image\t%s\tskipped (not enabled on target host)\t-\t-\n' "$image"
     else
-      image_ref="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .image_ref' "$manifest_file" | head -n 1)"
-      digest="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .digest' "$manifest_file" | head -n 1)"
+      image_ref="$(jq -r --arg img "$image" 'first(.services[] | select(.image == $img) | .image_ref) // empty' "$manifest_file")"
+      digest="$(jq -r --arg img "$image" 'first(.services[] | select(.image == $img) | .digest) // empty' "$manifest_file")"
       [[ -n "$image_ref" && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
       printf 'image\t%s\tdigest\t%s\t%s\n' "$image" "$image_ref" "$digest"
     fi
@@ -1726,7 +1726,7 @@ download_artifacts() {
     mkdir -m 0700 "$trust_dir"
     if gh run download "$run_id" --repo "$repo" --dir "$trust_dir" \
         --name "henukit-release-digest-manifest-${release_sha}" >/dev/null 2>&1; then
-      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-digest-manifest-${release_sha}.json" | head -n 1)"
+      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-digest-manifest-${release_sha}.json" -print -quit)"
       [[ -n "$manifest_file" && -s "$manifest_file" ]] ||
         die "GitHub Actions digest manifest artifact is empty for $release_sha"
       mv "$manifest_file" "$incoming/henukit-release-digest-manifest-${release_sha}.json"
@@ -1801,7 +1801,7 @@ download_artifacts() {
     mkdir -m 0700 "$trust_dir"
     if gh run download "$run_id" --repo "$repo" --dir "$trust_dir" \
         --name "henukit-release-checksums-${release_sha}" >/dev/null 2>&1; then
-      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-checksums-${release_sha}.sha256" | head -n 1)"
+      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-checksums-${release_sha}.sha256" -print -quit)"
       if [[ -n "$manifest_file" ]] &&
          validate_trusted_checksum_manifest "$manifest_file" "$release_sha" "$runtime_digest"; then
         use_trusted_manifest=1
@@ -1972,7 +1972,7 @@ release_expected_image_ref() {
   local manifest_file="$release_root/$release_sha/release-digest-manifest.json"
   local resolved
   if [[ -f "$manifest_file" && -r "$manifest_file" && ! -L "$manifest_file" ]]; then
-    resolved="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .image_ref' "$manifest_file" 2>/dev/null | head -n 1)"
+    resolved="$(jq -r --arg img "$image" 'first(.services[] | select(.image == $img) | .image_ref) // empty' "$manifest_file" 2>/dev/null)"
     [[ -n "$resolved" ]] || return 1
     printf '%s\n' "$resolved"
     return 0
@@ -2144,6 +2144,14 @@ getwork_relay_matches() {
 }
 
 configure_getwork_relay_ingress() {
+  if preservation_enabled "$1"; then
+    if release_has_service "$1" "getwork-mcp-relay"; then
+      getwork_relay_ingress_is_restricted
+    else
+      [[ "$?" == 1 ]]
+    fi
+    return
+  fi
   local release_sha="$1"
   local state bridge_address henu_subnet input_chain output_chain iptables_bin
   if release_has_service "$release_sha" "getwork-mcp-relay"; then
@@ -2307,7 +2315,7 @@ current_release_sha() {
   # Compose contract.
   for image in "${base_images[@]}"; do
     [[ "$image" == "henukit-portal-summary" ]] && continue
-    line="$(grep -E "^${image}:[0-9a-f]{40}$" <<<"$running" | head -n 1)" || return 1
+    line="$(grep -m 1 -E "^${image}:[0-9a-f]{40}$" <<<"$running")" || return 1
     image_sha="${line##*:}"
     if [[ -z "$found_sha" ]]; then
       found_sha="$image_sha"
@@ -2316,7 +2324,7 @@ current_release_sha() {
     fi
   done
   if release_has_service "$found_sha" "portal-summary"; then
-    line="$(grep -E '^henukit-portal-summary:[0-9a-f]{40}$' <<<"$running" | head -n 1)" || return 1
+    line="$(grep -m 1 -E '^henukit-portal-summary:[0-9a-f]{40}$' <<<"$running")" || return 1
     [[ "${line##*:}" == "$found_sha" ]] || return 1
   elif [[ $? -ne 1 ]]; then
     return 1
@@ -2427,7 +2435,58 @@ wait_for_active_release() {
   return 1
 }
 
+preservation_contract_modes() {
+  local sha="$1" contract prepared_backup
+  for contract in "$state_root/rollback-contracts/pending/$sha" "$state_root/rollback-contracts/completed/$sha".*; do
+    [[ -f "$contract" && ! -L "$contract" ]] || continue
+    sed -n 's/^rollback_mode=\(preserve-existing.*\)$/\1/p' "$contract"
+  done
+  if [[ -f "$state_root/prepared/$sha" && ! -L "$state_root/prepared/$sha" ]]; then
+    prepared_backup="$(tr -d '\r\n' < "$state_root/prepared/$sha")"
+    if [[ "$prepared_backup" == "$backup_root/"* && "$prepared_backup" =~ ^/[A-Za-z0-9_./-]+$ &&
+          -f "$prepared_backup.meta" && ! -L "$prepared_backup.meta" ]]; then
+      sed -n 's/^preservation_mode=\(preserve-existing.*\)$/\1/p' "$prepared_backup.meta"
+    fi
+  fi
+}
+
+preservation_binding() {
+  python3 -I - "$state_root/prepared/${1}.preserve-existing.json" <<'PRESERVATION_BINDING'
+import hashlib,json,os,pathlib,stat,sys
+p=pathlib.Path(sys.argv[1]);info=p.lstat()
+assert stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o400
+value={k:getattr(info,'st_'+k) for k in ('dev','ino','uid','gid','mode')}
+value['sha256']=hashlib.sha256(p.read_bytes()).hexdigest()
+print('preserve-existing:'+hashlib.sha256(json.dumps(value,sort_keys=True).encode()).hexdigest())
+PRESERVATION_BINDING
+}
+
+preservation_enabled() {
+  local receipt="$state_root/prepared/${1}.preserve-existing.json"
+  [[ -e "$receipt" || -L "$receipt" || "${HENUKIT_PRESERVE_EXISTING_SHA:-}" == "$1" ||
+     -n "$(preservation_contract_modes "$1")" ]]
+}
+
+verify_preservation() {
+  local sha="$1" phase="${2:-check}" runtime_sha="${3:-$1}"
+  preservation_enabled "$sha" || return 0
+  [[ -z "$notice_url_plan" && -z "$recovery_baseline_sha" && "$env_file" == "$rollback_env_file" ]] || return 1
+  local verifier="$script_dir/henukit-preserve-existing.py" binding expected
+  trusted_helper "$verifier"
+  python3 -I "$verifier" "$phase" --sha "$sha" --env-file "$env_file" \
+    --receipt "$state_root/prepared/${sha}.preserve-existing.json" \
+    --release-dir "$release_root/$runtime_sha" --role "$account_operator_role" || return 1
+  binding="$(preservation_binding "$sha")" || return 1
+  while IFS= read -r expected; do
+    [[ -z "$expected" || "$expected" == "$binding" ]] || return 1
+  done <<< "$(preservation_contract_modes "$sha")"
+}
+
 grant_account_operator_permissions() {
+  if preservation_enabled "$1"; then
+    verify_preservation "$1" runtime
+    return
+  fi
   local release_sha="$1"
   docker exec "$platform_core_container" grant-account-operator-role \
     --role-code "$account_operator_role" \
@@ -2790,7 +2849,7 @@ prepare_backup() {
   local marker="$state_root/prepared/$release_sha"
   local timestamp backup_file backup_sha backup_size database_version restored_counts
   local account_backup_file account_backup_sha account_backup_size account_schema_present account_restored_counts
-  local marker_incoming
+  local marker_incoming expected_preservation_binding meta_preservation_count meta_preservation_modes preservation_mode=""
 
   # The host PG16 owner is not covered by either Compose dump. Run its
   # installed oneshot even on recovery paths that reuse a prepared marker.
@@ -2821,9 +2880,25 @@ prepare_backup() {
       die "prepared backup checksum verification failed"
     (cd "$backup_root" && sha256sum -c "$(basename "$account_backup_file").sha256") >&2 ||
       die "prepared Account Portfolio backup checksum verification failed"
-    prepared_backup_file="$backup_file"
-    prepared_account_portfolio_backup_file="$account_backup_file"
-    return
+    if preservation_enabled "$release_sha"; then
+      expected_preservation_binding="$(preservation_binding "$release_sha")" ||
+        die "could not calculate preservation binding for prepared backup reuse"
+      [[ "$expected_preservation_binding" =~ ^preserve-existing:[0-9a-f]{64}$ ]] ||
+        die "could not calculate preservation binding for prepared backup reuse"
+      meta_preservation_count="$(grep -c '^preservation_mode=' "$backup_file.meta" || true)"
+      meta_preservation_modes="$(sed -n 's/^preservation_mode=\(.*\)$/\1/p' "$backup_file.meta")"
+      if [[ "$meta_preservation_count" != "1" || "$meta_preservation_modes" != "$expected_preservation_binding" ]]; then
+        log "prepared backup does not match the current preservation binding; refreshing it"
+      else
+        prepared_backup_file="$backup_file"
+        prepared_account_portfolio_backup_file="$account_backup_file"
+        return
+      fi
+    else
+      prepared_backup_file="$backup_file"
+      prepared_account_portfolio_backup_file="$account_backup_file"
+      return
+    fi
   fi
 
   timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -2908,8 +2983,17 @@ prepare_backup() {
     'dropdb -U "$POSTGRES_USER" "$1"' sh "$restore_account_database"
   restore_account_database=""
 
+  if preservation_enabled "$release_sha"; then
+    preservation_mode="$(preservation_binding "$release_sha")" ||
+      die "could not calculate preservation binding for refreshed backup"
+    [[ "$preservation_mode" =~ ^preserve-existing:[0-9a-f]{64}$ ]] ||
+      die "could not calculate preservation binding for refreshed backup"
+  fi
   {
     printf 'release_sha=%s\n' "$release_sha"
+    if [[ -n "$preservation_mode" ]]; then
+      printf 'preservation_mode=%s\n' "$preservation_mode"
+    fi
     printf 'created_at_utc=%s\n' "$timestamp"
     printf 'sha256=%s\n' "$backup_sha"
     printf 'size_bytes=%s\n' "$backup_size"
@@ -3105,7 +3189,7 @@ load_rollback_state_contract() {
   [[ "$previous_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
   [[ "$path_state" == "enabled" || "$path_state" == "disabled" ]] || return 1
   [[ "$deploy_state" == "active" || "$deploy_state" == "absent" ]] || return 1
-  [[ "$contract_mode" == "normal" || "$contract_mode" == "degraded" ]] || return 1
+  [[ "$contract_mode" == "normal" || "$contract_mode" == "degraded" || "$contract_mode" =~ ^preserve-existing:[0-9a-f]{64}$ ]] || return 1
   [[ "$compose_sha" =~ ^[0-9a-f]{64}$ && "$env_sha" =~ ^[0-9a-f]{64}$ &&
      "$materials_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
   rollback_state_contract_matches \
@@ -3456,13 +3540,16 @@ capture_rollback_contract() {
   rollback_contract_env_sha="$(sha256sum "$rollback_env_file" | awk '{print $1}')"
   rollback_contract_materials_sha="$(sha256sum "$previous_dir/materials-runtime/SHA256SUMS" | awk '{print $1}')"
   rollback_contract_mode="normal"
+  if preservation_enabled "$candidate_sha"; then
+    rollback_contract_mode="$(preservation_binding "$candidate_sha")" || return 1
+  fi
   [[ "$rollback_contract_compose_sha" =~ ^[0-9a-f]{64}$ &&
      "$rollback_contract_env_sha" =~ ^[0-9a-f]{64}$ &&
      "$rollback_contract_materials_sha" =~ ^[0-9a-f]{64}$ ]] || return 1
   persist_rollback_state_contract \
     "$candidate_sha" "$previous_sha" \
     "$rollback_contract_materials_path_state" "$rollback_contract_deploy_webhook_state" \
-    normal \
+    "$rollback_contract_mode" \
     "$rollback_contract_compose_sha" "$rollback_contract_env_sha" \
     "$rollback_contract_materials_sha" || return 1
   active_alias_transaction prepare "$candidate_sha" "$previous_sha"
@@ -3541,7 +3628,7 @@ rollback_release() {
     return 1
   [[ "$rollback_contract_previous_sha" == "$previous_sha" &&
      "$rollback_contract_candidate_sha" == "$candidate_sha" &&
-     "$rollback_contract_mode" == "normal" ]] || return 1
+     ( "$rollback_contract_mode" == "normal" || "$rollback_contract_mode" =~ ^preserve-existing:[0-9a-f]{64}$ ) ]] || return 1
   rollback_contract_is_ready "$previous_sha" "$candidate_sha" || return 1
   [[ "$(sha256sum "$previous_compose" | awk '{print $1}')" == "$rollback_contract_compose_sha" ]] || return 1
   [[ "$(sha256sum "$rollback_env_file" | awk '{print $1}')" == "$rollback_contract_env_sha" ]] || return 1
@@ -3677,6 +3764,7 @@ fail_candidate_activation() {
   fi
   rollback_release "$previous_sha" "$release_sha" ||
     die "$phase failed and rollback to $previous_sha also failed"
+  verify_preservation "$release_sha" runtime "$previous_sha" || die "$phase failed; rollback returned but existing authority changed"
   complete_rollback_state_contract "$release_sha" ||
     die "$phase failed; rollback succeeded but its state contract did not complete"
   die "$phase failed; rolled back to $previous_sha"
@@ -3700,6 +3788,7 @@ deploy_release() {
     die "approved pending release $pending_approved_release_sha must finish or be withdrawn before release $release_sha"
   fi
 
+  verify_preservation "$release_sha" || die "preservation authority changed before preparation"
   if [[ -r "$release_root/$release_sha/docker-compose.henukit.release.yml" ]]; then
     configure_getwork_relay_ingress "$release_sha" ||
       die "active release relay ingress could not be restricted to the HENUKit network"
@@ -3781,7 +3870,8 @@ deploy_release() {
     verify_workflow_continuation_gate_receipt "$artifact_dir" "$release_dir" "$release_sha"
   fi
   verify_account_boundary_manifest "$release_dir" "$release_sha"
-  verify_skipped_images_not_enabled_on_target_host "$release_sha"
+  verify_preservation "$release_sha" candidate || die "candidate configuration cannot preserve existing authority"
+verify_skipped_images_not_enabled_on_target_host "$release_sha"
 
   local digest_manifest_src="$artifact_dir/henukit-release-digest-manifest-${release_sha}.json"
   if [[ -z "$artifact_override" && -f "$digest_manifest_src" && ! -L "$digest_manifest_src" ]]; then
@@ -3798,6 +3888,7 @@ deploy_release() {
     fi
     render_digest_compose_override "$release_dir" "$release_dir/release-digest-manifest.json"
   fi
+
 
   if ! release_is_approved "$release_sha"; then
     prepared_backup_file=""
@@ -3860,6 +3951,7 @@ deploy_release() {
   require_activation_disk_headroom
   configure_getwork_relay_ingress "$release_sha" ||
     die "candidate relay ingress could not be restricted to the HENUKit network"
+  verify_preservation "$release_sha" candidate || die "preservation authority changed before approval consumption"
   consume_approval "$release_sha"
   if [[ -z "$artifact_override" && -f "$digest_manifest_src" && ! -L "$digest_manifest_src" ]]; then
     pull_and_verify_acr_images "$release_dir/release-digest-manifest.json" "$release_sha"
@@ -3880,6 +3972,9 @@ deploy_release() {
     die "materials quiesce failed; restored the captured operational state"
   fi
 
+  if preservation_enabled "$release_sha"; then
+    export HENUKIT_PRESERVE_EXISTING_SHA="$release_sha"
+  fi
   helper="$release_dir/bin/deploy-henukit-artifact.sh"
   set +e
   if [[ -n "$migration" ]]; then
@@ -3931,6 +4026,7 @@ reconcile_pending_rollback_contract() {
   ((pending_count == 1)) || return 0
 
   candidate_sha="$(basename "$contract")"
+  verify_preservation "$candidate_sha" || die "interrupted preservation authority changed; operator review required"
   [[ "$candidate_sha" =~ ^[0-9a-f]{40}$ ]] || die "pending rollback contract has an invalid candidate SHA"
   activation_record=""
   if [[ -f "$state_root/last-activated-sha" ]]; then
@@ -3996,6 +4092,7 @@ reconcile_pending_rollback_contract() {
     rollback_release "$rollback_contract_previous_sha" "$candidate_sha" ||
       die "interrupted release could not restore its persisted rollback contract"
   fi
+  verify_preservation "$candidate_sha" runtime "$rollback_contract_previous_sha" || die "rollback authority changed; operator review required"
   complete_rollback_state_contract "$candidate_sha" ||
     die "interrupted release rollback succeeded but its contract did not complete"
   if [[ "$rollback_contract_mode" == "degraded" ]]; then
