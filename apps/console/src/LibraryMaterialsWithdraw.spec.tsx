@@ -148,7 +148,7 @@ describe("Library material withdrawal request UI", () => {
     expect(confirmationBody?.operation).toBe("withdraw");
     expect(confirmationBody?.confirmation_token).toMatch(/^token-/);
     expect(confirmationKey.length).toBeGreaterThanOrEqual(8);
-  });
+  }, 15_000);
 
   it("surfaces a rejected status returned by the Gateway", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");

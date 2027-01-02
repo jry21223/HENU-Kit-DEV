@@ -830,6 +830,157 @@ test("prepared preservation cannot downgrade through the original activator afte
   assert.doesNotMatch(readFileSync(setup.log, "utf8"), /ssh |watcher /);
 });
 
+function setupDistinctBaselineForEpaySkip(setup, {
+  baselineInstaller = "#!/usr/bin/env bash\nexit 0\n",
+  baselinePatchName = "0001.patch",
+  baselinePatchContent = "patch\n",
+  extraBaselinePatch = false,
+  symlinkTargetPatch = false,
+} = {}) {
+  const baselineDir = join(setup.env.HENUKIT_RELEASE_ROOT, recoveryBaselineSha);
+  const targetDir = join(setup.env.HENUKIT_RELEASE_ROOT, releaseSha);
+  mkdirSync(join(baselineDir, "bin"), { recursive: true });
+  mkdirSync(join(baselineDir, "infra", "epay-gateway", "patches"), { recursive: true });
+  executable(join(baselineDir, "bin", "deploy-epay-gateway-patches.sh"), baselineInstaller);
+  writeFileSync(join(baselineDir, "infra", "epay-gateway", "patches", baselinePatchName), baselinePatchContent);
+  if (extraBaselinePatch) {
+    writeFileSync(join(baselineDir, "infra", "epay-gateway", "patches", "0002.patch"), "extra\n");
+  }
+  if (symlinkTargetPatch) {
+    const outside = join(setup.root, "outside.patch");
+    writeFileSync(outside, "patch\n");
+    unlinkSync(join(targetDir, "infra", "epay-gateway", "patches", "0001.patch"));
+    symlinkSync(outside, join(targetDir, "infra", "epay-gateway", "patches", "0001.patch"));
+  }
+  unlinkSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK);
+  symlinkSync(baselineDir, setup.env.HENUKIT_COMPAT_CURRENT_LINK, "dir");
+  forwarderContract(setup.state, setup.env.HENUKIT_RELEASE_ROOT, setup.env.HENUKIT_COMPAT_CURRENT_LINK, setup.env.HENUKIT_CURRENT_LINK);
+  // Simulate watcher switching active aliases to the target release on approval run.
+  executable(
+    setup.env.HENUKIT_WATCHER,
+    `#!/usr/bin/env bash
+set -Eeuo pipefail
+printf 'watcher %s\n' "$*" >> "$FAKE_CALL_LOG"
+approval="$HENUKIT_STATE_ROOT/approvals/$FAKE_RELEASE_SHA"
+if [[ -f "$approval" ]]; then
+  rm "$approval"
+  rm "$HENUKIT_COMPAT_CURRENT_LINK"
+  ln -s "$HENUKIT_RELEASE_ROOT/$FAKE_RELEASE_SHA" "$HENUKIT_COMPAT_CURRENT_LINK"
+  printf '%s\n' "$FAKE_RELEASE_SHA" > "$HENUKIT_STATE_ROOT/last-activated-sha"
+else
+  backup="$HENUKIT_STATE_ROOT/platform-backup-\${FAKE_RELEASE_SHA:0:12}.dump"
+  printf 'verified backup\n' > "$backup"
+  printf 'release_sha=%s\n' "$FAKE_RELEASE_SHA" > "$backup.meta"
+  printf '%s\n' "$backup" > "$HENUKIT_STATE_ROOT/prepared/$FAKE_RELEASE_SHA"
+  chmod 0600 "$backup" "$backup.meta" "$HENUKIT_STATE_ROOT/prepared/$FAKE_RELEASE_SHA"
+fi
+`,
+  );
+}
+
+test("--skip-epay-patches succeeds without MetaView SSH when baseline and target EPay manifests match", () => {
+  const setup = fixture();
+  setupDistinctBaselineForEpaySkip(setup);
+  const envBefore = readFileSync(setup.env.HENUKIT_ENV_FILE, "utf8");
+  const result = spawnSync(command, [releaseSha, "--skip-epay-patches", "--execute"], {
+    encoding: "utf8",
+    env: setup.env,
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /epay_patches=skipped \(non-payment release\)/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /ssh |deploy-epay-gateway-patches/);
+  assert.equal(readFileSync(setup.env.HENUKIT_ENV_FILE, "utf8"), envBefore);
+  const receiptPath = join(setup.state, "prepared", `${releaseSha}.epay-patches-skipped`);
+  assert.equal(existsSync(receiptPath), true);
+  assert.equal(lstatSync(receiptPath).mode & 0o777, 0o600);
+  const receipt = readFileSync(receiptPath, "utf8");
+  assert.match(receipt, /^epay_patches=skipped \(non-payment release\)$/m);
+  assert.match(receipt, new RegExp(`^release_sha=${releaseSha}$`, "m"));
+  assert.match(receipt, new RegExp(`^baseline_sha=${recoveryBaselineSha}$`, "m"));
+  assert.match(receipt, /^epay_manifest_sha256=[0-9a-f]{64}$/m);
+});
+
+test("--skip-epay-patches hard-fails when patch content differs from baseline", () => {
+  const setup = fixture();
+  setupDistinctBaselineForEpaySkip(setup, { baselinePatchContent: "old-patch\n" });
+  const result = spawnSync(command, [releaseSha, "--skip-epay-patches", "--execute"], {
+    encoding: "utf8",
+    env: setup.env,
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /EPay patch equality check failed|refusing --skip-epay-patches/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /ssh /);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), false);
+  assert.equal(existsSync(join(setup.state, "prepared", `${releaseSha}.epay-patches-skipped`)), false);
+});
+
+test("--skip-epay-patches hard-fails when deploy-epay-gateway-patches.sh differs from baseline", () => {
+  const setup = fixture();
+  setupDistinctBaselineForEpaySkip(setup, { baselineInstaller: "#!/usr/bin/env bash\necho old\nexit 0\n" });
+  const result = spawnSync(command, [releaseSha, "--skip-epay-patches", "--execute"], {
+    encoding: "utf8",
+    env: setup.env,
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /EPay patch equality check failed|refusing --skip-epay-patches/);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /ssh /);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), false);
+});
+
+test("--skip-epay-patches hard-fails when patch file set differs or contains a symlink", () => {
+  const extra = fixture();
+  setupDistinctBaselineForEpaySkip(extra, { extraBaselinePatch: true });
+  const extraResult = spawnSync(command, [releaseSha, "--skip-epay-patches", "--execute"], {
+    encoding: "utf8",
+    env: extra.env,
+  });
+  assert.notEqual(extraResult.status, 0);
+  assert.doesNotMatch(readFileSync(extra.log, "utf8"), /ssh /);
+  assert.equal(existsSync(join(extra.state, "approvals", releaseSha)), false);
+
+  const sym = fixture();
+  setupDistinctBaselineForEpaySkip(sym, { symlinkTargetPatch: true });
+  const symResult = spawnSync(command, [releaseSha, "--skip-epay-patches", "--execute"], {
+    encoding: "utf8",
+    env: sym.env,
+  });
+  assert.notEqual(symResult.status, 0);
+  assert.doesNotMatch(readFileSync(sym.log, "utf8"), /ssh /);
+  assert.equal(existsSync(join(sym.state, "approvals", releaseSha)), false);
+});
+
+test("--skip-epay-patches rejects combination with --preserve-existing", () => {
+  const setup = fixture();
+  for (const args of [
+    [releaseSha, "--preserve-existing", "--skip-epay-patches", "--execute"],
+    [releaseSha, "--skip-epay-patches", "--preserve-existing", "--execute"],
+  ]) {
+    const result = spawnSync(command, args, { encoding: "utf8", env: setup.env });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /cannot be combined/);
+  }
+  assert.equal(readFileSync(setup.log, "utf8"), "");
+});
+
+test("--skip-epay-patches hard-fails when baseline release lacks EPay patch manifest", () => {
+  const setup = fixture();
+  const baselineDir = join(setup.env.HENUKIT_RELEASE_ROOT, recoveryBaselineSha);
+  unlinkSync(setup.env.HENUKIT_COMPAT_CURRENT_LINK);
+  symlinkSync(baselineDir, setup.env.HENUKIT_COMPAT_CURRENT_LINK, "dir");
+  forwarderContract(setup.state, setup.env.HENUKIT_RELEASE_ROOT, setup.env.HENUKIT_COMPAT_CURRENT_LINK, setup.env.HENUKIT_CURRENT_LINK);
+  const result = spawnSync(command, [releaseSha, "--skip-epay-patches", "--execute"], {
+    encoding: "utf8",
+    env: setup.env,
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(readFileSync(setup.log, "utf8"), /ssh /);
+  assert.equal(existsSync(join(setup.state, "approvals", releaseSha)), false);
+});
+
 test("acr-digest delivery mode fails closed on missing ACR config or world-readable auth file before touching MetaView", () => {
   const setup = fixture();
   const badRegistry = spawnSync(command, [releaseSha, "--execute"], {
