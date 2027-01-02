@@ -1,0 +1,6 @@
+PRODUCT_BUNDLE_IDENTIFIER = cn.henukit.ios
+DEVELOPMENT_TEAM =
+HENUKIT_API_BASE_URL = https:/$()/henukit.cn
+IPHONEOS_DEPLOYMENT_TARGET = 18.0
+INFOPLIST_FILE = Config/Info.plist
+#include? "Local.xcconfig"

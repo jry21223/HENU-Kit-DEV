@@ -1,0 +1,3 @@
+PRODUCT_BUNDLE_IDENTIFIER = top.autumnmoon.henukit
+DEVELOPMENT_TEAM =
+// HENUKIT_API_BASE_URL = https:/$()/henukit.cn

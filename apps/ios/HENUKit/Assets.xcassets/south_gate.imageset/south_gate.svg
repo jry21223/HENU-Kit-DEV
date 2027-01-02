@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 128" width="200" height="128"
+     fill="none" stroke="#FF4D00" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>河南大学明伦校区南门</title>
+  <path id="ridge" stroke-width="2.85"
+        d="M57.5 13 Q65 12 69 3 V8 H131 V3 Q135 12 142.5 13 M57.5 14 H142.5" />
+  <path id="main-roof" stroke-width="3.1"
+        d="M63 12 Q56 15 52 12 Q44 11 44 9 V17 Q50 23 63 23 H137 Q150 23 156 17 V9 Q156 11 148 12 Q144 15 137 12" />
+  <path id="upturn" stroke-width="1.6" data-detail="fine"
+        d="M47 13 L54 17 L60 14 M48 18 L55 21 M58 20 H100 M153 13 L146 17 L140 14 M152 18 L145 21 M142 20 H100" />
+  <path id="outer-roofs" stroke-width="2.65"
+        d="M63 26 H35 L30 22 Q29.5 25 24 26 L21 30 H9 Q5 30 4 28 V37 Q11 41 23 41 H63 M137 26 H165 L170 22 Q170.5 25 176 26 L179 30 H191 Q195 30 196 28 V37 Q189 41 177 41 H137" />
+  <path id="roof-folds" stroke-width="1.8"
+        d="M4 33 H20 Q26 33 31 26 L36 26 M19 40 V43 H62 M196 33 H180 Q174 33 169 26 L164 26 M181 40 V43 H138" />
+  <path id="beams" stroke-width="2.8"
+        d="M63 23 V30 H137 V23 M73 32 H127 M73 41 H127 M73 57 H127 M73 67 H127 M73 69 Q80 65 85 67 M127 69 Q120 65 115 67" />
+  <path id="side-lintels" stroke-width="2.8"
+        d="M24 47 H63 M34 60 H63 M34 72 H63 M34 79 H63 M176 47 H137 M166 60 H137 M166 72 H137 M166 79 H137" />
+  <path id="posts" stroke-width="2.5"
+        d="M24 42 V111 H34 V47 M63 30 V111 H73 V30 M42 119 V88 H59 V119 H42 M50.5 88 V119 M176 42 V111 H166 V47 M137 30 V111 H127 V30 M158 119 V88 H141 V119 H158 M149.5 88 V119" />
+  <path id="archway" stroke-width="2.7"
+        d="M81 123 V113 Q78 110 80 106 V99 A20 21 0 0 1 120 99 V106 Q122 110 119 113 V123" />
+  <path id="bases" stroke-width="2.5"
+        d="M21 124 H36 V111 H21 Z M36 111 H42 V122 H36 M59 124 H74 V111 H59 Z M74 112 H75 V122 H81 M179 124 H164 V111 H179 Z M164 111 H158 V122 H164 M141 124 H126 V111 H141 Z M126 112 H125 V122 H119" />
+  <path id="shadows" stroke-width="1.35" data-detail="fine"
+        d="M36 50 H61 M36 53 H61 M74 35 H100 M64 27 H100 M36 75 H61 M23 114 H40 M61 114 H74 M164 50 H139 M164 53 H139 M126 35 H100 M136 27 H100 M164 75 H139 M177 114 H160 M139 114 H126" />
+</svg>

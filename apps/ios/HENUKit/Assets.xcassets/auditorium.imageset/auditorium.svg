@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 92" width="208" height="92"
+     fill="none" stroke="#FF4D00" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>河南大学大礼堂</title>
+  <path id="ridge" stroke-width="2.5"
+        d="M21 15 Q23 17 30 17 H43 L53 2.5 H155 L165 17 H178 Q185 17 187 15 Q187 21 178 21 L176 23 H139 L137 13 H71 L69 23 H32 L30 21 Q21 21 21 15 Z" />
+  <path id="eaves" stroke-width="1.95"
+        d="M32 23 V27 H68 V23 M34 27 V37 M51 27 Q53 33 60 33 H104 M57 33 V39 H104 M176 23 V27 H140 V23 M174 27 V37 M157 27 Q155 33 148 33 H104 M151 33 V39 H104" />
+  <path id="inner-eaves" stroke-width="1.45" data-detail="fine"
+        d="M49 26 H68 M54 30 H64 L67 27 M53 24 V29 M54 32 H60 M59 37 H72 M159 26 H140 M154 30 H144 L141 27 M155 24 V29 M154 32 H148 M149 37 H136" />
+  <path id="side-roofs" stroke-width="2.1"
+        d="M57 37 H34 Q22 41 11 42 Q6 43 2 41 V44 L10 48 H32 Q34 52 42 52 V55 H58 M31 48 H47 L51 39 H57 M151 37 H174 Q186 41 197 42 Q202 43 206 41 V44 L198 48 H176 Q174 52 166 52 V55 H150 M177 48 H161 L157 39 H151" />
+  <path id="wing-bases" stroke-width="2"
+        d="M11 48 V64 H38 V56 H58 M8 64 H38 V86 H11 V68 M8 64 V68 H38 M10 91 V86 H58 M35 91 V87 M58 91 V39 M197 48 V64 H170 V56 H150 M200 64 H170 V86 H197 V68 M200 64 V68 H170 M198 91 V86 H150 M173 91 V87 M150 91 V39" />
+  <path id="octagonal-windows" stroke-width="2.85"
+        d="M47 64 H53 L56 68 V72 L53 75 H47 L44 72 V68 Z M161 64 H155 L152 68 V72 L155 75 H161 L164 72 V68 Z" />
+  <path id="portico"
+        d="M69 86 V42 M74 39 V86 M80 39 V46 H74 M93 39 V46 H99 V39 M109 39 V46 H115 V39 M128 39 V46 H134 V39 M139 42 V86 M134 39 V86 M99 46 V86 M109 46 V86 M58 86 H81 M89 86 H100 M108 86 H119 M127 86 H150" />
+  <path id="posts" stroke-width="1.5"
+        d="M78 46 V86 M93 46 V86 M115 46 V86 M130 46 V86 M71 47 V63 M97 47 V63 M111 47 V63 M137 47 V63" />
+  <path id="central-windows" stroke-width="1.8"
+        d="M81 50 L83 48 H88 L90 50 V54 L88 56 H83 L81 54 Z M100 50 L102 48 H106 L108 50 V54 L106 56 H102 L100 54 Z M118 50 L120 48 H125 L127 50 V54 L125 56 H120 L118 54 Z" />
+  <path id="doors" stroke-width="2.1"
+        d="M81 62 H90 L91 68 H80 Z M100 62 H108 V68 H100 Z M118 62 H127 L128 68 H117 Z M81 90 V72 H90 V90 Z M100 90 V73 H108 V90 Z M118 90 V72 H127 V90 Z" />
+  <path id="mouldings" stroke-width="1.3" data-detail="fine"
+        d="M83 74 V87 M102 75 V87 M120 74 V87 M57 42 H69 M139 42 H151 M39 54 H57 M151 54 H169 M78 44 H130 M85 57 V61 M104 57 V61 M123 57 V61" />
+</svg>
