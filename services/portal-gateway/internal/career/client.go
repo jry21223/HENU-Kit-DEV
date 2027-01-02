@@ -38,10 +38,10 @@ const (
 )
 
 var (
-	ErrUnconfigured = errors.New("Career client is not configured")
-	ErrUnavailable  = errors.New("Career service is unavailable")
-	ErrInvalid      = errors.New("Career service returned an invalid response")
-	ErrBadRequest   = errors.New("Career request was rejected")
+	ErrUnconfigured = errors.New("career client is not configured")
+	ErrUnavailable  = errors.New("career service is unavailable")
+	ErrInvalid      = errors.New("career service returned an invalid response")
+	ErrBadRequest   = errors.New("career request was rejected")
 
 	idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,200}$`)
 )

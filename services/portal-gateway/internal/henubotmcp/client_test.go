@@ -19,11 +19,16 @@ func TestClientSignsExactRequest(t *testing.T) {
 	const actor = "11111111-1111-4111-8111-111111111111"
 	const path = "/internal/portal/tokens?param=a%2Fb&empty="
 	const payload = `{"label":"课程","scopes":["campus:read"],"ttl_days":30}`
-	seen := make(chan string, 2)
+	const requests = 3
+	nonces := make(chan string, requests)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		stamp, nonce := r.Header.Get("X-Kit-Timestamp"), r.Header.Get("X-Kit-Nonce")
-		seen <- nonce
+		select {
+		case nonces <- nonce:
+		default:
+			t.Error("received more signed requests than expected")
+		}
 		timestamp, err := strconv.ParseInt(stamp, 10, 64)
 		if err != nil || time.Since(time.Unix(timestamp, 0)).Abs() > 5*time.Second {
 			t.Error("timestamp is not the current Unix second")
@@ -51,14 +56,22 @@ func TestClientSignsExactRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	for range requests {
 		status, _, err := client.Do(t.Context(), http.MethodPost, path, Actor{UserID: actor, DisplayName: "河大同学A"}, []byte(payload))
 		if err != nil || status != http.StatusCreated {
 			t.Fatalf("status = %d, err = %v", status, err)
 		}
 	}
-	if <-seen == <-seen {
-		t.Error("requests reused a nonce")
+	if len(nonces) != requests {
+		t.Fatalf("received %d signed requests, want %d", len(nonces), requests)
+	}
+	seen := make(map[string]bool, requests)
+	for range requests {
+		nonce := <-nonces
+		if seen[nonce] {
+			t.Error("requests reused a nonce")
+		}
+		seen[nonce] = true
 	}
 }
 
