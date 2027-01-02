@@ -35,12 +35,12 @@ func TestLibraryReleaseChangeRoutesForwardPermissionsReadinessIdempotencyAndStat
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == libraryapi.ConsoleReleaseChangeDryRunPath:
+		case r.Method == http.MethodPost && r.URL.Path == libraryapi.ReleaseChangeDryRunPath:
 			if r.Header.Get("X-Permission-Code") != "library.review" || r.Header.Get("Idempotency-Key") != "" || string(body) != dryRunBody {
 				t.Errorf("dry-run forwarding = permission %q key %q body %s", r.Header.Get("X-Permission-Code"), r.Header.Get("Idempotency-Key"), body)
 			}
 			_, _ = io.WriteString(w, `{"data":{"ready":false,"operation":"replacement","all_match":false,"expected_active_release_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb","expected_active_receipt_sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","expected_retained_release_id":"dddddddddddddddddddddddddddddddddddd-bbbbbbbbbbbbbbbb","expected_retained_receipt_sha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","retained_release_present":false},"request_id":"req_owner_dry"}`)
-		case r.Method == http.MethodPost && r.URL.Path == libraryapi.ConsoleReleaseChangePath:
+		case r.Method == http.MethodPost && r.URL.Path == libraryapi.ReleaseChangeConfirmPath:
 			if r.Header.Get("X-Permission-Code") != "library.review" || string(body) != confirmBody {
 				t.Errorf("confirm forwarding = permission %q body %s", r.Header.Get("X-Permission-Code"), body)
 			}
@@ -58,7 +58,7 @@ func TestLibraryReleaseChangeRoutesForwardPermissionsReadinessIdempotencyAndStat
 			default:
 				t.Errorf("unexpected idempotency key %q", key)
 			}
-		case r.Method == http.MethodGet && r.URL.Path == libraryapi.ConsoleReleaseChangeStatusPath[:len(libraryapi.ConsoleReleaseChangeStatusPath)-len("{request_id}")]+requestID:
+		case r.Method == http.MethodGet && r.URL.Path == libraryapi.ReleaseChangeStatusPath[:len(libraryapi.ReleaseChangeStatusPath)-len("{request_id}")]+requestID:
 			if r.Header.Get("X-Permission-Code") != "library.read" || r.Header.Get("Idempotency-Key") != "" {
 				t.Errorf("status forwarding = permission %q key %q", r.Header.Get("X-Permission-Code"), r.Header.Get("Idempotency-Key"))
 			}

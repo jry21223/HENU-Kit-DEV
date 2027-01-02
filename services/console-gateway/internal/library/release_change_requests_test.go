@@ -12,7 +12,7 @@ func TestReleaseChangeClientPreservesCreationAndReplayStatus(t *testing.T) {
 	callCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
-		if r.Method != http.MethodPost || r.URL.Path != ConsoleReleaseChangePath {
+		if r.Method != http.MethodPost || r.URL.Path != ReleaseChangeConfirmPath {
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
 		if callCount == 1 {

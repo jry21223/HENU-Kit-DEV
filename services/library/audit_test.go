@@ -47,6 +47,36 @@ func TestConsoleAuditCursorRejectsUnsignedConfiguration(t *testing.T) {
 	}
 }
 
+func TestReconcileDeliveryWithActiveFactKeepsAuditSnapshotBound(t *testing.T) {
+	now := time.Date(2027, 1, 1, 6, 0, 0, 0, time.UTC)
+	activeID := strings.Repeat("a", 40) + "-" + strings.Repeat("b", 16)
+	otherID := strings.Repeat("c", 40) + "-" + strings.Repeat("d", 16)
+	fact := &ReleaseActivationFact{ReleaseID: activeID, ReceiptSHA256: strings.Repeat("e", 64), ActivatedAt: now, DownloadStarts: 2}
+	newDelivery := func(releaseID string) MaterialsReleaseDeliveryEvidence {
+		return MaterialsReleaseDeliveryEvidence{
+			ReleaseID: releaseID, ReceiptSHA256: fact.ReceiptSHA256, State: "missing_receipt",
+			Stages: MaterialsReleaseStages{
+				Accepted:         MaterialsReleaseStageEvidence{Status: "confirmed"},
+				Prepared:         MaterialsReleaseStageEvidence{Status: "confirmed"},
+				Sealed:           MaterialsReleaseStageEvidence{Status: "confirmed"},
+				OSSCommit:        MaterialsReleaseStageEvidence{Status: "confirmed"},
+				Activation:       MaterialsReleaseStageEvidence{Status: "confirmed"},
+				DownloadReadback: MaterialsReleaseStageEvidence{Status: "missing"},
+			},
+		}
+	}
+	matching := newDelivery(activeID)
+	reconcileDeliveryWithActiveFact(&matching, fact)
+	if matching.State != "verified" || matching.Stages.DownloadReadback.Status != "confirmed" {
+		t.Fatalf("matching delivery was not reconciled: %+v", matching)
+	}
+	unrelated := newDelivery(otherID)
+	reconcileDeliveryWithActiveFact(&unrelated, fact)
+	if unrelated.State != "missing_receipt" || unrelated.Stages.DownloadReadback.Status != "missing" {
+		t.Fatalf("unrelated delivery was reconciled: %+v", unrelated)
+	}
+}
+
 func TestConsoleAuditFailsClosedWhenDatabaseIsUnavailable(t *testing.T) {
 	const secret = "library-audit-test-secret-at-least-32-bytes"
 	const actorID = "11111111-1111-4111-8111-111111111111"

@@ -110,8 +110,11 @@ export function LibraryReleaseChangePanel({ changeRequestsReady = false }: Libra
   const [now, setNow] = useState(() => Date.now());
   const mountedRef = useRef(true);
 
-  useEffect(() => () => {
-    mountedRef.current = false;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const expiresAt = dryRun?.confirmation_expires_at ? new Date(dryRun.confirmation_expires_at).getTime() : undefined;
@@ -232,10 +235,19 @@ export function LibraryReleaseChangePanel({ changeRequestsReady = false }: Libra
         onClose={busy ? undefined : () => setOpen(false)}
         size="default"
         styles={{ wrapper: { maxWidth: "100vw" } }}
+        footer={
+          <div className="console-release-change-actions">
+            <Button htmlType="submit" form="release-change-dry-run-form" type="primary" loading={busy}>执行只读 dry-run</Button>
+            <Button onClick={() => void queueRequest()} disabled={!dryRunReady || !changeRequestsReady || busy} loading={busy}>
+              {changeRequestsReady ? "排入 root runner 队列" : "队列未启用"}
+            </Button>
+            <Button onClick={() => setOpen(false)} disabled={busy}>关闭</Button>
+          </div>
+        }
       >
         <Space orientation="vertical" size={14} style={{ width: "100%" }}>
           <Alert type="info" showIcon title="不会直接激活版本" description="dry-run 只核对活动版本和保留版本的精确 ID 与回执 SHA-256。通过后，提交也只会排入受控 root runner，最终状态仍需审计回读。" />
-          <Form layout="vertical" initialValues={formInitialValues} onFinish={(values) => void runDryRun(values as ReleaseChangeRequestInput)}>
+          <Form id="release-change-dry-run-form" layout="vertical" initialValues={formInitialValues} onFinish={(values) => void runDryRun(values as ReleaseChangeRequestInput)}>
             <Form.Item name="operation" label="操作" rules={[{ required: true }]}>
               <Select options={[{ value: "replacement", label: "替换活动版本" }, { value: "restore", label: "恢复保留版本" }]} />
             </Form.Item>
@@ -266,13 +278,6 @@ export function LibraryReleaseChangePanel({ changeRequestsReady = false }: Libra
                 </Space>
               </Card>
             )}
-            <div className="console-release-change-actions">
-              <Button htmlType="submit" type="primary" loading={busy}>执行只读 dry-run</Button>
-              <Button onClick={() => setOpen(false)} disabled={busy}>关闭</Button>
-              <Button onClick={() => void queueRequest()} disabled={!dryRunReady || !changeRequestsReady || busy} loading={busy}>
-                {changeRequestsReady ? "排入 root runner 队列" : "队列未启用"}
-              </Button>
-            </div>
           </Form>
           {idempotencyKey && <Typography.Text type="secondary">Idempotency-Key：<span className="console-code-chip">{idempotencyKey}</span></Typography.Text>}
         </Space>

@@ -157,16 +157,10 @@ body,
 }
 
 .console-release-change-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 16px -4px -4px;
-  padding: 12px 4px 4px;
-  background: var(--console-bg-surface);
-  border-top: 1px solid var(--console-border-subtle);
+  width: 100%;
 }
 
 @media (max-width: 480px) {

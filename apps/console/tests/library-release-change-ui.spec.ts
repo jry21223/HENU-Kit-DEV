@@ -33,13 +33,13 @@ async function installStage4CMock(page: Page, options: { changeRequestsReady: bo
           workspace: true,
           commands: true,
           operation_results: true,
+          change_requests_ready: options.changeRequestsReady,
           courses_write: false,
           materials_write: false,
           review: true,
           publish: false,
           releases_read: true,
         },
-        change_requests_ready: options.changeRequestsReady,
         checked_at: "2027-01-01T06:00:00Z",
       });
     }

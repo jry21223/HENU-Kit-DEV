@@ -76,7 +76,13 @@ export function LibraryPage() {
           onRetry={() => void refresh()}
         />
       ) : readiness?.management === "ready" ? (
-        <LibraryCatalog readiness={readiness} />
+        <>
+          <LibraryCatalog readiness={readiness} />
+          {readiness.capabilities.change_requests_ready === true &&
+            hasConsoleAccess(permissions, scopes, "library.review", "library") && (
+              <LibraryMaterialsReadOnlyPanel changeRequestsReady canReview />
+            )}
+        </>
       ) : readiness ? (
         <>
           <Card>
@@ -113,7 +119,12 @@ export function LibraryPage() {
               </Descriptions.Item>
             </Descriptions>
           </Card>
-          {readiness.management === "not_ready" && <LibraryMaterialsReadOnlyPanel changeRequestsReady={readiness.change_requests_ready === true} />}
+          {readiness.management === "not_ready" && (
+            <LibraryMaterialsReadOnlyPanel
+              changeRequestsReady={readiness.capabilities.change_requests_ready === true}
+              canReview={hasConsoleAccess(permissions, scopes, "library.review", "library")}
+            />
+          )}
         </>
       ) : null}
     </section>
@@ -222,7 +233,7 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
         <MaterialsReleaseEvidencePanel />
       </div>
       <div style={{ marginTop: 16 }}>
-        <LibraryReleaseChangePanel changeRequestsReady={readiness.change_requests_ready === true} />
+        <LibraryReleaseChangePanel changeRequestsReady={readiness.capabilities.change_requests_ready === true} />
       </div>
     </> },
     {

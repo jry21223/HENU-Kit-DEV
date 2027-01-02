@@ -2181,6 +2181,7 @@ components:
             workspace: { type: boolean }
             commands: { type: boolean }
             operation_results: { type: boolean }
+            change_requests_ready: { type: boolean }
             courses_write: { type: boolean }
             materials_write: { type: boolean }
             review: { type: boolean }

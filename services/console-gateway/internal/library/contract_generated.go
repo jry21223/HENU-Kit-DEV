@@ -1,4 +1,4 @@
-// Code generated from library.yaml (SHA256 906b7093810626ee60a9a4f4890bc86036b3756cc9b89e9726058c841a0ec02a); DO NOT EDIT.
+// Code generated from library.yaml (SHA256 2c8d6c42ba8a1a53677507c0c5173b041934f11402f07f7a940713a36654cedf); DO NOT EDIT.
 package library
 
 const (
@@ -9,4 +9,7 @@ const (
 	ConsoleMaterialsPath            = "/api/v1/console/materials"
 	ConsoleMaterialAccessStatusPath = "/api/v1/console/materials/{material_id}/access-status"
 	ConsoleAuditPath                = "/api/v1/console/audit"
+	ReleaseChangeDryRunPath         = "/api/v1/console/release-change-requests/dry-run"
+	ReleaseChangeConfirmPath        = "/api/v1/console/release-change-requests"
+	ReleaseChangeStatusPath         = "/api/v1/console/release-change-requests/{request_id}"
 )
