@@ -14,7 +14,10 @@ export default function PracticeLayout({
   children: React.ReactNode;
 }) {
   return (
-    <SiteShell header={<PracticeNav />}>
+    <SiteShell
+      header={<PracticeNav />}
+      className="has-[[data-practice-quiz]]:pb-[env(safe-area-inset-bottom,0px)]"
+    >
       <TransitionProvider>{children}</TransitionProvider>
     </SiteShell>
   );

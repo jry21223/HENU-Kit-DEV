@@ -822,7 +822,7 @@ export default function QuizPage() {
                   disabled={favoriteBusy || !authReady || !favoriteSeedReady}
                   aria-pressed={user ? isFavorited : undefined}
                   className={cn(
-                    "min-h-11 whitespace-nowrap border px-2.5 py-1.5 font-mono text-xs transition-colors sm:px-3",
+                    "min-h-11 whitespace-nowrap border px-2.5 py-1.5 font-mono text-xs transition-[border-color] sm:px-3",
                     favoriteBusy || !authReady || !favoriteSeedReady
                       ? "cursor-not-allowed border-line text-ink/30"
                       : !user
@@ -971,10 +971,10 @@ export default function QuizPage() {
                   onClick={submit}
                   disabled={submitting || !hasAnswer(question, selected) || ((question.type === "single" || question.type === "multi") && options.length === 0)}
                   className={cn(
-                    "border px-7 py-3 font-mono text-sm transition-colors",
+                    "border px-7 py-3 font-mono text-sm transition-[border-color]",
                     submitting || !hasAnswer(question, selected) || ((question.type === "single" || question.type === "multi") && options.length === 0)
                       ? "cursor-not-allowed border-line text-ink/30"
-                      : "border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-ink"
+                      : "border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-ink dark:hover:text-paper"
                   )}
                 >
                   {submitting ? "正在提交…" : answerError ? "重试提交" : "确认"}
@@ -986,7 +986,7 @@ export default function QuizPage() {
                     if (idx === questions.length - 1) setLoadState("finished");
                     else goToQuestion(idx + 1);
                   }}
-                  className="border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-colors hover:border-accent hover:bg-accent hover:text-ink"
+                  className="border border-ink bg-ink px-7 py-3 font-mono text-sm text-paper transition-[border-color] hover:border-accent hover:bg-accent hover:text-ink dark:hover:text-paper"
                 >
                   {idx === questions.length - 1 ? "查看结算 →" : "下一题 →"}
                 </button>
@@ -1068,15 +1068,22 @@ export default function QuizPage() {
 
   return (
     // 内容框与页头同为 max-w-site，左缘与返回链接对齐；答题区仍限在 max-w-6xl，行宽不随宽屏拉长。
-    <main className="mx-auto max-w-site px-5 pt-3 pb-24 md:px-8 md:pt-6 lg:pt-10 lg:pb-10">
-      <div data-block data-enter className="flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-2 border-b border-line pb-2.5 md:gap-y-3 md:pb-4">
-        <p className="font-mono text-sm">第 <span className="text-accent-text">{idx + 1}</span> / {questions.length} 题</p>
-        <div className="h-1 min-w-32 flex-1 bg-ink/10">
-          <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${((idx + (confirmed ? 1 : 0)) / questions.length) * 100}%` }} />
+    <main className="mx-auto max-w-site px-5 pt-3 pb-10 md:px-8 md:pt-6 lg:pt-10">
+      <div className="flex max-w-6xl items-center gap-3 border-b border-line pb-2.5 md:pb-4">
+        <div data-block data-enter className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 md:gap-x-8 md:gap-y-3">
+          <p className="font-mono text-sm">第 <span className="text-accent-text">{idx + 1}</span> / {questions.length} 题</p>
+          <div className="h-1 min-w-16 flex-1 bg-ink/10 sm:min-w-32">
+            <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${((idx + (confirmed ? 1 : 0)) / questions.length) * 100}%` }} />
+          </div>
+          <p className="font-mono text-xs text-ink/60">用时 {fmtTime(elapsed)}</p>
+          <p className="font-mono text-xs text-ink/60">已答 <span className="text-accent-text">{answeredCount}</span></p>
+          <p className="font-mono text-xs text-ink/60">连对 <span className={streak >= 3 ? "text-accent-text" : ""}>{streak}</span></p>
         </div>
-        <p className="font-mono text-xs text-ink/60">用时 {fmtTime(elapsed)}</p>
-        <p className="font-mono text-xs text-ink/60">已答 <span className="text-accent-text">{answeredCount}</span></p>
-        <p className="font-mono text-xs text-ink/60">连对 <span className={streak >= 3 ? "text-accent-text" : ""}>{streak}</span></p>
+        <PracticeAskAiWidget
+          questionKey={currentKey}
+          questionLabel={`Q-${String(idx + 1).padStart(2, "0")}`}
+          context={activeAskAiContext}
+        />
       </div>
 
       {session.repeat_notice ? (
@@ -1097,12 +1104,6 @@ export default function QuizPage() {
           onSelect={goToQuestion}
         />
       </div>
-
-      <PracticeAskAiWidget
-        questionKey={currentKey}
-        questionLabel={`Q-${String(idx + 1).padStart(2, "0")}`}
-        context={activeAskAiContext}
-      />
     </main>
   );
 }

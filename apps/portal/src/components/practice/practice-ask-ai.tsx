@@ -19,6 +19,8 @@ import { compactStemPreview, normalizeAiMarkdown } from "@/lib/practice/ask-ai-m
 import {
   ASK_AI_KEYBOARD_LARGE_STEP_PX,
   ASK_AI_KEYBOARD_STEP_PX,
+  ASK_AI_MOBILE_DEFAULT_MAX_PX,
+  ASK_AI_MOBILE_DEFAULT_RATIO,
   ASK_AI_SIZE_STORAGE_KEY,
   ASK_AI_SIZE_STORAGE_VERSION,
   clampDesktopSize,
@@ -248,7 +250,12 @@ export function PracticeAskAiWidget({
   }
 
   const desktopBounds = useMemo(() => getDesktopBounds(viewport), [viewport]);
-  const mobileBounds = useMemo(() => getMobileBounds(viewport.height), [viewport.height]);
+  // 答题页为手势安全区留出阅读空间，错题本的外部入口沿用原尺寸。
+  const defaultMobileRatio = showFab ? 0.9 : ASK_AI_MOBILE_DEFAULT_RATIO;
+  const mobileBounds = useMemo(
+    () => getMobileBounds(viewport.height, 0, defaultMobileRatio),
+    [viewport.height, defaultMobileRatio]
+  );
 
   const effectiveDesktopSize = useMemo(() => {
     const raw =
@@ -276,9 +283,9 @@ export function PracticeAskAiWidget({
         "--ask-ai-mh":
           effectiveMobileHeightPx !== null
             ? `${effectiveMobileHeightPx}px`
-            : "min(640px, 80dvh)",
+            : `min(${ASK_AI_MOBILE_DEFAULT_MAX_PX}px, ${defaultMobileRatio * 100}dvh)`,
       }) as CSSProperties,
-    [effectiveDesktopSize.height, effectiveDesktopSize.width, effectiveMobileHeightPx]
+    [effectiveDesktopSize.height, effectiveDesktopSize.width, effectiveMobileHeightPx, defaultMobileRatio]
   );
 
   const restoreBodyDragStyles = useCallback(() => {
@@ -604,18 +611,22 @@ export function PracticeAskAiWidget({
     return () => window.clearInterval(timer);
   }, [retryCountdown]);
 
+  const handleClose = useCallback(() => {
+    setOpen(false);
+    window.requestAnimationFrame(() => fabButtonRef.current?.focus());
+  }, [setOpen]);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setOpen(false);
-        fabButtonRef.current?.focus();
+        handleClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, setOpen]);
+  }, [isOpen, handleClose]);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -752,11 +763,6 @@ export function PracticeAskAiWidget({
     }));
   };
 
-  const handleClose = () => {
-    setOpen(false);
-    window.setTimeout(() => fabButtonRef.current?.focus(), 0);
-  };
-
   const handleOpen = () => {
     setOpen(true);
     window.setTimeout(() => inputRef.current?.focus(), 0);
@@ -770,25 +776,28 @@ export function PracticeAskAiWidget({
 
   return (
     <div data-no-question-swipe>
-      {showFab && !isOpen && (
+      {showFab && (
         <button
           ref={fabButtonRef}
           type="button"
           data-testid="practice-ask-ai-fab"
           onClick={handleOpen}
           aria-label={`打开问 AI 刷题助教（当前 ${questionLabel}）`}
-          aria-expanded={false}
-          className="fixed right-3.5 bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-40 inline-flex h-11 flex-row items-center justify-center gap-1.5 rounded-full border border-ink bg-ink px-3.5 text-paper shadow-[0_6px_20px_rgba(22,21,19,0.2)] transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring lg:right-6 lg:bottom-20 lg:size-14 lg:flex-col lg:gap-0 lg:px-0"
+          aria-expanded={isOpen}
+          className={cn(
+            "relative inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-ink bg-ink px-3.5 whitespace-nowrap text-paper shadow-[0_6px_20px_rgba(22,21,19,0.2)] transition-colors hover:border-accent hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring",
+            isOpen && "invisible"
+          )}
         >
           <span
             aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-accent ring-2 ring-paper lg:top-1 lg:right-1"
+            className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-accent ring-2 ring-paper"
           />
           <svg
             aria-hidden="true"
             viewBox="0 0 20 20"
             fill="none"
-            className="size-3.5 shrink-0 lg:size-4"
+            className="size-3.5 shrink-0"
           >
             <path
               d="M10 2.5L11.8 7.5L16.8 9.3L11.8 11.1L10 16.1L8.2 11.1L3.2 9.3L8.2 7.5L10 2.5Z"
@@ -797,7 +806,7 @@ export function PracticeAskAiWidget({
               strokeLinejoin="round"
             />
           </svg>
-          <span className="text-xs leading-none font-medium lg:mt-0.5">问 AI</span>
+          <span className="text-xs leading-none font-medium">问 AI</span>
         </button>
       )}
 
@@ -1282,7 +1291,12 @@ export function PracticeAskAiWidget({
                   void sendPrompt(inputValue);
                 }
               }}
-              className="shrink-0 border-t border-line bg-paper-raised px-3.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] md:rounded-b-[4px] md:px-4 md:py-2.5"
+              className={cn(
+                "shrink-0 border-t border-line bg-paper-raised px-3.5 pt-2 md:rounded-b-[4px] md:px-4 md:py-2.5",
+                showFab
+                  ? "pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]"
+                  : "pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]"
+              )}
             >
               <label htmlFor={inputId} className="sr-only">
                 输入你对这道题的追问

@@ -131,7 +131,8 @@ export function toggleDesktopSize(
 
 export function getMobileBounds(
   viewportHeight: number,
-  safeAreaTopPx = 0
+  safeAreaTopPx = 0,
+  defaultRatio = ASK_AI_MOBILE_DEFAULT_RATIO
 ): AskAiMobileBounds {
   const safeHeight = isFinitePositive(viewportHeight) ? viewportHeight : 844;
   const safeTop = typeof safeAreaTopPx === "number" && Number.isFinite(safeAreaTopPx) && safeAreaTopPx > 0
@@ -144,7 +145,7 @@ export function getMobileBounds(
   const minHeight = Math.min(maxHeight, Math.max(240, rawMin));
   const defaultHeight = Math.round(
     clampNumber(
-      Math.min(ASK_AI_MOBILE_DEFAULT_MAX_PX, safeHeight * ASK_AI_MOBILE_DEFAULT_RATIO),
+      Math.min(ASK_AI_MOBILE_DEFAULT_MAX_PX, safeHeight * defaultRatio),
       minHeight,
       maxHeight
     )
