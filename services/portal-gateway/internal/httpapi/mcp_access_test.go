@@ -135,6 +135,8 @@ func TestMCPReadsConcurrentlyAndProxiesOwnCommands(t *testing.T) {
 				t.Error("expected unbind command")
 			}
 			payload = `{"campus_account":{"bound":false,"degraded":false,"warning":""}}`
+		case "/internal/portal/electricity":
+			payload = `{"provider_configured":false,"account_bound":false,"bound":false}`
 		case "/internal/portal/tokens":
 			if r.Method != http.MethodPost || string(raw) != createBody {
 				t.Error("unexpected token creation command")

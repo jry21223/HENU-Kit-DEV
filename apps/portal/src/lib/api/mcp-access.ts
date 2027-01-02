@@ -13,6 +13,62 @@ export interface McpCampusAccount {
   warning: string;
 }
 
+export type McpElectricityMeterKind = "lighting" | "aircon" | "unknown";
+
+export interface McpElectricityMeter {
+  meter: McpElectricityMeterKind;
+  label: string;
+}
+
+export interface McpElectricitySummary {
+  provider_configured: boolean;
+  account_bound: boolean;
+  bound: boolean;
+  campus?: string;
+  building?: string;
+  floor?: string;
+  room?: string;
+  dorm_label?: string;
+  meters?: McpElectricityMeter[];
+  bound_at?: string;
+}
+
+export type McpElectricityCatalogLevel = "campus" | "building" | "floor" | "room";
+
+export interface McpElectricityCatalogItem {
+  id: string;
+  name: string;
+}
+
+export interface McpElectricityCatalogResponse {
+  level: McpElectricityCatalogLevel;
+  items: McpElectricityCatalogItem[];
+  cached_at?: string;
+}
+
+export interface McpElectricityCandidate {
+  campus: string;
+  building: string;
+  floor?: string;
+  room: string;
+}
+
+export interface McpElectricityBindInput {
+  area_id: string;
+  build_id: string;
+  level_id: string;
+  room: string;
+}
+
+export interface McpElectricityFeedback {
+  code: string;
+  text: string;
+  actionHint: string;
+  retryable: boolean;
+  requestId?: string;
+  candidates?: McpElectricityCandidate[];
+}
+
 export interface McpToken {
   token_id: string;
   label: string;
@@ -48,6 +104,7 @@ export interface McpAccessSnapshot extends McpPublicLinks {
   personal_write_tools: McpTool[] | null;
   user: { user_id: string; display_name: string };
   campus_account: McpCampusAccount;
+  electricity?: McpElectricitySummary;
   tokens: McpToken[] | null;
   recent_calls: McpCall[] | null;
 }
@@ -805,4 +862,170 @@ export function createMcpToken(input: CreateMcpTokenInput) {
 
 export function revokeMcpToken(tokenID: string) {
   return post<{ revoked: true; token: McpToken }>(`/tokens/${encodeURIComponent(tokenID)}/revoke`, {});
+}
+
+interface ElectricityCatalogEntry {
+  retryable: boolean;
+  text: string;
+  actionHint: string;
+}
+
+const ELECTRICITY_ERROR_CATALOG: Record<string, ElectricityCatalogEntry> = {
+  INVALID_REQUEST: {
+    retryable: false,
+    text: "请检查校区、楼栋、楼层和房号选择后重试。",
+    actionHint: "请按顺序重新选择校区、楼栋、楼层和房间后再提交。",
+  },
+  ACCOUNT_UNBOUND: {
+    retryable: false,
+    text: "请先完成校园账号绑定，再绑定宿舍电表。",
+    actionHint: "请先在上方“校园账号绑定”完成绑定，再回来选择宿舍。",
+  },
+  ELECTRICITY_ROOM_AMBIGUOUS: {
+    retryable: false,
+    text: "该房号对应多个楼层或表项，请补充楼层后重试。",
+    actionHint: "请参考下列候选项核对楼层后重新选择。",
+  },
+  ELECTRICITY_ROOM_NOT_FOUND: {
+    retryable: false,
+    text: "房间目录中未找到对应宿舍，请重新选择。",
+    actionHint: "请刷新楼层与房间列表后重新选择。",
+  },
+  ELECTRICITY_METER_TYPE_UNKNOWN: {
+    retryable: false,
+    text: "该楼栋暂无法区分空调表与照明表，本次绑定未完成。",
+    actionHint: "请核对楼栋或去掉表型选项后按单表重新绑定。",
+  },
+  ELECTRICITY_VERIFY_FAILED: {
+    retryable: true,
+    text: "暂未能确认该宿舍电表可用，请核对房号或稍后重试。",
+    actionHint: "请确认所选房间正确后重试一次；若仍失败请稍后再试。",
+  },
+  RATE_LIMITED: {
+    retryable: true,
+    text: "操作过于频繁，请等待片刻后再试。",
+    actionHint: "请稍等一会儿再重新查询或绑定。",
+  },
+  ELECTRICITY_BUSY: {
+    retryable: true,
+    text: "电表查询通道正忙，请稍后重试。",
+    actionHint: "当前查询较多，请等待几秒后重试。",
+  },
+  ELECTRICITY_NOT_CONFIGURED: {
+    retryable: false,
+    text: "宿舍电表查询暂未开通，不影响其他校园功能。",
+    actionHint: "待电表查询开通后即可在此处绑定宿舍。",
+  },
+  ELECTRICITY_SESSION_EXPIRED: {
+    retryable: true,
+    text: "电表查询通道正在维护，无需重新绑定校园账号。",
+    actionHint: "你的校园账号绑定不受影响，请稍后再回来重试。",
+  },
+  ELECTRICITY_ACCESS_DENIED: {
+    retryable: true,
+    text: "电表查询平台暂未开放选房或查询额度已受限，请稍后再试。",
+    actionHint: "无需重新绑定校园账号，请稍等片刻后重试。",
+  },
+  GATEWAY_UPSTREAM_UNAVAILABLE: {
+    retryable: true,
+    text: "宿舍电表服务暂时不可用，请稍后重试。",
+    actionHint: "请稍后刷新页面或重新尝试；校园账号和其他功能可正常使用。",
+  },
+};
+
+function sanitizeElectricityCandidates(value: unknown): McpElectricityCandidate[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: McpElectricityCandidate[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const campus = typeof rec.campus === "string" ? rec.campus.trim() : "";
+    const building = typeof rec.building === "string" ? rec.building.trim() : "";
+    const room = typeof rec.room === "string" ? rec.room.trim() : "";
+    const floor = typeof rec.floor === "string" ? rec.floor.trim() : "";
+    if (!campus || !building || !room || campus.length > 64 || building.length > 96 || room.length > 64) {
+      continue;
+    }
+    out.push({ campus, building, room, ...(floor && floor.length <= 32 ? { floor } : {}) });
+    if (out.length === 6) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function electricityFeedback(error: unknown): McpElectricityFeedback {
+  if (error instanceof PortalNetworkError) {
+    return {
+      code: "PORTAL_NETWORK_ERROR",
+      text: "网络连接异常，请检查网络后重试。",
+      actionHint: "请确认当前网络畅通后重新操作。",
+      retryable: true,
+    };
+  }
+  if (error instanceof PortalHttpError) {
+    const topBody = asRecord(error.body);
+    const nestedBody = asRecord(topBody?.error);
+    const bodyCode = pickString([nestedBody, topBody], ["code", "error_code", "error"]);
+    const rawCode =
+      error.errorCode && Object.hasOwn(ELECTRICITY_ERROR_CATALOG, error.errorCode)
+        ? error.errorCode
+        : bodyCode ?? error.errorCode;
+    const code = rawCode && Object.hasOwn(ELECTRICITY_ERROR_CATALOG, rawCode)
+      ? rawCode
+      : error.status === 429
+        ? "RATE_LIMITED"
+        : error.status === 404
+          ? "ELECTRICITY_NOT_CONFIGURED"
+          : "GATEWAY_UPSTREAM_UNAVAILABLE";
+    const spec = ELECTRICITY_ERROR_CATALOG[code];
+    const rawReqId = pickString([nestedBody, topBody], ["request_id", "req_id"]) ?? error.requestId;
+    const requestId = isSafeRequestId(rawReqId) ? rawReqId.trim() : undefined;
+    return {
+      code,
+      text: spec.text,
+      actionHint: spec.actionHint,
+      retryable: spec.retryable,
+      ...(requestId ? { requestId } : {}),
+      ...(code === "ELECTRICITY_ROOM_AMBIGUOUS"
+        ? { candidates: sanitizeElectricityCandidates(nestedBody?.candidates ?? topBody?.candidates) }
+        : {}),
+    };
+  }
+  const fallback = ELECTRICITY_ERROR_CATALOG.GATEWAY_UPSTREAM_UNAVAILABLE;
+  return {
+    code: "GATEWAY_UPSTREAM_UNAVAILABLE",
+    text: fallback.text,
+    actionHint: fallback.actionHint,
+    retryable: fallback.retryable,
+  };
+}
+
+export function getMcpElectricity(signal?: AbortSignal) {
+  return apiFetchRequired<McpElectricitySummary>(`${PATH}/electricity`, { ...privateRequest, signal });
+}
+
+export function getMcpElectricityCatalog(
+  params: {
+    level: McpElectricityCatalogLevel;
+    area_id?: string;
+    build_id?: string;
+    level_id?: string;
+  },
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ level: params.level });
+  if (params.area_id) query.set("area_id", params.area_id);
+  if (params.build_id) query.set("build_id", params.build_id);
+  if (params.level_id) query.set("level_id", params.level_id);
+  return apiFetchRequired<McpElectricityCatalogResponse>(
+    `${PATH}/electricity/catalog?${query.toString()}`,
+    { ...privateRequest, signal },
+  );
+}
+
+export function bindMcpElectricity(input: McpElectricityBindInput) {
+  return post<{ electricity: McpElectricitySummary; message: string }>("/electricity/bind", input);
+}
+
+export function unbindMcpElectricity() {
+  return post<{ electricity: McpElectricitySummary }>("/electricity/unbind", {});
 }

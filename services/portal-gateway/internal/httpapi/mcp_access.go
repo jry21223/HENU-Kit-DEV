@@ -83,9 +83,10 @@ type mcpMe struct {
 		ID          string `json:"user_id"`
 		DisplayName string `json:"display_name"`
 	} `json:"user"`
-	CampusAccount *mcpCampusState `json:"campus_account"`
-	Tokens        []mcpToken      `json:"tokens"`
-	RecentCalls   []mcpCall       `json:"recent_calls"`
+	CampusAccount *mcpCampusState        `json:"campus_account"`
+	Electricity   *mcpElectricitySummary `json:"electricity,omitempty"`
+	Tokens        []mcpToken             `json:"tokens"`
+	RecentCalls   []mcpCall              `json:"recent_calls"`
 }
 
 type mcpAvailability struct {
@@ -106,6 +107,7 @@ func (h *Handler) mcpAccess(w http.ResponseWriter, r *http.Request) {
 
 	var public mcpPublicInfo
 	var me mcpMe
+	var electricity *mcpElectricitySummary
 	var publicOK, meOK bool
 	var requests sync.WaitGroup
 	requests.Go(func() {
@@ -116,10 +118,28 @@ func (h *Handler) mcpAccess(w http.ResponseWriter, r *http.Request) {
 		status, raw, err := h.mcp.Do(r.Context(), http.MethodGet, mcpMePath, actor, nil)
 		meOK = err == nil && status == http.StatusOK && json.Unmarshal(raw, &me) == nil && strings.EqualFold(me.User.ID, actor.UserID) && me.CampusAccount != nil
 	})
+	requests.Go(func() {
+		status, raw, err := h.mcp.Do(r.Context(), http.MethodGet, henubotmcp.ElectricityPath, actor, nil)
+		if err == nil && status == http.StatusOK {
+			var parsed mcpElectricitySummary
+			if json.Unmarshal(raw, &parsed) == nil {
+				clean := sanitizeElectricitySummary(parsed)
+				electricity = &clean
+			}
+		} else if err == nil && status == http.StatusNotFound {
+			electricity = &mcpElectricitySummary{ProviderConfigured: false, AccountBound: false, Bound: false}
+		}
+	})
 	requests.Wait()
 	if !publicOK || !meOK {
 		mcpUnavailable(w, r)
 		return
+	}
+	if me.Electricity != nil {
+		clean := sanitizeElectricitySummary(*me.Electricity)
+		me.Electricity = &clean
+	} else if electricity != nil {
+		me.Electricity = electricity
 	}
 	writeJSON(w, http.StatusOK, struct {
 		mcpAvailability

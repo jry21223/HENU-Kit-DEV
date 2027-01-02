@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { flushSync } from "react-dom";
 import { useAccountConsoleUnauthorizedHandler } from "@/components/account/account-console-session";
 import { CampusBindErrorCard } from "@/components/account/campus-bind-error-card";
+import { McpElectricitySection } from "@/components/account/mcp-electricity-section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -216,6 +217,7 @@ function CampusAccount({
   pending,
   onBind,
   onUnbind,
+  usernameRef,
 }: {
   account: McpAccessSnapshot["campus_account"];
   busy: boolean;
@@ -223,8 +225,8 @@ function CampusAccount({
   pending: CommandArea | null;
   onBind: (username: string, password: string) => void;
   onUnbind: () => void;
+  usernameRef: React.RefObject<HTMLInputElement | null>;
 }) {
-  const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -444,6 +446,18 @@ export function AccountMcpPanel() {
   const [issued, setIssued] = useState<{ id: string; plaintext: string } | null>(null);
   const actionInFlight = useRef(false);
   const pageVersion = useRef(0);
+  const campusUsernameRef = useRef<HTMLInputElement>(null);
+
+  function focusCampusSection() {
+    const heading = document.getElementById("mcp-campus-title");
+    heading?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    if (campusUsernameRef.current) {
+      campusUsernameRef.current.focus();
+    } else if (heading) {
+      heading.setAttribute("tabindex", "-1");
+      heading.focus();
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -547,8 +561,15 @@ export function AccountMcpPanel() {
             busy={pending !== null}
             message={message}
             pending={pending}
+            usernameRef={campusUsernameRef}
             onBind={(username, password) => void command("campus", () => bindMcpCampusAccount(username, password), updateCampusAccount, "校园账号已绑定。", campusBindFeedback)}
             onUnbind={() => void command("campus", unbindMcpCampusAccount, updateCampusAccount, "已解除校园绑定。")}
+          />
+          <McpElectricitySection
+            initialSummary={data.electricity}
+            campusBound={data.campus_account.bound}
+            campusBusy={pending === "campus"}
+            onFocusCampus={focusCampusSection}
           />
           <TokenManager data={data} busy={pending !== null} plaintext={issued?.plaintext ?? null}
             feedback={<CommandFeedback area="token" message={message} pending={pending} />}
