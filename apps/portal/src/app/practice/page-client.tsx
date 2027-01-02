@@ -211,21 +211,25 @@ export default function PracticeBankPage() {
         searchRef={searchRef}
       />
 
-      {quizCraftCatalogIsEnabled && (
-        <div className="mx-auto max-w-site px-5 pb-6 md:px-8">
-          <Link href="/practice/training" className="inline-flex min-h-11 items-center border border-ink px-4 font-mono text-sm transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring">
-            英语听力训练
-          </Link>
-        </div>
-      )}
-
       <div data-block className="border-t border-line">
-        <div className="mx-auto flex max-w-site flex-wrap items-center justify-between gap-3 px-5 py-2 md:px-8">
-          <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
-            <span className="text-accent-text">02</span>
-            <span className="mx-2">/</span>
-            BROWSE
-          </p>
+        <div className="mx-auto flex max-w-site flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-2 md:px-8">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <p className="font-mono text-xs tracking-[0.3em] text-ink/60">
+              <span className="text-accent-text">02</span>
+              <span className="mx-2">/</span>
+              BROWSE
+            </p>
+            {quizCraftCatalogIsEnabled && (
+              <Link
+                href="/practice/training"
+                data-testid="practice-training-entry"
+                className="inline-flex min-h-11 items-center gap-1 font-mono text-xs font-medium text-ink underline-offset-4 transition-colors hover:text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                <span>英语听力训练</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <Link
               href="/practice/feedback"
