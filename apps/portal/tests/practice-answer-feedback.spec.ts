@@ -107,7 +107,7 @@ async function openScoredQuestion(page: Page, input: FeedbackCase) {
   await expect(page.getByRole("heading").filter({ hasText: input.content?.split("\n")[0] ?? "判题反馈测试题" })).toBeVisible();
 }
 
-test("multi choice: picking only one right option is wrong, shows the missed answer and colours the jump cell", async ({ page }) => {
+test("multi choice: a mixed answer shows the missed answer and colours the jump cell", async ({ page }) => {
   await openScoredQuestion(page, {
     name: "multi",
     type: "multi",
@@ -116,8 +116,17 @@ test("multi choice: picking only one right option is wrong, shows the missed ans
     expected: [1, 3],
   });
 
+  const confirm = page.getByRole("button", { name: "确认", exact: true });
+  const extra = page.getByRole("button", { name: /丙/ });
+  await expect(confirm).toBeDisabled();
   await page.getByRole("button", { name: /乙/ }).click();
-  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(confirm).toBeDisabled();
+  await extra.click();
+  await expect(confirm).toBeEnabled();
+  await extra.click();
+  await expect(confirm).toBeDisabled();
+  await extra.click();
+  await confirm.click();
 
   await expect(page.getByTestId("practice-verdict")).toHaveText(/回答错误/);
   const picked = page.getByRole("button", { name: /乙/ });

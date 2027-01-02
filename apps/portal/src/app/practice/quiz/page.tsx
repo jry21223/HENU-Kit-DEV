@@ -154,7 +154,7 @@ function clearIdempotencyKey(scope: string, memory: IdempotencyMemory) {
 }
 
 function hasAnswer(question: PortalPracticeQuestion, value: unknown) {
-  if (question.type === "multi") return Array.isArray(value) && value.length > 0;
+  if (question.type === "multi") return Array.isArray(value) && value.length >= 2;
   if (question.type === "blank") return hasBlankAnswer(value, resolveBlankCount(question));
   if (question.type === "judge") return typeof value === "boolean";
   return typeof value === "number";
