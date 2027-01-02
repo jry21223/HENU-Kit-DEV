@@ -45,12 +45,14 @@ import { BankDifficultyPanel } from "@/components/practice/bank-difficulty-panel
 import { PracticeAskAiWidget } from "@/components/practice/practice-ask-ai";
 import { LoadingBlock } from "@/components/data-state";
 import { cn } from "@/lib/cn";
+import { OptionFeedbackMark } from "@/components/practice/option-feedback-mark";
 import {
   choiceOptionState,
   judgeOptionState,
   OPTION_FEEDBACK_CLASS,
+  optionLetterClass,
+  optionRowClass,
   VERDICT_BADGE_CLASS,
-  type OptionFeedbackState,
 } from "@/lib/practice/answer-feedback";
 import {
   formatUserAnswerForAi,
@@ -158,28 +160,6 @@ function hasAnswer(question: PortalPracticeQuestion, value: unknown) {
   if (question.type === "blank") return hasBlankAnswer(value, resolveBlankCount(question));
   if (question.type === "judge") return typeof value === "boolean";
   return typeof value === "number";
-}
-
-// Post-score glyphs paired with OPTION_FEEDBACK_CLASS so colour is never the only signal.
-function OptionFeedbackMark({ state }: { state: OptionFeedbackState }) {
-  if (state === "correct") {
-    return (
-      <span className="font-mono text-xs">
-        <span aria-hidden="true">✓</span>
-        <span className="sr-only">你的选择，正确</span>
-      </span>
-    );
-  }
-  if (state === "wrong") {
-    return (
-      <span className="font-mono text-xs font-semibold text-accent-text">
-        <span aria-hidden="true">✗</span>
-        <span className="sr-only">你的选择，错误</span>
-      </span>
-    );
-  }
-  if (state === "missed") return <span className="font-mono text-xs">正确答案</span>;
-  return null;
 }
 
 function expectedAnswerText(expected: unknown, question: PortalPracticeQuestion) {
@@ -879,15 +859,13 @@ export default function QuizPage() {
                         setSelected(optionIndex);
                       }
                     }}
-                    className={cn(
-                    "flex w-full items-center gap-4 border px-4 py-3 text-left transition-colors",
-                    !confirmed && selectedHere && "border-ink border-l-4 border-l-accent",
-                    !confirmed && !selectedHere && !answerLocked && "border-line hover:border-ink/40",
-                    !confirmed && !selectedHere && answerLocked && "border-line opacity-50",
-                      feedback && OPTION_FEEDBACK_CLASS[feedback]
-                    )}
+                    className={optionRowClass({
+                      feedback,
+                      selected: selectedHere,
+                      locked: answerLocked,
+                    })}
                   >
-                    <span className={cn("font-mono text-xs", feedback === "wrong" && "font-semibold text-accent-text")}>
+                    <span className={optionLetterClass(feedback)}>
                       {OPTION_LABEL[optionIndex] ?? optionIndex + 1}
                     </span>
                     <QuestionMarkdown option className="flex-1 text-sm md:text-base" content={option} />

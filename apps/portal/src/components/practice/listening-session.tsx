@@ -9,6 +9,8 @@ import { fetchTrainingReview, fetchTrainingSession, revealTrainingLayer, submitT
 import type { TrainingAnswerSubmission, TrainingListeningReview, TrainingSession } from "@/lib/api/generated/training";
 import { createIdempotencyKey } from "@/lib/practice/session-handoff";
 import { buildCloseReadingRows, listeningGroups, sentencePlaybackRange } from "@/lib/practice/listening-segments";
+import { choiceOptionState, optionLetterClass, optionRowClass } from "@/lib/practice/answer-feedback";
+import { OptionFeedbackMark } from "./option-feedback-mark";
 import TrainingAttributionList from "./training-attribution";
 import ListeningAudio, { type PlaybackSelection, type PlaybackClockState, type ListeningAudioHandle } from "./listening-audio";
 import { usePageEnter } from "./transition/use-page-enter";
@@ -347,35 +349,36 @@ export default function ListeningSession({ sessionID }: { sessionID: string }) {
                       </span>
                       {question.content}
                     </legend>
-                    <div className="mt-3 space-y-2">
+                    <div className="mt-3 space-y-2.5 md:space-y-3">
                       {question.options.map((option, optionIndex) => {
                         const chosen = selected === optionIndex;
-                        const correct = detail?.expected_answer === optionIndex;
                         const locked = !!receipt || saving || drafts[question.question_id]?.locked;
-                        const cursorClass = complete ? "" : saving ? "cursor-wait opacity-60" : locked ? "cursor-not-allowed opacity-60" : "cursor-pointer";
-                        const boxClass = detail
-                          ? correct && chosen
-                            ? "border-ink bg-ink text-paper"
-                            : correct
-                              ? "border-ink bg-paper-raised text-ink shadow-[inset_0_0_0_1px_var(--color-ink)]"
-                              : chosen
-                                ? "border-accent bg-paper-raised text-ink shadow-[inset_0_0_0_1px_var(--color-accent)]"
-                                : "border-line bg-paper text-ink/60"
-                          : chosen
-                            ? "border-ink bg-paper-raised text-ink shadow-[inset_3px_0_0_var(--color-accent)] dark:bg-[color-mix(in_srgb,var(--color-paper-raised)_97%,var(--color-ink))]"
-                            : `border-line bg-paper text-ink ${!locked && !complete ? "hover:border-ink/40" : ""}`;
-                        return <label key={optionIndex} className={`relative flex min-h-11 items-start gap-3 border px-3.5 py-2.5 text-base leading-7 transition-colors has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-focus-ring ${cursorClass} ${boxClass}`}>
+                        const feedback = detail
+                          ? choiceOptionState({
+                              selected: chosen,
+                              expectedAnswer: detail.expected_answer,
+                              option,
+                              index: optionIndex,
+                            })
+                          : null;
+                        const cursorClass = complete ? "" : saving ? "cursor-wait" : locked ? "cursor-not-allowed" : "cursor-pointer";
+                        return <label
+                          key={optionIndex}
+                          className={`relative has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-focus-ring ${cursorClass} ${optionRowClass({ feedback, selected: chosen, locked: Boolean(locked || complete) })}`}
+                        >
                           <input type="radio" disabled={locked} name={question.question_id} value={optionIndex} checked={chosen} onChange={() => {
                             if (selection && selection.range.key !== range?.key) audioRef.current?.stopPlayback();
                             choose(question.question_id, optionIndex);
                           }} className="peer absolute inset-0 h-full w-full scroll-mt-32 cursor-[inherit] opacity-0" />
-                          <span className={`mt-0.5 w-4 shrink-0 font-mono text-xs font-medium ${detail && chosen && !correct ? "text-accent-text" : detail && correct && chosen ? "text-paper" : "text-ink/70"}`}>{String.fromCharCode(65 + optionIndex)}</span>
-                          <span className={`min-w-0 flex-1 break-words ${chosen || correct ? "font-medium" : ""}`}>
-                            {option}
-                            {detail && (correct || chosen) && <span className={`ml-2 inline-block whitespace-nowrap font-mono text-xs ${correct ? (chosen ? "text-paper" : "text-ink") : "text-accent-text"}`}>
-                              {correct ? <><span aria-hidden="true">✓ </span>{chosen ? <><span className="sr-only">参考答案 · </span>答对</> : "参考答案"}</> : "你选的"}
-                            </span>}
-                          </span>
+                          <span className={optionLetterClass(feedback)}>{String.fromCharCode(65 + optionIndex)}</span>
+                          <span className="min-w-0 flex-1 break-words">{option}</span>
+                          {feedback && (
+                            <OptionFeedbackMark
+                              state={feedback}
+                              correctSrLabel="参考答案，你的选择，正确"
+                              missedLabel="参考答案"
+                            />
+                          )}
                         </label>;
                       })}
                     </div>
