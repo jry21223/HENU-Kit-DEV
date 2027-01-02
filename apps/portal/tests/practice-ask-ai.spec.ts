@@ -715,16 +715,13 @@ test("Mobile compact 390x664 (iOS Safari height): Ask AI pill clears Option D an
   });
 
   await page.setViewportSize({ width: 390, height: 664 });
-  await page.clock.setFixedTime(new Date("2027-01-02T08:00:00+08:00"));
   await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
   const attributionDialog = page.getByTestId("political-quiz-attribution-dialog");
   // 来源说明打开时，背景里的组卷标题对读屏隐藏。关闭后再检查标题。
   await expect(attributionDialog).toBeVisible();
-  await expect(page.locator("[data-new-year-easter-egg]")).toHaveCount(0);
   await page.getByTestId("political-quiz-attribution-dismiss").click();
   await expect(attributionDialog).toBeHidden();
   await expect(page.getByRole("heading", { name: "组卷设置" })).toBeVisible();
-  await expect(page.locator("[data-new-year-easter-egg]")).toHaveCount(0);
   await page.getByLabel("题数 / COUNT").fill("1");
   await page.getByTestId("practice-session-start").click();
   await expect(page.getByTestId("practice-question-card")).toBeVisible();
