@@ -179,7 +179,7 @@ const ListeningAudio = forwardRef<
     : null;
 
   return (
-    <section aria-label="听力音频" className="mt-6 border-y border-line py-5">
+    <section aria-label="听力音频" className="mt-4 grid items-center gap-x-5 border-y border-line py-2 md:grid-cols-[minmax(0,1fr)_auto]">
       <audio
         ref={audioRef}
         controls
@@ -224,7 +224,7 @@ const ListeningAudio = forwardRef<
         onError={failed}
         onPlaying={() => setError(null)}
       />
-      <div className="mt-4 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="flex min-h-11 items-center gap-3 text-sm">
           <span id={speedLabelID} className="shrink-0">播放速度</span>
           <Select
@@ -248,13 +248,13 @@ const ListeningAudio = forwardRef<
         )}
       </div>
       {statusText && (
-        <p role="status" className="mt-2 text-xs leading-6 text-ink/70">
+        <p role="status" className="col-span-full text-xs leading-6 text-ink/70">
           {statusText}
         </p>
       )}
       {error && (
         <ErrorBanner
-          className="mt-4"
+          className="col-span-full mt-4"
           message={error}
           onRetry={() => {
             setError(null);

@@ -344,9 +344,9 @@ class FullRelease:
         trusted(migration_dir, directory=True)
         migrations = {p.name for p in migration_dir.iterdir()}
         require(
-            len(migrations) == 24
+            len(migrations) == 32
             and all(
-                re.fullmatch(r"0000(?:0[1-9]|1[012])_[a-z0-9_]+\.(up|down)\.sql", name)
+                re.fullmatch(r"0000(?:0[1-9]|1[0-6])_[a-z0-9_]+\.(up|down)\.sql", name)
                 for name in migrations
             ),
             "unknown packaged Core migrations",

@@ -121,6 +121,9 @@ test("partial save recovers after refresh, retries only missing answers, and unl
   await expect(page.getByRole("button", { name: "继续保存答案" })).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath("listening-retry-feedback-360.png") });
   expect(reviewCalls).toBe(0);
+  const savedChoice = page.getByRole("radio").first();
+  await expect(savedChoice).toBeDisabled();
+  await expect(savedChoice).toHaveCSS("cursor", "not-allowed");
   await expect(page.getByText(/参考答案/)).toHaveCount(0);
   await page.evaluate(() => scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath("listening-partial-360.png"), fullPage: true });
@@ -135,6 +138,9 @@ test("partial save recovers after refresh, retries only missing answers, and unl
   await expect(page.getByText(/参考答案/)).toHaveCount(4);
   await expect(page.getByText("独立答对 3 题 · 需要复习 1 题", { exact: true })).toBeVisible();
   expect(bodies).toHaveLength(5);
+  const firstQuestion = page.getByRole("group", { name: /Listening question 1/ });
+  await expect(firstQuestion.getByText(/First choice/)).toHaveCount(1);
+  await expect(firstQuestion.getByRole("radio", { name: /First choice.*参考答案/ })).toBeChecked();
   expect(bodies[2]).toEqual(bodies[1]);
   expect(bodies.filter(item => (item.body as { question_id: string }).question_id === questions[0].question_id)).toHaveLength(1);
   expect(reviewCalls).toBe(1);
@@ -365,6 +371,7 @@ test("shared questions use one transcript, with unavailable ranges explicitly ma
   await page.goto(`/practice/training/${sessionID}`);
   await page.getByRole("button", { name: "查看英文原文" }).click();
   const shared = page.getByRole("region", { name: "第 1–2 题精听" });
+  await expect(shared.getByText("第 1–2 题 ·", { exact: true })).toHaveCSS("position", "static");
   await expect(shared.locator("[lang=en]")).toHaveCount(2);
   await expect(page.getByText(/The North Wind and the Sun were disputing/)).toHaveCount(1);
   await expect(page.getByRole("region", { name: "第 4 题精听" })).toContainText("本题暂无对应片段");
@@ -427,6 +434,14 @@ test("mobile close reading keeps play controls still and reveals text next to th
   await fourth.getByRole("button", { name: "展开全组中文译文" }).click();
   await expect(fourth.locator("[lang=zh-CN]")).toHaveCount(2);
   await expect(fourth.getByRole("heading")).toBeInViewport();
+  await expect(fourth.getByText("0:26–0:31", { exact: true })).toBeVisible();
+  const sentence = fourth.locator("[lang=en]").first();
+  const playBox = await play.boundingBox();
+  const line = await sentence.boundingBox();
+  expect(playBox!.width).toBeGreaterThanOrEqual(44);
+  expect(playBox!.height).toBeGreaterThanOrEqual(44);
+  expect(Math.abs(line!.y - playBox!.y)).toBeLessThan(20);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   expect(fixture.commands.map(item => item.layer)).toEqual(["english", "chinese"]);
 });
 

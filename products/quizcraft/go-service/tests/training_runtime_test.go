@@ -458,7 +458,7 @@ func TestTrainingMigrationDownReapplyPreservesOrdinaryFacts(t *testing.T) {
 		t.Fatalf("training down restore %+v %v", result, err)
 	}
 	result, err = quizcraft.ApplyVersionedMigrations(ctx, pool, "../db/migrations")
-	if err != nil || len(result.Applied) != 0 || len(result.Skipped) != 12 {
+	if err != nil || len(result.Applied) != 0 || len(result.Skipped) != 16 {
 		t.Fatalf("training repeat %+v %v", result, err)
 	}
 }
