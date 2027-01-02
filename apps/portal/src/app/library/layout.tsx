@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function LibraryLayout({ children }: { children: React.ReactNode }) {
   return (
-    <SiteShell header={<LibraryNav />} footerAction={<NewYearEasterEgg inLibraryFooter />}>
+    <SiteShell header={<LibraryNav />} footerAction={<NewYearEasterEgg inSiteFooter />}>
       {children}
     </SiteShell>
   );

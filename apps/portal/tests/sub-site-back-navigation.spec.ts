@@ -565,3 +565,29 @@ for (const { route, label } of SUB_SITE_HOMES) {
     await expect(page).toHaveURL(/\/$/);
   });
 }
+
+test("新年入口不会让短美食详情在切换首帧多出可滚空间", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2027-01-02T08:00:00+08:00"));
+  await mockFood(page);
+  // 只观察短加载态。完整详情会追加推荐内容，此时用户滚到页脚不应被拉回顶部。
+  await page.route("**/api/v1/food/posts/*", () => undefined);
+  await page.goto("/food", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("[data-food-tier]")).toHaveCount(TIER_TAGS.length);
+  await waitForClientShell(page);
+  await scrollTo(page, 1600);
+  await clickOnScreen(page, 'a[href^="/food/post/"]', "屏幕上没有可点的条目");
+  await page.waitForURL(/\/food\/post\//);
+
+  // 即使路由已经复位到顶部，多出的一整行也会让下一次切换出现跳动。
+  const first = await page.evaluate(() => ({
+    y: window.scrollY,
+    room: document.documentElement.scrollHeight - window.innerHeight,
+  }));
+  expect(first).toEqual({ y: 0, room: 0 });
+  const trigger = page.getByRole("button", { name: "打开 2027 新年祝福" });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  await page.getByRole("button", { name: "收起 2027 新年祝福" }).click();
+  await expect(trigger).toBeFocused();
+  expect(await scrollY(page)).toBe(0);
+});

@@ -39,7 +39,9 @@ html.dark button.bg-ink .text-accent {
   color: var(--portal-accent-text-light);
 }
 
-/* 原生墨底的整屏和已使用暗色工具类的区域避免二次反转。 */
+/* 固定浅底的资料装帧及原生暗色区域沿用原纸墨配色，不对真实封面图片应用滤镜。 */
+html.dark [data-library-cover="typeset"],
+html.dark [data-library-thumb],
 html.dark .snap-screen.bg-ink.text-paper,
 html.dark .dark\:bg-ink.dark\:text-paper {
   --color-paper: var(--portal-paper-light);

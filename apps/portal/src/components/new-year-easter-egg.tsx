@@ -212,13 +212,15 @@ function ConfettiBurst({ burstId, onDone }: { burstId: number; onDone: () => voi
   );
 }
 
-export default function NewYearEasterEgg({ inLibraryFooter = false }: { inLibraryFooter?: boolean }) {
+export default function NewYearEasterEgg({ inSiteFooter = false }: { inSiteFooter?: boolean }) {
   const pathname = usePathname() ?? "/";
-  // 资料库列表复用声明行的留白，避免加载期间在页脚后另占一行。
-  if ((pathname === "/library") !== inLibraryFooter || !shouldShowNewYearEasterEggOnPath(pathname)) {
+  // 列表加载和详情切换时复用页脚留白，避免短页面额外产生一行滚动空间。
+  const usesFooter =
+    pathname === "/library" || pathname === "/food" || /^\/food\/post\/[^/]+$/.test(pathname);
+  if (usesFooter !== inSiteFooter || !shouldShowNewYearEasterEggOnPath(pathname)) {
     return null;
   }
-  return <NewYearCard inline={inLibraryFooter} />;
+  return <NewYearCard key={inSiteFooter ? pathname : undefined} inline={inSiteFooter} />;
 }
 
 function NewYearCard({ inline }: { inline: boolean }) {

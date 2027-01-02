@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { contrastViolations } from "./support/color-contrast";
 
 const MATERIALS = [
   {
@@ -38,14 +39,14 @@ const MATERIALS = [
   },
 ];
 
-async function mockCatalog(page: Page) {
+async function mockCatalog(page: Page, materials = MATERIALS) {
   await page.route("**/api/v1/library/materials", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({
-      materials: MATERIALS,
+      materials,
       statistics: {
         releaseId: "0123456789abcdef0123456789abcdef01234567-0123456789abcdef",
-        materialCount: MATERIALS.length,
+        materialCount: materials.length,
         downloadStarts: 99,
         countingSince: "2026-08-11T00:00:00Z",
         asOf: "2026-08-11T01:00:00Z",
@@ -264,3 +265,31 @@ test("material intro and clickable knowledge tags render cleanly, filter search,
   const detailSizes = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
   expect(detailSizes.scroll).toBeLessThanOrEqual(detailSizes.client);
 });
+
+for (const [index, fileFormat] of ["docx", "txt", "md"].entries()) {
+  test(`固定浅底的 ${fileFormat} 封面在深浅主题中均可读`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const source = { ...MATERIALS[index], fileFormat };
+    await mockCatalog(page, [source]);
+    const material = { ...source, toc: index ? [] : ["第一章"] };
+    await page.route(`**/api/v1/library/materials/${material.id}`, (route) =>
+      route.fulfill({ json: { material, request_id: "req_cover_readability" } })
+    );
+    await page.goto("/library");
+    const link = page.locator(`a[href="/library/item/${material.id}"]`);
+    const mark = link.locator('[data-library-thumb="binding"] span').last();
+    await expect(mark).toHaveText(fileFormat.toUpperCase());
+    const lightColor = await mark.evaluate((el) => getComputedStyle(el).color);
+    await page.getByRole("button", { name: "切换暗色主题" }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await expect.soft(mark).toHaveCSS("color", lightColor, { timeout: 1000 });
+    await link.click();
+    const cover = '[data-library-cover="typeset"]';
+    await expect(page.locator(cover)).toBeVisible();
+    await page.locator(cover).scrollIntoViewIfNeeded();
+    expect.soft(await contrastViolations(page, cover)).toEqual([]);
+    await page.getByRole("button", { name: "切换浅色主题" }).click();
+    await page.locator(cover).scrollIntoViewIfNeeded();
+    expect(await contrastViolations(page, cover)).toEqual([]);
+  });
+}
