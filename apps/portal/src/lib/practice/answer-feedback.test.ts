@@ -4,6 +4,10 @@ import {
   choiceOptionState,
   judgeOptionState,
   OPTION_FEEDBACK_CLASS,
+  OPTION_PRE_SCORE_CLASS,
+  OPTION_ROW_BASE_CLASS,
+  optionLetterClass,
+  optionRowClass,
   VERDICT_BADGE_CLASS,
 } from "./answer-feedback";
 
@@ -82,8 +86,31 @@ describe("wrong-answer Swiss editorial outline classes", () => {
     expect(OPTION_FEEDBACK_CLASS.missed.split(/\s+/)).toEqual(
       expect.arrayContaining(["border-ink", "bg-paper", "text-ink", "ring-1", "ring-inset", "ring-ink"])
     );
+    expect(OPTION_FEEDBACK_CLASS.wrong.split(/\s+/)).toContain("dark:bg-paper-raised");
     expect(VERDICT_BADGE_CLASS.correct.split(/\s+/)).toEqual(
       expect.arrayContaining(["border-ink", "bg-ink", "text-paper"])
     );
+  });
+
+  it("shares identical pre-score and post-score option row and letter styles across Quiz and Listening", () => {
+    expect(OPTION_ROW_BASE_CLASS.split(/\s+/)).toEqual(
+      expect.arrayContaining(["min-h-11", "items-center", "gap-4", "border", "px-4", "py-3", "text-base"])
+    );
+    expect(optionRowClass({ selected: true })).toContain(OPTION_PRE_SCORE_CLASS.selected);
+    expect(optionRowClass({ selected: false, locked: false })).toContain(OPTION_PRE_SCORE_CLASS.idle);
+    expect(optionRowClass({ selected: false, locked: true })).toContain(OPTION_PRE_SCORE_CLASS.locked);
+    expect(optionRowClass({ feedback: "wrong", selected: true })).toContain(OPTION_FEEDBACK_CLASS.wrong);
+    expect(optionRowClass({ feedback: "correct", selected: true })).toContain(OPTION_FEEDBACK_CLASS.correct);
+    expect(optionRowClass({ feedback: "missed" })).toContain(OPTION_FEEDBACK_CLASS.missed);
+    expect(optionRowClass({ feedback: "neutral" })).toContain(OPTION_FEEDBACK_CLASS.neutral);
+    expect(optionRowClass({ feedback: "neutral", selected: true, locked: true })).toContain(
+      OPTION_FEEDBACK_CLASS.neutral
+    );
+    expect(optionRowClass({ feedback: "neutral", selected: true, locked: true })).not.toContain(
+      OPTION_PRE_SCORE_CLASS.selected
+    );
+    expect(optionRowClass({ feedback: "neutral", selected: true, locked: true })).not.toContain("opacity-50");
+    expect(optionLetterClass("wrong")).toContain("text-accent-text");
+    expect(optionLetterClass("correct")).toContain("text-paper");
   });
 });
