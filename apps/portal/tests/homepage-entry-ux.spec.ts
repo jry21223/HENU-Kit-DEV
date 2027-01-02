@@ -126,7 +126,6 @@ test.describe("Homepage task entry", () => {
   for (const [name, route] of [
     ["找资料", "/library"],
     ["开始刷题", "/practice"],
-    ["看岗位", "/career"],
   ] as const) {
     test(`${name} is available without scrolling and opens by keyboard`, async ({ page }) => {
       await page.goto("/");
@@ -146,6 +145,101 @@ test.describe("Homepage task entry", () => {
       await expect(page).toHaveURL(new RegExp(`${route}$`));
     });
   }
+
+  for (const [name, route] of [
+    ["期末范围", "/exam-scope"],
+    ["看岗位", "/career"],
+  ] as const) {
+    test(`${name} is folded under 更多入口 on mobile and opens by keyboard`, async ({ page }) => {
+      await page.goto("/");
+      const nav = page.getByRole("navigation", { name: "常用功能" });
+      const more = nav.getByRole("button", { name: /更多入口/ });
+      await expect(more).toBeInViewport({ ratio: 1 });
+      await expect(more).toHaveAttribute("aria-expanded", "false");
+      const panelId = await more.getAttribute("aria-controls");
+      expect(panelId).toBeTruthy();
+      const panel = page.locator(`[id="${panelId}"]`);
+      await expect(nav.getByRole("link", { name, exact: true })).toBeHidden();
+
+      await more.click();
+      await expect(more).toHaveAttribute("aria-expanded", "true");
+      await expect(panel).toHaveAttribute("aria-hidden", "false");
+      const entry = panel.getByRole("link", { name, exact: true });
+      await expect(entry).toBeInViewport({ ratio: 1 });
+      await expect(entry).toHaveAttribute("href", route);
+      const initialScroll = await page.evaluate(() => window.scrollY);
+      expect(initialScroll).toBe(0);
+
+      // Re-collapse cleanly via toggle button
+      await more.click();
+      await expect(more).toHaveAttribute("aria-expanded", "false");
+      await expect(panel).toHaveAttribute("aria-hidden", "true");
+      await expect(panel.getByRole("link", { name, exact: true })).toBeHidden();
+
+      // Re-expand and verify keyboard navigation
+      await more.click();
+      await entry.focus();
+      await expect(entry).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(new RegExp(`${route}$`));
+    });
+  }
+
+  test("short mobile viewport (390×664) shows expanded 更多入口 and legal copy without clipping", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "常用功能" });
+    await nav.getByRole("button", { name: /更多入口/ }).click();
+    for (const label of ["找资料", "开始刷题", "期末范围", "看岗位"]) {
+      await expect(nav.getByRole("link", { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    await expect(page.getByText(/非河南大学官方产品/)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(/向下滚动查看模块 01—05/)).toBeInViewport({ ratio: 1 });
+  });
+
+  for (const height of [844, 664] as const) {
+    test(`mobile section eyebrows clear the fixed header when scrolled to section top (390×${height})`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height });
+      await page.goto("/");
+      const header = page.locator("header").first();
+      const headerBottom = (await header.boundingBox())!.y + (await header.boundingBox())!.height;
+
+      for (const [heading, eyebrow] of [
+        ["资料库", /01\s*\/\s*LIBRARY/],
+        ["智能刷题", /02\s*\/\s*PRACTICE/],
+        ["美食排行榜", /03\s*\/\s*FOOD RANKING/],
+        ["互助平台", /04\s*\/\s*CAMPUS MUTUAL AID/],
+        ["求职雷达", /05\s*\/\s*WORK RADAR/],
+      ] as const) {
+        const section = page.locator("section").filter({
+          has: page.getByRole("heading", { level: 2, name: heading, exact: true }),
+        });
+        await section.evaluate((el) => {
+          window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY);
+        });
+        const label = section.getByText(eyebrow);
+        const box = (await label.boundingBox())!;
+        expect(box.y, `${heading} eyebrow clipped under header at 390×${height}`).toBeGreaterThanOrEqual(headerBottom);
+      }
+    });
+  }
+
+  test("desktop shows all four shortcut entries without a disclosure toggle", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "常用功能" });
+    await expect(nav.getByRole("button", { name: /更多入口/ })).toHaveCount(0);
+    for (const [name, route] of [
+      ["找资料", "/library"],
+      ["开始刷题", "/practice"],
+      ["期末范围", "/exam-scope"],
+      ["看岗位", "/career"],
+    ] as const) {
+      const link = nav.getByRole("link", { name, exact: true });
+      await expect(link).toBeInViewport({ ratio: 1 });
+      await expect(link).toHaveAttribute("href", route);
+    }
+  });
 
   test("five module descriptions and Campus entry explain what is open", async ({ page }) => {
     await page.goto("/");

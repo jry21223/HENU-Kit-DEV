@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import LangBotWidget from "@/components/langbot-widget";
-import NewYearEasterEgg from "@/components/new-year-easter-egg";
 import ScrollMemory from "@/components/scroll-memory";
 import { siteMetadata, websiteStructuredData } from "@/lib/seo";
 import { fontVariables } from "./fonts";
@@ -30,7 +29,6 @@ export default function RootLayout({
         />
         <ScrollMemory />
         {children}
-        <NewYearEasterEgg />
         <LangBotWidget />
       </body>
     </html>

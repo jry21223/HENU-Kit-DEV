@@ -181,7 +181,7 @@ export default function Navbar() {
             aria-expanded={open}
             aria-controls={MOBILE_MENU_ID}
             onClick={() => setOpen((v) => !v)}
-            className="flex h-11 w-11 flex-col items-center justify-center gap-1.5 md:hidden"
+            className="flex h-11 w-11 flex-col items-center justify-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:hidden"
           >
             <span
               className={cn(

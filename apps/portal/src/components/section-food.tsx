@@ -68,7 +68,7 @@ function RankRow({ item }: { item: RankRowItem }) {
       onMouseLeave={closeOnHover}
       className="border-b border-line"
     >
-      <div className="flex items-baseline gap-4 py-5 md:gap-10">
+      <div className="flex items-baseline gap-4 py-4 md:gap-10 md:py-5">
         {/* 编号列定宽、等宽数字，01–05 下店名左缘对齐；宽度与下方锐评的缩进一致。
             名次是信息：36px 粗体算大字，ink/50 在纸白上 3.35:1，过大字的 3:1。 */}
         <span className="w-[3.25rem] shrink-0 font-display text-4xl font-bold tabular-nums text-ink/50 md:w-20 md:text-6xl">
@@ -160,21 +160,21 @@ export default function SectionFood() {
   );
 
   return (
-    <section ref={sectionRef} className="snap-screen border-t border-line bg-paper">
-      <div className="mx-auto grid max-w-site items-center gap-12 px-5 py-24 md:min-h-svh md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:px-8">
+    <section ref={sectionRef} className="snap-screen scroll-mt-16 border-t border-line bg-paper">
+      <div className="mx-auto grid max-w-site items-center gap-8 px-5 pt-20 pb-14 md:min-h-svh md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-12 md:px-8 md:py-24">
         <div>
           <SectionHeading index="03" en="FOOD RANKING" title="美食排行榜" />
-          <p className="mt-6 font-display text-xl font-medium text-accent-text">
+          <p className="mt-4 font-display text-xl font-medium text-accent-text md:mt-6">
             「从夯到拉，只说人话。」
           </p>
-          <p className="mt-4 max-w-sm text-sm leading-7 text-ink/70">
+          <p className="mt-3 max-w-sm text-sm leading-7 text-ink/70 md:mt-4">
             学生视角分档，档内按最新投稿展示；不接受充值，不接受公关，
             难吃就是难吃。
           </p>
-          <MagneticButton href="/food" className="mt-8">
+          <MagneticButton href="/food" className="mt-6 md:mt-8">
             进入模块
           </MagneticButton>
-          <AmbientSvg variant="flow" className="mt-8 text-ink/30 md:mt-12" />
+          <AmbientSvg variant="flow" className="mt-8 hidden text-ink/30 md:mt-12 md:block" />
         </div>
 
         <ul className="border-t border-line">

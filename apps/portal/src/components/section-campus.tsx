@@ -138,17 +138,17 @@ export default function SectionCampus() {
   );
 
   return (
-    <section ref={sectionRef} className="snap-screen border-t border-line bg-paper">
-      <div className="mx-auto grid max-w-site items-center gap-12 px-5 py-24 md:min-h-svh md:grid-cols-2 md:px-8">
+    <section ref={sectionRef} className="snap-screen scroll-mt-16 border-t border-line bg-paper">
+      <div className="mx-auto grid max-w-site items-center gap-8 px-5 pt-20 pb-14 md:min-h-svh md:grid-cols-2 md:gap-12 md:px-8 md:py-24">
         <div>
           <SectionHeading index="04" en="CAMPUS MUTUAL AID" title="互助平台" />
           <p className="mt-4 inline-block border border-accent px-2 py-0.5 font-mono text-xs text-accent-text">
             双向同意后换联系方式 · 无在线结算
           </p>
-          <p className="mt-6 max-w-sm text-sm leading-7 text-ink/70">
+          <p className="mt-4 max-w-sm text-sm leading-7 text-ink/70 md:mt-6">
             发布同校互助需求或闲置信息，先公开留言沟通，双方同意后再交换联系方式。
           </p>
-          <ul className="mt-6 space-y-2 font-mono text-xs text-ink/60">
+          <ul className="mt-6 hidden space-y-2 font-mono text-xs text-ink/60 md:block">
             {FEATURES.map((f) => (
               <li key={f}>
                 <span aria-hidden className="mr-2 text-accent-text">+</span>
@@ -156,11 +156,11 @@ export default function SectionCampus() {
               </li>
             ))}
           </ul>
-          <MagneticButton href="/campus" className="mt-8">
+          <MagneticButton href="/campus" className="mt-6 md:mt-8">
             进入互助平台
           </MagneticButton>
 
-          <div className="mt-12">
+          <div className="mt-12 hidden md:block">
             <FlowDiagram />
           </div>
         </div>
@@ -168,7 +168,7 @@ export default function SectionCampus() {
         <div className="flex items-center">
           <article
             data-order-card
-            className="group w-full max-w-sm border border-dashed border-ink/25 bg-paper p-6"
+            className="group w-full max-w-sm border border-ink/25 bg-paper-raised p-6"
           >
             <div className="flex items-center justify-between font-mono text-xs text-ink/60">
               <span className="tracking-[0.25em]">CAMPUS AID</span>

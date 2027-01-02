@@ -76,7 +76,7 @@ export default function Footer({ copyrightYear }: { copyrightYear: number }) {
   return (
     <footer
       ref={sectionRef}
-      className="snap-screen relative overflow-hidden border-t border-line bg-paper"
+      className="snap-screen relative scroll-mt-16 overflow-hidden border-t border-line bg-paper"
     >
       {/* 环境装饰：背景刻度盘 */}
       <AmbientSvg
@@ -84,19 +84,19 @@ export default function Footer({ copyrightYear }: { copyrightYear: number }) {
         className="absolute -right-10 top-1/2 hidden -translate-y-1/2 text-ink/20 md:block"
       />
 
-      <div className="mx-auto flex max-w-site flex-col px-5 pt-24 md:min-h-svh md:px-8">
+      <div className="mx-auto flex max-w-site flex-col px-5 pt-20 md:min-h-svh md:px-8 md:pt-24">
         <div className="flex flex-1 items-center">
           <p
             ref={giantRef}
             data-footer-giant
             aria-hidden
-            className="text-outline font-display text-[clamp(3rem,11vw,10rem)] leading-none font-bold whitespace-nowrap select-none"
+            className="text-outline mb-6 font-display text-[clamp(2.5rem,10vw,10rem)] leading-none font-bold whitespace-nowrap select-none md:mb-0"
           >
             KEEP IN TOUCH
           </p>
         </div>
 
-        <AmbientSvg variant="flow" className="mb-8 text-ink/30" />
+        <AmbientSvg variant="flow" className="mb-8 hidden text-ink/30 md:block" />
 
         <div data-footer-bottom className="border-t border-line py-8">
           <div className="flex flex-col justify-between gap-8 md:flex-row md:items-center">
