@@ -181,14 +181,14 @@ export default function SectionPractice() {
         variant="dial"
         className="absolute right-10 top-24 hidden text-paper/25 lg:block"
       />
-      <div className="relative mx-auto grid max-w-site items-center gap-12 px-5 py-24 md:min-h-svh md:grid-cols-2 md:px-8">
+      <div className="relative mx-auto grid max-w-site items-center gap-8 px-5 py-14 md:min-h-svh md:grid-cols-2 md:gap-12 md:px-8 md:py-24">
         {/* 左侧文案 */}
         <div>
           <SectionHeading index="02" en="PRACTICE" title="智能刷题" dark />
-          <p className="mt-6 max-w-sm text-sm leading-7 text-paper/70">
-            按科目找到题库，选一种方式开始练习。每题作答后显示参考答案，题目附有解析的一并展示。
+          <p className="mt-4 max-w-sm text-sm leading-7 text-paper/70 md:mt-6">
+            按科目找到题库，支持随机、难题、章节、收藏四种练习。每题作答后显示参考答案，题目附有解析的一并展示。
           </p>
-          <ul className="mt-6 space-y-2 font-mono text-xs text-paper/60">
+          <ul className="mt-6 hidden space-y-2 font-mono text-xs text-paper/60 md:block">
             {FEATURES.map((f) => (
               <li key={f}>
                 <span aria-hidden className="mr-2 text-accent">+</span>
@@ -196,12 +196,12 @@ export default function SectionPractice() {
               </li>
             ))}
           </ul>
-          <MagneticButton href="/practice" dark className="mt-8">
+          <MagneticButton href="/practice" dark className="mt-6 md:mt-8">
             进入模块
           </MagneticButton>
 
           {/* 掌握度进度条（真实作答事实聚合） */}
-          <div className="mt-12 space-y-5">
+          <div className="mt-8 space-y-5 md:mt-12">
             <p className="font-mono text-xs text-paper/50">
               <span className="tracking-[0.3em]">MASTERY</span> / 题库掌握度
             </p>

@@ -6,9 +6,22 @@ import Link from "next/link";
 import { gsap, useGSAP, FINE_MOTION, REDUCED_MOTION, ScrollTrigger } from "@/lib/gsap";
 import Marquee from "@/components/marquee";
 import AmbientSvg from "@/components/ui/ambient-svg";
+import { DisclosurePanel } from "@/components/disclosure-panel";
 import { SITE_STATEMENT_FULL } from "@/lib/site-legal";
 
 const Hero3D = dynamic(() => import("@/components/hero-3d"), { ssr: false });
+
+const PRIMARY_ENTRIES = [
+  { label: "找资料", href: "/library" },
+  { label: "开始刷题", href: "/practice" },
+] as const;
+
+const MORE_ENTRIES = [
+  { label: "期末范围", href: "/exam-scope" },
+  { label: "看岗位", href: "/career" },
+] as const;
+
+const HERO_MORE_ID = "hero-more-entries";
 
 const MARQUEE_ITEMS = [
   "往年真题",
@@ -78,6 +91,7 @@ export default function Hero() {
   const use3D = isDesktop && !reduced;
   // Hero 有任何一部分在视窗内才驱动 3D 渲染循环
   const [inView, setInView] = useState(true);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     const el = sectionRef.current;
@@ -129,7 +143,7 @@ export default function Hero() {
   return (
     <section
       ref={sectionRef}
-      className="snap-screen relative flex h-svh flex-col overflow-hidden bg-paper"
+      className="snap-screen relative flex min-h-svh flex-col overflow-x-clip bg-paper md:h-svh md:overflow-hidden"
     >
       {/* 图纸网格背景 */}
       <div aria-hidden className="bg-blueprint absolute inset-0 opacity-70" />
@@ -138,11 +152,11 @@ export default function Hero() {
       <AmbientSvg variant="dial" className="absolute bottom-[16%] left-[4%] hidden text-ink/25 md:block" />
       <AmbientSvg variant="crosshair" className="absolute top-[22%] left-[42%] hidden text-ink/30 md:block" />
 
-      {/* 十字对位标记 */}
-      <span aria-hidden className="absolute left-6 top-24 font-mono text-lg text-ink/40">+</span>
-      <span aria-hidden className="absolute right-6 top-24 font-mono text-lg text-ink/40">+</span>
-      <span aria-hidden className="absolute bottom-24 left-6 font-mono text-lg text-ink/40">+</span>
-      <span aria-hidden className="absolute bottom-24 right-6 font-mono text-lg text-accent-text">+</span>
+      {/* 十字对位标记：手机窄屏隐藏，避免与短屏（390×664）细线与底栏文字重合 */}
+      <span aria-hidden className="absolute left-6 top-24 hidden font-mono text-lg text-ink/40 md:inline">+</span>
+      <span aria-hidden className="absolute right-6 top-24 hidden font-mono text-lg text-ink/40 md:inline">+</span>
+      <span aria-hidden className="absolute bottom-24 left-6 hidden font-mono text-lg text-ink/40 md:inline">+</span>
+      <span aria-hidden className="absolute bottom-24 right-6 hidden font-mono text-lg text-accent-text md:inline">+</span>
 
       {/* 3D 场景 / 静态替代：常驻 Hero，不做滚动淡出。WebGL 只对桌面端渲染，移动端统一用静态图纸 SVG */}
       <div
@@ -150,7 +164,7 @@ export default function Hero() {
         style={{ animationDelay: "1.14s" }}
       >
         {!use3D ? (
-          <div className="h-full w-full p-16 opacity-60">
+          <div className="h-full w-full p-16 opacity-25 md:opacity-60">
             <StaticBlueprint />
           </div>
         ) : (
@@ -159,8 +173,8 @@ export default function Hero() {
       </div>
 
       {/* 左侧文案 */}
-      <div className="relative z-10 mx-auto flex w-full max-w-site flex-1 flex-col justify-center px-5 pt-28 pb-16 md:px-8">
-        <div data-hero-gridline className="enter-grow-x mb-8 h-px w-24 bg-accent" style={{ animationDelay: "0.68s" }} />
+      <div className="relative z-10 mx-auto flex w-full max-w-site flex-1 flex-col justify-center px-5 pt-20 pb-8 md:px-8 md:pt-28 md:pb-16">
+        <div data-hero-gridline className="enter-grow-x mb-5 h-px w-24 bg-accent md:mb-8" style={{ animationDelay: "0.68s" }} />
 
         <p className="mb-4 flex items-center gap-2 font-mono text-xs tracking-[0.35em] text-ink/60">
           HENU — STUDENT PLATFORM
@@ -196,31 +210,67 @@ export default function Hero() {
 
         <p
           data-hero-line
-          className="enter-flip mt-8 max-w-md text-sm leading-7 text-ink/70 md:text-base"
+          className="enter-flip mt-5 max-w-md text-sm leading-7 text-ink/70 md:mt-8 md:text-base"
           style={{ animationDelay: "0.28s" }}
         >
           资料库、智能刷题、美食榜、校园互助与求职雷达，
           五个模块，陪你处理校园日常。
         </p>
 
-        <nav aria-label="常用功能" className="mt-7 grid w-full max-w-lg grid-cols-4 gap-2">
-          {[
-            { label: "找资料", href: "/library" },
-            { label: "开始刷题", href: "/practice" },
-            { label: "期末范围", href: "/exam-scope" },
-            { label: "看岗位", href: "/career" },
-          ].map((entry, index) => (
-            <Link
-              key={entry.href}
-              href={entry.href}
-              className={`inline-flex min-h-12 touch-manipulation items-center justify-center whitespace-nowrap border px-1.5 py-3 font-mono text-xs text-ink transition-[colors,transform] duration-150 sm:px-3 sm:text-sm active:scale-[0.98] motion-reduce:active:scale-100 hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink ${index === 0 ? "border-accent bg-accent active:border-ink active:bg-ink active:text-paper" : "border-ink/30 bg-paper active:border-ink active:bg-ink/5"}`}
-            >
-              {entry.label}
-            </Link>
-          ))}
+        <nav aria-label="常用功能" className="mt-5 w-full max-w-lg md:mt-7">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            {PRIMARY_ENTRIES.map((entry, index) => (
+              <Link
+                key={entry.href}
+                href={entry.href}
+                className={`inline-flex min-h-12 touch-manipulation items-center justify-center whitespace-nowrap border px-3 py-3 font-mono text-sm transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring ${index === 0 ? "border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-ink active:border-accent active:bg-accent active:text-ink" : "border-ink/30 bg-paper-raised text-ink hover:border-ink hover:bg-ink hover:text-paper active:border-ink active:bg-ink/5"}`}
+              >
+                {entry.label}
+              </Link>
+            ))}
+            {isDesktop
+              ? MORE_ENTRIES.map((entry) => (
+                  <Link
+                    key={entry.href}
+                    href={entry.href}
+                    className="inline-flex min-h-12 touch-manipulation items-center justify-center whitespace-nowrap border border-ink/30 bg-paper-raised px-3 py-3 font-mono text-sm text-ink transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100 hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring"
+                  >
+                    {entry.label}
+                  </Link>
+                ))
+              : null}
+          </div>
+
+          {!isDesktop ? (
+            <div className="mt-2">
+              <button
+                type="button"
+                aria-expanded={moreOpen}
+                aria-controls={HERO_MORE_ID}
+                onClick={() => setMoreOpen((v) => !v)}
+                className="inline-flex min-h-11 w-full touch-manipulation items-center justify-between border border-ink/25 bg-paper px-3 py-2 font-mono text-xs text-ink/75 transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                <span>{moreOpen ? "收起更多入口" : "更多入口（期末范围 / 岗位）"}</span>
+                <span aria-hidden className="text-sm text-accent-text">{moreOpen ? "−" : "+"}</span>
+              </button>
+              <DisclosurePanel id={HERO_MORE_ID} open={moreOpen} innerClassName="pt-2">
+                <div className="grid grid-cols-2 gap-2">
+                  {MORE_ENTRIES.map((entry) => (
+                    <Link
+                      key={entry.href}
+                      href={entry.href}
+                      className="inline-flex min-h-11 touch-manipulation items-center justify-center whitespace-nowrap border border-ink/30 bg-paper-raised px-3 py-2.5 font-mono text-sm text-ink transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98] motion-reduce:active:scale-100 hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus-ring"
+                    >
+                      {entry.label}
+                    </Link>
+                  ))}
+                </div>
+              </DisclosurePanel>
+            </div>
+          ) : null}
         </nav>
 
-        <div data-hero-gridline className="enter-grow-x mt-8 h-px w-full max-w-md bg-line" style={{ animationDelay: "0.74s" }} />
+        <div data-hero-gridline className="enter-grow-x mt-5 h-px w-full max-w-md bg-line md:mt-8" style={{ animationDelay: "0.74s" }} />
         {/* 首页首屏的完整声明（DESIGN_SYSTEM §16）；其余页面只在页脚放短版。 */}
         <p className="enter-fade mt-3 max-w-md text-xs leading-5 break-keep text-ink/60" style={{ animationDelay: "0.74s" }}>
           {SITE_STATEMENT_FULL}
@@ -230,9 +280,9 @@ export default function Hero() {
         </p>
       </div>
 
-      {/* 底部橙色 marquee */}
+      {/* 底部 marquee：移动端用暖纸底以控制强调橙面积 ≤ 5%，桌面端保持强调橙条带 */}
       <div className="enter-slide-up relative z-10" style={{ animationDelay: "1.54s" }}>
-        <Marquee items={MARQUEE_ITEMS} />
+        <Marquee items={MARQUEE_ITEMS} mobileTone="paper" />
       </div>
     </section>
   );

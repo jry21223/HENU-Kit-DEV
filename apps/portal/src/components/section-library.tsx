@@ -191,17 +191,17 @@ export default function SectionLibrary() {
       ref={sectionRef}
       className="snap-screen relative border-t border-line bg-paper"
     >
-      <div className="mx-auto flex max-w-site flex-col justify-center px-5 py-24 md:min-h-svh md:px-8">
-        <div className="grid gap-8 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:items-end">
+      <div className="mx-auto flex max-w-site flex-col justify-center px-5 py-14 md:min-h-svh md:px-8 md:py-24">
+        <div className="grid gap-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:items-end md:gap-8">
           <div>
             <SectionHeading index="01" en="LIBRARY" title="资料库" />
-            <p className="mt-5 max-w-md text-sm leading-7 text-ink/70">
+            <p className="mt-4 max-w-md text-sm leading-7 text-ink/70 md:mt-5">
               复习讲义、往年真题、课程课件和公开学习笔记，
               按课程与资料类型归档。
             </p>
           </div>
           <div className="md:justify-self-end">
-            <ul className="space-y-2 font-mono text-xs text-ink/60">
+            <ul className="hidden space-y-2 font-mono text-xs text-ink/60 md:block">
               {FEATURES.map((f) => (
                 <li key={f}>
                   <span aria-hidden className="mr-2 text-accent-text">+</span>
@@ -209,13 +209,13 @@ export default function SectionLibrary() {
                 </li>
               ))}
             </ul>
-            <div className="mt-6 flex flex-wrap items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4 md:mt-6">
               <MagneticButton href="/library">
                 进入模块
               </MagneticButton>
               <Link
                 href="/exam-scope"
-                className="inline-flex min-h-11 items-center border-b border-ink/40 font-mono text-xs font-medium text-accent-text transition-colors hover:border-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                className="hidden min-h-11 items-center border-b border-ink/40 font-mono text-xs font-medium text-accent-text transition-colors hover:border-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring md:inline-flex"
               >
                 期末范围墙 · 查范围 / 投稿 →
               </Link>
@@ -224,7 +224,7 @@ export default function SectionLibrary() {
         </div>
 
         {/* 档案卡轨道：自动循环巡检；reduced-motion 时回退为手动横滚 */}
-        <div className="lib-track-wrap relative mt-12 overflow-hidden">
+        <div className="lib-track-wrap relative mt-8 overflow-hidden md:mt-12">
           {error ? (
             <ErrorBanner message={error.message} requestId={error.requestId} onRetry={load} />
           ) : (
@@ -245,7 +245,7 @@ export default function SectionLibrary() {
                 ? // 加载占位：保持整屏布局稳定，不展示虚构数字
                   [0, 1, 2].map((i) => (
                     <div key={i} className="shrink-0">
-                      <div className="flex h-72 w-56 flex-col justify-between border border-ink/25 bg-paper p-5">
+                      <div className="flex h-56 w-48 flex-col justify-between border border-ink/20 bg-paper-raised p-5 md:h-72 md:w-56">
                         <div className="flex items-start justify-between">
                           <span aria-hidden className="font-mono text-xs text-ink/30">--</span>
                           <span aria-hidden className="font-mono text-xs text-ink/20">+</span>
@@ -261,7 +261,7 @@ export default function SectionLibrary() {
                 : cards.map((card) => (
                     <div key={card.id} data-lib-card className="shrink-0">
                       <TiltCard>
-                        <article className="flex h-72 w-56 flex-col justify-between border border-ink/25 bg-paper p-5">
+                        <article className="flex h-56 w-48 flex-col justify-between border border-ink/20 bg-paper-raised p-5 md:h-72 md:w-56">
                           {/* 缩写只作装饰：卡片的主标记是下方的中文类型名。 */}
                           <div className="flex items-start justify-between font-mono text-xs text-ink/30">
                             <span aria-hidden>{card.code}</span>
@@ -281,7 +281,7 @@ export default function SectionLibrary() {
                   ))}
               {cards !== null && cards.length > 0 ? (
                 <div data-lib-card className="shrink-0">
-                  <div className="flex h-72 w-40 items-center justify-center border border-dashed border-ink/30 font-mono text-xs text-ink/60">
+                  <div className="flex h-56 w-36 items-center justify-center border border-dashed border-ink/30 font-mono text-xs text-ink/60 md:h-72 md:w-40">
                     持续收录中…
                   </div>
                 </div>
@@ -291,14 +291,14 @@ export default function SectionLibrary() {
           )}
         </div>
 
-        <div className="mt-8">
+        <div className="mt-8 hidden md:block">
           <div className="mb-4 flex items-center justify-between">
             <p className="font-mono text-xs text-ink/60">
               <span className="tracking-[0.3em]">AUTO-SCAN</span> / 档案卡循环巡检中
             </p>
             {/* 失败时只由上方 ErrorBanner 说明，这里不再叠一个状态。 */}
             {error ? null : (
-              <p className="hidden font-mono text-xs text-ink/60 md:block">
+              <p className="font-mono text-xs text-ink/60">
                 {totalCount === null ? "加载中…" : `已收录 ${totalCount} 份`}
               </p>
             )}

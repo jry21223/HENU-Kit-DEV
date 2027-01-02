@@ -13,10 +13,13 @@ const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]
 export default function Marquee({
   items,
   dark = false,
+  mobileTone = "accent",
   className,
 }: {
   items: string[];
   dark?: boolean;
+  /** 移动端窄屏（如 390×664）可选用暖纸底以控制强调橙面积 ≤ 5%，桌面端保持强调橙条带。 */
+  mobileTone?: "accent" | "paper";
   className?: string;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -54,7 +57,11 @@ export default function Marquee({
       className={cn(
         "overflow-hidden border-y py-3",
         // 橙底用墨色字（5.49:1）；纸白字在强调橙上只有 2.92:1。
-        dark ? "border-line-dark bg-ink text-paper" : "border-ink/20 bg-accent text-ink",
+        dark
+          ? "border-line-dark bg-ink text-paper"
+          : mobileTone === "paper"
+            ? "border-line bg-paper text-ink md:border-ink/20 md:bg-accent md:text-ink"
+            : "border-ink/20 bg-accent text-ink",
         className
       )}
     >

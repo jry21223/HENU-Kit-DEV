@@ -15,14 +15,14 @@ const FEATURES = [
 export default function SectionCareer() {
   return (
     <section className="snap-screen border-t border-line bg-paper">
-      <div className="mx-auto grid max-w-site items-center gap-12 px-5 py-24 md:min-h-svh md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] md:px-8">
+      <div className="mx-auto grid max-w-site items-center gap-8 px-5 py-14 md:min-h-svh md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] md:gap-12 md:px-8 md:py-24">
         <div>
           <SectionHeading index="05" en="WORK RADAR" title="求职雷达" />
-          <p className="mt-6 max-w-md text-sm leading-7 text-ink/70">
+          <p className="mt-4 max-w-md text-sm leading-7 text-ink/70 md:mt-6">
             别再一个招聘网站一个招聘网站地翻。让雷达替你扫描岗位，
             按方向、技术栈和城市筛出更值得看的机会。
           </p>
-          <ul className="mt-6 space-y-2 font-mono text-xs text-ink/60">
+          <ul className="mt-6 hidden space-y-2 font-mono text-xs text-ink/60 md:block">
             {FEATURES.map((feature) => (
               <li key={feature}>
                 <span aria-hidden className="mr-2 text-accent-text">+</span>
@@ -30,10 +30,10 @@ export default function SectionCareer() {
               </li>
             ))}
           </ul>
-          <MagneticButton href="/career" className="mt-8">
+          <MagneticButton href="/career" className="mt-6 md:mt-8">
             进入求职雷达
           </MagneticButton>
-          <p className="mt-5 font-mono text-xs tracking-[0.18em] text-ink/60">
+          <p className="mt-5 hidden font-mono text-xs tracking-[0.18em] text-ink/60 md:block">
             RADAR SCHEMATIC · LIFETIME MEMBERSHIP
           </p>
         </div>
