@@ -102,7 +102,7 @@ Under the original watcher/state/source locks and exact-SHA approval, the owner:
    database. Keep the retained dump and proof private. A failure blocks migration.
 4. Runs Core `ApplyVersionedMigrations`, retaining its target, advisory-lock,
    per-migration transaction and checksum rules. Repetition is skip-only.
-   Recheck exact schema12 and stopped writer before the original full helper
+   Recheck exact schema16 and stopped writer before the original full helper
    starts fixed images. Directly calling that helper cannot skip this window.
 5. Verifies runtime/schema health before the original alias/activation marker.
    Normal Console content import, validate and publish occur subsequently using
@@ -119,7 +119,7 @@ remove receipts, prepared metadata, dumps or pending rollback contracts. Retain
 the original verified runtime archive for the active and immediately previous
 training-capable releases; their capability proof binds those exact retained bytes.
 
-Schema11 is safe only with exact tracked history and catalog proof. Schema12
+Schema15 is safe only with exact tracked history and catalog proof. Schema16
 with **any authored training content**, even an unpublished unit with no
 sessions/attempts, requires training-aware consumers. An old runtime can return
 only before those facts exist. Every rollback, including a failed activation,
@@ -142,7 +142,7 @@ If a newly imported clip is absent from the previous bundle, hold maintenance
 and use a verified forward recovery containing every pinned clip.
 
 Initial pre-content failure may return the previous compatible service state;
-the additive schema can remain. Migration12 down refuses authored content or
+the additive schema can remain. Migration16 down refuses authored content or
 sessions. Once training facts have been accepted, keep maintenance and use a
 compatible target or forward recovery. Never restore a previous database backup
 over student writes. Unknown database/schema, failed freeze or uncertain evidence

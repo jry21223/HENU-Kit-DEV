@@ -51,7 +51,7 @@ ORDER BY b.name,b.id;
 WITH usage AS (
   SELECT count(*)::bigint AS attempts,
          count(*) FILTER (WHERE correct)::bigint AS correct_attempts
-  FROM quizcraft_practice_attempts
+  FROM quizcraft_ordinary_attempts
   WHERE bank_id = sqlc.arg(bank_id)::uuid
 ), ratings AS (
   SELECT count(*)::bigint AS rating_count,
@@ -74,27 +74,28 @@ FROM quizcraft_banks b
 JOIN quizcraft_bank_versions bv ON bv.id = b.active_version_id AND bv.bank_id = b.id AND bv.sealed_at IS NOT NULL
 CROSS JOIN usage u
 CROSS JOIN ratings r
-WHERE b.id = sqlc.arg(bank_id)::uuid;
+WHERE b.id = sqlc.arg(bank_id)::uuid
+  AND NOT EXISTS(SELECT 1 FROM quizcraft_training_units t WHERE t.bank_id = b.id);
 
 -- name: GetUserBankDifficultyState :one
 WITH direct_attempts AS (
   SELECT count(*)::bigint AS cnt
-  FROM quizcraft_practice_attempts
+  FROM quizcraft_ordinary_attempts
   WHERE user_id = sqlc.arg(user_id)::uuid AND bank_id = sqlc.arg(bank_id)::uuid
 ), claimed_attempts AS (
   SELECT count(*)::bigint AS cnt
-  FROM quizcraft_practice_attempts a
+  FROM quizcraft_ordinary_attempts a
   JOIN quizcraft_practice_session_claims c ON c.session_id = a.session_id
   WHERE a.bank_id = sqlc.arg(bank_id)::uuid AND a.user_id IS NULL AND c.user_id = sqlc.arg(user_id)::uuid
 ), user_sessions AS (
   SELECT s.id
   FROM quizcraft_practice_sessions s
-  WHERE s.user_id = sqlc.arg(user_id)::uuid AND s.bank_id = sqlc.arg(bank_id)::uuid
+  WHERE s.user_id = sqlc.arg(user_id)::uuid AND s.bank_id = sqlc.arg(bank_id)::uuid AND s.purpose = 'ordinary'
   UNION
   SELECT s.id
   FROM quizcraft_practice_sessions s
   JOIN quizcraft_practice_session_claims c ON c.session_id = s.id
-  WHERE c.user_id = sqlc.arg(user_id)::uuid AND s.bank_id = sqlc.arg(bank_id)::uuid
+  WHERE c.user_id = sqlc.arg(user_id)::uuid AND s.bank_id = sqlc.arg(bank_id)::uuid AND s.purpose = 'ordinary'
 ), practice_sessions AS (
   SELECT us.id
   FROM user_sessions us

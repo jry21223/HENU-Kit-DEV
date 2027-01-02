@@ -218,7 +218,7 @@ func TestReleaseStateRecognizesOnlyHealthyTrackedSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	if state.Schema.Version != "000015" || state.RequiresEnglishTrainingDataV1 || len(state.Schema.History) != 15 {
-		t.Fatalf("tracked11 state = %+v", state)
+		t.Fatalf("tracked15 state = %+v", state)
 	}
 	if _, err = quizcraft.ApplyVersionedMigrations(ctx, pool, "../db/migrations"); err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestReleaseStateRecognizesOnlyHealthyTrackedSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	if state.Schema.Version != "000016" || state.RequiresEnglishTrainingDataV1 {
-		t.Fatalf("empty12 = %+v", state)
+		t.Fatalf("empty16 = %+v", state)
 	}
 	if _, err = pool.Exec(ctx, `ALTER TABLE quizcraft_training_units ADD COLUMN unreviewed text`); err != nil {
 		t.Fatal(err)
