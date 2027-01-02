@@ -8,7 +8,7 @@ program="activate-henukit-release"
 
 usage() {
   cat >&2 <<'EOF'
-usage: activate-henukit-release.sh <full-main-sha> [--preserve-existing] --execute
+usage: activate-henukit-release.sh <full-main-sha> [--preserve-existing|--skip-epay-patches] --execute
        activate-henukit-release.sh <full-main-sha> --notice-url <apply|reconcile|restore> --plan <private-plan> --execute
        activate-henukit-release.sh <full-main-sha> --notice-url accept --plan <private-plan> --evidence <private-evidence> --execute
        activate-henukit-release.sh <full-main-sha> \
@@ -26,6 +26,13 @@ cutover blocker is open or when preparation, mock, or gateway gates fail.
 --preserve-existing uses only valid existing configuration and grants, preserves
 credential files in place and checks the installed gateway read-only. Missing
 or changed authority fails closed; it never installs credentials or grants.
+
+--skip-epay-patches is an explicit opt-in for approved non-payment releases
+only. It skips MetaView SSH credential sync, EasyPay environment writes, and
+remote patch execution, but fails closed unless bin/deploy-epay-gateway-patches.sh
+and every file under infra/epay-gateway/patches/ match byte-for-byte between
+the active baseline release and the target release. It cannot be combined with
+--preserve-existing.
 
 Set HENUKIT_RETAINED_RELEASE_OWNER_UID only when the exact healthy rollback
 release predates the root-owned release boundary. The command then runs the
@@ -99,6 +106,18 @@ preserve_existing=0
 if [[ $# -ge 3 && "${@: -2:1}" == "--preserve-existing" && "${@: -1}" == "--execute" ]]; then
   preserve_existing=1
   set -- "${@:1:$#-2}" --execute
+fi
+
+skip_epay_patches=0
+if [[ $# -ge 3 && "${@: -2:1}" == "--skip-epay-patches" && "${@: -1}" == "--execute" ]]; then
+  skip_epay_patches=1
+  set -- "${@:1:$#-2}" --execute
+fi
+
+[[ "$skip_epay_patches" == 0 || "$preserve_existing" == 0 ]] ||
+  die "--skip-epay-patches cannot be combined with --preserve-existing"
+if [[ "$skip_epay_patches" == 1 && $# -ge 3 && "${@: -2:1}" == "--preserve-existing" ]]; then
+  die "--skip-epay-patches cannot be combined with --preserve-existing"
 fi
 
 release_source="actions"
@@ -519,7 +538,7 @@ run_watcher() {
   fi
 }
 
-if [[ "$preserve_existing" == 0 ]]; then
+if [[ "$preserve_existing" == 0 && "$skip_epay_patches" == 0 ]]; then
 
 tenant_credentials="$(ssh "$epay_ssh_target" bash -s -- "$epay_gateway_dir" <<'REMOTE'
 set -Eeuo pipefail
@@ -560,9 +579,11 @@ set_account_env_value() {
 approval_incoming=""
 recovery_binding_incoming=""
 recovery_source_binding_incoming=""
+epay_skip_receipt_incoming=""
+epay_skip_receipt="$state_root/prepared/${release_sha}.epay-patches-skipped"
 remote_stage=""
 environment_backup=""
-if [[ "$preserve_existing" == 0 ]]; then
+if [[ "$preserve_existing" == 0 && "$skip_epay_patches" == 0 ]]; then
   environment_backup="$(dirname "$env_file")/.henukit-env.backup.$$"
 cp -p "$env_file" "$environment_backup"
 chmod 0600 "$environment_backup"
@@ -578,6 +599,9 @@ cleanup() {
   if [[ -n "${recovery_source_binding_incoming:-}" && -f "$recovery_source_binding_incoming" ]]; then
     rm -f -- "$recovery_source_binding_incoming"
   fi
+  if [[ -n "${epay_skip_receipt_incoming:-}" && -f "$epay_skip_receipt_incoming" ]]; then
+    rm -f -- "$epay_skip_receipt_incoming"
+  fi
   if [[ "$remote_stage" =~ ^/tmp/henukit-epay-release\.[A-Za-z0-9]+$ ]]; then
     ssh "$epay_ssh_target" "rm -rf -- '$remote_stage'" >/dev/null 2>&1 || true
   fi
@@ -586,7 +610,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-if [[ "$preserve_existing" == 0 ]]; then
+if [[ "$preserve_existing" == 0 && "$skip_epay_patches" == 0 ]]; then
 set_account_env_value ACCOUNT_PORTFOLIO_EASYPAY_PID "$tenant_pid" || die "could not install the HENU tenant PID"
 set_account_env_value ACCOUNT_PORTFOLIO_EASYPAY_KEY "$tenant_key" || die "could not install the HENU tenant key"
 set_account_env_value ACCOUNT_PORTFOLIO_EASYPAY_BASE_URL "https://metaview.top/epay" || die "could not configure the EasyPay base URL"
@@ -625,7 +649,96 @@ if [[ -n "$retained_release_owner_uid" ]]; then
 fi
 
 release_dir="$release_root/$release_sha"
-if [[ "$preserve_existing" == 0 ]]; then
+verify_epay_patches_unchanged() {
+  local baseline="$1" target="$2"
+  local baseline_dir="$release_root/$baseline" target_dir="$release_root/$target"
+  python3 -I - "$baseline_dir" "$target_dir" <<'EPAY_PATCH_GUARD'
+import hashlib, os, pathlib, stat, sys
+
+def require_dir(path: pathlib.Path, label: str) -> None:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise SystemExit(f"{label} directory is missing or unreadable: {path} ({exc})")
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise SystemExit(f"{label} directory must be a non-symlink directory: {path}")
+
+def read_regular_nofollow(path: pathlib.Path, label: str) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise SystemExit(f"{label} is missing, symlinked, or unreadable: {path} ({exc})")
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise SystemExit(f"{label} must be a regular non-symlink file: {path}")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+def manifest(root_str: str, label: str) -> tuple[str, str]:
+    root = pathlib.Path(root_str)
+    for rel in ("", "bin", "infra", "infra/epay-gateway", "infra/epay-gateway/patches"):
+        require_dir(root / rel if rel else root, f"{label} release")
+    installer = root / "bin" / "deploy-epay-gateway-patches.sh"
+    patch_dir = root / "infra" / "epay-gateway" / "patches"
+    lines = []
+    installer_digest = hashlib.sha256(read_regular_nofollow(installer, f"{label} EPay installer")).hexdigest()
+    lines.append(f"{installer_digest}  bin/deploy-epay-gateway-patches.sh")
+    entries = sorted(patch_dir.iterdir(), key=lambda p: p.name)
+    patch_count = 0
+    for entry in entries:
+        info = entry.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            raise SystemExit(f"{label} EPay patch directory contains non-regular or symlinked entry: {entry.name}")
+        digest = hashlib.sha256(read_regular_nofollow(entry, f"{label} EPay patch {entry.name}")).hexdigest()
+        lines.append(f"{digest}  infra/epay-gateway/patches/{entry.name}")
+        if entry.name.endswith(".patch"):
+            patch_count += 1
+    if patch_count == 0:
+        raise SystemExit(f"{label} EPay patch directory contains no .patch files")
+    body = "\n".join(lines) + "\n"
+    return body, hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+baseline_manifest, baseline_sha256 = manifest(sys.argv[1], "baseline")
+target_manifest, target_sha256 = manifest(sys.argv[2], "target")
+if baseline_manifest != target_manifest:
+    raise SystemExit(
+        "EPay gateway installer or patches changed between baseline and target release; "
+        "refusing --skip-epay-patches (run full activation without --skip-epay-patches)"
+    )
+print(target_sha256)
+EPAY_PATCH_GUARD
+}
+
+if [[ "$skip_epay_patches" == 1 ]]; then
+  verify_release_current
+  epay_manifest_sha256="$(verify_epay_patches_unchanged "$baseline_sha" "$release_sha")" ||
+    die "EPay patch equality check failed between baseline $baseline_sha and target $release_sha"
+  [[ "$epay_manifest_sha256" =~ ^[0-9a-f]{64}$ ]] ||
+    die "EPay patch equality check returned an invalid manifest digest"
+  umask 077
+  epay_skip_receipt_incoming="$(mktemp "$state_root/prepared/.${release_sha}.epay-patches-skipped.XXXXXX")"
+  cat > "$epay_skip_receipt_incoming" <<EOF
+epay_patches=skipped (non-payment release)
+release_sha=${release_sha}
+baseline_sha=${baseline_sha}
+epay_manifest_sha256=${epay_manifest_sha256}
+EOF
+  chmod 0600 "$epay_skip_receipt_incoming"
+  mv "$epay_skip_receipt_incoming" "$epay_skip_receipt"
+  epay_skip_receipt_incoming=""
+  printf '%s: epay_patches=skipped (non-payment release) baseline=%s target=%s manifest_sha256=%s\n' \
+    "$program" "$baseline_sha" "$release_sha" "$epay_manifest_sha256"
+  verify_release_current
+elif [[ "$preserve_existing" == 0 ]]; then
 epay_installer="$release_dir/bin/deploy-epay-gateway-patches.sh"
 epay_patches="$release_dir/infra/epay-gateway/patches"
 [[ -x "$epay_installer" ]] || die "release has no executable EasyPay gateway installer"
@@ -688,8 +801,14 @@ if [[ "$preserve_existing" == 1 ]]; then
     --receipt "$preservation_receipt" --release-dir "$release_dir" \
     --role "$HENUKIT_ACCOUNT_OPERATOR_ROLE_CODE"
 else
-  rm -f -- "$environment_backup"
-  environment_backup=""
+  if [[ -n "${environment_backup:-}" ]]; then
+    rm -f -- "$environment_backup"
+    environment_backup=""
+  fi
 fi
 
-printf '%s: release %s activated\n' "$program" "$release_sha"
+if [[ "$skip_epay_patches" == 1 ]]; then
+  printf '%s: release %s activated (epay_patches=skipped (non-payment release))\n' "$program" "$release_sha"
+else
+  printf '%s: release %s activated\n' "$program" "$release_sha"
+fi

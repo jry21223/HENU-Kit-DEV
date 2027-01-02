@@ -486,6 +486,47 @@ available to own the rollback. The production host still needs its read-only
 GitHub token to verify `main` ancestry; local artifacts never relax the
 main-only check.
 
+### Non-payment releases (`--skip-epay-patches`)
+
+Default activation (`activate-henukit-release <full-main-sha> --execute`) always
+fetches MetaView EasyPay credentials, updates `ACCOUNT_PORTFOLIO_EASYPAY_*`, and
+runs `deploy-epay-gateway-patches.sh --execute` (which requires
+`epay-gateway.service` to be active on MetaView).
+
+When an approved release contains **no** EasyPay gateway or payment patch
+changes and `epay-gateway.service` is intentionally inactive on MetaView, an
+operator may explicitly opt in to `--skip-epay-patches` immediately before
+`--execute`:
+
+```bash
+sudo GH_TOKEN_FILE=/etc/henukit/github-actions-read.token \
+  HENUKIT_ENV_FILE=/opt/henukit/.env.henukit \
+  /usr/local/sbin/activate-henukit-release <full-main-sha> \
+    --skip-epay-patches \
+    --execute
+```
+
+Hard guardrails enforced by `--skip-epay-patches`:
+
+- Never default and never silently inferred; cannot be combined with
+  `--preserve-existing` (which performs its own read-only MetaView gateway
+  check).
+- Skips all MetaView SSH calls and leaves existing `ACCOUNT_PORTFOLIO_EASYPAY_*`
+  environment settings untouched.
+- Compares the SHA-256 manifest of `bin/deploy-epay-gateway-patches.sh` and
+  every regular file under `infra/epay-gateway/patches/` between the active
+  baseline release and the target release. Missing files, symlinks,
+  subdirectories, or any added/removed/changed file or digest cause a hard
+  failure before writing an approval or switching aliases; run full activation
+  without `--skip-epay-patches` whenever payment patches or the installer change.
+- Records `epay_patches=skipped (non-payment release)` along with
+  `baseline_sha`, `release_sha`, and `epay_manifest_sha256` in stdout logs and
+  in the private `0600` receipt
+  `<state_root>/prepared/<release_sha>.epay-patches-skipped`.
+- All other gates remain mandatory: `main` ancestry verification, successful
+  exact-SHA build verification, backup preparation and restore test, single-use
+  approval, watcher activation, health checks, alias contract, and rollback.
+
 ## Server-side GitHub Actions watcher
 
 For explicitly authorized unattended main releases, use the opt-in
