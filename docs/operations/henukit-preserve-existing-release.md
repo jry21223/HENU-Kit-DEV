@@ -45,7 +45,21 @@ Source config's existing protected 0640 profile remains valid; secrets require
 0400 or 0600. Legacy materials credential paths or retired activation keys
 block this mode before preparation, preventing the binary installer from
 retiring or rewriting those sources. Untracked Compose secrets/configs or bind
-sources are rejected; read-only artifact `infra` files and the existing protected `/opt/henukit-materials/public` directory mount are accepted. The public directory must already exist and its identity is bound.
+sources are rejected; read-only artifact `infra` files and the documented
+packaged Compose read-only mounts are accepted: `nginx` `/var/www/certbot`,
+`nginx` `/opt/henukit-materials/public` -> `/srv/materials`, `nginx`
+`/opt/henukit-assistant/out` -> `/srv/assistant`, `library`
+`/opt/henukit-materials/evidence` -> `/run/materials-evidence`, and `library`
+OSS credential file mounts at `/run/secrets/library-oss-read` and
+`/run/secrets/library-oss-write` (or `/dev/null` when disabled). Each accepted
+mount directory must already exist, be owned by the release user (root), not be
+group- or world-writable, and have no symlink ancestors; each private credential
+file must be owned by the release user with mode `0400` or `0600`. When
+`LIBRARY_OSS_ACCESS_KEY_FILE`, `LIBRARY_OSS_WRITE_ACCESS_KEY_FILE`, or ACR
+digest/auto-mode `HENUKIT_ACR_AUTH_FILE` are set in the verifier process
+environment, those private file identities are bound directly; `--env-file`-only
+`LIBRARY_OSS_*_KEY_FILE` values are bound through the `library` Compose
+bind-mount identity.
 
 The candidate must declare exactly the same effective service environments as
 the accepted baseline, except release SHA/version/deployment timestamps. Ambient

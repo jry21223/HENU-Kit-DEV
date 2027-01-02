@@ -13,6 +13,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -3302,6 +3303,116 @@ test("a restarted preserved activation rejects a replaced same-byte receipt", ()
   assert.match(resumed.stderr, /preservation/);
   assert.doesNotMatch(readFileSync(setup.log, "utf8"), /grant-account-operator-role/);
  });
+
+test("prepared backup reuse refreshes when preservation binding is missing or duplicated and fails if binding fails", () => {
+  const setup = preservationWatcherFixture({ approved: false });
+  const first = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const marker = join(setup.state, "prepared", releaseSha);
+  const originalBackup = readFileSync(marker, "utf8").trim();
+  const originalMeta = readFileSync(`${originalBackup}.meta`, "utf8");
+  assert.match(originalMeta, /^preservation_mode=preserve-existing:[0-9a-f]{64}$/m);
+
+  // Strip preservation_mode from the prepared backup metadata; reuse must refresh it.
+  writeFileSync(`${originalBackup}.meta`, originalMeta.replace(/^preservation_mode=.*\n/m, ""), { mode: 0o600 });
+  const refreshed = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(refreshed.status, 0, refreshed.stdout + refreshed.stderr);
+  assert.match(refreshed.stdout, /prepared backup does not match the current preservation binding; refreshing it/);
+  const refreshedBackup = readFileSync(marker, "utf8").trim();
+  const refreshedMeta = readFileSync(`${refreshedBackup}.meta`, "utf8");
+  assert.match(refreshedMeta, /^preservation_mode=preserve-existing:[0-9a-f]{64}$/m);
+  assert.equal(
+    refreshedMeta.match(/^preservation_mode=.*$/gm)?.length,
+    1,
+    "refreshed backup meta must carry exactly one preservation_mode binding",
+  );
+
+  // Append a duplicate empty preservation_mode= line; reuse must NOT be fooled by trailing-newline stripping.
+  writeFileSync(`${refreshedBackup}.meta`, `${refreshedMeta}preservation_mode=\n`, { mode: 0o600 });
+  const dedupRefreshed = spawnSync(setup.command, ["--once"], { encoding: "utf8", env: setup.env });
+  assert.equal(dedupRefreshed.status, 0, dedupRefreshed.stdout + dedupRefreshed.stderr);
+  assert.match(dedupRefreshed.stdout, /prepared backup does not match the current preservation binding; refreshing it/);
+  const dedupBackup = readFileSync(marker, "utf8").trim();
+  const dedupMeta = readFileSync(`${dedupBackup}.meta`, "utf8");
+  assert.equal(dedupMeta.match(/^preservation_mode=.*$/gm)?.length, 1);
+
+  // Exercise prepare_backup directly with a failing preservation_binding call so the reuse failure branch is hit.
+  const bin = join(setup.root, "bin");
+  const realPython = execFileSync("which", ["python3"], { encoding: "utf8" }).trim();
+  const fakePython = join(bin, "python3");
+  writeExecutable(fakePython, `#!/usr/bin/env bash
+if [[ "\${1:-}" == "-I" && "\${2:-}" == "-" && "\${3:-}" == *".preserve-existing.json" ]]; then
+  exit 17
+fi
+exec "${realPython}" "$@"
+`);
+  const sourceLines = readFileSync(script, "utf8");
+  const reuseProbe = spawnSync("bash", ["-Eeuo", "pipefail", "-c", `
+set -Eeuo pipefail
+source_root="$1"
+state_root="$2"
+backup_root="$3"
+release_sha="$4"
+die() { printf 'DIE:%s\\n' "$*" >&2; exit 1; }
+log() { printf 'LOG:%s\\n' "$*"; }
+trusted_root_file() { :; }
+file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+environment_value() { echo ""; }
+preservation_contract_modes() { echo ""; }
+${sourceLines.match(/^preservation_binding\(\) \{[\s\S]*?^\}/m)[0]}
+${sourceLines.match(/^preservation_enabled\(\) \{[\s\S]*?^\}/m)[0]}
+${sourceLines.match(/^prepare_backup\(\) \{[\s\S]*?^\}/m)[0]}
+prepare_backup "$release_sha"
+`, "--", setup.root, setup.state, setup.env.HENUKIT_BACKUP_ROOT, releaseSha], {
+    encoding: "utf8",
+    env: { ...setup.env, PATH: `${bin}:${setup.env.PATH}` },
+  });
+  assert.notEqual(reuseProbe.status, 0);
+  assert.match(reuseProbe.stderr, /could not calculate preservation binding for prepared backup reuse/);
+});
+
+test("digest manifest lookup with duplicate image entries and multi-file search avoid SIGPIPE (141)", () => {
+  const source = readFileSync(script, "utf8");
+  assert.doesNotMatch(source, /\|\s*head -n 1\b/);
+  const tempRoot = mkdtempSync(join(tmpdir(), "henukit-sigpipe-"));
+  try {
+    const manifest = join(tempRoot, "manifest.json");
+    const duplicateServices = [];
+    for (let i = 0; i < 400; i += 1) {
+      duplicateServices.push({
+        image: "henukit-portal",
+        image_ref: `registry.example/henukit/portal@sha256:${String(i).padStart(64, "0")}`,
+        digest: `sha256:${String(i).padStart(64, "0")}`,
+      });
+    }
+    writeFileSync(manifest, JSON.stringify({ services: duplicateServices }));
+    const jqResult = spawnSync(
+      "jq",
+      ["-r", "--arg", "img", "henukit-portal", "first(.services[] | select(.image == $img) | .image_ref) // empty", manifest],
+      { encoding: "utf8" },
+    );
+    assert.equal(jqResult.status, 0, jqResult.stderr);
+    assert.equal(jqResult.stdout.trim(), duplicateServices[0].image_ref);
+    const findResult = spawnSync("bash", [
+      "-Eeuo",
+      "pipefail",
+      "-c",
+      `mkdir -p "$1/a" "$1/b"; touch "$1/a/m.json" "$1/b/m.json"; out="$(find "$1" -type f -name m.json -print -quit)"; test -n "$out"`,
+      "--",
+      tempRoot,
+    ], { encoding: "utf8" });
+    assert.equal(findResult.status, 0, findResult.stderr);
+    const grepResult = spawnSync("bash", [
+      "-Eeuo",
+      "pipefail",
+      "-c",
+      `lines="$(printf 'henukit-portal:${"a".repeat(40)}\\n%.0s' {1..2000})"; match="$(grep -m 1 -E '^henukit-portal:[0-9a-f]{40}$' <<<"$lines")"; test "$match" = "henukit-portal:${"a".repeat(40)}"`,
+    ], { encoding: "utf8" });
+    assert.equal(grepResult.status, 0, grepResult.stderr);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
 
 test("explicit on-demand skip omits henukit-getwork-mcp download and load even when CAREER_GETWORK_ENABLED=1", () => {
   const setup = fixture({

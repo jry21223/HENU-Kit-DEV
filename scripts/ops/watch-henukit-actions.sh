@@ -813,8 +813,8 @@ render_digest_artifact_inventory() {
     if image_is_skipped "$image"; then
       printf 'image\t%s\tskipped (not enabled on target host)\t-\t-\n' "$image"
     else
-      image_ref="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .image_ref' "$manifest_file" | head -n 1)"
-      digest="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .digest' "$manifest_file" | head -n 1)"
+      image_ref="$(jq -r --arg img "$image" 'first(.services[] | select(.image == $img) | .image_ref) // empty' "$manifest_file")"
+      digest="$(jq -r --arg img "$image" 'first(.services[] | select(.image == $img) | .digest) // empty' "$manifest_file")"
       [[ -n "$image_ref" && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
       printf 'image\t%s\tdigest\t%s\t%s\n' "$image" "$image_ref" "$digest"
     fi
@@ -1726,7 +1726,7 @@ download_artifacts() {
     mkdir -m 0700 "$trust_dir"
     if gh run download "$run_id" --repo "$repo" --dir "$trust_dir" \
         --name "henukit-release-digest-manifest-${release_sha}" >/dev/null 2>&1; then
-      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-digest-manifest-${release_sha}.json" | head -n 1)"
+      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-digest-manifest-${release_sha}.json" -print -quit)"
       [[ -n "$manifest_file" && -s "$manifest_file" ]] ||
         die "GitHub Actions digest manifest artifact is empty for $release_sha"
       mv "$manifest_file" "$incoming/henukit-release-digest-manifest-${release_sha}.json"
@@ -1801,7 +1801,7 @@ download_artifacts() {
     mkdir -m 0700 "$trust_dir"
     if gh run download "$run_id" --repo "$repo" --dir "$trust_dir" \
         --name "henukit-release-checksums-${release_sha}" >/dev/null 2>&1; then
-      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-checksums-${release_sha}.sha256" | head -n 1)"
+      manifest_file="$(find "$trust_dir" -type f -name "henukit-release-checksums-${release_sha}.sha256" -print -quit)"
       if [[ -n "$manifest_file" ]] &&
          validate_trusted_checksum_manifest "$manifest_file" "$release_sha" "$runtime_digest"; then
         use_trusted_manifest=1
@@ -1972,7 +1972,7 @@ release_expected_image_ref() {
   local manifest_file="$release_root/$release_sha/release-digest-manifest.json"
   local resolved
   if [[ -f "$manifest_file" && -r "$manifest_file" && ! -L "$manifest_file" ]]; then
-    resolved="$(jq -r --arg img "$image" '.services[] | select(.image == $img) | .image_ref' "$manifest_file" 2>/dev/null | head -n 1)"
+    resolved="$(jq -r --arg img "$image" 'first(.services[] | select(.image == $img) | .image_ref) // empty' "$manifest_file" 2>/dev/null)"
     [[ -n "$resolved" ]] || return 1
     printf '%s\n' "$resolved"
     return 0
@@ -2315,7 +2315,7 @@ current_release_sha() {
   # Compose contract.
   for image in "${base_images[@]}"; do
     [[ "$image" == "henukit-portal-summary" ]] && continue
-    line="$(grep -E "^${image}:[0-9a-f]{40}$" <<<"$running" | head -n 1)" || return 1
+    line="$(grep -m 1 -E "^${image}:[0-9a-f]{40}$" <<<"$running")" || return 1
     image_sha="${line##*:}"
     if [[ -z "$found_sha" ]]; then
       found_sha="$image_sha"
@@ -2324,7 +2324,7 @@ current_release_sha() {
     fi
   done
   if release_has_service "$found_sha" "portal-summary"; then
-    line="$(grep -E '^henukit-portal-summary:[0-9a-f]{40}$' <<<"$running" | head -n 1)" || return 1
+    line="$(grep -m 1 -E '^henukit-portal-summary:[0-9a-f]{40}$' <<<"$running")" || return 1
     [[ "${line##*:}" == "$found_sha" ]] || return 1
   elif [[ $? -ne 1 ]]; then
     return 1
@@ -2849,7 +2849,7 @@ prepare_backup() {
   local marker="$state_root/prepared/$release_sha"
   local timestamp backup_file backup_sha backup_size database_version restored_counts
   local account_backup_file account_backup_sha account_backup_size account_schema_present account_restored_counts
-  local marker_incoming
+  local marker_incoming expected_preservation_binding meta_preservation_count meta_preservation_modes preservation_mode=""
 
   # The host PG16 owner is not covered by either Compose dump. Run its
   # installed oneshot even on recovery paths that reuse a prepared marker.
@@ -2880,9 +2880,25 @@ prepare_backup() {
       die "prepared backup checksum verification failed"
     (cd "$backup_root" && sha256sum -c "$(basename "$account_backup_file").sha256") >&2 ||
       die "prepared Account Portfolio backup checksum verification failed"
-    prepared_backup_file="$backup_file"
-    prepared_account_portfolio_backup_file="$account_backup_file"
-    return
+    if preservation_enabled "$release_sha"; then
+      expected_preservation_binding="$(preservation_binding "$release_sha")" ||
+        die "could not calculate preservation binding for prepared backup reuse"
+      [[ "$expected_preservation_binding" =~ ^preserve-existing:[0-9a-f]{64}$ ]] ||
+        die "could not calculate preservation binding for prepared backup reuse"
+      meta_preservation_count="$(grep -c '^preservation_mode=' "$backup_file.meta" || true)"
+      meta_preservation_modes="$(sed -n 's/^preservation_mode=\(.*\)$/\1/p' "$backup_file.meta")"
+      if [[ "$meta_preservation_count" != "1" || "$meta_preservation_modes" != "$expected_preservation_binding" ]]; then
+        log "prepared backup does not match the current preservation binding; refreshing it"
+      else
+        prepared_backup_file="$backup_file"
+        prepared_account_portfolio_backup_file="$account_backup_file"
+        return
+      fi
+    else
+      prepared_backup_file="$backup_file"
+      prepared_account_portfolio_backup_file="$account_backup_file"
+      return
+    fi
   fi
 
   timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -2967,10 +2983,16 @@ prepare_backup() {
     'dropdb -U "$POSTGRES_USER" "$1"' sh "$restore_account_database"
   restore_account_database=""
 
+  if preservation_enabled "$release_sha"; then
+    preservation_mode="$(preservation_binding "$release_sha")" ||
+      die "could not calculate preservation binding for refreshed backup"
+    [[ "$preservation_mode" =~ ^preserve-existing:[0-9a-f]{64}$ ]] ||
+      die "could not calculate preservation binding for refreshed backup"
+  fi
   {
     printf 'release_sha=%s\n' "$release_sha"
-    if preservation_enabled "$release_sha"; then
-      printf 'preservation_mode=%s\n' "$(preservation_binding "$release_sha")"
+    if [[ -n "$preservation_mode" ]]; then
+      printf 'preservation_mode=%s\n' "$preservation_mode"
     fi
     printf 'created_at_utc=%s\n' "$timestamp"
     printf 'sha256=%s\n' "$backup_sha"

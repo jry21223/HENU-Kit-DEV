@@ -42,10 +42,10 @@ def trusted(path, private=False, directory=False):
         require(stat.S_IMODE(path.lstat().st_mode) in (0o400, 0o600))
 
 
-def file_identity(path):
+def file_identity(path, require_private=False):
     source_config = Path(os.environ.get('HENUKIT_SOURCE_DEPLOY_CONFIG', '/etc/henukit-deploy/deploy.env'))
-    trusted(path, path != source_config)
-    if path == source_config:
+    trusted(path, require_private or path != source_config)
+    if not require_private and path == source_config:
         require(stat.S_IMODE(path.stat().st_mode) in (0o400, 0o600, 0o640))
     with path.open('rb') as stream:
         info = os.fstat(stream.fileno())
@@ -82,25 +82,47 @@ def configuration(args, runtime):
     require(config == json.loads(docker(*compose, 'config', '--format', 'json', env=actual_environment)))
     require(not config.get('secrets') and not config.get('configs'))
     result = {}
-    public_mounts = {}
+    mount_identities = {}
     for service, value in config['services'].items():
         expected = value.get('environment', {})
         require(isinstance(expected, dict) and all(v is not None for v in expected.values()))
-        # Bind mounts can introduce an untracked credential source. This mode
-        # supports the existing env-only application contract; fail on additions.
+        # Only documented release mounts are allowed. External directories and
+        # credential files are captured by identity so replacement is detected.
         for mount in value.get('volumes', []):
             if mount.get('type') == 'bind':
                 source = Path(mount['source'])
                 require(mount.get('read_only') is True)
                 target = mount.get('target')
-                challenge = (service == 'nginx' and mount['source'] == '/var/www/certbot'
+                challenge = (service == 'nginx' and source == Path('/var/www/certbot')
                              and target == '/var/www/certbot')
-                if challenge or (source == Path('/opt/henukit-materials/public') and target == '/srv/materials'):
-                    key = (service, target)
-                    require(key not in public_mounts)
+                allowed_directory = (
+                    (service == 'library' and source == Path('/opt/henukit-materials/evidence')
+                     and target == '/run/materials-evidence') or
+                    (service == 'nginx' and source == Path('/opt/henukit-materials/public')
+                     and target == '/srv/materials') or
+                    (service == 'nginx' and source == Path('/opt/henukit-assistant/out')
+                     and target == '/srv/assistant')
+                )
+                credential = service == 'library' and target in {
+                    '/run/secrets/library-oss-read', '/run/secrets/library-oss-write'
+                }
+                if challenge or allowed_directory:
                     trusted(source, directory=True)
+                    key = (service, target)
+                    require(key not in mount_identities)
                     info = source.lstat()
-                    public_mounts[key] = {k: getattr(info, 'st_' + k) for k in ('dev','ino','uid','gid','mode')}
+                    mount_identities[key] = {'source': str(source), 'identity': {
+                        k: getattr(info, 'st_' + k) for k in ('dev', 'ino', 'uid', 'gid', 'mode')}}
+                elif credential:
+                    key = (service, target)
+                    require(key not in mount_identities)
+                    if source == Path('/dev/null'):
+                        mount_identities[key] = {'source': str(source), 'disabled': True}
+                    else:
+                        mount_identities[key] = {
+                            'source': str(source),
+                            'identity': file_identity(source, require_private=True),
+                        }
                 else:
                     require(source.is_relative_to(args.release_dir / 'infra'))
                     trusted(source)
@@ -122,7 +144,7 @@ def configuration(args, runtime):
     require(account.get('ACCOUNT_PORTFOLIO_EASYPAY_NOTIFY_URL') == 'https://henukit.cn/api/v1/payment-providers/easypay/notifications')
     require(account.get('ACCOUNT_PORTFOLIO_EASYPAY_RETURN_URL') == 'https://henukit.cn/account/membership')
     args.tenant_fingerprint = hashlib.sha256((account['ACCOUNT_PORTFOLIO_EASYPAY_PID'] + '\n' + key).encode()).hexdigest()
-    return digest({'environments': result, 'public_mounts': sorted(public_mounts.items())})
+    return digest({'environments': result, 'mount_identities': sorted(mount_identities.items())})
 
 
 def grants(args):
@@ -197,6 +219,18 @@ print(json.dumps(value,sort_keys=True))
 
 def authority_files(args):
     files = [args.env_file]
+    strict_private = set()
+    for name in ('LIBRARY_OSS_ACCESS_KEY_FILE', 'LIBRARY_OSS_WRITE_ACCESS_KEY_FILE'):
+        value = os.environ.get(name, '')
+        if value and value != '/dev/null':
+            path = Path(value)
+            files.append(path)
+            strict_private.add(str(path))
+    delivery_mode = os.environ.get('HENUKIT_ARTIFACT_DELIVERY_MODE', '')
+    if delivery_mode == 'acr-digest' or (delivery_mode == 'auto' and os.environ.get('HENUKIT_ACR_REGISTRY', '')):
+        path = Path(os.environ.get('HENUKIT_ACR_AUTH_FILE', '/etc/henukit/acr-pull.env'))
+        files.append(path)
+        strict_private.add(str(path))
     # Existing production authority only. The isolated fixtures use their own
     # root, just like the original watcher's trust-anchor contract.
     if Path(os.environ.get('HENUKIT_TRUST_ANCHOR', '/')) == Path('/'):
@@ -209,7 +243,7 @@ def authority_files(args):
                               materials.read_text(), re.M))
         for path in ('/etc/henukit-deploy/materials-postgresql.conf', '/etc/henukit-deploy/materials-legacy-inventory.json'):
             require(not os.path.lexists(path))
-    return {str(path): file_identity(path) for path in files}
+    return {str(path): file_identity(path, require_private=str(path) in strict_private) for path in files}
 
 
 def main():

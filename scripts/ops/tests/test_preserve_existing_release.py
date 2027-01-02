@@ -123,6 +123,174 @@ print(json.dumps({'env':{'ino':1,'sha256':'existing'},'patches':{'ino':2,'sha256
             with self.assertRaises((ValueError, AssertionError)):
                 helper.configuration(args, False)
 
+    def test_packaged_compose_mounts_and_credential_identities(self):
+        spec = importlib.util.spec_from_file_location('preserve', HELPER)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        dirs = {
+            '/var/www/certbot': self.root / 'certbot',
+            '/opt/henukit-materials/public': self.root / 'materials-public',
+            '/opt/henukit-assistant/out': self.root / 'assistant-out',
+            '/opt/henukit-materials/evidence': self.root / 'materials-evidence',
+        }
+        for path in dirs.values():
+            path.mkdir()
+        read_key = self.root / 'oss-read.env'
+        write_key = self.root / 'oss-write.env'
+        for path, body in ((read_key, 'AK=read\n'), (write_key, 'AK=write\n')):
+            path.write_text(body)
+            path.chmod(0o400)
+        args = SimpleNamespace(release_dir=self.source, sha=SHA, env_file=self.envfile)
+        nginx_mounts = [
+            dict(type='bind', source='/var/www/certbot', target='/var/www/certbot', read_only=True),
+            dict(type='bind', source='/opt/henukit-materials/public', target='/srv/materials', read_only=True),
+            dict(type='bind', source='/opt/henukit-assistant/out', target='/srv/assistant', read_only=True),
+        ]
+        library_mounts = [
+            dict(type='bind', source='/opt/henukit-materials/evidence', target='/run/materials-evidence', read_only=True),
+            dict(type='bind', source=str(read_key), target='/run/secrets/library-oss-read', read_only=True),
+            dict(type='bind', source=str(write_key), target='/run/secrets/library-oss-write', read_only=True),
+        ]
+        with patch.dict(os.environ, self.env), patch.object(
+            helper, 'Path', side_effect=lambda value: dirs[value] if value in dirs else Path(value)
+        ):
+            self.config['services']['nginx'] = {'volumes': nginx_mounts}
+            self.config['services']['library'] = {'volumes': library_mounts}
+            self.save()
+            original = helper.configuration(args, False)
+
+            # Replacing any allowed directory inode changes the bound digest.
+            dirs['/opt/henukit-materials/evidence'].rename(self.root / 'old-evidence')
+            dirs['/opt/henukit-materials/evidence'].mkdir()
+            after_evidence_replace = helper.configuration(args, False)
+            self.assertNotEqual(original, after_evidence_replace)
+
+            # Replacing the assistant dir inode also changes the bound digest.
+            dirs['/opt/henukit-assistant/out'].rename(self.root / 'old-assistant')
+            dirs['/opt/henukit-assistant/out'].mkdir()
+            after_assistant_replace = helper.configuration(args, False)
+            self.assertNotEqual(after_evidence_replace, after_assistant_replace)
+
+            # Replacing a credential file with identical bytes changes the digest.
+            replacement = self.root / 'oss-read-replacement'
+            replacement.write_bytes(read_key.read_bytes())
+            replacement.chmod(0o400)
+            replacement.replace(read_key)
+            after_key_replace = helper.configuration(args, False)
+            self.assertNotEqual(after_assistant_replace, after_key_replace)
+
+            # /dev/null disabled sentinel is accepted and distinct from a real file.
+            self.config['services']['library']['volumes'] = [
+                library_mounts[0],
+                dict(type='bind', source='/dev/null', target='/run/secrets/library-oss-read', read_only=True),
+                library_mounts[2],
+            ]
+            self.save()
+            with_disabled_key = helper.configuration(args, False)
+            self.assertNotEqual(after_key_replace, with_disabled_key)
+
+            # Wrong mode (0644 and even 0640 on source config) fails closed for credentials.
+            self.config['services']['library']['volumes'] = library_mounts
+            read_key.chmod(0o644)
+            self.save()
+            with self.assertRaises((ValueError, AssertionError)):
+                helper.configuration(args, False)
+            read_key.chmod(0o640)
+            with patch.dict(os.environ, {**self.env, 'HENUKIT_SOURCE_DEPLOY_CONFIG': str(read_key)}):
+                with self.assertRaises((ValueError, AssertionError)):
+                    helper.configuration(args, False)
+            read_key.chmod(0o400)
+
+            # Symlink credential file, writable mount, wrong service/target, and duplicates fail closed.
+            sym = self.root / 'oss-read-sym'
+            sym.symlink_to(read_key)
+            bad_cases = [
+                ('library', [{**library_mounts[0], 'read_only': False}, library_mounts[1], library_mounts[2]]),
+                ('library', [library_mounts[0], {**library_mounts[1], 'source': str(sym)}, library_mounts[2]]),
+                ('library', [library_mounts[0], {**library_mounts[1], 'source': str(dirs['/opt/henukit-materials/evidence'])}, library_mounts[2]]),
+                ('library', [library_mounts[0], library_mounts[1], library_mounts[1]]),
+                ('library', [library_mounts[0], {**library_mounts[1], 'target': '/run/secrets/other'}, library_mounts[2]]),
+                ('library', [{**library_mounts[0], 'target': '/srv/materials'}, library_mounts[1], library_mounts[2]]),
+            ]
+            for svc, volumes in bad_cases:
+                self.config['services'][svc] = {'volumes': volumes}
+                self.save()
+                with self.assertRaises((ValueError, AssertionError)):
+                    helper.configuration(args, False)
+            self.config['services']['library'] = {'volumes': library_mounts}
+            self.config['services']['nginx'] = {'volumes': [
+                nginx_mounts[0], nginx_mounts[1], {**nginx_mounts[2], 'read_only': False}]}
+            self.save()
+            with self.assertRaises((ValueError, AssertionError)):
+                helper.configuration(args, False)
+            self.config['services']['nginx'] = {'volumes': [
+                nginx_mounts[0], nginx_mounts[1], {**nginx_mounts[2], 'source': '/opt/henukit-materials/evidence'}]}
+            self.save()
+            with self.assertRaises((ValueError, AssertionError)):
+                helper.configuration(args, False)
+            self.config['services']['nginx'] = {'volumes': nginx_mounts}
+            self.config['services']['portal-gateway']['volumes'] = [library_mounts[1]]
+            self.save()
+            with self.assertRaises((ValueError, AssertionError)):
+                helper.configuration(args, False)
+
+    def test_authority_files_bind_oss_keys_and_acr_auth(self):
+        oss_read = self.root / 'oss-read.env'
+        oss_write = self.root / 'oss-write.env'
+        acr_auth = self.root / 'acr-pull.env'
+        for path, body in (
+            (oss_read, 'AK=read\n'),
+            (oss_write, 'AK=write\n'),
+            (acr_auth, 'ACR_USERNAME=u\nACR_PASSWORD=p\n'),
+        ):
+            path.write_text(body)
+            path.chmod(0o600)
+        base_env = {
+            **self.env,
+            'LIBRARY_OSS_ACCESS_KEY_FILE': str(oss_read),
+            'LIBRARY_OSS_WRITE_ACCESS_KEY_FILE': str(oss_write),
+            'HENUKIT_ARTIFACT_DELIVERY_MODE': 'acr-digest',
+            'HENUKIT_ACR_AUTH_FILE': str(acr_auth),
+        }
+        self.env = base_env
+        result = self.run_helper('capture')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = json.loads(self.receipt.read_text())
+        self.assertIn(str(oss_read), saved['files'])
+        self.assertIn(str(oss_write), saved['files'])
+        self.assertIn(str(acr_auth), saved['files'])
+        self.assertEqual(self.run_helper('check').returncode, 0)
+
+        # Replacing ACR auth file with identical bytes fails check.
+        replacement = self.root / 'acr-replacement'
+        replacement.write_bytes(acr_auth.read_bytes())
+        replacement.chmod(0o600)
+        replacement.replace(acr_auth)
+        self.assertNotEqual(self.run_helper('check').returncode, 0)
+
+        # auto mode with ACR registry also enforces ACR auth file mode/identity.
+        self.receipt.unlink()
+        acr_auth.chmod(0o640)
+        self.env = {
+            **base_env,
+            'HENUKIT_ARTIFACT_DELIVERY_MODE': 'auto',
+            'HENUKIT_ACR_REGISTRY': 'registry.cn-shanghai.aliyuncs.com',
+            'HENUKIT_SOURCE_DEPLOY_CONFIG': str(acr_auth),
+        }
+        self.assertNotEqual(self.run_helper('capture').returncode, 0)
+        self.assertFalse(self.receipt.exists())
+
+        # auto mode without ACR registry does not require ACR auth file.
+        self.env = {
+            **base_env,
+            'HENUKIT_ARTIFACT_DELIVERY_MODE': 'auto',
+            'HENUKIT_ACR_REGISTRY': '',
+            'HENUKIT_ACR_AUTH_FILE': str(self.root / 'missing-acr.env'),
+        }
+        result = self.run_helper('capture')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(str(self.root / 'missing-acr.env'), json.loads(self.receipt.read_text())['files'])
+
     def test_capture_and_runtime_keep_authority_in_place_without_secrets_in_receipt(self):
         before = self.envfile.stat()
         result = self.run_helper('capture')
@@ -208,6 +376,36 @@ print(json.dumps({'env':{'ino':1,'sha256':'existing'},'patches':{'ino':2,'sha256
         self.assertEqual(self.envfile.stat().st_ino, before)
         self.assertFalse((self.root/'state/approvals'/SHA).exists())
         self.assertFalse(list(self.root.glob('.henukit-env*')))
+
+    def test_release_identity_change_after_candidate_check_blocks_approval(self):
+        self.owner_fixture()
+        # Flip the mocked gh response only after the candidate check invokes docker.
+        gh = self.root/'bin/gh'
+        gh.write_text(
+            '#!/bin/sh\n'
+            'case "$*" in\n'
+            '  *issues*) echo closed;;\n'
+            '  *branches*) echo '+SHA+';;\n'
+            '  *)\n'
+            '    if [ -f "'+str(self.root/'flip-identity')+'" ]; then\n'
+            '      printf "999\\t2\\t'+SHA+'\\tcompleted\\tsuccess\\n"\n'
+            '    else\n'
+            '      printf "123\\t1\\t'+SHA+'\\tcompleted\\tsuccess\\n"\n'
+            '    fi;;\n'
+            'esac\n'
+        )
+        gh.chmod(0o755)
+        docker = self.root/'bin/docker'
+        original_docker = docker.read_text()
+        docker.write_text(original_docker.replace(
+            "if args[0]=='compose':",
+            "if args[0]=='compose':\n if (r/'state/prepared'/('"+SHA+"')).exists(): (r/'flip-identity').touch()",
+        ))
+        docker.chmod(0o755)
+        result = self.run_owner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('identity changed', result.stderr)
+        self.assertFalse((self.root/'state/approvals'/SHA).exists())
 
     def test_gateway_readiness_and_existing_content_changes_fail_closed(self):
         result = self.run_helper('capture')

@@ -651,6 +651,7 @@ if [[ "$preserve_existing" == 1 ]]; then
   python3 -I "$preservation_helper" candidate --sha "$release_sha" --env-file "$env_file" \
     --receipt "$preservation_receipt" --release-dir "$release_dir" \
     --role "$HENUKIT_ACCOUNT_OPERATOR_ROLE_CODE"
+  verify_release_current
 fi
 
 if [[ "$resume_existing_approval" -eq 0 ]]; then
