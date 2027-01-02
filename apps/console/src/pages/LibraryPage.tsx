@@ -2,6 +2,8 @@ import { CompassOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Descriptions, Drawer, Form, Input, List, Result, Select, Space, Tabs, Tag } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CoverTasksPanel } from "@/components/library/CoverTasksPanel";
+import { LibraryMaterialsReadOnlyPanel } from "@/components/library/LibraryMaterialsReadOnlyPanel";
+import { LibraryReleaseChangePanel } from "@/components/library/LibraryReleaseChangePanel";
 import { LibrarySubmissionReviewTab } from "@/components/library/LibrarySubmissionReviewTab";
 import { MaterialsReleaseEvidencePanel } from "@/components/library/MaterialsReleaseEvidencePanel";
 import { ModuleStateView } from "@/components/ModuleStateView";
@@ -74,42 +76,56 @@ export function LibraryPage() {
           onRetry={() => void refresh()}
         />
       ) : readiness?.management === "ready" ? (
-        <LibraryCatalog readiness={readiness} />
+        <>
+          <LibraryCatalog readiness={readiness} />
+          {readiness.capabilities.change_requests_ready === true &&
+            hasConsoleAccess(permissions, scopes, "library.review", "library") && (
+              <LibraryMaterialsReadOnlyPanel changeRequestsReady canReview showEvidenceTab={false} />
+            )}
+        </>
       ) : readiness ? (
-        <Card>
-          <Result
-            status="info"
-            title={
-              readiness.management === "not_ready"
-                ? "资料在线管理功能尚未就绪"
-                : "资料目录暂不可用"
-            }
-            subTitle={
-              readiness.management === "not_ready"
-                ? "资料库后台目前处于只读发布模式，课程与资料上架通过离线审核流水线完成；公开资料目录正常运行。"
-                : "请稍后重新检查。"
-            }
-            extra={
-              <Button
-                type="primary"
-                icon={<CompassOutlined />}
-                href="https://henukit.cn/library"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                打开公开资料目录
-              </Button>
-            }
-          />
-          <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
-            <Descriptions.Item label="管理接口状态">
-              <Tag color="warning">尚未就绪</Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label="检查时间">
-              {localDateTimeSeconds(readiness.checked_at)}
-            </Descriptions.Item>
-          </Descriptions>
-        </Card>
+        <>
+          <Card>
+            <Result
+              status="info"
+              title={
+                readiness.management === "not_ready"
+                  ? "资料在线管理功能尚未就绪"
+                  : "资料目录暂不可用"
+              }
+              subTitle={
+                readiness.management === "not_ready"
+                  ? "资料库后台目前处于只读发布模式，课程与资料上架通过离线审核流水线完成；公开资料目录正常运行。"
+                  : "请稍后重新检查。"
+              }
+              extra={
+                <Button
+                  type="primary"
+                  icon={<CompassOutlined />}
+                  href="https://henukit.cn/library"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  打开公开资料目录
+                </Button>
+              }
+            />
+            <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
+              <Descriptions.Item label="管理接口状态">
+                <Tag color="warning">{readiness.management === "not_ready" ? "尚未就绪" : "暂不可用"}</Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="检查时间">
+                {localDateTimeSeconds(readiness.checked_at)}
+              </Descriptions.Item>
+            </Descriptions>
+          </Card>
+          {readiness.management === "not_ready" && (
+            <LibraryMaterialsReadOnlyPanel
+              changeRequestsReady={readiness.capabilities.change_requests_ready === true}
+              canReview={hasConsoleAccess(permissions, scopes, "library.review", "library")}
+            />
+          )}
+        </>
       ) : null}
     </section>
   );
@@ -157,6 +173,7 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
   const courseWrite = manage && capabilities.courses_write !== false;
   const materialWrite = manage && capabilities.materials_write !== false;
   const canReview = review && capabilities.review !== false;
+  const canPublish = canReview && capabilities.publish === true && hasConsoleAccess(permissions, scopes, "library.publish", "library");
   const submissions = new Set(workspace.submissions.map((item) => item.id));
   const materials = [...workspace.materials, ...workspace.submissions.filter((item) => !workspace.materials.some((material) => material.id === item.id))];
   const items = [
@@ -180,7 +197,7 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
             <Tag>{MATERIAL_STATUS[material.status] ?? "未知状态"}</Tag>
             {materialWrite && <Button onClick={() => setEditor({ kind: "material", value: material })}>编辑资料</Button>}
             {canReview && (material.status === "pending_review" || submissions.has(material.id)) && <>
-              <Button onClick={() => setEditor({ kind: "approve", value: material })}>通过</Button>
+              {canPublish && <Button onClick={() => setEditor({ kind: "approve", value: material })}>通过</Button>}
               <Button danger onClick={() => setEditor({ kind: "reject", value: material })}>驳回</Button>
             </>}
           </Space>
@@ -214,6 +231,9 @@ function LibraryCatalog({ readiness }: { readiness: CatalogReadiness }) {
       )} />
       <div style={{ marginTop: 16 }}>
         <MaterialsReleaseEvidencePanel />
+      </div>
+      <div style={{ marginTop: 16 }}>
+        <LibraryReleaseChangePanel changeRequestsReady={readiness.capabilities.change_requests_ready === true} />
       </div>
     </> },
     {

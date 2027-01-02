@@ -1848,6 +1848,8 @@ components:
               type: boolean
             releases_read:
               type: boolean
+            publish:
+              type: boolean
             workspace:
               type: boolean
             commands:

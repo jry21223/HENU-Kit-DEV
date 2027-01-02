@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 00dc332aeb863d87b850b94d407b8697dad9b553fbfc7e34c2faf623d38c47a1); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 593046dfc5a6ea0ae9f238b436703ac4ec6a95f500a16d5eb0ed2b92287c6f02); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -91,6 +91,57 @@ export interface ConsoleAccountTicketMessage {
 
 export interface ConsoleAccountTicketQueue {
   tickets: Array<ConsoleAccountTicket>;
+}
+
+export interface ConsoleLibraryAuditActiveRelease {
+  activated_at: string;
+  activation_digest: string;
+  material_counts: ConsoleLibraryAuditMaterialCounts;
+  receipt_sha256: string;
+  release_id: string;
+}
+
+export interface ConsoleLibraryAuditEvent {
+  activation_digest: string;
+  event_id: string;
+  event_type: "release_activated";
+  material_count: number;
+  occurred_at: string;
+  outcome: "succeeded";
+  previous_release_id: string | null;
+  release_id: string;
+  summary: string;
+}
+
+export interface ConsoleLibraryAuditEvidenceSummary {
+  active_delivery_id?: string;
+  active_delivery_state?: MaterialsReleaseEvidenceState;
+  delivery_count: number;
+  projected_at?: string;
+  projection_note: string;
+  projection_status: MaterialsReleaseProjectionStatus;
+  recommended_action?: MaterialsReleaseRecommendedAction;
+  source_at?: string;
+  webhook_succeeded_not_published: boolean;
+}
+
+export interface ConsoleLibraryAuditMaterialCounts {
+  authenticated: number;
+  public_free: number;
+  published: number;
+  restricted: number;
+  total: number;
+  withdrawn: number;
+}
+
+export interface ConsoleLibraryAuditPage {
+  active_release: ConsoleLibraryAuditActiveRelease | null;
+  checked_at: string;
+  events: Array<ConsoleLibraryAuditEvent>;
+  next_cursor: string | null;
+  read_only: boolean;
+  release_evidence: ConsoleLibraryAuditEvidenceSummary;
+  release_id: string | null;
 }
 
 export interface ConsoleLibraryContributionSeason {
@@ -192,6 +243,28 @@ export interface ConsoleLookedUpAccount {
   email: string;
   id: string;
   status: "active" | "suspended" | "deleted";
+}
+
+export interface ConsoleMaterialCapabilities {
+  download: boolean;
+  preview: boolean;
+}
+
+export interface ConsoleMaterialPage {
+  checked_at: string;
+  materials: Array<ConsoleMaterialProjection>;
+  next_cursor: string | null;
+  release_id: string | null;
+}
+
+export interface ConsoleMaterialProjection {
+  access_level: "public_free" | "authenticated" | "restricted";
+  capabilities: ConsoleMaterialCapabilities;
+  material_id: string;
+  release_id: string;
+  revision: string;
+  sha256: string;
+  status: "published" | "withdrawn";
 }
 
 export interface ConsoleMembershipAccountPage {
@@ -706,13 +779,19 @@ export interface LibraryOperationResult {
 
 export interface LibraryReadiness {
   capabilities: {
+  change_requests_ready?: boolean;
   commands: boolean;
+  courses_write?: boolean;
+  materials_write?: boolean;
   operation_results: boolean;
+  publish?: boolean;
+  releases_read?: boolean;
+  review?: boolean;
   workspace: boolean;
 };
   checked_at: string;
   management: "not_ready" | "ready";
-  reason: "management_migration_pending" | "none";
+  reason: "management_migration_pending" | "native_catalog_ready" | "none";
 }
 
 export type LibrarySubmissionAttributionMode = "named" | "anonymous";
@@ -744,6 +823,67 @@ export interface MaterialArchiveCommand {
   kind: "material_archive";
   payload: EmptyPayload;
   resource_id: string;
+}
+
+export interface MaterialChangeCandidateDiff {
+  current_revision?: string;
+  current_sha256?: string;
+  current_status?: string;
+  expected_revision: string;
+  expected_sha256: string;
+  material_id: string;
+  reason?: string;
+  result: "match" | "missing" | "conflict";
+}
+
+export interface MaterialChangeConfirmRequest {
+  confirmation_token: string;
+  expected_release_id: string;
+  expected_release_sha256: string;
+  materials: Array<MaterialChangeRequestItem>;
+  operation: "withdraw";
+}
+
+export interface MaterialChangeDryRun {
+  all_match: boolean;
+  all_present: boolean;
+  candidate_diffs: Array<MaterialChangeCandidateDiff>;
+  confirmation_expires_at?: string;
+  confirmation_token?: string;
+  current_release_id?: string;
+  current_release_sha256?: string;
+  expected_release_id: string;
+  expected_release_sha256: string;
+  operation: "withdraw";
+  ready: boolean;
+}
+
+export interface MaterialChangeRequestInput {
+  expected_release_id: string;
+  expected_release_sha256: string;
+  materials: Array<MaterialChangeRequestItem>;
+  operation: "withdraw";
+}
+
+export interface MaterialChangeRequestItem {
+  expected_revision: string;
+  expected_sha256: string;
+  material_id: string;
+}
+
+export interface MaterialChangeRequestItemStatus {
+  material_id: string;
+  reason?: string;
+  status: "pending" | "confirmed" | "rejected" | "conflict";
+}
+
+export interface MaterialChangeRequestStatus {
+  created_at?: string;
+  expires_at?: string;
+  items: Array<MaterialChangeRequestItemStatus>;
+  operation?: "withdraw";
+  request_id?: string;
+  status: "pending" | "confirmed" | "expired" | "rejected" | "conflict" | "unknown";
 }
 
 export interface MaterialCreateCommand {
@@ -1067,6 +1207,54 @@ export interface PlatformWorkerProcess {
   version: string;
 }
 
+export interface ReleaseChangeConfirmRequest {
+  confirmation_token: string;
+  expected_active_receipt_sha256: string;
+  expected_active_release_id: string;
+  expected_retained_receipt_sha256: string;
+  expected_retained_release_id: string;
+  operation: "replacement" | "restore";
+}
+
+export interface ReleaseChangeDryRun {
+  all_match: boolean;
+  confirmation_expires_at?: string;
+  confirmation_token?: string;
+  current_active_receipt_sha256?: string;
+  current_active_release_id?: string;
+  expected_active_receipt_sha256: string;
+  expected_active_release_id: string;
+  expected_retained_receipt_sha256: string;
+  expected_retained_release_id: string;
+  operation: "replacement" | "restore";
+  ready: boolean;
+  retained_release_present: boolean;
+}
+
+export interface ReleaseChangeRequestInput {
+  expected_active_receipt_sha256: string;
+  expected_active_release_id: string;
+  expected_retained_receipt_sha256: string;
+  expected_retained_release_id: string;
+  operation: "replacement" | "restore";
+}
+
+export interface ReleaseChangeRequestStatus {
+  claimed_at?: string;
+  completed_at?: string;
+  completion_reason?: string;
+  completion_result?: "succeeded" | "failed" | "conflict" | "needs_reconcile";
+  created_at?: string;
+  expected_active_receipt_sha256?: string;
+  expected_active_release_id?: string;
+  expected_retained_receipt_sha256?: string;
+  expected_retained_release_id?: string;
+  expires_at?: string;
+  operation?: "replacement" | "restore";
+  request_id?: string;
+  status: "pending" | "claimed" | "confirmed" | "conflict" | "expired" | "failed" | "needs_reconcile" | "unknown";
+}
+
 export interface RetryCoverTaskRequest {
   expected_version: number;
   reason: string;
@@ -1183,6 +1371,26 @@ function isConsoleAccountTicketQueue(value: unknown): value is ConsoleAccountTic
   return isRecord(value) && "tickets" in value && Array.isArray(value["tickets"]) && value["tickets"].length <= 500 && value["tickets"].every((item) => isConsoleAccountTicket(item)) && Object.keys(value).every((key) => ["tickets"].includes(key));
 }
 
+function isConsoleLibraryAuditActiveRelease(value: unknown): value is ConsoleLibraryAuditActiveRelease {
+  return isRecord(value) && "activated_at" in value && isDateTime(value["activated_at"]) && "activation_digest" in value && typeof value["activation_digest"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["activation_digest"]) && "material_counts" in value && isConsoleLibraryAuditMaterialCounts(value["material_counts"]) && "receipt_sha256" in value && typeof value["receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["receipt_sha256"]) && "release_id" in value && typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"]) && Object.keys(value).every((key) => ["activated_at","activation_digest","material_counts","receipt_sha256","release_id"].includes(key));
+}
+
+function isConsoleLibraryAuditEvent(value: unknown): value is ConsoleLibraryAuditEvent {
+  return isRecord(value) && "activation_digest" in value && typeof value["activation_digest"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["activation_digest"]) && "event_id" in value && isUUID(value["event_id"]) && "event_type" in value && typeof value["event_type"] === "string" && ["release_activated"].includes(value["event_type"]) && "material_count" in value && typeof value["material_count"] === "number" && Number.isSafeInteger(value["material_count"]) && value["material_count"] >= 0 && "occurred_at" in value && isDateTime(value["occurred_at"]) && "outcome" in value && typeof value["outcome"] === "string" && ["succeeded"].includes(value["outcome"]) && "previous_release_id" in value && true && ([(typeof value["previous_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["previous_release_id"])), (value["previous_release_id"] === null)].filter(Boolean).length === 1) && "release_id" in value && typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"]) && "summary" in value && typeof value["summary"] === "string" && Array.from(value["summary"]).length >= 1 && Array.from(value["summary"]).length <= 240 && Object.keys(value).every((key) => ["activation_digest","event_id","event_type","material_count","occurred_at","outcome","previous_release_id","release_id","summary"].includes(key));
+}
+
+function isConsoleLibraryAuditEvidenceSummary(value: unknown): value is ConsoleLibraryAuditEvidenceSummary {
+  return isRecord(value) && (!("active_delivery_id" in value) || typeof value["active_delivery_id"] === "string" && Array.from(value["active_delivery_id"]).length <= 128) && (!("active_delivery_state" in value) || isMaterialsReleaseEvidenceState(value["active_delivery_state"])) && "delivery_count" in value && typeof value["delivery_count"] === "number" && Number.isSafeInteger(value["delivery_count"]) && value["delivery_count"] >= 0 && (!("projected_at" in value) || isDateTime(value["projected_at"])) && "projection_note" in value && typeof value["projection_note"] === "string" && Array.from(value["projection_note"]).length <= 400 && "projection_status" in value && isMaterialsReleaseProjectionStatus(value["projection_status"]) && (!("recommended_action" in value) || isMaterialsReleaseRecommendedAction(value["recommended_action"])) && (!("source_at" in value) || isDateTime(value["source_at"])) && "webhook_succeeded_not_published" in value && typeof value["webhook_succeeded_not_published"] === "boolean" && Object.keys(value).every((key) => ["active_delivery_id","active_delivery_state","delivery_count","projected_at","projection_note","projection_status","recommended_action","source_at","webhook_succeeded_not_published"].includes(key));
+}
+
+function isConsoleLibraryAuditMaterialCounts(value: unknown): value is ConsoleLibraryAuditMaterialCounts {
+  return isRecord(value) && "authenticated" in value && typeof value["authenticated"] === "number" && Number.isSafeInteger(value["authenticated"]) && value["authenticated"] >= 0 && "public_free" in value && typeof value["public_free"] === "number" && Number.isSafeInteger(value["public_free"]) && value["public_free"] >= 0 && "published" in value && typeof value["published"] === "number" && Number.isSafeInteger(value["published"]) && value["published"] >= 0 && "restricted" in value && typeof value["restricted"] === "number" && Number.isSafeInteger(value["restricted"]) && value["restricted"] >= 0 && "total" in value && typeof value["total"] === "number" && Number.isSafeInteger(value["total"]) && value["total"] >= 0 && "withdrawn" in value && typeof value["withdrawn"] === "number" && Number.isSafeInteger(value["withdrawn"]) && value["withdrawn"] >= 0 && Object.keys(value).every((key) => ["authenticated","public_free","published","restricted","total","withdrawn"].includes(key));
+}
+
+function isConsoleLibraryAuditPage(value: unknown): value is ConsoleLibraryAuditPage {
+  return isRecord(value) && "active_release" in value && true && ([(isConsoleLibraryAuditActiveRelease(value["active_release"])), (value["active_release"] === null)].filter(Boolean).length === 1) && "checked_at" in value && isDateTime(value["checked_at"]) && "events" in value && Array.isArray(value["events"]) && value["events"].length <= 50 && value["events"].every((item) => isConsoleLibraryAuditEvent(item)) && "next_cursor" in value && true && ([(typeof value["next_cursor"] === "string" && Array.from(value["next_cursor"]).length >= 1 && Array.from(value["next_cursor"]).length <= 512), (value["next_cursor"] === null)].filter(Boolean).length === 1) && "read_only" in value && value["read_only"] === true && "release_evidence" in value && isConsoleLibraryAuditEvidenceSummary(value["release_evidence"]) && "release_id" in value && true && ([(typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"])), (value["release_id"] === null)].filter(Boolean).length === 1) && Object.keys(value).every((key) => ["active_release","checked_at","events","next_cursor","read_only","release_evidence","release_id"].includes(key));
+}
+
 function isConsoleLibraryContributionSeason(value: unknown): value is ConsoleLibraryContributionSeason {
   return isRecord(value) && "claim_guidance" in value && typeof value["claim_guidance"] === "string" && Array.from(value["claim_guidance"]).length <= 1000 && "created_at" in value && isDateTime(value["created_at"]) && "ends_at" in value && isDateTime(value["ends_at"]) && "id" in value && isUUID(value["id"]) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && "prize_summary" in value && typeof value["prize_summary"] === "string" && Array.from(value["prize_summary"]).length <= 1000 && "slug" in value && typeof value["slug"] === "string" && Array.from(value["slug"]).length >= 1 && Array.from(value["slug"]).length <= 80 && new RegExp("^[a-z0-9][a-z0-9-]{0,79}$").test(value["slug"]) && "starts_at" in value && isDateTime(value["starts_at"]) && "status" in value && isConsoleLibraryContributionSeasonStatus(value["status"]) && "updated_at" in value && isDateTime(value["updated_at"]) && "version" in value && typeof value["version"] === "number" && Number.isSafeInteger(value["version"]) && value["version"] >= 1 && Object.keys(value).every((key) => ["claim_guidance","created_at","ends_at","id","name","prize_summary","slug","starts_at","status","updated_at","version"].includes(key));
 }
@@ -1221,6 +1429,18 @@ function isConsoleLibrarySubmissionRetryPRRequest(value: unknown): value is Cons
 
 function isConsoleLookedUpAccount(value: unknown): value is ConsoleLookedUpAccount {
   return isRecord(value) && (!("display_name" in value) || typeof value["display_name"] === "string" && Array.from(value["display_name"]).length <= 80) && "email" in value && typeof value["email"] === "string" && Array.from(value["email"]).length <= 320 && "id" in value && isUUID(value["id"]) && "status" in value && typeof value["status"] === "string" && ["active","suspended","deleted"].includes(value["status"]) && Object.keys(value).every((key) => ["display_name","email","id","status"].includes(key));
+}
+
+function isConsoleMaterialCapabilities(value: unknown): value is ConsoleMaterialCapabilities {
+  return isRecord(value) && "download" in value && typeof value["download"] === "boolean" && "preview" in value && typeof value["preview"] === "boolean" && Object.keys(value).every((key) => ["download","preview"].includes(key));
+}
+
+function isConsoleMaterialPage(value: unknown): value is ConsoleMaterialPage {
+  return isRecord(value) && "checked_at" in value && isDateTime(value["checked_at"]) && "materials" in value && Array.isArray(value["materials"]) && value["materials"].length <= 50 && value["materials"].every((item) => isConsoleMaterialProjection(item)) && "next_cursor" in value && true && ([(typeof value["next_cursor"] === "string" && Array.from(value["next_cursor"]).length >= 1 && Array.from(value["next_cursor"]).length <= 512), (value["next_cursor"] === null)].filter(Boolean).length === 1) && "release_id" in value && true && ([(typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"])), (value["release_id"] === null)].filter(Boolean).length === 1) && Object.keys(value).every((key) => ["checked_at","materials","next_cursor","release_id"].includes(key));
+}
+
+function isConsoleMaterialProjection(value: unknown): value is ConsoleMaterialProjection {
+  return isRecord(value) && "access_level" in value && typeof value["access_level"] === "string" && ["public_free","authenticated","restricted"].includes(value["access_level"]) && "capabilities" in value && isConsoleMaterialCapabilities(value["capabilities"]) && "material_id" in value && isUUID(value["material_id"]) && "release_id" in value && typeof value["release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["release_id"]) && "revision" in value && typeof value["revision"] === "string" && Array.from(value["revision"]).length >= 1 && Array.from(value["revision"]).length <= 1024 && "sha256" in value && typeof value["sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["sha256"]) && "status" in value && typeof value["status"] === "string" && ["published","withdrawn"].includes(value["status"]) && Object.keys(value).every((key) => ["access_level","capabilities","material_id","release_id","revision","sha256","status"].includes(key));
 }
 
 function isConsoleMembershipAccountPage(value: unknown): value is ConsoleMembershipAccountPage {
@@ -1488,7 +1708,7 @@ function isLibraryOperationResult(value: unknown): value is LibraryOperationResu
 }
 
 function isLibraryReadiness(value: unknown): value is LibraryReadiness {
-  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["commands","operation_results","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
+  return isRecord(value) && "capabilities" in value && isRecord(value["capabilities"]) && (!("change_requests_ready" in value["capabilities"]) || typeof value["capabilities"]["change_requests_ready"] === "boolean") && "commands" in value["capabilities"] && typeof value["capabilities"]["commands"] === "boolean" && (!("courses_write" in value["capabilities"]) || typeof value["capabilities"]["courses_write"] === "boolean") && (!("materials_write" in value["capabilities"]) || typeof value["capabilities"]["materials_write"] === "boolean") && "operation_results" in value["capabilities"] && typeof value["capabilities"]["operation_results"] === "boolean" && (!("publish" in value["capabilities"]) || typeof value["capabilities"]["publish"] === "boolean") && (!("releases_read" in value["capabilities"]) || typeof value["capabilities"]["releases_read"] === "boolean") && (!("review" in value["capabilities"]) || typeof value["capabilities"]["review"] === "boolean") && "workspace" in value["capabilities"] && typeof value["capabilities"]["workspace"] === "boolean" && Object.keys(value["capabilities"]).every((key) => ["change_requests_ready","commands","courses_write","materials_write","operation_results","publish","releases_read","review","workspace"].includes(key)) && "checked_at" in value && isDateTime(value["checked_at"]) && "management" in value && typeof value["management"] === "string" && ["not_ready","ready"].includes(value["management"]) && "reason" in value && typeof value["reason"] === "string" && ["management_migration_pending","native_catalog_ready","none"].includes(value["reason"]) && Object.keys(value).every((key) => ["capabilities","checked_at","management","reason"].includes(key));
 }
 
 function isLibrarySubmissionAttributionMode(value: unknown): value is LibrarySubmissionAttributionMode {
@@ -1521,6 +1741,34 @@ function isLibraryWorkspace(value: unknown): value is LibraryWorkspace {
 
 function isMaterialArchiveCommand(value: unknown): value is MaterialArchiveCommand {
   return isRecord(value) && "expected_version" in value && isDateTime(value["expected_version"]) && "kind" in value && value["kind"] === "material_archive" && "payload" in value && isEmptyPayload(value["payload"]) && "resource_id" in value && isUUID(value["resource_id"]) && Object.keys(value).every((key) => ["expected_version","kind","payload","resource_id"].includes(key));
+}
+
+function isMaterialChangeCandidateDiff(value: unknown): value is MaterialChangeCandidateDiff {
+  return isRecord(value) && (!("current_revision" in value) || typeof value["current_revision"] === "string" && Array.from(value["current_revision"]).length <= 1024) && (!("current_sha256" in value) || typeof value["current_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["current_sha256"])) && (!("current_status" in value) || typeof value["current_status"] === "string" && Array.from(value["current_status"]).length <= 32) && "expected_revision" in value && typeof value["expected_revision"] === "string" && Array.from(value["expected_revision"]).length >= 1 && Array.from(value["expected_revision"]).length <= 1024 && "expected_sha256" in value && typeof value["expected_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_sha256"]) && "material_id" in value && isUUID(value["material_id"]) && (!("reason" in value) || typeof value["reason"] === "string" && Array.from(value["reason"]).length <= 64) && "result" in value && typeof value["result"] === "string" && ["match","missing","conflict"].includes(value["result"]) && Object.keys(value).every((key) => ["current_revision","current_sha256","current_status","expected_revision","expected_sha256","material_id","reason","result"].includes(key));
+}
+
+function isMaterialChangeConfirmRequest(value: unknown): value is MaterialChangeConfirmRequest {
+  return isRecord(value) && "confirmation_token" in value && typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096 && "expected_release_id" in value && typeof value["expected_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_release_id"]) && "expected_release_sha256" in value && typeof value["expected_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_release_sha256"]) && "materials" in value && Array.isArray(value["materials"]) && value["materials"].length >= 1 && value["materials"].length <= 100 && value["materials"].every((item) => isMaterialChangeRequestItem(item)) && "operation" in value && value["operation"] === "withdraw" && Object.keys(value).every((key) => ["confirmation_token","expected_release_id","expected_release_sha256","materials","operation"].includes(key));
+}
+
+function isMaterialChangeDryRun(value: unknown): value is MaterialChangeDryRun {
+  return isRecord(value) && "all_match" in value && typeof value["all_match"] === "boolean" && "all_present" in value && typeof value["all_present"] === "boolean" && "candidate_diffs" in value && Array.isArray(value["candidate_diffs"]) && value["candidate_diffs"].length <= 100 && value["candidate_diffs"].every((item) => isMaterialChangeCandidateDiff(item)) && (!("confirmation_expires_at" in value) || isDateTime(value["confirmation_expires_at"])) && (!("confirmation_token" in value) || typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096) && (!("current_release_id" in value) || typeof value["current_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["current_release_id"])) && (!("current_release_sha256" in value) || typeof value["current_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["current_release_sha256"])) && "expected_release_id" in value && typeof value["expected_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_release_id"]) && "expected_release_sha256" in value && typeof value["expected_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_release_sha256"]) && "operation" in value && value["operation"] === "withdraw" && "ready" in value && typeof value["ready"] === "boolean" && Object.keys(value).every((key) => ["all_match","all_present","candidate_diffs","confirmation_expires_at","confirmation_token","current_release_id","current_release_sha256","expected_release_id","expected_release_sha256","operation","ready"].includes(key));
+}
+
+function isMaterialChangeRequestInput(value: unknown): value is MaterialChangeRequestInput {
+  return isRecord(value) && "expected_release_id" in value && typeof value["expected_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_release_id"]) && "expected_release_sha256" in value && typeof value["expected_release_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_release_sha256"]) && "materials" in value && Array.isArray(value["materials"]) && value["materials"].length >= 1 && value["materials"].length <= 100 && value["materials"].every((item) => isMaterialChangeRequestItem(item)) && "operation" in value && value["operation"] === "withdraw" && Object.keys(value).every((key) => ["expected_release_id","expected_release_sha256","materials","operation"].includes(key));
+}
+
+function isMaterialChangeRequestItem(value: unknown): value is MaterialChangeRequestItem {
+  return isRecord(value) && "expected_revision" in value && typeof value["expected_revision"] === "string" && Array.from(value["expected_revision"]).length >= 1 && Array.from(value["expected_revision"]).length <= 1024 && "expected_sha256" in value && typeof value["expected_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_sha256"]) && "material_id" in value && isUUID(value["material_id"]) && Object.keys(value).every((key) => ["expected_revision","expected_sha256","material_id"].includes(key));
+}
+
+function isMaterialChangeRequestItemStatus(value: unknown): value is MaterialChangeRequestItemStatus {
+  return isRecord(value) && "material_id" in value && isUUID(value["material_id"]) && (!("reason" in value) || typeof value["reason"] === "string" && Array.from(value["reason"]).length <= 64) && "status" in value && typeof value["status"] === "string" && ["pending","confirmed","rejected","conflict"].includes(value["status"]) && Object.keys(value).every((key) => ["material_id","reason","status"].includes(key));
+}
+
+function isMaterialChangeRequestStatus(value: unknown): value is MaterialChangeRequestStatus {
+  return isRecord(value) && (!("created_at" in value) || isDateTime(value["created_at"])) && (!("expires_at" in value) || isDateTime(value["expires_at"])) && "items" in value && Array.isArray(value["items"]) && value["items"].length <= 100 && value["items"].every((item) => isMaterialChangeRequestItemStatus(item)) && (!("operation" in value) || value["operation"] === "withdraw") && (!("request_id" in value) || isUUID(value["request_id"])) && "status" in value && typeof value["status"] === "string" && ["pending","confirmed","expired","rejected","conflict","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["created_at","expires_at","items","operation","request_id","status"].includes(key));
 }
 
 function isMaterialCreateCommand(value: unknown): value is MaterialCreateCommand {
@@ -1665,6 +1913,22 @@ function isPlatformScope(value: unknown): value is PlatformScope {
 
 function isPlatformWorkerProcess(value: unknown): value is PlatformWorkerProcess {
   return isRecord(value) && (!("active_leases" in value) || typeof value["active_leases"] === "number" && Number.isSafeInteger(value["active_leases"]) && value["active_leases"] >= 0) && "capability" in value && typeof value["capability"] === "string" && Array.from(value["capability"]).length >= 1 && Array.from(value["capability"]).length <= 120 && "desired_state" in value && typeof value["desired_state"] === "string" && ["running","paused","draining","revoked","unknown"].includes(value["desired_state"]) && (!("desired_state_reason" in value) || typeof value["desired_state_reason"] === "string" && Array.from(value["desired_state_reason"]).length >= 1 && Array.from(value["desired_state_reason"]).length <= 200) && (!("desired_state_updated_at" in value) || isDateTime(value["desired_state_updated_at"])) && "id" in value && typeof value["id"] === "string" && Array.from(value["id"]).length >= 1 && Array.from(value["id"]).length <= 120 && (!("last_heartbeat_at" in value) || isDateTime(value["last_heartbeat_at"])) && "name" in value && typeof value["name"] === "string" && Array.from(value["name"]).length >= 1 && Array.from(value["name"]).length <= 120 && (!("revision" in value) || typeof value["revision"] === "number" && Number.isSafeInteger(value["revision"]) && value["revision"] >= 1) && "slots_total" in value && typeof value["slots_total"] === "number" && Number.isSafeInteger(value["slots_total"]) && value["slots_total"] >= 0 && "slots_used" in value && typeof value["slots_used"] === "number" && Number.isSafeInteger(value["slots_used"]) && value["slots_used"] >= 0 && (!("source_at" in value) || isDateTime(value["source_at"])) && "status" in value && typeof value["status"] === "string" && ["online","draining","drained","disconnected","unknown"].includes(value["status"]) && "version" in value && typeof value["version"] === "string" && Array.from(value["version"]).length >= 1 && Array.from(value["version"]).length <= 120 && Object.keys(value).every((key) => ["active_leases","capability","desired_state","desired_state_reason","desired_state_updated_at","id","last_heartbeat_at","name","revision","slots_total","slots_used","source_at","status","version"].includes(key));
+}
+
+function isReleaseChangeConfirmRequest(value: unknown): value is ReleaseChangeConfirmRequest {
+  return isRecord(value) && "confirmation_token" in value && typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096 && "expected_active_receipt_sha256" in value && typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"]) && "expected_active_release_id" in value && typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"]) && "expected_retained_receipt_sha256" in value && typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"]) && "expected_retained_release_id" in value && typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"]) && "operation" in value && typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"]) && Object.keys(value).every((key) => ["confirmation_token","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","operation"].includes(key));
+}
+
+function isReleaseChangeDryRun(value: unknown): value is ReleaseChangeDryRun {
+  return isRecord(value) && "all_match" in value && typeof value["all_match"] === "boolean" && (!("confirmation_expires_at" in value) || isDateTime(value["confirmation_expires_at"])) && (!("confirmation_token" in value) || typeof value["confirmation_token"] === "string" && Array.from(value["confirmation_token"]).length >= 32 && Array.from(value["confirmation_token"]).length <= 4096) && (!("current_active_receipt_sha256" in value) || typeof value["current_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["current_active_receipt_sha256"])) && (!("current_active_release_id" in value) || typeof value["current_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["current_active_release_id"])) && "expected_active_receipt_sha256" in value && typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"]) && "expected_active_release_id" in value && typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"]) && "expected_retained_receipt_sha256" in value && typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"]) && "expected_retained_release_id" in value && typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"]) && "operation" in value && typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"]) && "ready" in value && typeof value["ready"] === "boolean" && "retained_release_present" in value && typeof value["retained_release_present"] === "boolean" && Object.keys(value).every((key) => ["all_match","confirmation_expires_at","confirmation_token","current_active_receipt_sha256","current_active_release_id","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","operation","ready","retained_release_present"].includes(key));
+}
+
+function isReleaseChangeRequestInput(value: unknown): value is ReleaseChangeRequestInput {
+  return isRecord(value) && "expected_active_receipt_sha256" in value && typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"]) && "expected_active_release_id" in value && typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"]) && "expected_retained_receipt_sha256" in value && typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"]) && "expected_retained_release_id" in value && typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"]) && "operation" in value && typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"]) && Object.keys(value).every((key) => ["expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","operation"].includes(key));
+}
+
+function isReleaseChangeRequestStatus(value: unknown): value is ReleaseChangeRequestStatus {
+  return isRecord(value) && (!("claimed_at" in value) || isDateTime(value["claimed_at"])) && (!("completed_at" in value) || isDateTime(value["completed_at"])) && (!("completion_reason" in value) || typeof value["completion_reason"] === "string" && Array.from(value["completion_reason"]).length <= 500) && (!("completion_result" in value) || typeof value["completion_result"] === "string" && ["succeeded","failed","conflict","needs_reconcile"].includes(value["completion_result"])) && (!("created_at" in value) || isDateTime(value["created_at"])) && (!("expected_active_receipt_sha256" in value) || typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"])) && (!("expected_active_release_id" in value) || typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"])) && (!("expected_retained_receipt_sha256" in value) || typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"])) && (!("expected_retained_release_id" in value) || typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"])) && (!("expires_at" in value) || isDateTime(value["expires_at"])) && (!("operation" in value) || typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"])) && (!("request_id" in value) || isUUID(value["request_id"])) && "status" in value && typeof value["status"] === "string" && ["pending","claimed","confirmed","conflict","expired","failed","needs_reconcile","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["claimed_at","completed_at","completion_reason","completion_result","created_at","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","expires_at","operation","request_id","status"].includes(key));
 }
 
 function isRetryCoverTaskRequest(value: unknown): value is RetryCoverTaskRequest {
@@ -1959,6 +2223,207 @@ export async function resolveLibraryOperation(operation: LibraryCommandKind, ide
     const envelope: unknown = await readConsoleJSON(response);
     if (!isSuccessEnvelope(envelope) || !isLibraryOperationResult(envelope.data)) return { state: "unavailable" };
     return { state: envelope.data.state, result: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialPageResult =
+  | { state: "authenticated"; page: ConsoleMaterialPage }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "unavailable"; code?: string };
+
+export interface ConsoleMaterialsPageRequest {
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+function readSafeErrorCode(payload: unknown): string | undefined {
+  if (!isRecord(payload) || !isRecord(payload["error"])) return undefined;
+  const code = payload["error"]["code"];
+  return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : undefined;
+}
+
+export async function fetchConsoleMaterials(options: ConsoleMaterialsPageRequest = {}): Promise<ConsoleMaterialPageResult> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 50) return { state: "invalid" };
+    query.set("limit", String(options.limit));
+  }
+  if (options.cursor !== undefined) {
+    const cursorLength = Array.from(options.cursor).length;
+    if (cursorLength < 1 || cursorLength > 512) return { state: "invalid" };
+    query.set("cursor", options.cursor);
+  }
+  const suffix = query.size > 0 ? "?" + query.toString() : "";
+  try {
+    const response = await consoleRequest("/api/v1/library/materials" + suffix, { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 409) {
+      let code: string | undefined;
+      try {
+        code = readSafeErrorCode(await readConsoleJSON(response));
+      } catch {
+        code = undefined;
+      }
+      return { state: "conflict", code };
+    }
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialPage(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", page: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialAccessStatusResult =
+  | { state: "authenticated"; material: ConsoleMaterialProjection }
+  | { state: "signed_out" | "denied" | "invalid" | "not_found" | "unavailable" };
+
+export async function fetchConsoleMaterialAccessStatus(materialID: string, options: { signal?: AbortSignal } = {}): Promise<ConsoleMaterialAccessStatusResult> {
+  if (!isUUID(materialID)) return { state: "invalid" };
+  try {
+    const response = await consoleRequest("/api/v1/library/materials/{material_id}/access-status".replace("{material_id}", encodeURIComponent(materialID)), { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialProjection(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", material: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialChangeDryRunResult =
+  | { state: "authenticated"; dryRun: MaterialChangeDryRun }
+  | { state: "signed_out" | "denied" | "invalid" | "unavailable"; code?: string };
+
+export async function dryRunConsoleLibraryMaterialChangeRequest(
+  input: MaterialChangeRequestInput,
+  options: { signal?: AbortSignal } = {},
+): Promise<ConsoleMaterialChangeDryRunResult> {
+  try {
+    const response = await consoleRequest("/api/v1/library/material-change-requests/dry-run", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: options.signal,
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid", code: readSafeErrorCode(await readConsoleJSON(response)) };
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isMaterialChangeDryRun(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", dryRun: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialChangeConfirmResult =
+  | { state: "authenticated"; request: MaterialChangeRequestStatus }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "expired" | "rejected" | "error"; request?: MaterialChangeRequestStatus; code?: string };
+
+function materialChangeConfirmState(request: MaterialChangeRequestStatus): ConsoleMaterialChangeConfirmResult["state"] {
+  switch (request.status) {
+    case "pending":
+    case "confirmed":
+      return "authenticated";
+    case "expired":
+      return "expired";
+    case "rejected":
+      return "rejected";
+    case "conflict":
+      return "conflict";
+    default:
+      return "error";
+  }
+}
+
+export async function confirmConsoleLibraryMaterialChangeRequest(input: MaterialChangeConfirmRequest, idempotencyKey: string): Promise<ConsoleMaterialChangeConfirmResult> {
+  try {
+    const response = await consoleRequest("/api/v1/library/material-change-requests", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid", code: readSafeErrorCode(await readConsoleJSON(response)) };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (isSuccessEnvelope(envelope) && isMaterialChangeRequestStatus(envelope.data)) {
+      const request = envelope.data;
+      const state = materialChangeConfirmState(request);
+      return { state, request };
+    }
+    if (response.status === 409) return { state: "conflict", code: readSafeErrorCode(envelope) };
+    if (!response.ok) return { state: "error", code: readSafeErrorCode(envelope) };
+    return { state: "error" };
+  } catch { return { state: "error" }; }
+}
+
+export type ConsoleMaterialChangeStatusResult =
+  | { state: "authenticated"; request: MaterialChangeRequestStatus }
+  | { state: "signed_out" | "denied" | "error" };
+
+export async function fetchConsoleLibraryMaterialChangeRequest(requestID: string, options: { signal?: AbortSignal } = {}): Promise<ConsoleMaterialChangeStatusResult> {
+  if (!isUUID(requestID)) return { state: "error" };
+  try {
+    const response = await consoleRequest("/api/v1/library/material-change-requests/{request_id}".replace("{request_id}", encodeURIComponent(requestID)), {
+      credentials: "same-origin",
+      signal: options.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (!response.ok) return { state: "error" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isMaterialChangeRequestStatus(envelope.data)) return { state: "error" };
+    return { state: "authenticated", request: envelope.data };
+  } catch { return { state: "error" }; }
+}
+
+export type ConsoleLibraryAuditPageResult =
+  | { state: "authenticated"; page: ConsoleLibraryAuditPage }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "unavailable"; code?: string };
+
+export interface ConsoleLibraryAuditPageRequest {
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+export async function fetchConsoleLibraryAudit(options: ConsoleLibraryAuditPageRequest = {}): Promise<ConsoleLibraryAuditPageResult> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 50) return { state: "invalid" };
+    query.set("limit", String(options.limit));
+  }
+  if (options.cursor !== undefined) {
+    const cursorLength = Array.from(options.cursor).length;
+    if (cursorLength < 1 || cursorLength > 512) return { state: "invalid" };
+    query.set("cursor", options.cursor);
+  }
+  const suffix = query.size > 0 ? "?" + query.toString() : "";
+  try {
+    const response = await consoleRequest("/api/v1/library/audit" + suffix, { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 409) {
+      let code: string | undefined;
+      try {
+        code = readSafeErrorCode(await readConsoleJSON(response));
+      } catch {
+        code = undefined;
+      }
+      return { state: "conflict", code };
+    }
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleLibraryAuditPage(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", page: envelope.data };
   } catch { return { state: "unavailable" }; }
 }
 

@@ -153,6 +153,16 @@ func (h *service) getConsoleReleaseEvidence(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *service) buildReleaseEvidenceSnapshot(ctx context.Context, limit int) MaterialsReleaseEvidenceSnapshot {
+	var activeFact *ReleaseActivationFact
+	if h.releaseEvidenceFacts != nil {
+		if fact, err := h.releaseEvidenceFacts.ActiveReleaseFact(ctx); err == nil && fact != nil {
+			activeFact = fact
+		}
+	}
+	return h.buildReleaseEvidenceSnapshotWithFact(ctx, limit, activeFact, true, false)
+}
+
+func (h *service) buildReleaseEvidenceSnapshotWithFact(ctx context.Context, limit int, activeFact *ReleaseActivationFact, reconcile, activeOnly bool) MaterialsReleaseEvidenceSnapshot {
 	now := h.now().UTC()
 	snapshot := MaterialsReleaseEvidenceSnapshot{
 		ReadOnly:         true,
@@ -167,13 +177,9 @@ func (h *service) buildReleaseEvidenceSnapshot(ctx context.Context, limit int) M
 		Deliveries: []MaterialsReleaseDeliveryEvidence{},
 	}
 
-	var activeFact *ReleaseActivationFact
-	if h.releaseEvidenceFacts != nil {
-		if fact, err := h.releaseEvidenceFacts.ActiveReleaseFact(ctx); err == nil && fact != nil {
-			activeFact = fact
-			snapshot.Versions.ActiveMaterialsReleaseID = fact.ReleaseID
-			snapshot.Versions.ActiveMaterialsReceiptSHA256 = fact.ReceiptSHA256
-		}
+	if activeFact != nil {
+		snapshot.Versions.ActiveMaterialsReleaseID = activeFact.ReleaseID
+		snapshot.Versions.ActiveMaterialsReceiptSHA256 = activeFact.ReceiptSHA256
 	}
 
 	if h.releaseEvidenceReader == nil {
@@ -235,7 +241,13 @@ func (h *service) buildReleaseEvidenceSnapshot(ctx context.Context, limit int) M
 	deliveries := make([]MaterialsReleaseDeliveryEvidence, 0, count)
 	for i := 0; i < count; i++ {
 		item := proj.Deliveries[i]
-		h.reconcileDeliveryWithLibraryFacts(ctx, &item, activeFact)
+		if reconcile {
+			if activeOnly {
+				reconcileDeliveryWithActiveFact(&item, activeFact)
+			} else {
+				h.reconcileDeliveryWithLibraryFacts(ctx, &item, activeFact)
+			}
+		}
 		deliveries = append(deliveries, item)
 	}
 	snapshot.Deliveries = deliveries
@@ -268,6 +280,40 @@ func (h *service) reconcileDeliveryWithLibraryFacts(ctx context.Context, item *M
 			Status:                        "confirmed",
 			ObservedAt:                    &observed,
 			VerifiedReleaseID:             fact.ReleaseID,
+			DownloadStartsSinceActivation: &starts,
+			Summary:                       "Library 已确认该版本激活且存在真实下载回读记录",
+		}
+		if item.Stages.Accepted.Status == "confirmed" &&
+			item.Stages.Prepared.Status == "confirmed" &&
+			item.Stages.Sealed.Status == "confirmed" &&
+			item.Stages.OSSCommit.Status == "confirmed" &&
+			item.State == "missing_receipt" {
+			item.State = "verified"
+			item.RecommendedAction = "none"
+			item.WebhookSucceededNotPublished = false
+			item.Guidance = "接受、准备、封存、完整 OSS 提交、激活及下载回读均已一致核实。"
+		}
+	}
+}
+
+func reconcileDeliveryWithActiveFact(item *MaterialsReleaseDeliveryEvidence, activeFact *ReleaseActivationFact) {
+	if item == nil || activeFact == nil || item.ReleaseID == "" || item.ReleaseID != activeFact.ReleaseID {
+		return
+	}
+	switch item.State {
+	case "in_maintenance", "unknown_commit", "recovering", "single_object_only", "superseded":
+		return
+	}
+	if item.ReceiptSHA256 != "" && activeFact.ReceiptSHA256 != "" && item.ReceiptSHA256 != activeFact.ReceiptSHA256 {
+		return
+	}
+	if item.Stages.Activation.Status == "confirmed" && item.Stages.DownloadReadback.Status != "confirmed" && activeFact.DownloadStarts > 0 {
+		starts := activeFact.DownloadStarts
+		observed := activeFact.ActivatedAt.UTC()
+		item.Stages.DownloadReadback = MaterialsReleaseStageEvidence{
+			Status:                        "confirmed",
+			ObservedAt:                    &observed,
+			VerifiedReleaseID:             activeFact.ReleaseID,
 			DownloadStartsSinceActivation: &starts,
 			Summary:                       "Library 已确认该版本激活且存在真实下载回读记录",
 		}

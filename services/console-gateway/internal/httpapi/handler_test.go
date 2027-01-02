@@ -247,6 +247,39 @@ func (f *fakeLibrary) UpdateContributionSeason(_ context.Context, actor, _, key 
 	f.actor, f.key = actor, key
 	return f.result, nil
 }
+func (f *fakeLibrary) ListMaterials(_ context.Context, actor string, _ int, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.workspace, nil
+}
+func (f *fakeLibrary) GetMaterialAccessStatus(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.workspace, nil
+}
+func (f *fakeLibrary) DryRunMaterialChangeRequest(_ context.Context, actor string, _ []byte) (json.RawMessage, error) {
+	f.actor = actor
+	if len(f.result) > 0 {
+		return f.result, nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+func (f *fakeLibrary) ConfirmMaterialChangeRequest(_ context.Context, actor, key string, _ []byte) (json.RawMessage, error) {
+	f.actor, f.key = actor, key
+	if len(f.result) > 0 {
+		return f.result, nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+func (f *fakeLibrary) GetMaterialChangeRequest(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	if len(f.result) > 0 {
+		return f.result, nil
+	}
+	return json.RawMessage(`{}`), nil
+}
+func (f *fakeLibrary) Audit(_ context.Context, actor string, _ int, _ string) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
 func (f *fakeLibrary) ListReleaseEvidence(_ context.Context, actor string, _ int) (json.RawMessage, error) {
 	f.actor = actor
 	return json.RawMessage(`{"read_only":true,"non_blocking":true,"projection_status":"missing","projection_note":"","checked_at":"2026-12-20T12:00:00Z","versions":{"app_version":"unknown","materials_tool_version":"unknown","active_materials_release_id":""},"deliveries":[]}`), nil
@@ -269,6 +302,18 @@ func (f *fakeLibrary) RetryCoverTask(_ context.Context, actor, _, key string, _ 
 }
 func (f *fakeLibrary) GetCoverTaskRetryOperation(_ context.Context, actor, key string) (json.RawMessage, error) {
 	f.actor, f.key = actor, key
+	return f.result, nil
+}
+func (f *fakeLibrary) DryRunReleaseChangeRequest(_ context.Context, actor string, _ []byte) (json.RawMessage, error) {
+	f.actor = actor
+	return f.result, nil
+}
+func (f *fakeLibrary) ConfirmReleaseChangeRequest(_ context.Context, actor, key string, _ []byte) (json.RawMessage, int, error) {
+	f.actor, f.key = actor, key
+	return f.result, http.StatusCreated, nil
+}
+func (f *fakeLibrary) GetReleaseChangeRequest(_ context.Context, actor, _ string) (json.RawMessage, error) {
+	f.actor = actor
 	return f.result, nil
 }
 

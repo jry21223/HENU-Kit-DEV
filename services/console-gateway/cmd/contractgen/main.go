@@ -78,7 +78,7 @@ func main() {
 		fail(errors.New("console gateway server must end with /api/v1"))
 	}
 	routes := operationRoutes(spec)
-	for _, operationID := range []string{"getConsoleGatewayHealth", "beginConsoleLogin", "completeConsoleLogin", "getConsoleSession", "getConsoleOverview", "getConsolePlatformOperations", "searchConsolePlatformOperationAccounts", "revokeConsolePlatformSession", "updateConsolePlatformAccess", "controlConsolePlatformWorker", "getConsolePlatformOperationStatus", "lookupConsoleAccount", "getConsoleNotices", "createConsoleNoticeSource", "createConsoleNoticeVersion", "reviewConsoleNoticeVersion", "distributeConsoleNoticeVersion", "getConsoleNoticeOperationStatus", "getConsoleLibraryReadiness", "getConsoleLibraryWorkspace", "executeConsoleLibraryCommand", "getConsoleLibraryOperationStatus", "getConsoleFoodFacts", "getConsoleFoodWorkspace", "executeConsoleFoodCommand", "getConsoleFoodOperationStatus", "getConsoleFoodOperationOutcome", "searchConsoleAccountMemberships", "getConsoleAccountMembership", "grantConsoleAccountMembership", "revokeConsoleAccountMembership", "adjustConsoleAccountPoints", "getConsoleAccountOperation", "getConsoleAccountTicketFacts", "getConsoleAccountTickets", "getConsoleAccountTicket", "replyConsoleAccountTicket", "transitionConsoleAccountTicket", "closeConsoleMembershipOrder", "refundConsoleMembershipOrder", "getConsoleMembershipOrderRefund", "logoutConsoleSession"} {
+	for _, operationID := range []string{"getConsoleGatewayHealth", "beginConsoleLogin", "completeConsoleLogin", "getConsoleSession", "getConsoleOverview", "getConsolePlatformOperations", "searchConsolePlatformOperationAccounts", "revokeConsolePlatformSession", "updateConsolePlatformAccess", "controlConsolePlatformWorker", "getConsolePlatformOperationStatus", "lookupConsoleAccount", "getConsoleNotices", "createConsoleNoticeSource", "createConsoleNoticeVersion", "reviewConsoleNoticeVersion", "distributeConsoleNoticeVersion", "getConsoleNoticeOperationStatus", "getConsoleLibraryReadiness", "getConsoleLibraryWorkspace", "executeConsoleLibraryCommand", "getConsoleLibraryOperationStatus", "getConsoleMaterials", "getConsoleMaterialAccessStatus", "getConsoleLibraryAudit", "dryRunConsoleLibraryMaterialChangeRequest", "confirmConsoleLibraryMaterialChangeRequest", "getConsoleLibraryMaterialChangeRequest", "dryRunConsoleLibraryReleaseChangeRequest", "confirmConsoleLibraryReleaseChangeRequest", "getConsoleLibraryReleaseChangeRequest", "getConsoleFoodFacts", "getConsoleFoodWorkspace", "executeConsoleFoodCommand", "getConsoleFoodOperationStatus", "getConsoleFoodOperationOutcome", "searchConsoleAccountMemberships", "getConsoleAccountMembership", "grantConsoleAccountMembership", "revokeConsoleAccountMembership", "adjustConsoleAccountPoints", "getConsoleAccountOperation", "getConsoleAccountTicketFacts", "getConsoleAccountTickets", "getConsoleAccountTicket", "replyConsoleAccountTicket", "transitionConsoleAccountTicket", "closeConsoleMembershipOrder", "refundConsoleMembershipOrder", "getConsoleMembershipOrderRefund", "logoutConsoleSession"} {
 		if routes[operationID] == "" {
 			fail(fmt.Errorf("required operation %s is missing", operationID))
 		}
@@ -151,6 +151,16 @@ func main() {
 	if err := validateSchema(foodCommandSchema, foodCommandSchema.InvalidExample, spec.Components.Schemas); err == nil {
 		fail(errors.New("food command x-invalid-example unexpectedly satisfies the schema"))
 	}
+	auditPageSchema, ok := spec.Components.Schemas["ConsoleLibraryAuditPage"]
+	if !ok || auditPageSchema.Example == nil || auditPageSchema.InvalidExample == nil {
+		fail(errors.New("ConsoleLibraryAuditPage requires example and x-invalid-example"))
+	}
+	if err := validateSchema(auditPageSchema, auditPageSchema.Example, spec.Components.Schemas); err != nil {
+		fail(fmt.Errorf("ConsoleLibraryAuditPage example is invalid: %w", err))
+	}
+	if err := validateSchema(auditPageSchema, auditPageSchema.InvalidExample, spec.Components.Schemas); err == nil {
+		fail(errors.New("ConsoleLibraryAuditPage x-invalid-example unexpectedly satisfies the schema"))
+	}
 
 	digest := fmt.Sprintf("%x", sha256.Sum256(source))
 	goSource := renderGo(spec, routes, digest)
@@ -211,6 +221,9 @@ const (
 	LibraryWorkspaceRoute = %q
 	LibraryCommandRoute = %q
 	LibraryOperationRoute = %q
+		LibraryMaterialsRoute = %q
+		LibraryMaterialAccessStatusRoute = %q
+		LibraryAuditRoute = %q
 		FoodFactsRoute = %q
 		FoodWorkspaceRoute = %q
 		FoodCommandRoute = %q
@@ -234,7 +247,7 @@ const (
 	SourceSHA256 = %q
 )
 
-		`, routes["getConsoleGatewayHealth"], routes["beginConsoleLogin"], routes["completeConsoleLogin"], routes["getConsoleSession"], routes["getConsoleOverview"], routes["getConsolePlatformOperations"], routes["searchConsolePlatformOperationAccounts"], routes["revokeConsolePlatformSession"], routes["updateConsolePlatformAccess"], routes["controlConsolePlatformWorker"], routes["getConsolePlatformOperationStatus"], routes["lookupConsoleAccount"], routes["getConsoleNotices"], routes["createConsoleNoticeSource"], routes["createConsoleNoticeVersion"], routes["reviewConsoleNoticeVersion"], routes["distributeConsoleNoticeVersion"], routes["getConsoleNoticeOperationStatus"], routes["getConsoleLibraryReadiness"], routes["getConsoleLibraryWorkspace"], routes["executeConsoleLibraryCommand"], routes["getConsoleLibraryOperationStatus"], routes["getConsoleFoodFacts"], routes["getConsoleFoodWorkspace"], routes["executeConsoleFoodCommand"], routes["getConsoleFoodOperationStatus"], routes["getConsoleFoodOperationOutcome"], routes["getConsoleAccountMembership"], routes["searchConsoleAccountMemberships"], routes["grantConsoleAccountMembership"], routes["revokeConsoleAccountMembership"], routes["adjustConsoleAccountPoints"], routes["getConsoleAccountOperation"], routes["getConsoleAccountTicketFacts"], routes["getConsoleAccountTickets"], routes["getConsoleAccountTicket"], routes["replyConsoleAccountTicket"], routes["transitionConsoleAccountTicket"], routes["closeConsoleMembershipOrder"], routes["refundConsoleMembershipOrder"], routes["getConsoleMembershipOrderRefund"], routes["logoutConsoleSession"], digest)
+		`, routes["getConsoleGatewayHealth"], routes["beginConsoleLogin"], routes["completeConsoleLogin"], routes["getConsoleSession"], routes["getConsoleOverview"], routes["getConsolePlatformOperations"], routes["searchConsolePlatformOperationAccounts"], routes["revokeConsolePlatformSession"], routes["updateConsolePlatformAccess"], routes["controlConsolePlatformWorker"], routes["getConsolePlatformOperationStatus"], routes["lookupConsoleAccount"], routes["getConsoleNotices"], routes["createConsoleNoticeSource"], routes["createConsoleNoticeVersion"], routes["reviewConsoleNoticeVersion"], routes["distributeConsoleNoticeVersion"], routes["getConsoleNoticeOperationStatus"], routes["getConsoleLibraryReadiness"], routes["getConsoleLibraryWorkspace"], routes["executeConsoleLibraryCommand"], routes["getConsoleLibraryOperationStatus"], routes["getConsoleMaterials"], routes["getConsoleMaterialAccessStatus"], routes["getConsoleLibraryAudit"], routes["getConsoleFoodFacts"], routes["getConsoleFoodWorkspace"], routes["executeConsoleFoodCommand"], routes["getConsoleFoodOperationStatus"], routes["getConsoleFoodOperationOutcome"], routes["getConsoleAccountMembership"], routes["searchConsoleAccountMemberships"], routes["grantConsoleAccountMembership"], routes["revokeConsoleAccountMembership"], routes["adjustConsoleAccountPoints"], routes["getConsoleAccountOperation"], routes["getConsoleAccountTicketFacts"], routes["getConsoleAccountTickets"], routes["getConsoleAccountTicket"], routes["replyConsoleAccountTicket"], routes["transitionConsoleAccountTicket"], routes["closeConsoleMembershipOrder"], routes["refundConsoleMembershipOrder"], routes["getConsoleMembershipOrderRefund"], routes["logoutConsoleSession"], digest)
 	for _, name := range schemaNames(spec) {
 		fmt.Fprintf(&output, "type %s %s\n\n", name, goType(spec.Components.Schemas[name], 0))
 	}
@@ -595,6 +608,207 @@ export async function resolveLibraryOperation(operation: LibraryCommandKind, ide
   } catch { return { state: "unavailable" }; }
 }
 
+export type ConsoleMaterialPageResult =
+  | { state: "authenticated"; page: ConsoleMaterialPage }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "unavailable"; code?: string };
+
+export interface ConsoleMaterialsPageRequest {
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+function readSafeErrorCode(payload: unknown): string | undefined {
+  if (!isRecord(payload) || !isRecord(payload["error"])) return undefined;
+  const code = payload["error"]["code"];
+  return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : undefined;
+}
+
+export async function fetchConsoleMaterials(options: ConsoleMaterialsPageRequest = {}): Promise<ConsoleMaterialPageResult> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 50) return { state: "invalid" };
+    query.set("limit", String(options.limit));
+  }
+  if (options.cursor !== undefined) {
+    const cursorLength = Array.from(options.cursor).length;
+    if (cursorLength < 1 || cursorLength > 512) return { state: "invalid" };
+    query.set("cursor", options.cursor);
+  }
+  const suffix = query.size > 0 ? "?" + query.toString() : "";
+  try {
+    const response = await consoleRequest("{{LIBRARY_MATERIALS_ROUTE}}" + suffix, { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 409) {
+      let code: string | undefined;
+      try {
+        code = readSafeErrorCode(await readConsoleJSON(response));
+      } catch {
+        code = undefined;
+      }
+      return { state: "conflict", code };
+    }
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialPage(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", page: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialAccessStatusResult =
+  | { state: "authenticated"; material: ConsoleMaterialProjection }
+  | { state: "signed_out" | "denied" | "invalid" | "not_found" | "unavailable" };
+
+export async function fetchConsoleMaterialAccessStatus(materialID: string, options: { signal?: AbortSignal } = {}): Promise<ConsoleMaterialAccessStatusResult> {
+  if (!isUUID(materialID)) return { state: "invalid" };
+  try {
+    const response = await consoleRequest("{{LIBRARY_MATERIAL_ACCESS_STATUS_ROUTE}}".replace("{material_id}", encodeURIComponent(materialID)), { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 404) return { state: "not_found" };
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleMaterialProjection(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", material: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialChangeDryRunResult =
+  | { state: "authenticated"; dryRun: MaterialChangeDryRun }
+  | { state: "signed_out" | "denied" | "invalid" | "unavailable"; code?: string };
+
+export async function dryRunConsoleLibraryMaterialChangeRequest(
+  input: MaterialChangeRequestInput,
+  options: { signal?: AbortSignal } = {},
+): Promise<ConsoleMaterialChangeDryRunResult> {
+  try {
+    const response = await consoleRequest("{{LIBRARY_MATERIAL_CHANGE_DRY_RUN_ROUTE}}", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: options.signal,
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid", code: readSafeErrorCode(await readConsoleJSON(response)) };
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isMaterialChangeDryRun(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", dryRun: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
+export type ConsoleMaterialChangeConfirmResult =
+  | { state: "authenticated"; request: MaterialChangeRequestStatus }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "expired" | "rejected" | "error"; request?: MaterialChangeRequestStatus; code?: string };
+
+function materialChangeConfirmState(request: MaterialChangeRequestStatus): ConsoleMaterialChangeConfirmResult["state"] {
+  switch (request.status) {
+    case "pending":
+    case "confirmed":
+      return "authenticated";
+    case "expired":
+      return "expired";
+    case "rejected":
+      return "rejected";
+    case "conflict":
+      return "conflict";
+    default:
+      return "error";
+  }
+}
+
+export async function confirmConsoleLibraryMaterialChangeRequest(input: MaterialChangeConfirmRequest, idempotencyKey: string): Promise<ConsoleMaterialChangeConfirmResult> {
+  try {
+    const response = await consoleRequest("{{LIBRARY_MATERIAL_CHANGE_ROUTE}}", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid", code: readSafeErrorCode(await readConsoleJSON(response)) };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (isSuccessEnvelope(envelope) && isMaterialChangeRequestStatus(envelope.data)) {
+      const request = envelope.data;
+      const state = materialChangeConfirmState(request);
+      return { state, request };
+    }
+    if (response.status === 409) return { state: "conflict", code: readSafeErrorCode(envelope) };
+    if (!response.ok) return { state: "error", code: readSafeErrorCode(envelope) };
+    return { state: "error" };
+  } catch { return { state: "error" }; }
+}
+
+export type ConsoleMaterialChangeStatusResult =
+  | { state: "authenticated"; request: MaterialChangeRequestStatus }
+  | { state: "signed_out" | "denied" | "error" };
+
+export async function fetchConsoleLibraryMaterialChangeRequest(requestID: string, options: { signal?: AbortSignal } = {}): Promise<ConsoleMaterialChangeStatusResult> {
+  if (!isUUID(requestID)) return { state: "error" };
+  try {
+    const response = await consoleRequest("{{LIBRARY_MATERIAL_CHANGE_STATUS_ROUTE}}".replace("{request_id}", encodeURIComponent(requestID)), {
+      credentials: "same-origin",
+      signal: options.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (!response.ok) return { state: "error" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isMaterialChangeRequestStatus(envelope.data)) return { state: "error" };
+    return { state: "authenticated", request: envelope.data };
+  } catch { return { state: "error" }; }
+}
+
+export type ConsoleLibraryAuditPageResult =
+  | { state: "authenticated"; page: ConsoleLibraryAuditPage }
+  | { state: "signed_out" | "denied" | "invalid" | "conflict" | "unavailable"; code?: string };
+
+export interface ConsoleLibraryAuditPageRequest {
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+export async function fetchConsoleLibraryAudit(options: ConsoleLibraryAuditPageRequest = {}): Promise<ConsoleLibraryAuditPageResult> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) {
+    if (!Number.isSafeInteger(options.limit) || options.limit < 1 || options.limit > 50) return { state: "invalid" };
+    query.set("limit", String(options.limit));
+  }
+  if (options.cursor !== undefined) {
+    const cursorLength = Array.from(options.cursor).length;
+    if (cursorLength < 1 || cursorLength > 512) return { state: "invalid" };
+    query.set("cursor", options.cursor);
+  }
+  const suffix = query.size > 0 ? "?" + query.toString() : "";
+  try {
+    const response = await consoleRequest("{{LIBRARY_AUDIT_ROUTE}}" + suffix, { signal: options.signal, credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return { state: "signed_out" };
+    if (response.status === 403) return { state: "denied" };
+    if (response.status === 400) return { state: "invalid" };
+    if (response.status === 409) {
+      let code: string | undefined;
+      try {
+        code = readSafeErrorCode(await readConsoleJSON(response));
+      } catch {
+        code = undefined;
+      }
+      return { state: "conflict", code };
+    }
+    if (!response.ok) return { state: "unavailable" };
+    const envelope: unknown = await readConsoleJSON(response);
+    if (!isSuccessEnvelope(envelope) || !isConsoleLibraryAuditPage(envelope.data)) return { state: "unavailable" };
+    return { state: "authenticated", page: envelope.data };
+  } catch { return { state: "unavailable" }; }
+}
+
 export type FoodFactsResult = { state: "authenticated"; facts: FoodFacts } | { state: "signed_out" | "denied" | "unavailable" };
 export type AccountTicketFactsResult = { state: "authenticated"; facts: ConsoleAccountTicketFacts } | { state: "signed_out" | "denied" | "unavailable" };
 
@@ -859,6 +1073,8 @@ export function consoleLoginHref(): string {
 		"{{SESSION_ROUTE}}": routes["getConsoleSession"], "{{OVERVIEW_ROUTE}}": routes["getConsoleOverview"], "{{OPERATIONS_ROUTE}}": routes["getConsolePlatformOperations"], "{{ACCOUNT_SEARCH_ROUTE}}": routes["searchConsolePlatformOperationAccounts"], "{{REVOKE_SESSION_ROUTE}}": routes["revokeConsolePlatformSession"], "{{UPDATE_ACCESS_ROUTE}}": routes["updateConsolePlatformAccess"], "{{CONTROL_WORKER_ROUTE}}": routes["controlConsolePlatformWorker"], "{{OPERATION_STATUS_ROUTE}}": routes["getConsolePlatformOperationStatus"], "{{ACCOUNT_LOOKUP_ROUTE}}": routes["lookupConsoleAccount"], "{{LOGOUT_ROUTE}}": routes["logoutConsoleSession"], "{{LOGIN_ROUTE}}": routes["beginConsoleLogin"],
 		"{{NOTICE_ROUTE}}": routes["getConsoleNotices"], "{{NOTICE_SOURCE_ROUTE}}": routes["createConsoleNoticeSource"], "{{NOTICE_VERSION_ROUTE}}": routes["createConsoleNoticeVersion"], "{{NOTICE_REVIEW_ROUTE}}": routes["reviewConsoleNoticeVersion"], "{{NOTICE_DISTRIBUTION_ROUTE}}": routes["distributeConsoleNoticeVersion"], "{{NOTICE_OPERATION_ROUTE}}": routes["getConsoleNoticeOperationStatus"],
 		"{{LIBRARY_READINESS_ROUTE}}": routes["getConsoleLibraryReadiness"], "{{LIBRARY_ROUTE}}": routes["getConsoleLibraryWorkspace"], "{{LIBRARY_COMMAND_ROUTE}}": routes["executeConsoleLibraryCommand"], "{{LIBRARY_OPERATION_ROUTE}}": routes["getConsoleLibraryOperationStatus"],
+		"{{LIBRARY_MATERIALS_ROUTE}}": routes["getConsoleMaterials"], "{{LIBRARY_MATERIAL_ACCESS_STATUS_ROUTE}}": routes["getConsoleMaterialAccessStatus"], "{{LIBRARY_AUDIT_ROUTE}}": routes["getConsoleLibraryAudit"],
+		"{{LIBRARY_MATERIAL_CHANGE_DRY_RUN_ROUTE}}": routes["dryRunConsoleLibraryMaterialChangeRequest"], "{{LIBRARY_MATERIAL_CHANGE_ROUTE}}": routes["confirmConsoleLibraryMaterialChangeRequest"], "{{LIBRARY_MATERIAL_CHANGE_STATUS_ROUTE}}": routes["getConsoleLibraryMaterialChangeRequest"],
 		"{{FOOD_FACTS_ROUTE}}": routes["getConsoleFoodFacts"], "{{ACCOUNT_TICKET_FACTS_ROUTE}}": routes["getConsoleAccountTicketFacts"],
 		"{{FOOD_ROUTE}}": routes["getConsoleFoodWorkspace"], "{{FOOD_COMMAND_ROUTE}}": routes["executeConsoleFoodCommand"], "{{FOOD_OPERATION_ROUTE}}": routes["getConsoleFoodOperationStatus"], "{{FOOD_OPERATION_OUTCOME_ROUTE}}": routes["getConsoleFoodOperationOutcome"],
 		"{{ACCOUNT_MEMBERSHIP_ROUTE}}": routes["getConsoleAccountMembership"], "{{ACCOUNT_MEMBERSHIP_SEARCH_ROUTE}}": routes["searchConsoleAccountMemberships"], "{{ACCOUNT_MEMBERSHIP_GRANTS_ROUTE}}": routes["grantConsoleAccountMembership"], "{{ACCOUNT_MEMBERSHIP_REVOCATIONS_ROUTE}}": routes["revokeConsoleAccountMembership"],
@@ -1169,6 +1385,10 @@ func validateSchemaBase(value schema, candidate any, schemas map[string]schema) 
 	case "boolean":
 		if _, ok := candidate.(bool); !ok {
 			return errors.New("expected boolean")
+		}
+	case "null":
+		if candidate != nil {
+			return errors.New("expected null")
 		}
 	case "integer":
 		if _, ok := candidate.(int); !ok {

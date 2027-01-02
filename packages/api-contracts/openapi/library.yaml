@@ -1036,6 +1036,230 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/materials:
+    get:
+      tags: [Library]
+      operationId: getConsoleMaterials
+      summary: Read a read-only paged projection of the active Library materials
+      description: >-
+        Requires library.read in the Library product Scope. Results are drawn from
+        the active public release snapshot and expose only stable material identity,
+        release identity, public revision, SHA-256, status, access level, and
+        preview/download capability. Continuation cursors are opaque, signed, and
+        bound to the active release. A release change returns 409 so a client must
+        restart from the first page. Object keys and signed URLs are never returned.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: One active-release material page with an opaque continuation cursor
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ConsoleMaterialPage" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/materials/{material_id}/access-status:
+    get:
+      tags: [Library]
+      operationId: getConsoleMaterialAccessStatus
+      summary: Read one active Library material access status
+      description: >-
+        Requires library.read in the Library product Scope. Returns the active
+        snapshot's stable material identity, release identity, public revision,
+        SHA-256, status, access level, and capability booleans. It never issues a
+        download or preview grant and never returns an object key or signed URL.
+      parameters:
+        - $ref: "#/components/parameters/MaterialID"
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200":
+          description: Current active snapshot access status
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ConsoleMaterialProjection" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/audit:
+    get:
+      tags: [Library]
+      operationId: getConsoleLibraryAudit
+      summary: Read a sanitized, release-bound audit cursor page
+      description: >-
+        Requires library.read in the Library product Scope. Returns read-only
+        active-release switching events, aggregate material snapshot counts, and
+        operator-visible release evidence status. Pagination cursors are signed
+        and bound to the active release; a release change returns 409
+        AUDIT_CURSOR_VERSION_CONFLICT. Never returns object keys, signed URLs,
+        OSS credentials, or unauthorized personal information.
+      parameters:
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 512 }
+      responses:
+        "200":
+          description: One release-bound read-only audit page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties: { data: { $ref: "#/components/schemas/ConsoleLibraryAuditPage" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/material-change-requests/dry-run:
+    post:
+      tags: [Library]
+      operationId: dryRunConsoleMaterialChangeRequest
+      summary: Validate a withdrawal batch without writing
+      description: >-
+        Requires library.review and the Library product Scope. Performs a
+        read-only check of the active release, material status, SHA-256, and
+        object revision. A short-lived confirmation token is returned only
+        when every candidate matches. The response never contains object keys,
+        signed URLs, OSS credentials, or personal information.
+      parameters: [{ $ref: "#/components/parameters/ActorUserID" }, { $ref: "#/components/parameters/LibraryConsoleReviewPermission" }, { $ref: "#/components/parameters/ProductScope" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MaterialChangeRequestInput" } } } }
+      responses:
+        "200": { description: Read-only validation result, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/MaterialChangeDryRun" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/material-change-requests:
+    post:
+      tags: [Library]
+      operationId: confirmConsoleMaterialChangeRequest
+      summary: Queue a validated withdrawal batch
+      description: >-
+        Requires library.review, Idempotency-Key, a non-expired confirmation
+        token, and the same expected release and item versions from dry-run.
+        Revalidates every item in one transaction and creates only a pending
+        change request. Active public snapshots are never modified. Any failed
+        item rejects the whole batch.
+      parameters: [{ $ref: "#/components/parameters/ActorUserID" }, { $ref: "#/components/parameters/LibraryConsoleReviewPermission" }, { $ref: "#/components/parameters/ProductScope" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MaterialChangeConfirmRequest" } } } }
+      responses:
+        "201": { description: Pending request created, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/MaterialChangeRequestStatus" } } }] } } } }
+        "200": { description: Idempotent replay of the pending request, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/MaterialChangeRequestStatus" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/material-change-requests/{request_id}:
+    get:
+      tags: [Library]
+      operationId: getConsoleMaterialChangeRequest
+      summary: Read a sanitized material change request status
+      description: >-
+        Requires library.read. Status is one of pending, confirmed, expired,
+        rejected, conflict, or unknown. Responses omit object keys, signed
+        URLs, OSS credentials, and personal information.
+      parameters:
+        - { name: request_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200": { description: Sanitized request status, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/MaterialChangeRequestStatus" } } }] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-change-requests/dry-run:
+    post:
+      tags: [Library]
+      operationId: dryRunConsoleReleaseChangeRequest
+      summary: Validate a release replacement or restore without writing
+      description: >-
+        Requires library.review in Library product Scope. Checks the exact
+        active release and receipt plus the exact retained release and receipt.
+        A confirmation token is returned only when both identities match the
+        owner database. This endpoint never activates a release.
+      parameters: [{ $ref: "#/components/parameters/ActorUserID" }, { $ref: "#/components/parameters/LibraryConsoleReviewPermission" }, { $ref: "#/components/parameters/ProductScope" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReleaseChangeRequestInput" } } } }
+      responses:
+        "200": { description: Read-only release identity validation, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeDryRun" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-change-requests:
+    post:
+      tags: [Library]
+      operationId: confirmConsoleReleaseChangeRequest
+      summary: Queue a validated release replacement or restore
+      description: >-
+        Requires library.review, Idempotency-Key, a non-expired confirmation
+        token, and both exact release/receipt identities from dry-run. The
+        request is queued for a separately controlled root runner. This API
+        never activates a release or changes the active catalog.
+      parameters: [{ $ref: "#/components/parameters/ActorUserID" }, { $ref: "#/components/parameters/LibraryConsoleReviewPermission" }, { $ref: "#/components/parameters/ProductScope" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReleaseChangeConfirmRequest" } } } }
+      responses:
+        "201": { description: Pending release change request created, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeRequestStatus" } } }] } } } }
+        "200": { description: Idempotent replay of an existing request, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeRequestStatus" } } }] } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+  /api/v1/console/release-change-requests/{request_id}:
+    get:
+      tags: [Library]
+      operationId: getConsoleReleaseChangeRequest
+      summary: Read a sanitized release change request status
+      description: >-
+        Requires library.read. Returns the owner-bound release identities and
+        runner state without exposing object keys, credentials, or activation
+        controls. Unknown IDs return an explicit unknown status.
+      parameters:
+        - { name: request_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: "#/components/parameters/ActorUserID"
+        - $ref: "#/components/parameters/LibraryReadPermission"
+        - $ref: "#/components/parameters/ProductScope"
+      responses:
+        "200": { description: Sanitized release change request status, content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/SuccessEnvelope" }, { type: object, properties: { data: { $ref: "#/components/schemas/ReleaseChangeRequestStatus" } } }] } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
   /api/v1/console/release-evidence:
     get:
       tags: [Library]
@@ -1948,7 +2172,7 @@ components:
       required: [management, reason, capabilities, checked_at]
       properties:
         management: { type: string, enum: [not_ready, ready] }
-        reason: { type: string, enum: [management_migration_pending, none] }
+        reason: { type: string, enum: [management_migration_pending, native_catalog_ready, none] }
         capabilities:
           type: object
           additionalProperties: false
@@ -1957,6 +2181,12 @@ components:
             workspace: { type: boolean }
             commands: { type: boolean }
             operation_results: { type: boolean }
+            change_requests_ready: { type: boolean }
+            courses_write: { type: boolean }
+            materials_write: { type: boolean }
+            review: { type: boolean }
+            releases_read: { type: boolean }
+            publish: { type: boolean }
         checked_at: { type: string, format: date-time }
     LibraryWorkspace:
       type: object
@@ -2176,6 +2406,40 @@ components:
         operation: { $ref: "#/components/schemas/LibraryCommandKind" }
         resource_id: { type: string, format: uuid }
         state: { type: string, enum: [succeeded, unknown] }
+    ConsoleMaterialCapabilities:
+      type: object
+      additionalProperties: false
+      required: [preview, download]
+      properties:
+        preview: { type: boolean }
+        download: { type: boolean }
+    ConsoleMaterialProjection:
+      type: object
+      additionalProperties: false
+      required: [material_id, release_id, revision, sha256, status, access_level, capabilities]
+      properties:
+        material_id: { type: string, format: uuid }
+        release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        revision: { type: string, minLength: 1, maxLength: 1024 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        status: { type: string, enum: [published, withdrawn] }
+        access_level: { type: string, enum: [public_free, authenticated, restricted] }
+        capabilities: { $ref: "#/components/schemas/ConsoleMaterialCapabilities" }
+    ConsoleMaterialPage:
+      type: object
+      additionalProperties: false
+      required: [materials, release_id, next_cursor, checked_at]
+      properties:
+        materials: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ConsoleMaterialProjection" } }
+        release_id:
+          oneOf:
+            - { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+            - { type: "null" }
+        next_cursor:
+          oneOf:
+            - { type: string, minLength: 1, maxLength: 512 }
+            - { type: "null" }
+        checked_at: { type: string, format: date-time }
     MaterialsReleaseProjectionStatus:
       type: string
       enum: [ok, missing, unreadable, stale]
@@ -2515,6 +2779,210 @@ components:
         submitted_at: { type: string, format: date-time }
         wall_url: { type: string, format: uri }
         message: { type: string }
+    ConsoleLibraryAuditMaterialCounts:
+      type: object
+      additionalProperties: false
+      required: [total, published, withdrawn, public_free, authenticated, restricted]
+      properties:
+        total: { type: integer, minimum: 0 }
+        published: { type: integer, minimum: 0 }
+        withdrawn: { type: integer, minimum: 0 }
+        public_free: { type: integer, minimum: 0 }
+        authenticated: { type: integer, minimum: 0 }
+        restricted: { type: integer, minimum: 0 }
+    ConsoleLibraryAuditActiveRelease:
+      type: object
+      additionalProperties: false
+      required: [release_id, receipt_sha256, activation_digest, activated_at, material_counts]
+      properties:
+        release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        activation_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        activated_at: { type: string, format: date-time }
+        material_counts: { $ref: "#/components/schemas/ConsoleLibraryAuditMaterialCounts" }
+    ConsoleLibraryAuditEvidenceSummary:
+      type: object
+      additionalProperties: false
+      required: [projection_status, projection_note, delivery_count, webhook_succeeded_not_published]
+      properties:
+        projection_status: { $ref: "#/components/schemas/MaterialsReleaseProjectionStatus" }
+        projection_note: { type: string, maxLength: 400 }
+        projected_at: { type: string, format: date-time }
+        source_at: { type: string, format: date-time }
+        delivery_count: { type: integer, minimum: 0 }
+        active_delivery_id: { type: string, maxLength: 128 }
+        active_delivery_state: { $ref: "#/components/schemas/MaterialsReleaseEvidenceState" }
+        recommended_action: { $ref: "#/components/schemas/MaterialsReleaseRecommendedAction" }
+        webhook_succeeded_not_published: { type: boolean }
+    ConsoleLibraryAuditEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, event_type, occurred_at, outcome, release_id, previous_release_id, activation_digest, material_count, summary]
+      properties:
+        event_id: { type: string, format: uuid }
+        event_type: { type: string, enum: [release_activated] }
+        occurred_at: { type: string, format: date-time }
+        outcome: { type: string, enum: [succeeded] }
+        release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        previous_release_id:
+          oneOf:
+            - { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+            - { type: "null" }
+        activation_digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        material_count: { type: integer, minimum: 0 }
+        summary: { type: string, minLength: 1, maxLength: 240 }
+    ConsoleLibraryAuditPage:
+      type: object
+      additionalProperties: false
+      required: [read_only, release_id, next_cursor, checked_at, active_release, release_evidence, events]
+      properties:
+        read_only: { type: boolean, const: true }
+        release_id:
+          oneOf:
+            - { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+            - { type: "null" }
+        next_cursor:
+          oneOf:
+            - { type: string, minLength: 1, maxLength: 512 }
+            - { type: "null" }
+        checked_at: { type: string, format: date-time }
+        active_release:
+          oneOf:
+            - { $ref: "#/components/schemas/ConsoleLibraryAuditActiveRelease" }
+            - { type: "null" }
+        release_evidence: { $ref: "#/components/schemas/ConsoleLibraryAuditEvidenceSummary" }
+        events: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/ConsoleLibraryAuditEvent" } }
+    MaterialChangeRequestItem:
+      type: object
+      additionalProperties: false
+      required: [material_id, expected_sha256, expected_revision]
+      properties:
+        material_id: { type: string, format: uuid }
+        expected_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_revision: { type: string, minLength: 1, maxLength: 1024 }
+    MaterialChangeRequestInput:
+      type: object
+      additionalProperties: false
+      required: [operation, expected_release_id, expected_release_sha256, materials]
+      properties:
+        operation: { type: string, const: withdraw }
+        expected_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_release_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        materials: { type: array, minItems: 1, maxItems: 100, items: { $ref: "#/components/schemas/MaterialChangeRequestItem" } }
+    MaterialChangeConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, expected_release_id, expected_release_sha256, materials, confirmation_token]
+      properties:
+        operation: { type: string, const: withdraw }
+        expected_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_release_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        materials: { type: array, minItems: 1, maxItems: 100, items: { $ref: "#/components/schemas/MaterialChangeRequestItem" } }
+        confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
+    MaterialChangeCandidateDiff:
+      type: object
+      additionalProperties: false
+      required: [material_id, expected_sha256, expected_revision, result]
+      properties:
+        material_id: { type: string, format: uuid }
+        expected_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_revision: { type: string, minLength: 1, maxLength: 1024 }
+        current_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        current_revision: { type: string, maxLength: 1024 }
+        current_status: { type: string, maxLength: 32 }
+        result: { type: string, enum: [match, missing, conflict] }
+        reason: { type: string, maxLength: 64 }
+    MaterialChangeDryRun:
+      type: object
+      additionalProperties: false
+      required: [ready, operation, all_present, all_match, expected_release_id, expected_release_sha256, candidate_diffs]
+      properties:
+        ready: { type: boolean }
+        operation: { type: string, const: withdraw }
+        all_present: { type: boolean }
+        all_match: { type: boolean }
+        expected_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_release_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        current_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        current_release_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        candidate_diffs: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/MaterialChangeCandidateDiff" } }
+        confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
+        confirmation_expires_at: { type: string, format: date-time }
+    MaterialChangeRequestItemStatus:
+      type: object
+      additionalProperties: false
+      required: [material_id, status]
+      properties:
+        material_id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, confirmed, rejected, conflict] }
+        reason: { type: string, maxLength: 64 }
+    MaterialChangeRequestStatus:
+      type: object
+      additionalProperties: false
+      required: [status, items]
+      properties:
+        request_id: { type: string, format: uuid }
+        operation: { type: string, const: withdraw }
+        status: { type: string, enum: [pending, confirmed, expired, rejected, conflict, unknown] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        items: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/MaterialChangeRequestItemStatus" } }
+    ReleaseChangeRequestInput:
+      type: object
+      additionalProperties: false
+      required: [operation, expected_active_release_id, expected_active_receipt_sha256, expected_retained_release_id, expected_retained_receipt_sha256]
+      properties:
+        operation: { type: string, enum: [replacement, restore] }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+    ReleaseChangeConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, expected_active_release_id, expected_active_receipt_sha256, expected_retained_release_id, expected_retained_receipt_sha256, confirmation_token]
+      properties:
+        operation: { type: string, enum: [replacement, restore] }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
+    ReleaseChangeDryRun:
+      type: object
+      additionalProperties: false
+      required: [ready, operation, all_match, expected_active_release_id, expected_active_receipt_sha256, expected_retained_release_id, expected_retained_receipt_sha256, retained_release_present]
+      properties:
+        ready: { type: boolean }
+        operation: { type: string, enum: [replacement, restore] }
+        all_match: { type: boolean }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        current_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        current_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        retained_release_present: { type: boolean }
+        confirmation_token: { type: string, minLength: 32, maxLength: 4096 }
+        confirmation_expires_at: { type: string, format: date-time }
+    ReleaseChangeRequestStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        request_id: { type: string, format: uuid }
+        operation: { type: string, enum: [replacement, restore] }
+        status: { type: string, enum: [pending, claimed, confirmed, conflict, expired, failed, needs_reconcile, unknown] }
+        expected_active_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_active_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        expected_retained_release_id: { type: string, pattern: '^[a-f0-9]{40}-[a-f0-9]{16}$' }
+        expected_retained_receipt_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        claimed_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        completion_result: { type: string, enum: [succeeded, failed, conflict, needs_reconcile] }
+        completion_reason: { type: string, maxLength: 500 }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
     ExamScopeSubmissionRecord:
       type: object
       additionalProperties: false

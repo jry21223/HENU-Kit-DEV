@@ -26,6 +26,9 @@ const (
 	LibraryWorkspaceRoute               = "/api/v1/library"
 	LibraryCommandRoute                 = "/api/v1/library/commands"
 	LibraryOperationRoute               = "/api/v1/library/operations/{operation}"
+	LibraryMaterialsRoute               = "/api/v1/library/materials"
+	LibraryMaterialAccessStatusRoute    = "/api/v1/library/materials/{material_id}/access-status"
+	LibraryAuditRoute                   = "/api/v1/library/audit"
 	FoodFactsRoute                      = "/api/v1/food/facts"
 	FoodWorkspaceRoute                  = "/api/v1/food"
 	FoodCommandRoute                    = "/api/v1/food/commands"
@@ -46,7 +49,7 @@ const (
 	AccountMembershipOrderRefundsRoute  = "/api/v1/account/membership-orders/{order_id}/refunds"
 	AccountMembershipOrderRefundRoute   = "/api/v1/account/membership-orders/{order_id}/refunds/{refund_id}"
 	LogoutRoute                         = "/api/v1/session/logout"
-	SourceSHA256                        = "00dc332aeb863d87b850b94d407b8697dad9b553fbfc7e34c2faf623d38c47a1"
+	SourceSHA256                        = "593046dfc5a6ea0ae9f238b436703ac4ec6a95f500a16d5eb0ed2b92287c6f02"
 )
 
 type ConsoleAccessContext struct {
@@ -139,6 +142,57 @@ type ConsoleAccountTicketMessage struct {
 
 type ConsoleAccountTicketQueue struct {
 	Tickets []ConsoleAccountTicket `json:"tickets"`
+}
+
+type ConsoleLibraryAuditActiveRelease struct {
+	ActivatedAt      time.Time                         `json:"activated_at"`
+	ActivationDigest string                            `json:"activation_digest"`
+	MaterialCounts   ConsoleLibraryAuditMaterialCounts `json:"material_counts"`
+	ReceiptSha256    string                            `json:"receipt_sha256"`
+	ReleaseID        string                            `json:"release_id"`
+}
+
+type ConsoleLibraryAuditEvent struct {
+	ActivationDigest  string    `json:"activation_digest"`
+	EventID           string    `json:"event_id"`
+	EventType         string    `json:"event_type"`
+	MaterialCount     int64     `json:"material_count"`
+	OccurredAt        time.Time `json:"occurred_at"`
+	Outcome           string    `json:"outcome"`
+	PreviousReleaseID any       `json:"previous_release_id"`
+	ReleaseID         string    `json:"release_id"`
+	Summary           string    `json:"summary"`
+}
+
+type ConsoleLibraryAuditEvidenceSummary struct {
+	ActiveDeliveryID             *string                            `json:"active_delivery_id,omitempty"`
+	ActiveDeliveryState          *MaterialsReleaseEvidenceState     `json:"active_delivery_state,omitempty"`
+	DeliveryCount                int64                              `json:"delivery_count"`
+	ProjectedAt                  *time.Time                         `json:"projected_at,omitempty"`
+	ProjectionNote               string                             `json:"projection_note"`
+	ProjectionStatus             MaterialsReleaseProjectionStatus   `json:"projection_status"`
+	RecommendedAction            *MaterialsReleaseRecommendedAction `json:"recommended_action,omitempty"`
+	SourceAt                     *time.Time                         `json:"source_at,omitempty"`
+	WebhookSucceededNotPublished bool                               `json:"webhook_succeeded_not_published"`
+}
+
+type ConsoleLibraryAuditMaterialCounts struct {
+	Authenticated int64 `json:"authenticated"`
+	PublicFree    int64 `json:"public_free"`
+	Published     int64 `json:"published"`
+	Restricted    int64 `json:"restricted"`
+	Total         int64 `json:"total"`
+	Withdrawn     int64 `json:"withdrawn"`
+}
+
+type ConsoleLibraryAuditPage struct {
+	ActiveRelease   any                                `json:"active_release"`
+	CheckedAt       time.Time                          `json:"checked_at"`
+	Events          []ConsoleLibraryAuditEvent         `json:"events"`
+	NextCursor      any                                `json:"next_cursor"`
+	ReadOnly        bool                               `json:"read_only"`
+	ReleaseEvidence ConsoleLibraryAuditEvidenceSummary `json:"release_evidence"`
+	ReleaseID       any                                `json:"release_id"`
 }
 
 type ConsoleLibraryContributionSeason struct {
@@ -240,6 +294,28 @@ type ConsoleLookedUpAccount struct {
 	Email       string  `json:"email"`
 	ID          string  `json:"id"`
 	Status      string  `json:"status"`
+}
+
+type ConsoleMaterialCapabilities struct {
+	Download bool `json:"download"`
+	Preview  bool `json:"preview"`
+}
+
+type ConsoleMaterialPage struct {
+	CheckedAt  time.Time                   `json:"checked_at"`
+	Materials  []ConsoleMaterialProjection `json:"materials"`
+	NextCursor any                         `json:"next_cursor"`
+	ReleaseID  any                         `json:"release_id"`
+}
+
+type ConsoleMaterialProjection struct {
+	AccessLevel  string                      `json:"access_level"`
+	Capabilities ConsoleMaterialCapabilities `json:"capabilities"`
+	MaterialID   string                      `json:"material_id"`
+	ReleaseID    string                      `json:"release_id"`
+	Revision     string                      `json:"revision"`
+	Sha256       string                      `json:"sha256"`
+	Status       string                      `json:"status"`
 }
 
 type ConsoleMembershipAccountPage struct {
@@ -754,9 +830,15 @@ type LibraryOperationResult struct {
 
 type LibraryReadiness struct {
 	Capabilities struct {
-		Commands         bool `json:"commands"`
-		OperationResults bool `json:"operation_results"`
-		Workspace        bool `json:"workspace"`
+		ChangeRequestsReady *bool `json:"change_requests_ready,omitempty"`
+		Commands            bool  `json:"commands"`
+		CoursesWrite        *bool `json:"courses_write,omitempty"`
+		MaterialsWrite      *bool `json:"materials_write,omitempty"`
+		OperationResults    bool  `json:"operation_results"`
+		Publish             *bool `json:"publish,omitempty"`
+		ReleasesRead        *bool `json:"releases_read,omitempty"`
+		Review              *bool `json:"review,omitempty"`
+		Workspace           bool  `json:"workspace"`
 	} `json:"capabilities"`
 	CheckedAt  time.Time `json:"checked_at"`
 	Management string    `json:"management"`
@@ -792,6 +874,67 @@ type MaterialArchiveCommand struct {
 	Kind            string       `json:"kind"`
 	Payload         EmptyPayload `json:"payload"`
 	ResourceID      string       `json:"resource_id"`
+}
+
+type MaterialChangeCandidateDiff struct {
+	CurrentRevision  *string `json:"current_revision,omitempty"`
+	CurrentSha256    *string `json:"current_sha256,omitempty"`
+	CurrentStatus    *string `json:"current_status,omitempty"`
+	ExpectedRevision string  `json:"expected_revision"`
+	ExpectedSha256   string  `json:"expected_sha256"`
+	MaterialID       string  `json:"material_id"`
+	Reason           *string `json:"reason,omitempty"`
+	Result           string  `json:"result"`
+}
+
+type MaterialChangeConfirmRequest struct {
+	ConfirmationToken     string                      `json:"confirmation_token"`
+	ExpectedReleaseID     string                      `json:"expected_release_id"`
+	ExpectedReleaseSha256 string                      `json:"expected_release_sha256"`
+	Materials             []MaterialChangeRequestItem `json:"materials"`
+	Operation             string                      `json:"operation"`
+}
+
+type MaterialChangeDryRun struct {
+	AllMatch              bool                          `json:"all_match"`
+	AllPresent            bool                          `json:"all_present"`
+	CandidateDiffs        []MaterialChangeCandidateDiff `json:"candidate_diffs"`
+	ConfirmationExpiresAt *time.Time                    `json:"confirmation_expires_at,omitempty"`
+	ConfirmationToken     *string                       `json:"confirmation_token,omitempty"`
+	CurrentReleaseID      *string                       `json:"current_release_id,omitempty"`
+	CurrentReleaseSha256  *string                       `json:"current_release_sha256,omitempty"`
+	ExpectedReleaseID     string                        `json:"expected_release_id"`
+	ExpectedReleaseSha256 string                        `json:"expected_release_sha256"`
+	Operation             string                        `json:"operation"`
+	Ready                 bool                          `json:"ready"`
+}
+
+type MaterialChangeRequestInput struct {
+	ExpectedReleaseID     string                      `json:"expected_release_id"`
+	ExpectedReleaseSha256 string                      `json:"expected_release_sha256"`
+	Materials             []MaterialChangeRequestItem `json:"materials"`
+	Operation             string                      `json:"operation"`
+}
+
+type MaterialChangeRequestItem struct {
+	ExpectedRevision string `json:"expected_revision"`
+	ExpectedSha256   string `json:"expected_sha256"`
+	MaterialID       string `json:"material_id"`
+}
+
+type MaterialChangeRequestItemStatus struct {
+	MaterialID string  `json:"material_id"`
+	Reason     *string `json:"reason,omitempty"`
+	Status     string  `json:"status"`
+}
+
+type MaterialChangeRequestStatus struct {
+	CreatedAt *time.Time                        `json:"created_at,omitempty"`
+	ExpiresAt *time.Time                        `json:"expires_at,omitempty"`
+	Items     []MaterialChangeRequestItemStatus `json:"items"`
+	Operation *string                           `json:"operation,omitempty"`
+	RequestID *string                           `json:"request_id,omitempty"`
+	Status    string                            `json:"status"`
 }
 
 type MaterialCreateCommand struct {
@@ -1113,6 +1256,54 @@ type PlatformWorkerProcess struct {
 	SourceAt              *time.Time `json:"source_at,omitempty"`
 	Status                string     `json:"status"`
 	Version               string     `json:"version"`
+}
+
+type ReleaseChangeConfirmRequest struct {
+	ConfirmationToken             string `json:"confirmation_token"`
+	ExpectedActiveReceiptSha256   string `json:"expected_active_receipt_sha256"`
+	ExpectedActiveReleaseID       string `json:"expected_active_release_id"`
+	ExpectedRetainedReceiptSha256 string `json:"expected_retained_receipt_sha256"`
+	ExpectedRetainedReleaseID     string `json:"expected_retained_release_id"`
+	Operation                     string `json:"operation"`
+}
+
+type ReleaseChangeDryRun struct {
+	AllMatch                      bool       `json:"all_match"`
+	ConfirmationExpiresAt         *time.Time `json:"confirmation_expires_at,omitempty"`
+	ConfirmationToken             *string    `json:"confirmation_token,omitempty"`
+	CurrentActiveReceiptSha256    *string    `json:"current_active_receipt_sha256,omitempty"`
+	CurrentActiveReleaseID        *string    `json:"current_active_release_id,omitempty"`
+	ExpectedActiveReceiptSha256   string     `json:"expected_active_receipt_sha256"`
+	ExpectedActiveReleaseID       string     `json:"expected_active_release_id"`
+	ExpectedRetainedReceiptSha256 string     `json:"expected_retained_receipt_sha256"`
+	ExpectedRetainedReleaseID     string     `json:"expected_retained_release_id"`
+	Operation                     string     `json:"operation"`
+	Ready                         bool       `json:"ready"`
+	RetainedReleasePresent        bool       `json:"retained_release_present"`
+}
+
+type ReleaseChangeRequestInput struct {
+	ExpectedActiveReceiptSha256   string `json:"expected_active_receipt_sha256"`
+	ExpectedActiveReleaseID       string `json:"expected_active_release_id"`
+	ExpectedRetainedReceiptSha256 string `json:"expected_retained_receipt_sha256"`
+	ExpectedRetainedReleaseID     string `json:"expected_retained_release_id"`
+	Operation                     string `json:"operation"`
+}
+
+type ReleaseChangeRequestStatus struct {
+	ClaimedAt                     *time.Time `json:"claimed_at,omitempty"`
+	CompletedAt                   *time.Time `json:"completed_at,omitempty"`
+	CompletionReason              *string    `json:"completion_reason,omitempty"`
+	CompletionResult              *string    `json:"completion_result,omitempty"`
+	CreatedAt                     *time.Time `json:"created_at,omitempty"`
+	ExpectedActiveReceiptSha256   *string    `json:"expected_active_receipt_sha256,omitempty"`
+	ExpectedActiveReleaseID       *string    `json:"expected_active_release_id,omitempty"`
+	ExpectedRetainedReceiptSha256 *string    `json:"expected_retained_receipt_sha256,omitempty"`
+	ExpectedRetainedReleaseID     *string    `json:"expected_retained_release_id,omitempty"`
+	ExpiresAt                     *time.Time `json:"expires_at,omitempty"`
+	Operation                     *string    `json:"operation,omitempty"`
+	RequestID                     *string    `json:"request_id,omitempty"`
+	Status                        string     `json:"status"`
 }
 
 type RetryCoverTaskRequest struct {

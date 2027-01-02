@@ -26,7 +26,7 @@ func main() {
 			routes[operation.OperationID] = path
 		}
 	}
-	required := map[string]string{"HealthRoute": "getLibraryHealth", "SummaryRoute": "getLibraryConsoleSummary", "ReadinessRoute": "getLibraryConsoleReadiness", "WorkspaceRoute": "getLibraryWorkspace", "CommandRoute": "executeLibraryCommand", "OperationRoute": "getLibraryOperation", "PublicMaterialCatalogRoute": "getPublicMaterialCatalog", "PublicMaterialTypeCountsRoute": "getPublicMaterialTypeCounts", "DownloadStartRoute": "createPublicMaterialDownloadStart", "GlobalDownloadAggregateRoute": "getGlobalDownloadStartAggregate", "MaterialDownloadAggregateRoute": "getMaterialDownloadStartAggregate"}
+	required := map[string]string{"HealthRoute": "getLibraryHealth", "SummaryRoute": "getLibraryConsoleSummary", "ReadinessRoute": "getLibraryConsoleReadiness", "WorkspaceRoute": "getLibraryWorkspace", "CommandRoute": "executeLibraryCommand", "OperationRoute": "getLibraryOperation", "ConsoleMaterialsRoute": "getConsoleMaterials", "ConsoleMaterialAccessStatusRoute": "getConsoleMaterialAccessStatus", "ConsoleAuditRoute": "getConsoleLibraryAudit", "MaterialChangeDryRunRoute": "dryRunConsoleMaterialChangeRequest", "MaterialChangeConfirmRoute": "confirmConsoleMaterialChangeRequest", "MaterialChangeStatusRoute": "getConsoleMaterialChangeRequest", "ReleaseChangeDryRunRoute": "dryRunConsoleReleaseChangeRequest", "ReleaseChangeConfirmRoute": "confirmConsoleReleaseChangeRequest", "ReleaseChangeStatusRoute": "getConsoleReleaseChangeRequest", "PublicMaterialCatalogRoute": "getPublicMaterialCatalog", "PublicMaterialTypeCountsRoute": "getPublicMaterialTypeCounts", "DownloadStartRoute": "createPublicMaterialDownloadStart", "GlobalDownloadAggregateRoute": "getGlobalDownloadStartAggregate", "MaterialDownloadAggregateRoute": "getMaterialDownloadStartAggregate"}
 	for _, operationID := range required {
 		if routes[operationID] == "" {
 			fail(fmt.Errorf("required Library operation %s is missing", operationID))
@@ -43,13 +43,22 @@ const (
 	WorkspaceRoute = %q
 	CommandRoute = %q
 	OperationRoute = %q
+	ConsoleMaterialsRoute = %q
+	ConsoleMaterialAccessStatusRoute = %q
+	ConsoleAuditRoute = %q
+	MaterialChangeDryRunRoute = %q
+	MaterialChangeConfirmRoute = %q
+	MaterialChangeStatusRoute = %q
+	ReleaseChangeDryRunRoute = %q
+	ReleaseChangeConfirmRoute = %q
+	ReleaseChangeStatusRoute = %q
 	PublicMaterialCatalogRoute = %q
 	PublicMaterialTypeCountsRoute = %q
 	DownloadStartRoute = %q
 	GlobalDownloadAggregateRoute = %q
 	MaterialDownloadAggregateRoute = %q
 )
-`, digest, routes["getLibraryHealth"], routes["getLibraryConsoleSummary"], routes["getLibraryConsoleReadiness"], routes["getLibraryWorkspace"], routes["executeLibraryCommand"], routes["getLibraryOperation"], routes["getPublicMaterialCatalog"], routes["getPublicMaterialTypeCounts"], routes["createPublicMaterialDownloadStart"], routes["getGlobalDownloadStartAggregate"], routes["getMaterialDownloadStartAggregate"])
+`, digest, routes["getLibraryHealth"], routes["getLibraryConsoleSummary"], routes["getLibraryConsoleReadiness"], routes["getLibraryWorkspace"], routes["executeLibraryCommand"], routes["getLibraryOperation"], routes["getConsoleMaterials"], routes["getConsoleMaterialAccessStatus"], routes["getConsoleLibraryAudit"], routes["dryRunConsoleMaterialChangeRequest"], routes["confirmConsoleMaterialChangeRequest"], routes["getConsoleMaterialChangeRequest"], routes["dryRunConsoleReleaseChangeRequest"], routes["confirmConsoleReleaseChangeRequest"], routes["getConsoleReleaseChangeRequest"], routes["getPublicMaterialCatalog"], routes["getPublicMaterialTypeCounts"], routes["createPublicMaterialDownloadStart"], routes["getGlobalDownloadStartAggregate"], routes["getMaterialDownloadStartAggregate"])
 	formatted, err := format.Source([]byte(generated))
 	fail(err)
 	fail(os.MkdirAll("internal/contract", 0o755))

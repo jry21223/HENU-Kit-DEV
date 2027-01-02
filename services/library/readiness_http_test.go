@@ -35,7 +35,8 @@ func TestConsoleReadinessHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	const secret = "library-readiness-test-secret-at-least-32-bytes"
-	handler, err := New(Config{Database: &pgxpool.Pool{}, Redis: redisClient, ClientID: "console-gateway", Keys: map[string]string{"test": secret}, DownloadClientID: "portal-gateway", DownloadKeys: map[string]string{"test": "independent-download-test-secret-at-least-32-bytes"}, DownloadStore: unusedReadinessStore{}})
+	changeRequestsReady := true
+	handler, err := New(Config{Database: &pgxpool.Pool{}, Redis: redisClient, ClientID: "console-gateway", Keys: map[string]string{"test": secret}, DownloadClientID: "portal-gateway", DownloadKeys: map[string]string{"test": "independent-download-test-secret-at-least-32-bytes"}, DownloadStore: unusedReadinessStore{}, ChangeRequestsReady: &changeRequestsReady})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestConsoleReadinessHTTP(t *testing.T) {
 	if envelope.Data.Management != "ready" || envelope.Data.Reason != "native_catalog_ready" || envelope.Data.CheckedAt.IsZero() {
 		t.Fatalf("readiness = %+v", envelope.Data)
 	}
-	for _, capability := range []string{"workspace", "commands", "operation_results", "courses_write", "materials_write", "review", "releases_read"} {
+	for _, capability := range []string{"workspace", "commands", "operation_results", "change_requests_ready", "courses_write", "materials_write", "review", "publish", "releases_read"} {
 		available, present := envelope.Data.Capabilities[capability]
 		if !present || !available {
 			t.Fatalf("%s capability = %v/%v", capability, available, present)

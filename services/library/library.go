@@ -35,6 +35,8 @@ type Config struct {
 	NodeEligibility           NodeEligibilityChecker
 	CoverWorkerClientID       string
 	CoverWorkerKeys           map[string]string
+	RootRunnerClientID        string
+	RootRunnerKeys            map[string]string
 	CoverRouteGeneration      int
 	WorkflowDispatcher        WorkflowDispatcher
 	SubmissionCallbackSecret  string
@@ -48,6 +50,8 @@ type Config struct {
 	ReleaseEvidenceStaleAfter time.Duration
 	AppVersion                string
 	MaterialsToolVersion      string
+	ManagementReady           *bool
+	ChangeRequestsReady       *bool
 }
 
 type service struct {
@@ -65,6 +69,8 @@ type service struct {
 	nodeEligibility           NodeEligibilityChecker
 	coverWorkerClientID       string
 	coverWorkerKeys           map[string]string
+	rootRunnerClientID        string
+	rootRunnerKeys            map[string]string
 	coverRouteGeneration      int
 	workflowDispatcher        WorkflowDispatcher
 	submissionCallbackSecret  string
@@ -76,6 +82,8 @@ type service struct {
 	releaseEvidenceStaleAfter time.Duration
 	appVersion                string
 	materialsToolVersion      string
+	managementReady           bool
+	changeRequestReady        bool
 }
 
 type actor struct{ userID, permission string }
@@ -108,6 +116,17 @@ func New(config Config) (http.Handler, error) {
 		}
 		if keyRingsOverlap(config.CoverWorkerKeys, config.Keys) || keyRingsOverlap(config.CoverWorkerKeys, config.DownloadKeys) {
 			return nil, errors.New("library cover worker secret must be independent")
+		}
+	}
+	if config.RootRunnerClientID != "" || len(config.RootRunnerKeys) > 0 {
+		if config.RootRunnerClientID == "" || len(config.RootRunnerKeys) == 0 || len(config.RootRunnerKeys) > 2 || !validKeyRing(config.RootRunnerKeys) {
+			return nil, errors.New("library root runner key ring is invalid")
+		}
+		if config.RootRunnerClientID == config.ClientID || config.RootRunnerClientID == config.DownloadClientID || config.RootRunnerClientID == config.CoverWorkerClientID {
+			return nil, errors.New("library root runner capability must be independent")
+		}
+		if keyRingsOverlap(config.RootRunnerKeys, config.Keys) || keyRingsOverlap(config.RootRunnerKeys, config.DownloadKeys) || keyRingsOverlap(config.RootRunnerKeys, config.CoverWorkerKeys) {
+			return nil, errors.New("library root runner secret must be independent")
 		}
 	}
 	nowFn := config.Now
@@ -161,6 +180,8 @@ func New(config Config) (http.Handler, error) {
 		nodeEligibility:           config.NodeEligibility,
 		coverWorkerClientID:       config.CoverWorkerClientID,
 		coverWorkerKeys:           config.CoverWorkerKeys,
+		rootRunnerClientID:        config.RootRunnerClientID,
+		rootRunnerKeys:            config.RootRunnerKeys,
 		coverRouteGeneration:      routeGen,
 		workflowDispatcher:        config.WorkflowDispatcher,
 		submissionCallbackSecret:  strings.TrimSpace(config.SubmissionCallbackSecret),
@@ -172,6 +193,8 @@ func New(config Config) (http.Handler, error) {
 		releaseEvidenceStaleAfter: config.ReleaseEvidenceStaleAfter,
 		appVersion:                strings.TrimSpace(config.AppVersion),
 		materialsToolVersion:      strings.TrimSpace(config.MaterialsToolVersion),
+		managementReady:           boolConfig(config.ManagementReady, true),
+		changeRequestReady:        boolConfig(config.ChangeRequestsReady, false),
 	}
 	router := chi.NewRouter()
 	router.Use(h.requestContext)
@@ -205,6 +228,11 @@ func New(config Config) (http.Handler, error) {
 		protected.Post(coverTaskRetryRoute, h.retryCoverTask)
 		protected.Get(consoleReleaseEvidenceRoute, h.listConsoleReleaseEvidence)
 		protected.Get(consoleReleaseEvidenceDetailRoute, h.getConsoleReleaseEvidence)
+		protected.Get(contract.ConsoleMaterialsRoute, h.listConsoleMaterials)
+		protected.Get(contract.ConsoleMaterialAccessStatusRoute, h.getConsoleMaterialAccessStatus)
+		protected.Get(contract.ConsoleAuditRoute, h.listConsoleAudit)
+		h.registerMaterialChangeRoutes(protected)
+		h.registerReleaseChangeRoutes(protected)
 		protected.Get(consoleExamScopeSubmissionsRoute, h.listConsoleExamScopeSubmissions)
 		protected.Post(consoleExamScopeApproveRoute, h.approveConsoleExamScopeSubmission)
 		protected.Post(consoleExamScopeRejectRoute, h.rejectConsoleExamScopeSubmission)
@@ -215,6 +243,12 @@ func New(config Config) (http.Handler, error) {
 		worker.Post(internalCoverTaskClaimRoute, h.claimCoverTask)
 		worker.Post(internalCoverTaskRenewRoute, h.renewCoverTaskLease)
 		worker.Post(internalCoverTaskCommitRoute, h.commitCoverTask)
+	})
+	router.Group(func(root chi.Router) {
+		root.Use(h.authenticateRootRunner)
+		root.Post(internalRootReleaseChangeClaimNextRoute, h.claimNextRootReleaseChangeRequest)
+		root.Post(internalRootReleaseChangeClaimRoute, h.claimRootReleaseChangeRequest)
+		root.Post(internalRootReleaseChangeCompleteRoute, h.completeRootReleaseChangeRequest)
 	})
 	router.Group(func(download chi.Router) {
 		download.Use(h.authenticateDownload)
@@ -252,6 +286,13 @@ func keyRingsOverlap(first, second map[string]string) bool {
 	return false
 }
 
+func boolConfig(value *bool, fallback bool) bool {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}
+
 func validKeyRing(ring map[string]string) bool {
 	for keyID, secret := range ring {
 		if keyID == "" || len(secret) < 32 {
@@ -286,19 +327,31 @@ func (h *service) consoleReadiness(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.require(w, r, "library.read"); !ok {
 		return
 	}
+	management := "ready"
+	reason := "native_catalog_ready"
+	if !h.managementReady {
+		management = "not_ready"
+		reason = "management_not_ready"
+	}
 	writeData(w, r, http.StatusOK, map[string]any{
-		"management": "ready", "reason": "native_catalog_ready",
+		"management": management, "reason": reason,
 		"capabilities": map[string]bool{
-			"workspace":         true,
-			"commands":          true,
-			"operation_results": true,
-			"courses_write":     true,
-			"materials_write":   true,
-			"review":            true,
-			"releases_read":     true,
+			"workspace":             h.managementReady,
+			"commands":              h.managementReady,
+			"operation_results":     h.managementReady,
+			"change_requests_ready": h.changeRequestsReady(),
+			"courses_write":         h.managementReady,
+			"materials_write":       h.managementReady,
+			"review":                h.managementReady,
+			"publish":               h.managementReady && h.changeRequestReady,
+			"releases_read":         h.managementReady,
 		},
 		"checked_at": h.now(),
 	})
+}
+
+func (h *service) changeRequestsReady() bool {
+	return h.managementReady && h.changeRequestReady
 }
 
 func (h *service) consoleSummary(w http.ResponseWriter, r *http.Request) {

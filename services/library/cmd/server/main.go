@@ -21,8 +21,10 @@ func main() {
 	databaseURL, redisURL := os.Getenv("LIBRARY_DATABASE_URL"), os.Getenv("LIBRARY_REDIS_URL")
 	clientID, keyID, secret := os.Getenv("LIBRARY_SERVICE_CLIENT_ID"), os.Getenv("LIBRARY_SERVICE_KEY_ID"), os.Getenv("LIBRARY_SERVICE_SECRET")
 	downloadClientID, downloadKeyID, downloadSecret := os.Getenv("LIBRARY_DOWNLOAD_SERVICE_CLIENT_ID"), os.Getenv("LIBRARY_DOWNLOAD_SERVICE_KEY_ID"), os.Getenv("LIBRARY_DOWNLOAD_SERVICE_SECRET")
+	rootRunnerClientID, rootRunnerKeyID, rootRunnerSecret := os.Getenv("LIBRARY_ROOT_RUNNER_CLIENT_ID"), os.Getenv("LIBRARY_ROOT_RUNNER_KEY_ID"), os.Getenv("LIBRARY_ROOT_RUNNER_SECRET")
 	ossBucket, ossRegion := os.Getenv("LIBRARY_OSS_BUCKET"), os.Getenv("LIBRARY_OSS_REGION")
 	ossInternalEndpoint, ossPublicEndpoint, ossRAMRole := os.Getenv("LIBRARY_OSS_INTERNAL_ENDPOINT"), os.Getenv("LIBRARY_OSS_PUBLIC_ENDPOINT"), os.Getenv("LIBRARY_OSS_ECS_RAM_ROLE")
+	changeRequestsReady := optionalBoolEnv("LIBRARY_CHANGE_REQUESTS_READY")
 	// ADR-0037: STUDY_LEGACY_API_URL / STUDY_LEGACY_ADMIN_TOKEN removed with the adapter.
 	if databaseURL == "" || redisURL == "" || clientID == "" || keyID == "" || secret == "" || downloadClientID == "" || downloadKeyID == "" || downloadSecret == "" || ossBucket == "" || ossRegion == "" || ossInternalEndpoint == "" || ossPublicEndpoint == "" {
 		log.Fatal("Library service configuration is incomplete")
@@ -94,6 +96,8 @@ func main() {
 		DownloadClientID:          downloadClientID,
 		DownloadKeys:              map[string]string{downloadKeyID: downloadSecret},
 		DownloadStore:             downloadStore,
+		RootRunnerClientID:        rootRunnerClientID,
+		RootRunnerKeys:            optionalKeyRing(rootRunnerKeyID, rootRunnerSecret),
 		SubmissionStore:           submissions,
 		CoverStore:                covers,
 		NodeEligibility:           nodeEligibility,
@@ -106,6 +110,7 @@ func main() {
 		ReleaseEvidenceProjection: os.Getenv("LIBRARY_RELEASE_EVIDENCE_PROJECTION_PATH"),
 		AppVersion:                os.Getenv("HENUKIT_APP_VERSION"),
 		MaterialsToolVersion:      os.Getenv("HENUKIT_MATERIALS_TOOL_VERSION"),
+		ChangeRequestsReady:       changeRequestsReady,
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -138,5 +143,27 @@ func main() {
 	log.Printf("Library service listening on %s", address)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
+	}
+}
+
+func optionalKeyRing(keyID, secret string) map[string]string {
+	if strings.TrimSpace(keyID) == "" && strings.TrimSpace(secret) == "" {
+		return nil
+	}
+	return map[string]string{keyID: secret}
+}
+
+// optionalBoolEnv keeps the guarded change-request queue disabled unless the
+// deployment explicitly opts in after the root runner handoff is complete.
+func optionalBoolEnv(name string) *bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		value := true
+		return &value
+	case "0", "false", "no", "off":
+		value := false
+		return &value
+	default:
+		return nil
 	}
 }
