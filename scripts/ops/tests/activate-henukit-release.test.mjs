@@ -950,6 +950,20 @@ test("--skip-epay-patches hard-fails when patch file set differs or contains a s
   assert.notEqual(symResult.status, 0);
   assert.doesNotMatch(readFileSync(sym.log, "utf8"), /ssh /);
   assert.equal(existsSync(join(sym.state, "approvals", releaseSha)), false);
+
+  const symDir = fixture();
+  setupDistinctBaselineForEpaySkip(symDir);
+  const targetInfra = join(symDir.env.HENUKIT_RELEASE_ROOT, releaseSha, "infra");
+  const baselineInfra = join(symDir.env.HENUKIT_RELEASE_ROOT, recoveryBaselineSha, "infra");
+  rmSync(targetInfra, { recursive: true, force: true });
+  symlinkSync(baselineInfra, targetInfra, "dir");
+  const symDirResult = spawnSync(command, [releaseSha, "--skip-epay-patches", "--execute"], {
+    encoding: "utf8",
+    env: symDir.env,
+  });
+  assert.notEqual(symDirResult.status, 0);
+  assert.doesNotMatch(readFileSync(symDir.log, "utf8"), /ssh /);
+  assert.equal(existsSync(join(symDir.state, "approvals", releaseSha)), false);
 });
 
 test("--skip-epay-patches rejects combination with --preserve-existing", () => {

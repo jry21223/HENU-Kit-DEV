@@ -653,20 +653,44 @@ verify_epay_patches_unchanged() {
   local baseline="$1" target="$2"
   local baseline_dir="$release_root/$baseline" target_dir="$release_root/$target"
   python3 -I - "$baseline_dir" "$target_dir" <<'EPAY_PATCH_GUARD'
-import hashlib, pathlib, stat, sys
+import hashlib, os, pathlib, stat, sys
+
+def require_dir(path: pathlib.Path, label: str) -> None:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise SystemExit(f"{label} directory is missing or unreadable: {path} ({exc})")
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise SystemExit(f"{label} directory must be a non-symlink directory: {path}")
+
+def read_regular_nofollow(path: pathlib.Path, label: str) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise SystemExit(f"{label} is missing, symlinked, or unreadable: {path} ({exc})")
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise SystemExit(f"{label} must be a regular non-symlink file: {path}")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 
 def manifest(root_str: str, label: str) -> tuple[str, str]:
     root = pathlib.Path(root_str)
-    if not root.is_dir() or root.is_symlink():
-        raise SystemExit(f"{label} release directory is missing or symlinked: {root}")
+    for rel in ("", "bin", "infra", "infra/epay-gateway", "infra/epay-gateway/patches"):
+        require_dir(root / rel if rel else root, f"{label} release")
     installer = root / "bin" / "deploy-epay-gateway-patches.sh"
     patch_dir = root / "infra" / "epay-gateway" / "patches"
-    if not installer.exists() or installer.is_symlink() or not stat.S_ISREG(installer.lstat().st_mode):
-        raise SystemExit(f"{label} release is missing a regular non-symlink EPay installer")
-    if not patch_dir.exists() or patch_dir.is_symlink() or not stat.S_ISDIR(patch_dir.lstat().st_mode):
-        raise SystemExit(f"{label} release is missing a non-symlink EPay patch directory")
     lines = []
-    installer_digest = hashlib.sha256(installer.read_bytes()).hexdigest()
+    installer_digest = hashlib.sha256(read_regular_nofollow(installer, f"{label} EPay installer")).hexdigest()
     lines.append(f"{installer_digest}  bin/deploy-epay-gateway-patches.sh")
     entries = sorted(patch_dir.iterdir(), key=lambda p: p.name)
     patch_count = 0
@@ -674,7 +698,7 @@ def manifest(root_str: str, label: str) -> tuple[str, str]:
         info = entry.lstat()
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
             raise SystemExit(f"{label} EPay patch directory contains non-regular or symlinked entry: {entry.name}")
-        digest = hashlib.sha256(entry.read_bytes()).hexdigest()
+        digest = hashlib.sha256(read_regular_nofollow(entry, f"{label} EPay patch {entry.name}")).hexdigest()
         lines.append(f"{digest}  infra/epay-gateway/patches/{entry.name}")
         if entry.name.endswith(".patch"):
             patch_count += 1
@@ -695,6 +719,7 @@ EPAY_PATCH_GUARD
 }
 
 if [[ "$skip_epay_patches" == 1 ]]; then
+  verify_release_current
   epay_manifest_sha256="$(verify_epay_patches_unchanged "$baseline_sha" "$release_sha")" ||
     die "EPay patch equality check failed between baseline $baseline_sha and target $release_sha"
   [[ "$epay_manifest_sha256" =~ ^[0-9a-f]{64}$ ]] ||
@@ -712,6 +737,7 @@ EOF
   epay_skip_receipt_incoming=""
   printf '%s: epay_patches=skipped (non-payment release) baseline=%s target=%s manifest_sha256=%s\n' \
     "$program" "$baseline_sha" "$release_sha" "$epay_manifest_sha256"
+  verify_release_current
 elif [[ "$preserve_existing" == 0 ]]; then
 epay_installer="$release_dir/bin/deploy-epay-gateway-patches.sh"
 epay_patches="$release_dir/infra/epay-gateway/patches"
@@ -775,8 +801,10 @@ if [[ "$preserve_existing" == 1 ]]; then
     --receipt "$preservation_receipt" --release-dir "$release_dir" \
     --role "$HENUKIT_ACCOUNT_OPERATOR_ROLE_CODE"
 else
-  rm -f -- "$environment_backup"
-  environment_backup=""
+  if [[ -n "${environment_backup:-}" ]]; then
+    rm -f -- "$environment_backup"
+    environment_backup=""
+  fi
 fi
 
 if [[ "$skip_epay_patches" == 1 ]]; then
