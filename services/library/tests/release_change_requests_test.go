@@ -2,7 +2,11 @@ package tests
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -11,6 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	library "henukit.dev/library"
 )
 
 func TestReleaseChangeRootClaimAndCompleteRevalidateAndAudit(t *testing.T) {
@@ -134,6 +141,133 @@ func insertReleaseChangeRequest(t *testing.T, ctx context.Context, pool *pgxpool
 		t.Fatal(err)
 	}
 	return id
+}
+
+func TestReleaseChangeHTTPReplayAndGetWithNullCompletionResult(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), envDatabaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	redisClient := redis.NewClient(&redis.Options{Addr: envRedisAddr(t)})
+	if err := redisClient.FlushDB(context.Background()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = redisClient.Close() }()
+
+	ready := true
+	now := time.Now().UTC().Truncate(time.Second)
+	handler, err := library.New(library.Config{
+		Database: pool, Redis: redisClient,
+		ClientID: "console-gateway", Keys: map[string]string{"active": serviceSecret},
+		DownloadClientID: "portal-gateway", DownloadKeys: map[string]string{"active": downloadServiceSecret},
+		DownloadStore:       &fakeDownloadStore{},
+		ChangeRequestsReady: &ready,
+		Now:                 func() time.Time { return now },
+		HTTPClient:          http.DefaultClient,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	ctx := context.Background()
+	clearPublicCatalog(t, pool)
+	activeID := uniqueReleaseID(t)
+	activeReceipt := strings.Repeat("a", 64)
+	retainedID := uniqueReleaseID(t)
+	retainedReceipt := strings.Repeat("b", 64)
+	if _, err := pool.Exec(ctx, `INSERT INTO library_public_releases (release_id, receipt_sha256, state, activated_at) VALUES ($1,$2,'active',now()), ($3,$4,'retired',now())`, activeID, activeReceipt, retainedID, retainedReceipt); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM library_release_change_request_audit_events WHERE request_id IN (SELECT id FROM library_release_change_requests WHERE expected_active_release_id=$1)`, activeID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM library_release_change_requests WHERE expected_active_release_id=$1`, activeID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM library_public_releases WHERE release_id IN ($1,$2)`, activeID, retainedID)
+	})
+
+	actorID := uuid.NewString()
+	dryRunBody := []byte(fmt.Sprintf(`{"operation":"replacement","expected_active_release_id":%q,"expected_active_receipt_sha256":%q,"expected_retained_release_id":%q,"expected_retained_receipt_sha256":%q}`, activeID, activeReceipt, retainedID, retainedReceipt))
+	dryResp := sendConsoleSub(t, server.URL, actorID, "library.review", http.MethodPost, "/api/v1/console/release-change-requests/dry-run", dryRunBody, "", now)
+	defer dryResp.Body.Close()
+	if dryResp.StatusCode != http.StatusOK {
+		t.Fatalf("dry-run status = %d, want 200", dryResp.StatusCode)
+	}
+	var dryEnv struct {
+		Data struct {
+			Ready             bool   `json:"ready"`
+			AllMatch          bool   `json:"all_match"`
+			ConfirmationToken string `json:"confirmation_token"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(dryResp.Body).Decode(&dryEnv); err != nil {
+		t.Fatal(err)
+	}
+	if !dryEnv.Data.Ready || !dryEnv.Data.AllMatch || dryEnv.Data.ConfirmationToken == "" {
+		t.Fatalf("unexpected dry-run payload: %+v", dryEnv.Data)
+	}
+
+	confirmBody := []byte(fmt.Sprintf(`{"operation":"replacement","expected_active_release_id":%q,"expected_active_receipt_sha256":%q,"expected_retained_release_id":%q,"expected_retained_receipt_sha256":%q,"confirmation_token":%q}`, activeID, activeReceipt, retainedID, retainedReceipt, dryEnv.Data.ConfirmationToken))
+	idemKey := "release-null-scan-" + uuid.NewString()
+
+	first := sendConsoleSub(t, server.URL, actorID, "library.review", http.MethodPost, "/api/v1/console/release-change-requests", confirmBody, idemKey, now)
+	defer first.Body.Close()
+	if first.StatusCode != http.StatusCreated {
+		t.Fatalf("first confirm status = %d, want 201", first.StatusCode)
+	}
+	var firstEnv struct {
+		Data struct {
+			RequestID string `json:"request_id"`
+			Status    string `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(first.Body).Decode(&firstEnv); err != nil {
+		t.Fatal(err)
+	}
+	if firstEnv.Data.RequestID == "" || firstEnv.Data.Status != "pending" {
+		t.Fatalf("first confirm data = %+v, want pending with request_id", firstEnv.Data)
+	}
+
+	// Idempotent replay with NULL completion_result must return 200 OK (not 503 scan error).
+	replay := sendConsoleSub(t, server.URL, actorID, "library.review", http.MethodPost, "/api/v1/console/release-change-requests", confirmBody, idemKey, now)
+	defer replay.Body.Close()
+	if replay.StatusCode != http.StatusOK {
+		t.Fatalf("replay confirm status = %d, want 200", replay.StatusCode)
+	}
+	var replayEnv struct {
+		Data struct {
+			RequestID        string `json:"request_id"`
+			Status           string `json:"status"`
+			CompletionResult string `json:"completion_result"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(replay.Body).Decode(&replayEnv); err != nil {
+		t.Fatal(err)
+	}
+	if replayEnv.Data.RequestID != firstEnv.Data.RequestID || replayEnv.Data.Status != "pending" || replayEnv.Data.CompletionResult != "" {
+		t.Fatalf("replay data = %+v", replayEnv.Data)
+	}
+
+	// GET status with NULL completion_result must return 200 OK (not 503 scan error).
+	getResp := sendConsoleSub(t, server.URL, actorID, "library.read", http.MethodGet, "/api/v1/console/release-change-requests/"+firstEnv.Data.RequestID, nil, "", now)
+	defer getResp.Body.Close()
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("get status = %d, want 200", getResp.StatusCode)
+	}
+	var getEnv struct {
+		Data struct {
+			RequestID        string `json:"request_id"`
+			Status           string `json:"status"`
+			CompletionResult string `json:"completion_result"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(getResp.Body).Decode(&getEnv); err != nil {
+		t.Fatal(err)
+	}
+	if getEnv.Data.RequestID != firstEnv.Data.RequestID || getEnv.Data.Status != "pending" || getEnv.Data.CompletionResult != "" {
+		t.Fatalf("get data = %+v", getEnv.Data)
+	}
 }
 
 func uniqueReleaseID(t *testing.T) string {

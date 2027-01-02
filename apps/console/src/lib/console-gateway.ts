@@ -1,4 +1,4 @@
-// Code generated from console-gateway.yaml (SHA256 e36f9ac146a6a13a205fd1a58394d8bfbe3b93bb46a8e0550ac65d46ac2bbe64); DO NOT EDIT.
+// Code generated from console-gateway.yaml (SHA256 593046dfc5a6ea0ae9f238b436703ac4ec6a95f500a16d5eb0ed2b92287c6f02); DO NOT EDIT.
 import { consoleRequest, readConsoleJSON, consoleReturnTo } from "./console-session";
 
 export interface ConsoleAccessContext {
@@ -1252,7 +1252,7 @@ export interface ReleaseChangeRequestStatus {
   expires_at?: string;
   operation?: "replacement" | "restore";
   request_id?: string;
-  status: "pending" | "claimed" | "confirmed" | "conflict" | "expired" | "failed" | "unknown";
+  status: "pending" | "claimed" | "confirmed" | "conflict" | "expired" | "failed" | "needs_reconcile" | "unknown";
 }
 
 export interface RetryCoverTaskRequest {
@@ -1928,7 +1928,7 @@ function isReleaseChangeRequestInput(value: unknown): value is ReleaseChangeRequ
 }
 
 function isReleaseChangeRequestStatus(value: unknown): value is ReleaseChangeRequestStatus {
-  return isRecord(value) && (!("claimed_at" in value) || isDateTime(value["claimed_at"])) && (!("completed_at" in value) || isDateTime(value["completed_at"])) && (!("completion_reason" in value) || typeof value["completion_reason"] === "string" && Array.from(value["completion_reason"]).length <= 500) && (!("completion_result" in value) || typeof value["completion_result"] === "string" && ["succeeded","failed","conflict","needs_reconcile"].includes(value["completion_result"])) && (!("created_at" in value) || isDateTime(value["created_at"])) && (!("expected_active_receipt_sha256" in value) || typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"])) && (!("expected_active_release_id" in value) || typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"])) && (!("expected_retained_receipt_sha256" in value) || typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"])) && (!("expected_retained_release_id" in value) || typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"])) && (!("expires_at" in value) || isDateTime(value["expires_at"])) && (!("operation" in value) || typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"])) && (!("request_id" in value) || isUUID(value["request_id"])) && "status" in value && typeof value["status"] === "string" && ["pending","claimed","confirmed","conflict","expired","failed","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["claimed_at","completed_at","completion_reason","completion_result","created_at","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","expires_at","operation","request_id","status"].includes(key));
+  return isRecord(value) && (!("claimed_at" in value) || isDateTime(value["claimed_at"])) && (!("completed_at" in value) || isDateTime(value["completed_at"])) && (!("completion_reason" in value) || typeof value["completion_reason"] === "string" && Array.from(value["completion_reason"]).length <= 500) && (!("completion_result" in value) || typeof value["completion_result"] === "string" && ["succeeded","failed","conflict","needs_reconcile"].includes(value["completion_result"])) && (!("created_at" in value) || isDateTime(value["created_at"])) && (!("expected_active_receipt_sha256" in value) || typeof value["expected_active_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_active_receipt_sha256"])) && (!("expected_active_release_id" in value) || typeof value["expected_active_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_active_release_id"])) && (!("expected_retained_receipt_sha256" in value) || typeof value["expected_retained_receipt_sha256"] === "string" && new RegExp("^[a-f0-9]{64}$").test(value["expected_retained_receipt_sha256"])) && (!("expected_retained_release_id" in value) || typeof value["expected_retained_release_id"] === "string" && new RegExp("^[a-f0-9]{40}-[a-f0-9]{16}$").test(value["expected_retained_release_id"])) && (!("expires_at" in value) || isDateTime(value["expires_at"])) && (!("operation" in value) || typeof value["operation"] === "string" && ["replacement","restore"].includes(value["operation"])) && (!("request_id" in value) || isUUID(value["request_id"])) && "status" in value && typeof value["status"] === "string" && ["pending","claimed","confirmed","conflict","expired","failed","needs_reconcile","unknown"].includes(value["status"]) && Object.keys(value).every((key) => ["claimed_at","completed_at","completion_reason","completion_result","created_at","expected_active_receipt_sha256","expected_active_release_id","expected_retained_receipt_sha256","expected_retained_release_id","expires_at","operation","request_id","status"].includes(key));
 }
 
 function isRetryCoverTaskRequest(value: unknown): value is RetryCoverTaskRequest {
@@ -2355,7 +2355,7 @@ export async function confirmConsoleLibraryMaterialChangeRequest(input: Material
     if (isSuccessEnvelope(envelope) && isMaterialChangeRequestStatus(envelope.data)) {
       const request = envelope.data;
       const state = materialChangeConfirmState(request);
-      return state === "authenticated" ? { state, request } : { state, request };
+      return { state, request };
     }
     if (response.status === 409) return { state: "conflict", code: readSafeErrorCode(envelope) };
     if (!response.ok) return { state: "error", code: readSafeErrorCode(envelope) };

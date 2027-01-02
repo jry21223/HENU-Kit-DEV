@@ -73,6 +73,7 @@ type WithdrawalState = "idle" | "loading" | "ready" | "error";
 export interface LibraryMaterialsReadOnlyPanelProps {
   changeRequestsReady?: boolean;
   canReview?: boolean;
+  showEvidenceTab?: boolean;
 }
 
 const withdrawalErrorMessage: Record<string, string> = {
@@ -110,6 +111,7 @@ function formatCountdown(seconds?: number): string {
 export function LibraryMaterialsReadOnlyPanel({
   changeRequestsReady = false,
   canReview = false,
+  showEvidenceTab = true,
 }: LibraryMaterialsReadOnlyPanelProps) {
   const screens = Grid.useBreakpoint();
   const isCompact = !(screens.md ?? true);
@@ -127,6 +129,7 @@ export function LibraryMaterialsReadOnlyPanel({
   const [drawerState, setDrawerState] = useState<AccessStatusDrawerState>({ kind: "closed" });
   const [selectedMaterials, setSelectedMaterials] = useState<Record<string, ConsoleMaterialProjection>>({});
   const [auditPage, setAuditPage] = useState<ConsoleLibraryAuditPage | undefined>(undefined);
+  const [auditFailed, setAuditFailed] = useState(false);
   const [withdrawalState, setWithdrawalState] = useState<WithdrawalState>("idle");
   const [withdrawalError, setWithdrawalError] = useState<string | undefined>(undefined);
   const [dryRun, setDryRun] = useState<MaterialChangeDryRun | undefined>(undefined);
@@ -140,6 +143,7 @@ export function LibraryMaterialsReadOnlyPanel({
   const drawerSeqRef = useRef(0);
   const drawerControllerRef = useRef<AbortController | undefined>(undefined);
   const withdrawalSeqRef = useRef(0);
+  const withdrawalKeyRef = useRef<{ token: string; key: string } | undefined>(undefined);
   const requestControllerRef = useRef<AbortController | undefined>(undefined);
 
   const currentCursor = cursorHistory[cursorHistory.length - 1];
@@ -183,13 +187,20 @@ export function LibraryMaterialsReadOnlyPanel({
   useEffect(() => {
     if (!canWithdraw) {
       setAuditPage(undefined);
+      setAuditFailed(false);
       return;
     }
+    setAuditFailed(false);
     const controller = new AbortController();
     void fetchConsoleLibraryAudit({ limit: 1, signal: controller.signal }).then((result) => {
       if (controller.signal.aborted || !mountedRef.current) return;
-      if (result.state === "authenticated") setAuditPage(result.page);
-      else setAuditPage(undefined);
+      if (result.state === "authenticated") {
+        setAuditPage(result.page);
+        setAuditFailed(false);
+      } else {
+        setAuditPage(undefined);
+        setAuditFailed(true);
+      }
     });
     return () => controller.abort();
   }, [canWithdraw, reloadTick]);
@@ -207,19 +218,20 @@ export function LibraryMaterialsReadOnlyPanel({
     const controller = new AbortController();
     requestControllerRef.current?.abort();
     requestControllerRef.current = controller;
+    let timer: number | undefined;
     const poll = async () => {
       const result = await fetchConsoleLibraryMaterialChangeRequest(requestID, { signal: controller.signal });
       if (controller.signal.aborted || !mountedRef.current) return;
       if (result.state === "authenticated") {
         setRequestStatus(result.request);
-        if (result.request.status === "pending") window.setTimeout(() => void poll(), 5000);
+        if (result.request.status === "pending") timer = window.setTimeout(() => void poll(), 5000);
       } else if (result.state === "error") {
         setRequestError(withdrawalErrorMessage.error);
       }
     };
-    const timer = window.setTimeout(() => void poll(), 5000);
+    timer = window.setTimeout(() => void poll(), 5000);
     return () => {
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
       controller.abort();
     };
   }, [requestStatus?.request_id, requestStatus?.status]);
@@ -351,6 +363,10 @@ export function LibraryMaterialsReadOnlyPanel({
 
   const confirmWithdrawal = useCallback(async () => {
     if (!dryRun?.confirmation_token || !dryRun?.confirmation_expires_at || confirmationSeconds === 0 || !activeReleaseID || !activeReleaseSHA || selectedMaterialList.length === 0) return;
+    if (withdrawalKeyRef.current?.token !== dryRun.confirmation_token) {
+      withdrawalKeyRef.current = { token: dryRun.confirmation_token, key: createIdempotencyKey() };
+    }
+    const idempotencyKey = withdrawalKeyRef.current.key;
     setWithdrawalState("loading");
     setRequestError(undefined);
     const result = await confirmConsoleLibraryMaterialChangeRequest({
@@ -363,10 +379,11 @@ export function LibraryMaterialsReadOnlyPanel({
         expected_sha256: material.sha256,
         expected_revision: material.revision,
       })),
-    }, createIdempotencyKey());
+    }, idempotencyKey);
     if (!mountedRef.current) return;
     if (result.request) setRequestStatus(result.request);
     if (result.state === "authenticated") {
+      withdrawalKeyRef.current = undefined;
       setWithdrawalState("ready");
       setWithdrawalModalOpen(false);
       setDryRun(undefined);
@@ -538,8 +555,8 @@ export function LibraryMaterialsReadOnlyPanel({
           description="提交后不会立即下架资料，也不会直接激活新的 release。系统会先校验整批资料的活动 release、SHA-256 和版本修订。"
         />
         <Space wrap>
-          <Tag color={activeReleaseSHA ? "blue" : "warning"}>
-            {activeReleaseSHA ? "已读取活动 release SHA" : "正在读取活动 release SHA"}
+          <Tag color={activeReleaseSHA ? "blue" : auditFailed ? "error" : "warning"}>
+            {activeReleaseSHA ? "已读取活动 release SHA" : auditFailed ? "活动 release SHA 读取失败，请刷新重试" : "正在读取活动 release SHA"}
           </Tag>
           <Typography.Text type="secondary">
             已选 {selectedMaterialList.length} 份资料
@@ -894,7 +911,7 @@ export function LibraryMaterialsReadOnlyPanel({
         type="info"
         showIcon
         title="只读审计与发布证据入口"
-        description="下方已接入只读资料发布证据追踪投影（不阻塞发布）。资料管理操作审计日志将在后续开放管理写能力后接入。"
+        description="下方已接入只读发布审计投影与发布证据追踪（不阻塞发布），供核查当前活动版本与切换记录。"
       />
       <LibraryAuditPanel />
       <MaterialsReleaseEvidencePanel />
@@ -908,18 +925,28 @@ export function LibraryMaterialsReadOnlyPanel({
 
       <Card styles={{ body: { padding: isCompact ? 14 : 20 } }}>
         <Tabs
-          items={[
-            {
-              key: "materials",
-              label: "分页资料目录",
-              children: materialsTabBody,
-            },
-            {
-              key: "evidence",
-              label: "发布证据与审计",
-              children: evidenceTabBody,
-            },
-          ]}
+          items={
+            showEvidenceTab
+              ? [
+                  {
+                    key: "materials",
+                    label: "分页资料目录",
+                    children: materialsTabBody,
+                  },
+                  {
+                    key: "evidence",
+                    label: "发布证据与审计",
+                    children: evidenceTabBody,
+                  },
+                ]
+              : [
+                  {
+                    key: "materials",
+                    label: "分页资料目录",
+                    children: materialsTabBody,
+                  },
+                ]
+          }
         />
       </Card>
 

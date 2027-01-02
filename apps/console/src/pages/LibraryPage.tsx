@@ -80,7 +80,7 @@ export function LibraryPage() {
           <LibraryCatalog readiness={readiness} />
           {readiness.capabilities.change_requests_ready === true &&
             hasConsoleAccess(permissions, scopes, "library.review", "library") && (
-              <LibraryMaterialsReadOnlyPanel changeRequestsReady canReview />
+              <LibraryMaterialsReadOnlyPanel changeRequestsReady canReview showEvidenceTab={false} />
             )}
         </>
       ) : readiness ? (
@@ -112,7 +112,7 @@ export function LibraryPage() {
             />
             <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }}>
               <Descriptions.Item label="管理接口状态">
-                <Tag color="warning">尚未就绪</Tag>
+                <Tag color="warning">{readiness.management === "not_ready" ? "尚未就绪" : "暂不可用"}</Tag>
               </Descriptions.Item>
               <Descriptions.Item label="检查时间">
                 {localDateTimeSeconds(readiness.checked_at)}

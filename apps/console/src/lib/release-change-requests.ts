@@ -1,12 +1,5 @@
 import { consoleRequest, readConsoleJSON } from "./console-session";
 
-/**
- * Stage 4C is newer than the generated console-gateway client on this branch.
- * These are browser-facing Gateway paths. The Gateway proxy routes are a
- * follow-up dependency, and the UI keeps its change_requests_ready gate false
- * until those routes and the root runner are enabled.
- */
-
 export type ReleaseChangeOperation = "replacement" | "restore";
 export type ReleaseChangeStatus =
   | "pending"
@@ -15,6 +8,7 @@ export type ReleaseChangeStatus =
   | "conflict"
   | "expired"
   | "failed"
+  | "needs_reconcile"
   | "unknown";
 export type ReleaseChangeCompletionResult = "succeeded" | "failed" | "conflict" | "needs_reconcile";
 
@@ -108,7 +102,7 @@ function isDryRun(value: unknown): value is ReleaseChangeDryRun {
 }
 
 function isStatus(value: unknown): value is ReleaseChangeStatus {
-  return typeof value === "string" && ["pending", "claimed", "confirmed", "conflict", "expired", "failed", "unknown"].includes(value);
+  return typeof value === "string" && ["pending", "claimed", "confirmed", "conflict", "expired", "failed", "needs_reconcile", "unknown"].includes(value);
 }
 
 function isCompletionResult(value: unknown): value is ReleaseChangeCompletionResult {

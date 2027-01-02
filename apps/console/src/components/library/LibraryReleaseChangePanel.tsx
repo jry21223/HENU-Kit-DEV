@@ -45,6 +45,7 @@ function statusMeta(status: ReleaseChangeRequestStatus["status"]): { label: stri
     conflict: { label: "版本冲突", color: "error" },
     expired: { label: "请求已过期", color: "warning" },
     failed: { label: "根运行器失败", color: "error" },
+    needs_reconcile: { label: "需要人工对账", color: "warning" },
     unknown: { label: "结果未知", color: "warning" },
   };
   return labels[status];
@@ -143,9 +144,12 @@ export function LibraryReleaseChangePanel({ changeRequestsReady = false }: Libra
   }
 
   const runDryRun = async (values: ReleaseChangeRequestInput) => {
+    if (busy) return;
     setBusy(true);
     setError(undefined);
     setStatus(undefined);
+    setIdempotencyKey("");
+    setRequestID("");
     setInput(values);
     setDryRun(undefined);
     const result = await dryRunReleaseChangeRequest(values);

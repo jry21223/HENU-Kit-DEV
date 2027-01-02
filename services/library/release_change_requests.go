@@ -204,11 +204,15 @@ func (h *service) confirmReleaseChangeRequest(w http.ResponseWriter, r *http.Req
 	var existingID uuid.UUID
 	var existingHash string
 	var existingExpires, existingCreated time.Time
-	err = tx.QueryRow(r.Context(), `SELECT id,request_sha256,operation,status,expected_active_release_id,expected_active_receipt_sha256,expected_retained_release_id,expected_retained_receipt_sha256,expires_at,created_at,claimed_at,completed_at,completion_result,completion_reason FROM library_release_change_requests WHERE actor_user_id=$1 AND idempotency_key=$2`, actorValue.userID, idempotencyKey).Scan(&existingID, &existingHash, &existing.Operation, &existing.Status, &existing.ExpectedActiveReleaseID, &existing.ExpectedActiveReceiptSHA256, &existing.ExpectedRetainedReleaseID, &existing.ExpectedRetainedReceiptSHA256, &existingExpires, &existingCreated, &existing.ClaimedAt, &existing.CompletedAt, &existing.CompletionResult, &existing.CompletionReason)
+	var existingCompletionResult *string
+	err = tx.QueryRow(r.Context(), `SELECT id,request_sha256,operation,status,expected_active_release_id,expected_active_receipt_sha256,expected_retained_release_id,expected_retained_receipt_sha256,expires_at,created_at,claimed_at,completed_at,completion_result,completion_reason FROM library_release_change_requests WHERE actor_user_id=$1 AND idempotency_key=$2`, actorValue.userID, idempotencyKey).Scan(&existingID, &existingHash, &existing.Operation, &existing.Status, &existing.ExpectedActiveReleaseID, &existing.ExpectedActiveReceiptSHA256, &existing.ExpectedRetainedReleaseID, &existing.ExpectedRetainedReceiptSHA256, &existingExpires, &existingCreated, &existing.ClaimedAt, &existing.CompletedAt, &existingCompletionResult, &existing.CompletionReason)
 	if err == nil {
 		if existingHash != bodySHA {
 			writeError(w, r, http.StatusConflict, "IDEMPOTENCY_CONFLICT", "Idempotency-Key 已用于另一份请求")
 			return
+		}
+		if existingCompletionResult != nil {
+			existing.CompletionResult = *existingCompletionResult
 		}
 		existing.RequestID, existing.ExpiresAt, existing.CreatedAt = existingID.String(), &existingExpires, &existingCreated
 		existing.Status = normalizeReleaseChangeStatus(existing.Status, existingExpires, h.now())
@@ -302,7 +306,8 @@ func (h *service) getReleaseChangeRequest(w http.ResponseWriter, r *http.Request
 	defer func() { _ = tx.Rollback(r.Context()) }()
 	var response releaseChangeRequestResponse
 	var expiresAt, createdAt time.Time
-	err = tx.QueryRow(r.Context(), `SELECT operation,status,expected_active_release_id,expected_active_receipt_sha256,expected_retained_release_id,expected_retained_receipt_sha256,expires_at,created_at,claimed_at,completed_at,completion_result,completion_reason FROM library_release_change_requests WHERE id=$1`, requestID).Scan(&response.Operation, &response.Status, &response.ExpectedActiveReleaseID, &response.ExpectedActiveReceiptSHA256, &response.ExpectedRetainedReleaseID, &response.ExpectedRetainedReceiptSHA256, &expiresAt, &createdAt, &response.ClaimedAt, &response.CompletedAt, &response.CompletionResult, &response.CompletionReason)
+	var completionResult *string
+	err = tx.QueryRow(r.Context(), `SELECT operation,status,expected_active_release_id,expected_active_receipt_sha256,expected_retained_release_id,expected_retained_receipt_sha256,expires_at,created_at,claimed_at,completed_at,completion_result,completion_reason FROM library_release_change_requests WHERE id=$1`, requestID).Scan(&response.Operation, &response.Status, &response.ExpectedActiveReleaseID, &response.ExpectedActiveReceiptSHA256, &response.ExpectedRetainedReleaseID, &response.ExpectedRetainedReceiptSHA256, &expiresAt, &createdAt, &response.ClaimedAt, &response.CompletedAt, &completionResult, &response.CompletionReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = tx.Commit(r.Context())
 		writeData(w, r, http.StatusOK, releaseChangeRequestResponse{Status: "unknown"})
@@ -311,6 +316,9 @@ func (h *service) getReleaseChangeRequest(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		writeError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "资料库请求队列暂时不可用")
 		return
+	}
+	if completionResult != nil {
+		response.CompletionResult = *completionResult
 	}
 	if response.Status == "pending" && !h.now().Before(expiresAt) {
 		_, _ = tx.Exec(r.Context(), `UPDATE library_release_change_requests SET status='expired' WHERE id=$1 AND status='pending'`, requestID)

@@ -737,7 +737,7 @@ export async function confirmConsoleLibraryMaterialChangeRequest(input: Material
     if (isSuccessEnvelope(envelope) && isMaterialChangeRequestStatus(envelope.data)) {
       const request = envelope.data;
       const state = materialChangeConfirmState(request);
-      return state === "authenticated" ? { state, request } : { state, request };
+      return { state, request };
     }
     if (response.status === 409) return { state: "conflict", code: readSafeErrorCode(envelope) };
     if (!response.ok) return { state: "error", code: readSafeErrorCode(envelope) };
