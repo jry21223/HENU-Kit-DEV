@@ -77,3 +77,65 @@ test.describe("更新日志入口与页面", () => {
     });
   }
 });
+
+test("页脚切换主题后，正文与底色互换，刷新仍保留选择", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto("/changelog");
+  await waitForHydration(page);
+  const body = page.locator("body");
+  const light = await body.evaluate((el) => ({
+    paper: getComputedStyle(el).backgroundColor,
+    ink: getComputedStyle(el).color,
+  }));
+  const toDark = page.getByRole("button", { name: "切换暗色主题" });
+  const toLight = page.getByRole("button", { name: "切换浅色主题" });
+  await toDark.click();
+  await expect(body).toHaveCSS("background-color", light.ink);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("color", light.paper);
+  await expectTouchTargets(page, "暗色页脚", { within: "footer" });
+  await page.reload();
+  await expect(body).toHaveCSS("background-color", light.ink);
+  await toLight.click();
+  await expect(body).toHaveCSS("background-color", light.paper);
+});
+
+for (const height of [664, 844]) {
+  test(`390×${height} 新年祝福在页脚之后，展开和收起均留出底部空间`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2027-01-02T08:00:00+08:00"));
+    await page.setViewportSize({ width: 390, height });
+    await page.goto("/changelog");
+    await waitForHydration(page);
+    const trigger = page.getByRole("button", { name: "打开 2027 新年祝福" });
+    const card = page.getByRole("region", { name: "2027 新年祝福" });
+    const dismiss = page.getByRole("button", { name: "关闭并隐藏 2027 新年祝福" });
+    await expect(trigger).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const checkSpacing = async (element: typeof trigger) => {
+      await expect(element).toBeInViewport({ ratio: 1 });
+      const layout = await element.evaluate((el) => ({
+        gap: el.getBoundingClientRect().top - document.querySelector("footer")!.getBoundingClientRect().bottom,
+        bottom: window.innerHeight - el.getBoundingClientRect().bottom,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      }));
+      expect(layout.gap).toBeGreaterThanOrEqual(0);
+      expect(layout.bottom).toBeGreaterThanOrEqual(12);
+      expect(layout.overflow).toBeLessThanOrEqual(0);
+    };
+    await checkSpacing(trigger);
+    await trigger.click();
+    await checkSpacing(card);
+    await expect(trigger).toBeHidden();
+    const collapse = page.getByRole("button", { name: "收起 2027 新年祝福" });
+    await expect(collapse).toBeFocused();
+    await collapse.click();
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(collapse).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await dismiss.click();
+    await expect(card).toBeHidden();
+    await expect(trigger).toBeHidden();
+  });
+}

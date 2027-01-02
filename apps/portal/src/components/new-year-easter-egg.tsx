@@ -127,8 +127,8 @@ function ConfettiBurst({ burstId, onDone }: { burstId: number; onDone: () => voi
     }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -203,7 +203,7 @@ function ConfettiBurst({ burstId, onDone }: { burstId: number; onDone: () => voi
       ref={canvasRef}
       aria-hidden="true"
       data-new-year-confetti=""
-      className="pointer-events-none fixed inset-0 z-50 h-full w-full print:hidden"
+      className="pointer-events-none absolute inset-0 -z-10 h-full w-full print:hidden"
     />
   );
 }
@@ -220,6 +220,8 @@ export default function NewYearEasterEgg() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const collapseRef = useRef<HTMLButtonElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   const visible = eligible && !dismissed && shouldShowNewYearEasterEggOnPath(pathname);
@@ -234,6 +236,7 @@ export default function NewYearEasterEgg() {
 
   const handleCloseCard = useCallback(() => {
     setOpen(false);
+    setBurstId(0);
     window.requestAnimationFrame(() => triggerRef.current?.focus());
   }, []);
 
@@ -331,34 +334,16 @@ export default function NewYearEasterEgg() {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    window.requestAnimationFrame(() => {
-      document.getElementById("henukit-new-year-2027-card")?.scrollIntoView({
-        block: "nearest",
-        behavior: "auto",
-      });
-    });
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        handleCloseCard();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, handleCloseCard]);
+    if (!visible || !open) return;
+    containerRef.current?.scrollIntoView({ block: "nearest" });
+    collapseRef.current?.focus({ preventScroll: true });
+  }, [open, visible]);
 
   if (!visible) {
     return null;
   }
 
-  const showTrigger = !open;
-
-  const handleToggle = () => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
+  const handleOpen = () => {
     setOpen(true);
     if (!prefersReducedMotion()) {
       setBurstId((prev) => prev + 1);
@@ -366,141 +351,148 @@ export default function NewYearEasterEgg() {
   };
 
   return (
-    <>
-      {burstId > 0 ? <ConfettiBurst burstId={burstId} onDone={handleConfettiDone} /> : null}
-      <div
-        data-new-year-easter-egg=""
-        className="relative z-30 ml-auto mr-3 mt-3 mb-3 flex w-fit flex-col items-end sm:mr-5 print:hidden"
-      >
-        {open ? (
-          <section
-            id="henukit-new-year-2027-card"
-            aria-label="2027 新年祝福"
-            className="mb-3 max-h-[calc(100svh-5.5rem)] w-[min(420px,calc(100vw-24px))] overflow-y-auto rounded-none border border-ink bg-paper-raised text-ink shadow-[6px_6px_0_0_rgba(22,21,19,0.18)]"
-          >
-            <div aria-hidden="true" className="h-1 w-full bg-accent" />
-            <div className="flex items-center justify-between border-b border-line">
-              <div className="flex items-center gap-2 pl-5 font-mono text-xs text-accent-text">
-                <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
-                <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueCode}</span>
-                <span aria-hidden="true" className="text-ink/60">/</span>
-                <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueDate}</span>
-              </div>
+    <div
+      ref={containerRef}
+      data-new-year-easter-egg=""
+      className="ml-auto mr-3 flex w-fit flex-col items-end pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:mr-5 print:hidden"
+    >
+      {open ? (
+        <section
+          id="henukit-new-year-2027-card"
+          aria-label="2027 新年祝福"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") handleCloseCard();
+          }}
+          className="relative isolate max-h-[calc(100svh-5.5rem-env(safe-area-inset-bottom,0px))] w-[min(420px,calc(100vw-24px))] overflow-y-auto rounded-none border border-ink bg-paper-raised text-ink shadow-[6px_6px_0_0_rgba(22,21,19,0.18)]"
+        >
+          {burstId > 0 ? <ConfettiBurst burstId={burstId} onDone={handleConfettiDone} /> : null}
+          <div aria-hidden="true" className="h-1 w-full bg-accent" />
+          <div className="flex items-center justify-between border-b border-line">
+            <div className="flex items-center gap-2 pl-5 font-mono text-xs text-accent-text">
+              <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
+              <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueCode}</span>
+              <span aria-hidden="true" className="text-ink/60">/</span>
+              <span className="tracking-widest">{NEW_YEAR_POSTER_COPY.issueDate}</span>
+            </div>
+            <button
+              ref={collapseRef}
+              type="button"
+              onClick={handleCloseCard}
+              aria-label="收起 2027 新年祝福"
+              className="ml-auto flex size-11 shrink-0 items-center justify-center border-l border-line text-xs text-ink hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
+            >
+              收起
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissForWindow}
+              aria-label="关闭并隐藏 2027 新年祝福"
+              className="flex size-11 shrink-0 items-center justify-center rounded-none border-l border-line font-mono text-base leading-none text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
+            >
+              ×
+            </button>
+          </div>
+
+          <div className="px-5 py-5 sm:px-6 sm:py-6">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-sm font-bold tracking-tight text-ink">
+                {NEW_YEAR_POSTER_COPY.brandWordmark}
+                <span aria-hidden="true" className="ml-0.5 text-accent-text">
+                  {NEW_YEAR_POSTER_COPY.brandReg}
+                </span>
+              </span>
+              <span className="font-mono text-xs tracking-widest text-ink/60">
+                {NEW_YEAR_POSTER_COPY.tagline}
+              </span>
+            </div>
+
+            <h2 className="mt-3.5 text-2xl font-bold leading-snug text-ink sm:text-[1.75rem]">
+              <span className="font-mono">{NEW_YEAR_POSTER_COPY.headlineYear}</span>{" "}
+              {NEW_YEAR_POSTER_COPY.headlineTitle}
+            </h2>
+
+            <p className="mt-3 text-base leading-relaxed text-ink/85">
+              {NEW_YEAR_POSTER_COPY.blessing}
+            </p>
+
+            <p className="mt-4 border-l-2 border-accent bg-paper px-3 py-2 text-xs text-ink/75">
+              {NEW_YEAR_POSTER_COPY.statsLine}
+            </p>
+
+            <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-ink/65">
+              <span className="font-mono">{NEW_YEAR_POSTER_COPY.domain}</span>
+              <span className="font-medium">{NEW_YEAR_POSTER_COPY.signature}</span>
+            </div>
+
+            <div className="mt-4 flex items-stretch gap-2">
               <button
                 type="button"
-                onClick={handleDismissForWindow}
-                aria-label="关闭并隐藏 2027 新年祝福"
-                className="flex size-11 shrink-0 items-center justify-center rounded-none border-l border-line font-mono text-base leading-none text-ink transition-colors hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring"
+                onClick={handleShareOrExportPoster}
+                disabled={exporting}
+                data-new-year-export-poster=""
+                className="inline-flex min-h-11 flex-1 items-center justify-center rounded-none border border-ink bg-ink px-4 text-xs font-medium text-paper transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60"
               >
-                ×
+                {exporting ? "正在生成海报…" : "分享 / 导出海报"}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                data-new-year-copy-link=""
+                className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-none border border-ink bg-paper-raised px-3.5 text-xs font-medium text-ink transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                {copied ? "已复制" : "复制链接"}
               </button>
             </div>
 
-            <div className="px-5 py-5 sm:px-6 sm:py-6">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-sm font-bold tracking-tight text-ink">
-                  {NEW_YEAR_POSTER_COPY.brandWordmark}
-                  <span aria-hidden="true" className="ml-0.5 text-accent-text">
-                    {NEW_YEAR_POSTER_COPY.brandReg}
-                  </span>
-                </span>
-                <span className="font-mono text-xs tracking-widest text-ink/60">
-                  {NEW_YEAR_POSTER_COPY.tagline}
-                </span>
-              </div>
-
-              <h2 className="mt-3.5 text-2xl font-bold leading-snug text-ink sm:text-[1.75rem]">
-                <span className="font-mono">{NEW_YEAR_POSTER_COPY.headlineYear}</span>{" "}
-                {NEW_YEAR_POSTER_COPY.headlineTitle}
-              </h2>
-
-              <p className="mt-3 text-base leading-relaxed text-ink/85">
-                {NEW_YEAR_POSTER_COPY.blessing}
-              </p>
-
-              <p className="mt-4 border-l-2 border-accent bg-paper px-3 py-2 text-xs text-ink/75">
-                {NEW_YEAR_POSTER_COPY.statsLine}
-              </p>
-
-              <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-ink/65">
-                <span className="font-mono">{NEW_YEAR_POSTER_COPY.domain}</span>
-                <span className="font-medium">{NEW_YEAR_POSTER_COPY.signature}</span>
-              </div>
-
-              <div className="mt-4 flex items-stretch gap-2">
-                <button
-                  type="button"
-                  onClick={handleShareOrExportPoster}
-                  disabled={exporting}
-                  data-new-year-export-poster=""
-                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-none border border-ink bg-ink px-4 text-xs font-medium text-paper transition-colors hover:bg-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-wait disabled:opacity-60"
-                >
-                  {exporting ? "正在生成海报…" : "分享 / 导出海报"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  data-new-year-copy-link=""
-                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-none border border-ink bg-paper-raised px-3.5 text-xs font-medium text-ink transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-                >
-                  {copied ? "已复制" : "复制链接"}
-                </button>
-              </div>
-
-              <div
-                role="status"
-                className={statusMessage ? "mt-2.5 text-xs text-ink/65" : "sr-only"}
-              >
-                {statusMessage ?? ""}
-              </div>
-
-              {posterPreviewUrl ? (
-                <div
-                  data-new-year-poster-preview=""
-                  className="mt-3 border border-line bg-paper p-3"
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink/70">
-                    <span>海报预览</span>
-                    <button
-                      type="button"
-                      onClick={() => setPosterPreviewUrl(null)}
-                      aria-label="收起海报预览"
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-xs text-ink underline underline-offset-4 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-                    >
-                      收起
-                    </button>
-                  </div>
-                  <Img
-                    src={posterPreviewUrl}
-                    alt="HENU Kit 2027 新年海报预览"
-                    label="POSTER"
-                    loading="eager"
-                    className="mx-auto block aspect-[3/4] w-44 bg-paper object-contain"
-                  />
-                </div>
-              ) : null}
+            <div
+              role="status"
+              className={statusMessage ? "mt-2.5 text-xs text-ink/65" : "sr-only"}
+            >
+              {statusMessage ?? ""}
             </div>
-          </section>
-        ) : null}
 
-        {showTrigger ? (
-          <button
-            ref={triggerRef}
-            type="button"
-            onClick={handleToggle}
-            aria-expanded={open}
-            aria-controls="henukit-new-year-2027-card"
-            aria-label="打开 2027 新年祝福"
-            className="inline-flex min-h-11 items-center gap-2 rounded-none border border-ink bg-paper-raised px-3.5 text-xs leading-none text-ink shadow-[3px_3px_0_0_rgba(22,21,19,0.16)] transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-          >
-            <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
-            <span className="font-mono font-medium tracking-widest">2027</span>
-            <span aria-hidden="true" className="text-ink/60">·</span>
-            <span className="font-medium">新年快乐</span>
-            <span aria-hidden="true" className="font-mono text-accent-text">↗</span>
-          </button>
-        ) : null}
-      </div>
-    </>
+            {posterPreviewUrl ? (
+              <div
+                data-new-year-poster-preview=""
+                className="mt-3 border border-line bg-paper p-3"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink/70">
+                  <span>海报预览</span>
+                  <button
+                    type="button"
+                    onClick={() => setPosterPreviewUrl(null)}
+                    aria-label="收起海报预览"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-xs text-ink underline underline-offset-4 hover:text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                  >
+                    收起
+                  </button>
+                </div>
+                <Img
+                  src={posterPreviewUrl}
+                  alt="HENU Kit 2027 新年海报预览"
+                  label="POSTER"
+                  loading="eager"
+                  className="mx-auto block aspect-[3/4] w-44 bg-paper object-contain"
+                />
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ) : (
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={handleOpen}
+          aria-label="打开 2027 新年祝福"
+          className="inline-flex min-h-11 items-center gap-2 rounded-none border border-ink bg-paper-raised px-3.5 text-xs leading-none text-ink shadow-[3px_3px_0_0_rgba(22,21,19,0.16)] transition-colors hover:bg-paper focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+        >
+          <span aria-hidden="true" className="inline-block size-2 shrink-0 bg-accent" />
+          <span className="font-mono font-medium tracking-widest">2027</span>
+          <span aria-hidden="true" className="text-ink/60">·</span>
+          <span className="font-medium">新年快乐</span>
+          <span aria-hidden="true" className="font-mono text-accent-text">↗</span>
+        </button>
+      )}
+    </div>
   );
 }
