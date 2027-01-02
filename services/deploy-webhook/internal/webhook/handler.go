@@ -36,10 +36,31 @@ type Config struct {
 }
 
 type Handler struct {
-	config  Config
-	queue   Queue
-	logger  *slog.Logger
-	actions bool
+	config       Config
+	repositories map[string]struct{}
+	queue        Queue
+	logger       *slog.Logger
+	actions      bool
+}
+
+// parseRepositories reads a comma-separated list of owner/name repositories.
+// More than one entry lets a deployment accept both the old and the new
+// owner while the repository is transferred to another account.
+func parseRepositories(value string) (map[string]struct{}, error) {
+	repositories := map[string]struct{}{}
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" || strings.Count(entry, "/") != 1 || strings.HasPrefix(entry, "/") || strings.HasSuffix(entry, "/") {
+			return nil, errors.New("repository must be in owner/name form")
+		}
+		repositories[entry] = struct{}{}
+	}
+	return repositories, nil
+}
+
+func (h *Handler) allowedRepository(fullName string) bool {
+	_, ok := h.repositories[fullName]
+	return ok
 }
 
 func New(config Config, queue Queue, logger *slog.Logger) (*Handler, error) {
@@ -49,8 +70,9 @@ func New(config Config, queue Queue, logger *slog.Logger) (*Handler, error) {
 	if config.Path == "" || !strings.HasPrefix(config.Path, "/") {
 		return nil, errors.New("webhook path must begin with /")
 	}
-	if config.Repository == "" || strings.Count(config.Repository, "/") != 1 {
-		return nil, errors.New("repository must be in owner/name form")
+	repositories, err := parseRepositories(config.Repository)
+	if err != nil {
+		return nil, err
 	}
 	if config.Branch == "" || strings.ContainsAny(config.Branch, "\r\n") {
 		return nil, errors.New("branch is required")
@@ -67,7 +89,7 @@ func New(config Config, queue Queue, logger *slog.Logger) (*Handler, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{config: config, queue: queue, logger: logger}, nil
+	return &Handler{config: config, repositories: repositories, queue: queue, logger: logger}, nil
 }
 
 func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -168,7 +190,7 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	expectedRef := "refs/heads/" + h.config.Branch
-	if payload.Repository.FullName != h.config.Repository || payload.Ref != expectedRef {
+	if !h.allowedRepository(payload.Repository.FullName) || payload.Ref != expectedRef {
 		h.logger.Info(
 			"github_webhook_ignored",
 			"delivery", delivery,

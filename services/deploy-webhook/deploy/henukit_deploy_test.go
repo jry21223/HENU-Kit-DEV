@@ -81,6 +81,34 @@ func TestDeployScriptRejectsUnexpectedRemoteURL(t *testing.T) {
 	}
 }
 
+func TestDeployScriptAcceptsEveryAllowedRepositoryDuringTransfer(t *testing.T) {
+	fixture := newGitFixture(t)
+	sha := fixture.commitAndPush(t, "one.txt", "one")
+	paths := fixture.writeConfigAndHook(t, "never")
+	config, err := os.ReadFile(paths.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := strings.Replace(string(config), "HENUKIT_ALLOWED_REPOSITORY=jry21223/HENU-Kit-DEV\n",
+		"HENUKIT_ALLOWED_REPOSITORY=jry21223/HENU-Kit-DEV,example-org/HENU-Kit-DEV\n", 1)
+	if err := os.WriteFile(paths.config, []byte(both), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	rejected := fixture.runDeployAs(t, paths.config, sha, "delivery-other", "someone/HENU-Kit-DEV")
+	var exitError *exec.ExitError
+	if !asExitError(rejected.err, &exitError) || exitError.ExitCode() != 65 {
+		t.Fatalf("unlisted repository was not rejected: %v\n%s", rejected.err, rejected.output)
+	}
+	original := fixture.runDeployAs(t, paths.config, sha, "delivery-original", "jry21223/HENU-Kit-DEV")
+	if original.err != nil {
+		t.Fatalf("old owner was rejected: %v\n%s", original.err, original.output)
+	}
+	moved := fixture.runDeployAs(t, paths.config, sha, "delivery-moved", "example-org/HENU-Kit-DEV")
+	if moved.err != nil {
+		t.Fatalf("new owner was rejected: %v\n%s", moved.err, moved.output)
+	}
+}
+
 func TestDeployScriptStagesHighRiskReleaseUntilApproved(t *testing.T) {
 	fixture := newGitFixture(t)
 	sha := fixture.commitAndPush(t, "services/platform-core/change.txt", "high risk")
@@ -204,11 +232,16 @@ HENUKIT_ALLOW_FIRST_AUTO_DEPLOY=0
 
 func (f *gitFixture) runDeploy(t *testing.T, config, sha, delivery string) commandResult {
 	t.Helper()
+	return f.runDeployAs(t, config, sha, delivery, "jry21223/HENU-Kit-DEV")
+}
+
+func (f *gitFixture) runDeployAs(t *testing.T, config, sha, delivery, repository string) commandResult {
+	t.Helper()
 	uid := strconv.Itoa(os.Getuid())
 	command := exec.Command(f.script,
 		"--sha", sha,
 		"--delivery", delivery,
-		"--repository", "jry21223/HENU-Kit-DEV",
+		"--repository", repository,
 		"--ref", "refs/heads/main",
 	)
 	command.Env = append(os.Environ(),

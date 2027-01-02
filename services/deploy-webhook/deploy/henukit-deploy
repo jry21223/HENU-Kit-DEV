@@ -66,7 +66,17 @@ approval_mode="${HENUKIT_REQUIRE_APPROVAL:-high-risk}"
 allow_first_auto="${HENUKIT_ALLOW_FIRST_AUTO_DEPLOY:-0}"
 lock_file="${HENUKIT_DEPLOY_LOCK_FILE:-/run/lock/henukit-deploy.lock}"
 
-[[ "$repository" == "$allowed_repository" ]] || die "repository is not allowed" 65
+# HENUKIT_ALLOWED_REPOSITORY may list several owner/name values separated by
+# commas, so a deployment keeps working while the repository moves owners.
+repository_allowed=0
+IFS=',' read -r -a allowed_repositories <<<"$allowed_repository"
+for allowed in "${allowed_repositories[@]}"; do
+  allowed="${allowed//[[:space:]]/}"
+  if [[ -n "$allowed" && "$repository" == "$allowed" ]]; then
+    repository_allowed=1
+  fi
+done
+(( repository_allowed == 1 )) || die "repository is not allowed" 65
 [[ "$ref" == "refs/heads/$branch" ]] || die "ref is not allowed" 65
 [[ -n "$expected_remote_url" ]] || die "HENUKIT_EXPECTED_REMOTE_URL is required" 78
 [[ "$keep_releases" =~ ^[1-9][0-9]*$ ]] || die "HENUKIT_KEEP_RELEASES must be positive" 78
