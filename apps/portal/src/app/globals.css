@@ -4,6 +4,7 @@
    text-ink/60、bg-accent/5 这类透明度写法预先算出回退，不支持 color-mix() 的浏览器
    也不会拿到实心色。这里不另写色值，也不引用 --hk-* 变量。 */
 @import "./theme.css";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   /* 内容框：首页、子站页头与正文共用同一宽度（max-w-site），左右留白统一为
@@ -16,6 +17,35 @@
     var(--font-plex-mono), "PingFang SC", "Microsoft YaHei", monospace;
   --font-sans:
     "PingFang SC", "Microsoft YaHei", var(--font-space-grotesk), sans-serif;
+}
+
+/* 先在根元素解析原色，再在子层交换纸色与墨色，避免变量循环。 */
+:root {
+  --portal-paper-light: var(--color-paper);
+  --portal-ink-light: var(--color-ink);
+  --portal-accent-text-light: var(--color-accent-text);
+}
+
+html.dark body {
+  --color-paper: var(--portal-ink-light);
+  --color-paper-raised: color-mix(in srgb, var(--portal-ink-light) 95%, var(--portal-paper-light));
+  --color-ink: var(--portal-paper-light);
+  --color-line: var(--color-line-dark);
+  --color-accent-text: var(--color-accent);
+}
+
+/* 反色后的选中按钮是浅底，仍用适合浅底的文字橙。 */
+html.dark button.bg-ink .text-accent {
+  color: var(--portal-accent-text-light);
+}
+
+/* 固定浅底的资料装帧及原生暗色区域沿用原纸墨配色，不对真实封面图片应用滤镜。 */
+html.dark [data-library-cover="typeset"],
+html.dark [data-library-thumb],
+html.dark .snap-screen.bg-ink.text-paper,
+html.dark .dark\:bg-ink.dark\:text-paper {
+  --color-paper: var(--portal-paper-light);
+  --color-ink: var(--portal-ink-light);
 }
 
 /* 注意：不要给 html 加 scroll-behavior: smooth —
@@ -78,6 +108,17 @@ body {
 ::selection {
   background: var(--color-accent);
   color: var(--color-ink);
+}
+
+html.dark ::selection,
+html.dark .bg-accent.text-ink {
+  color: var(--portal-ink-light);
+}
+
+@media (hover: hover) {
+  html.dark .hover\:bg-accent.hover\:text-ink:hover {
+    color: var(--portal-ink-light);
+  }
 }
 
 /* 工程图纸网格背景 */

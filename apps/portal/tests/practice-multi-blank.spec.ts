@@ -443,3 +443,43 @@ test("mobile 390px: multi-blank inputs and 15-blank compact grid satisfy touch t
   await saveShot(page, "mobile-390-15-blank-feedback.png");
   await expectCardContrast(page);
 });
+
+test("收藏和多空题操作启用时不从禁用色渐变到可读色", async ({ page }) => {
+  let finishSession!: () => void;
+  const session = new Promise<void>((resolve) => { finishSession = resolve; });
+  await page.route("**/api/v1/session", async (route) => {
+    await session;
+    await route.fulfill({ status: 401, json: {} });
+  });
+  await openBlankSession(page, [NETWORK_15_BLANK], { width: 390, height: 664 }, ({ answer }) =>
+    build15BlankResult(answer)
+  );
+
+  const card = page.getByTestId("practice-question-card");
+  const favorite = card.getByRole("button", { name: /收藏/ });
+  const confirm = card.getByRole("button", { name: "确认", exact: true });
+  await expect(favorite).toBeDisabled();
+  await expect(confirm).toBeDisabled();
+
+  // 从启用首帧开始记录。只在稳定后做 axe 检查会漏掉中间的低对比度帧。
+  const transitions = await card.evaluateHandle((element) => {
+    const colors: string[] = [];
+    element.addEventListener("transitionrun", (event) => {
+      const button = event.target;
+      if (!(event instanceof TransitionEvent) || !(button instanceof HTMLButtonElement) || button.disabled) return;
+      if (!/收藏|确认|查看结算/.test(button.textContent ?? "")) return;
+      if (event.propertyName === "color" || event.propertyName === "background-color") {
+        colors.push(`${button.textContent} ${event.propertyName}`);
+      }
+    });
+    return colors;
+  });
+  finishSession();
+  await expect(favorite).toBeEnabled();
+  await card.getByLabel("空 01", { exact: true }).fill("255.255.255.0");
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(card.getByRole("button", { name: /查看结算/ })).toBeEnabled();
+  await expectCardContrast(page);
+  expect(await transitions.jsonValue()).toEqual([]);
+});

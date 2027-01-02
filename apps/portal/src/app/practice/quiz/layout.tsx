@@ -5,5 +5,5 @@ import { pageTitle } from "@/lib/seo";
 export const metadata: Metadata = { title: pageTitle("练习", "practice") };
 
 export default function QuizLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return <div data-practice-quiz className="contents">{children}</div>;
 }

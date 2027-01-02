@@ -156,7 +156,7 @@ export function MaterialCover({
 
         {/* 中部：科目与讲义主标题 */}
         <div className="my-auto py-4">
-          <p className="truncate font-mono text-xs text-ink/60">
+          <p className="truncate font-mono text-xs text-ink/65">
             {subject}
           </p>
           <p className="mt-2 line-clamp-4 break-words font-display text-2xl font-bold leading-snug tracking-tight text-ink">
@@ -170,7 +170,7 @@ export function MaterialCover({
                   key={idx}
                   className="flex items-baseline gap-2 truncate font-mono text-xs text-ink/65"
                 >
-                  <span className="shrink-0 text-ink/40">
+                  <span className="shrink-0 text-ink/65">
                     {String(idx + 1).padStart(2, "0")}
                   </span>
                   <span className="truncate">{item}</span>
@@ -180,7 +180,7 @@ export function MaterialCover({
           ) : (
             <div className={`mt-5 flex items-center gap-2 border-t pt-3 ${theme.rule}`}>
               <span className="h-1.5 w-1.5 shrink-0 bg-ink/40" aria-hidden />
-              <span className="font-mono text-xs text-ink/55">
+              <span className="font-mono text-xs text-ink/65">
                 {sizeLabel ? `原件体积 ${sizeLabel}` : "公开存档原件"}
               </span>
             </div>
@@ -188,7 +188,7 @@ export function MaterialCover({
         </div>
 
         {/* 底部出版印记 */}
-        <div className={`flex items-center justify-between gap-2 border-t pt-3 font-mono text-xs text-ink/55 ${theme.rule}`}>
+        <div className={`flex items-center justify-between gap-2 border-t pt-3 font-mono text-xs text-ink/65 ${theme.rule}`}>
           <span className="truncate">HENU KIT LIBRARY</span>
           {pageCount && pageCount > 0 ? (
             <span className="shrink-0 tabular-nums">{pageCount}P</span>
@@ -269,7 +269,7 @@ export function MaterialCoverThumb({
         </div>
         <div aria-hidden className="flex items-end justify-between">
           <div className="h-1 w-1/3 bg-ink/8" />
-          <span className="font-display text-lg font-bold tracking-widest text-ink/18 md:text-xl">
+          <span className="font-mono text-xs font-bold text-ink/55 md:text-xl md:tracking-widest">
             {formatBadge || "DOC"}
           </span>
         </div>

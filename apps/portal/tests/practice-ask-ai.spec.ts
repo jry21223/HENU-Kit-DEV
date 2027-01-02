@@ -715,13 +715,16 @@ test("Mobile compact 390x664 (iOS Safari height): Ask AI pill clears Option D an
   });
 
   await page.setViewportSize({ width: 390, height: 664 });
+  await page.clock.setFixedTime(new Date("2027-01-02T08:00:00+08:00"));
   await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
-  await expect(page.getByRole("heading", { name: "组卷设置" })).toBeVisible();
   const attributionDialog = page.getByTestId("political-quiz-attribution-dialog");
-  if (await attributionDialog.isVisible().catch(() => false)) {
-    await page.getByTestId("political-quiz-attribution-dismiss").click();
-    await expect(attributionDialog).toBeHidden();
-  }
+  // 来源说明打开时，背景里的组卷标题对读屏隐藏。关闭后再检查标题。
+  await expect(attributionDialog).toBeVisible();
+  await expect(page.locator("[data-new-year-easter-egg]")).toHaveCount(0);
+  await page.getByTestId("political-quiz-attribution-dismiss").click();
+  await expect(attributionDialog).toBeHidden();
+  await expect(page.getByRole("heading", { name: "组卷设置" })).toBeVisible();
+  await expect(page.locator("[data-new-year-easter-egg]")).toHaveCount(0);
   await page.getByLabel("题数 / COUNT").fill("1");
   await page.getByTestId("practice-session-start").click();
   await expect(page.getByTestId("practice-question-card")).toBeVisible();
@@ -753,4 +756,79 @@ test("Mobile compact 390x664 (iOS Safari height): Ask AI pill clears Option D an
     return s.getBoundingClientRect().height / p.getBoundingClientRect().height;
   });
   expect(ratio).toBeGreaterThanOrEqual(0.65);
+});
+
+async function setupCompactQuiz(page: Page) {
+  await page.setViewportSize({ width: 390, height: 664 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
+  await setupQuizRoutes(page);
+}
+
+async function expectQuizFooterAboveInset(page: Page, inset: number) {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const link = page.locator("footer").getByRole("link", { name: /ICP备/ });
+  await expect(link).toBeInViewport();
+  const box = (await link.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height - inset);
+}
+
+test("组卷滚到底时备案链接完整避开底部安全区", async ({ page }) => {
+  await setupCompactQuiz(page);
+  await page.goto(`/practice/quiz?bank_id=${bankID}&bank_version_id=${bankVersionID}`);
+  await expect(page.getByTestId("practice-session-start")).toBeEnabled();
+  await expectQuizFooterAboveInset(page, 34);
+});
+
+test("问 AI 不拦截判题后的选项、页脚主题与备案链接", async ({ page }) => {
+  await setupCompactQuiz(page);
+  await openQuiz(page);
+  await page.getByRole("button", { name: /快速排序/ }).click();
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.getByText("回答错误")).toBeVisible();
+
+  const fab = page.getByTestId("practice-ask-ai-fab");
+  await expect(fab).toBeInViewport();
+  const option = page.getByRole("button", { name: /冒泡排序/ });
+  const theme = page.getByRole("button", { name: "切换暗色主题" });
+  const filing = page.locator("footer").getByRole("link", { name: /ICP备/ });
+  for (const target of [option, theme, filing]) {
+    await target.scrollIntoViewIfNeeded();
+    const box = (await target.boundingBox())!;
+    const ai = (await fab.boundingBox())!;
+    const overlaps =
+      ai.x < box.x + box.width && ai.x + ai.width > box.x &&
+      ai.y < box.y + box.height && ai.y + ai.height > box.y;
+    expect.soft(overlaps, target.toString()).toBe(false);
+  }
+
+  await expectQuizFooterAboveInset(page, 34);
+  const button = (await theme.boundingBox())!;
+  await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+  await expect(page.getByTestId("practice-ask-ai-panel")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "切换浅色主题" })).toBeVisible();
+});
+
+test("短屏底部安全区内，问 AI 有回答时仍保留至少 65% 阅读空间", async ({ page }) => {
+  await setupCompactQuiz(page);
+  await page.route("**/api/v1/practice/ask-ai", (route) => route.fulfill({
+    contentType: "text/event-stream; charset=utf-8",
+    body: [
+      'event: meta\ndata: {"mode":"hint","request_id":"req_hint"}\n\n',
+      'event: delta\ndata: {"content":"先比较递归树深度。"}\n\n',
+      'event: done\ndata: {"finish_reason":"stop"}\n\n',
+    ].join(""),
+  }));
+  await openQuiz(page);
+  await page.getByTestId("practice-ask-ai-fab").click();
+  await page.getByTestId("practice-ask-ai-quick-hint-approach").click();
+  await expect(page.getByTestId("practice-ask-ai-msg-assistant")).toContainText("先比较递归树深度");
+  const panel = page.getByTestId("practice-ask-ai-panel");
+  const reading = await panel.locator(".overflow-y-auto").boundingBox();
+  expect(reading!.height / (await panel.boundingBox())!.height).toBeGreaterThanOrEqual(0.65);
+  const input = (await page.getByTestId("practice-ask-ai-input").boundingBox())!;
+  expect(input.y + input.height).toBeLessThanOrEqual(664 - 34);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(page.getByTestId("practice-ask-ai-fab")).toBeFocused();
 });
